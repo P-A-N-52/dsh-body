@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "owner": "nonhumanTraits",
+  "parameters": [
+    { "id": "nonhumanTraits.flukeEffortMm", "unit": "mm", "value": 60, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.flukeRecoveryMmPerMin", "unit": "mm/min", "value": 12, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.wingLoadMm", "unit": "mm", "value": 72, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.wingOpenRecoveryMmPerMin", "unit": "mm/min", "value": 1, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.wingFoldedRecoveryMmPerMin", "unit": "mm/min", "value": 20, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.bracedTurnMultiplier", "unit": "1", "value": 0.6, "range": [0, 1], "status": "design", "source": null },
+    { "id": "nonhumanTraits.bracedSwayMultiplier", "unit": "1", "value": 0.25, "range": [0, 1], "status": "design", "source": null },
+    { "id": "nonhumanTraits.closedScaleExchangeMultiplier", "unit": "1", "value": 0.35, "range": [0, 1], "status": "design", "source": null },
+    { "id": "nonhumanTraits.baselineC", "unit": "°C", "value": 37, "range": [20, 45], "status": "design", "source": null },
+    { "id": "nonhumanTraits.ambientCouplingPerMin", "unit": "1/min", "value": 0.12, "range": [0, 0.5], "status": "design", "source": null },
+    { "id": "nonhumanTraits.returnCouplingPerMin", "unit": "1/min", "value": 0.1, "range": [0, 0.5], "status": "design", "source": null },
+    { "id": "nonhumanTraits.temperatureDeadbandC", "unit": "°C", "value": 0.5, "range": [0, 2], "status": "design", "source": null },
+    { "id": "nonhumanTraits.thermalFeelingMmPerC", "unit": "mm/°C", "value": 50, "range": [0, 100], "status": "design", "source": null },
+    { "id": "nonhumanTraits.reserveCapacityUnits", "unit": "essence-unit", "value": 12, "range": [1, 20], "status": "design", "source": null },
+    { "id": "nonhumanTraits.reserveUseUnitsPerMin", "unit": "essence-unit/min", "value": 3, "range": [0, 20], "status": "design", "source": null },
+    { "id": "nonhumanTraits.reserveEmptyFeelingMm", "unit": "mm", "value": 75, "range": [0, 100], "status": "design", "source": null }
+  ]
+}
