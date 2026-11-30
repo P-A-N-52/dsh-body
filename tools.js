@@ -1082,11 +1082,13 @@ export function buildBodyFeelingsSummary(
 
 export function formatBodyFeelingsContext(
   snapshot,
-  { nsfw = false, dormant = false, active = true } = {},
+  { nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
 ) {
   const result = buildBodyFeelingsSummary(snapshot, {
     focus: 'all',
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
     dormant,
     active,
   });
@@ -1103,12 +1105,16 @@ function currentBindStatus(gateway) {
   const boundSessionId = health?.boundSessionId ?? gateway?.getBoundSessionId?.() ?? null;
   const dormant = Boolean(gateway?.isDormant?.() ?? health?.dormant ?? false);
   const active = health?.active !== false;
-  const nsfw = Boolean(gateway?.getNsfw?.() ?? health?.nsfw ?? false);
+  const nsfwSexual = isNsfwSexualEnabled(gateway);
+  const nsfwLactation = isNsfwLactationEnabled(gateway);
+  const nsfw = Boolean(gateway?.getNsfw?.() ?? health?.nsfw ?? (nsfwSexual || nsfwLactation));
   return {
     bound: typeof boundSessionId === 'string' && boundSessionId !== '',
     dormant,
     active,
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
     boundSessionId,
   };
 }
@@ -1623,6 +1629,8 @@ export function createBodyTools(gateway, options = {}) {
         focus: input.focus,
         part: input.part,
         nsfw,
+        nsfwSexual: bindStatus.nsfwSexual,
+        nsfwLactation: bindStatus.nsfwLactation,
         dormant,
         active,
       });
@@ -1777,11 +1785,19 @@ export function createBodyTools(gateway, options = {}) {
           const boundSessionId = updated?.boundSessionId ?? sessionId;
           const active = updated?.active !== false;
           const dormant = Boolean(updated?.dormant ?? target?.isDormant?.() ?? false);
-          const nsfw = Boolean(updated?.nsfw ?? isNsfwEnabled(target));
+          const nsfwSexual = Boolean(updated?.nsfwSexual ?? isNsfwSexualEnabled(target));
+          const nsfwLactation = Boolean(updated?.nsfwLactation ?? isNsfwLactationEnabled(target));
+          const nsfw = Boolean(updated?.nsfw ?? (nsfwSexual || nsfwLactation));
           let feeling;
           if (active && !dormant && typeof target?.getState === 'function') {
             try {
-              const summary = formatBodyFeelingsContext(target.getState(), { nsfw, dormant, active });
+              const summary = formatBodyFeelingsContext(target.getState(), {
+                nsfw,
+                nsfwSexual,
+                nsfwLactation,
+                dormant,
+                active,
+              });
               if (summary) feeling = summary;
             } catch {
               feeling = undefined;
@@ -1793,6 +1809,8 @@ export function createBodyTools(gateway, options = {}) {
             dormant,
             active,
             nsfw,
+            nsfwSexual,
+            nsfwLactation,
             boundSessionId,
             ...(feeling ? { feeling } : {}),
           };

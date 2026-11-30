@@ -94,10 +94,12 @@ export function createActionQueue({
 
   function capabilities() {
     const checkpoint = store.current;
-    const allowNsfw = Boolean(isNsfwSexualEnabled(checkpoint) || isNsfwLactationEnabled(checkpoint));
+    const allowSexual = Boolean(isNsfwSexualEnabled(checkpoint));
+    const allowLactation = Boolean(isNsfwLactationEnabled(checkpoint));
     return Object.fromEntries(
       [...actionHandlers]
-        .filter(([type]) => allowNsfw || !NSFW_ACTIONS.has(type))
+        .filter(([type]) => !NSFW_SEXUAL_ACTIONS.has(type) || allowSexual)
+        .filter(([type]) => !NSFW_LACTATION_ACTIONS.has(type) || allowLactation)
         .map(([type, ids]) => [type, [...ids]]),
     );
   }

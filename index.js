@@ -144,7 +144,7 @@ async function awaitBodyReady(entry, timeoutMs) {
 }
 
 export async function apply(ctx, config = {}) {
-  const { manifestPath, statePath, port, nsfw, translator, bootTimeoutMs } = config ?? {};
+  const { manifestPath, statePath, port, nsfw, nsfwSexual, nsfwLactation, translator, bootTimeoutMs } = config ?? {};
   const resolvedStatePath = statePath ?? join(resolveBodyHome(ctx), 'dsh-body', 'body-state.json');
   const resolvedPort = port === undefined || port === '' ? undefined : Number(port);
   const resolvedBootTimeoutMs = resolveBootTimeoutMs(bootTimeoutMs);
@@ -153,6 +153,8 @@ export async function apply(ctx, config = {}) {
     resolvedPort,
     manifestPath,
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
   });
   if (specs.length > 1 && typeof translator?.historyPath === 'string' && translator.historyPath.trim()) {
     throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
@@ -171,6 +173,8 @@ export async function apply(ctx, config = {}) {
           port: spec.port,
           requireBinding: true,
           defaultNsfw: spec.nsfw,
+          defaultNsfwSexual: spec.nsfwSexual,
+          defaultNsfwLactation: spec.nsfwLactation,
           legacyStatePath: null,
           coordinateBind(sessionId, bind) {
             if (!coordinateBodyBind) {
@@ -402,6 +406,8 @@ export async function apply(ctx, config = {}) {
           );
           const base = formatBodyFeelingsContext(snapshot, {
             nsfw: scopedNsfwSexual || scopedNsfwLactation,
+            nsfwSexual: scopedNsfwSexual,
+            nsfwLactation: scopedNsfwLactation,
             dormant: false,
             active: true,
           });

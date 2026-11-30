@@ -818,7 +818,7 @@ export function heartbeat(io: IO): void {
   const satietyPenaltyMm = hasReward ? 0.45 * satietyMm : 0;
   const prolactinPenaltyMm = 0.7 * Math.max(0, prolactinNgMl - 15);
   const physioLibidoPenaltyMm = 0.5 * discomfort + 0.5 * hypoglycemiaMm + 0.35 * Math.max(0, stressMm - 25);
-  const libidoMm = nsfwEnabled
+  const libidoMm = nsfwSexualEnabled
     ? clamp(
       endocrineLibidoMm + wantingBoostMm - satietyPenaltyMm - prolactinPenaltyMm - physioLibidoPenaltyMm,
       0,

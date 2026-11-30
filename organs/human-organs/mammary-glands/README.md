@@ -73,7 +73,7 @@
 }
 ```
 
-[真实 Gateway 对照](../../../test/organs.breast-composition-gateway.test.mjs)中，同为 `600 mL`，填 `20%` 得纤维腺体 `120 mL`、脂肪 `480 mL`，填 `60%` 得 `360 mL`、`240 mL`；都是合成例，不是人体参考值。同样的已泌乳配置下（`nsfw: true`、`profile.lactating: true`），从启动到第 3 轮水、糖、奶量和储奶完全相同；第 2 轮已有实际乳汁水结算。该读数不是物质库存，不换算成脂肪质量、也不额外加到 [全身体成分](../../human-compartments/body-composition/README.md)。它不新增动作、主观感受或通知。
+[真实 Gateway 对照](../../../test/organs.breast-composition-gateway.test.mjs)中，同为 `600 mL`，填 `20%` 得纤维腺体 `120 mL`、脂肪 `480 mL`，填 `60%` 得 `360 mL`、`240 mL`；都是合成例，不是人体参考值。同样的已泌乳配置下（`nsfw: true` 或仅 `nsfwLactation: true`、`profile.lactating: true`），从启动到第 3 轮水、糖、奶量和储奶完全相同；第 2 轮已有实际乳汁水结算。该读数不是物质库存，不换算成脂肪质量、也不额外加到 [全身体成分](../../human-compartments/body-composition/README.md)。它不新增动作、主观感受或通知。
 
 **数值与留存。** 当前数值可通过本机 `GET /state`、`gateway.getState()` 或脚本状态读取查看；定性宿主工具 `body_state` 不返回原始数值。提交过的数值也可能写入存档旁的 `logs/state-history.jsonl`，按现有滚动保留策略管理，可经本机 `GET /logs/state` 或 `gateway.getStateHistory()` 读取。将参数设为 `null` 或取消覆盖只影响之后的读数，不会追溯擦除历史。可使用虚构设定，分享日志前先检查其中是否含个人测量值。
 
@@ -81,7 +81,7 @@
 
 ## 乳腺泌乳（`mammaryGlands`）
 
-`mammaryGlands` 实现双环路泌乳—排乳切片（动作 `express_milk` 与 `breastfeed`，均受 `nsfw` 门控）：
+`mammaryGlands` 实现双环路泌乳—排乳切片（动作 `express_milk` 与 `breastfeed`，受 `nsfwLactation`（未配置时回退旧版 `nsfw`）门控）：
 1. **非妊娠诱导状态机**：纯持续高催乳素（`pituitary.prolactinNgMl >= 45 ng/mL`）可在数天内跨越 `galactorrheaThreshold = 0.25` 出现微量溢乳（`galactorrhea: true`，无机械吸吮刺激时 `inductionProgress` 封顶 `0.35`，不可直接进入规整泌乳，`SRC-PAGEWILSON-2007`）；必须叠加多日规律排空/吸吮刺激方跨越 `1.0` 进入规整 `lactating`；同时支持身体存档顶层 `profile.lactating: true` 稳态启动（初始 `storedMilkMl = 120 mL`、`inductionProgress = 1`）。
 2. **局部充盈度自抑制**：`DF = storedMilkMl / storageCapacityMl`（容量按体重缩放基准 `360 mL`，`SRC-KENT-2006` `prior`），产奶速率受 `1 − DF²` 强自抑制；不排空时高充盈自动刹停产奶并转化为 `fullnessMm`（半衰期 15 min）。
 3. **催产素喷乳反射与单次水账**：水（`milkMl`）与乳糖（`lactoseG`）在**合成入储备池 `storedMilkMl`**时向 `bodyFluid` / `glucose` 结算一次；执行 `express_milk` / `breastfeed` 先把会话参数写入 `pendingEjections`，待轮初 `pituitary.oxytocinPgMl >= 5 pg/mL` 按单次 `PAMR`（亲喂 67.3% `SRC-KENT-2006`、双侧泵乳 75% `SRC-PRIME-2012`，单侧 0.66；伴过胀衰减 `-0.14 / 100 mL`）从 `storedMilkMl` 向外排出 `ejectedMilkMl`。默认催产素未达到阈值时，会话随存档等待后续轮次；同轮多个动作按提交顺序各结算一次，动作后的 `stimulationMin` 延续只维持激素刺激，不重复套用 PAMR，且绝不重复向 `bodyFluid` 扣水。
@@ -93,7 +93,7 @@
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
-| `lactating` | `1` | 是否处于规整泌乳状态（`nsfw: false` 强制为 `false`） |
+| `lactating` | `1` | 是否处于规整泌乳状态（`nsfwLactation`（或回退的 `nsfw`）为 `false` 时强制为 `false`） |
 | `galactorrhea` | `1` | 非产后纯高 PRL 诱发之微量溢乳开关（`!lactating && inductionProgress >= 0.25`） |
 | `inductionProgress` | `1` | 非妊娠诱导进度 `[0, 1]`（无吸吮封顶 `0.35`，停刺激且恢复低 PRL 按 7 d 半时退化） |
 | `storedMilkMl` | `mL` | 乳腺储备池体积（接收上一轮 `milkMl` 转入，被排乳反射扣除） |
