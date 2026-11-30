@@ -58,7 +58,7 @@
 
 | 参数 ID | 值 | 单位 | 状态 | 来源 |
 | --- | --- | --- | --- | --- |
-| `duodenum.exposure.timeConstantMin` | 10 | `min` | `design` | — |
+| `duodenum.exposure.timeConstantMin` | 20 | `min` | `design` | — |
 | `duodenum.salivaryAmylaseGain` | 0.05 | `1` | `design` | — |
 | `duodenum.referenceSalivaRateMlPerMin` | 0.5 | `mL/min` | `design` | — |
 

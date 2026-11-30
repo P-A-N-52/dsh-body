@@ -673,7 +673,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 各感受输出互不串写：`thirst` 不参与饥饿/饱满方程，其余读数也不参与；`discomfort` 只读本轮已算出的七路感受及非标扩展贡献取最大值，不回写它们；独立读数（除已写入 `discomfort` 的 `uterineCrampMm` / 乳腺 / 食管外）不进入 `discomfort`。输入到输出有**一轮偏移**（这是 `interoception` 自身的偏移；`notify` 在它之上再晚一轮，见 §8）：同一轮的摄入先由胃脚本记账，下一轮的轮初快照里才出现新的 `mechanical`、`relativeConcentration` 与 `nutrientExposure`；其余上游部位本轮写出的状态同样最早下一轮才被体感读到，不会同轮。
 
-`G = 1` 只是餐间基准，不是上限：`stomachGhrelin` 按距上次含能摄入的分钟数做工程上升，长期无含能摄入时 `G` 可从 1 升到约 1.8。在机械与营养输入为 0 时，按现有权重，`hunger = 50 + 50 × (G − 1)` 会随之进入 65 mm 明显档和 85 mm 强档；空腹曲线本身是 `design`，不是人体标定。
+`G = 1` 只是餐间基准，不是上限：`stomachGhrelin` 按距上次含能摄入的分钟数做工程上升，长期无含能摄入时 `G` 可从 1 升到约 1.8。在机械与营养输入为 0 时，按现有权重，`hunger = 50 + 20 × (G − 1)` 只随之进入 65 mm 明显档——空腹 20 h 约为 `G = 1.79`、`hunger ≈ 66 mm`（`hungerGhrelinGain = 20`），85 mm 强档不可达；空腹曲线本身是 `design`，不是人体标定。
 
 ## 4. 参数
 
@@ -681,10 +681,10 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | --- | --- | --- | --- | --- |
 | `interoception.hunger.baselineMm` | 50 | `mm` | `design` | — |
 | `interoception.fullness.baselineMm` | 0 | `mm` | `design` | — |
-| `interoception.hunger.ghrelinGain` | 50 | `mm/1` | `design` | — |
-| `interoception.fullness.ghrelinGain` | -50 | `mm/1` | `design` | — |
+| `interoception.hunger.ghrelinGain` | 20 | `mm/1` | `design` | — |
+| `interoception.fullness.ghrelinGain` | -20 | `mm/1` | `design` | — |
 | `interoception.hunger.mechanicalGain` | -20 | `mm/1` | `design` | — |
-| `interoception.fullness.mechanicalGain` | 100 | `mm/1` | `design` | — |
+| `interoception.fullness.mechanicalGain` | 43 | `mm/1` | `design` | — |
 | `interoception.hunger.nutrientGain` | -5 | `mm/(kcal/min)` | `design` | — |
 | `interoception.fullness.nutrientGain` | 10 | `mm/(kcal/min)` | `design` | — |
 | `interoception.thirst.fallbackMm` | 0 | `mm` | `design` | `SRC-HUGHES-2018` |
