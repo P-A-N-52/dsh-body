@@ -1275,8 +1275,19 @@ export function createBodyTools(gateway, options = {}) {
         const explicitConstraints = extractExplicitOverrides(input);
         const cacheKey = explicitCallId ? `${sessionId}\0${explicitCallId}` : null;
         const requestDigest = digestTranslatorCallInput(input.type, rawDescription, explicitConstraints);
-        if (cacheKey && translatedCallCache.has(cacheKey)) {
-          const cached = translatedCallCache.get(cacheKey);
+        const cached = cacheKey ? translatedCallCache.get(cacheKey) : null;
+        const primaryId = buildActionPayload({}, { sessionId, callId }).id;
+        const previous = target.getTranslatedAction?.(primaryId, requestDigest);
+        if (previous) {
+          const tasteFeedback = cached?.requestDigest === requestDigest ? cached.tasteFeedback : undefined;
+          return {
+            ok: previous.statusCode === 200,
+            statusCode: previous.statusCode,
+            receipt: previous.body,
+            ...(previous.statusCode === 200 && tasteFeedback ? { tasteFeedback } : {}),
+          };
+        }
+        if (cached && typeof target.getTranslatedAction !== 'function') {
           if (cached.requestDigest !== requestDigest) {
             const existingReceipt = target?.getReceipt?.(cached.primaryId) ?? cached.primaryReceipt;
             return {
@@ -1320,34 +1331,49 @@ export function createBodyTools(gateway, options = {}) {
           action,
           { sessionId, callId: index === 0 ? callId : `${callId}#${index}` },
         ));
-        const submitResults = [];
-        for (const payload of payloads) {
-          const submitted = target.submitAction(payload);
-          if (submitted.statusCode < 200 || submitted.statusCode >= 300) {
-            if (cacheKey && submitResults.length > 0) {
-              rememberCallCache(translatedCallCache, cacheKey, {
-                requestDigest,
-                payloads,
-                primaryId: payloads[0].id,
-                primaryReceipt: submitResults[0].body,
-              });
-            }
-            return { ok: false, statusCode: submitted.statusCode, receipt: submitted.body };
+        let response;
+        let accepted;
+        if (typeof target.submitTranslatedActions === 'function') {
+          response = target.submitTranslatedActions(payloads, requestDigest);
+          if (response.statusCode !== 200 && response.statusCode !== 202) {
+            return { ok: false, statusCode: response.statusCode, receipt: response.body };
           }
-          submitResults.push(submitted);
+          accepted = response.statusCode === 202;
+        } else {
+          const submitResults = [];
+          for (const payload of payloads) {
+            const submitted = target.submitAction(payload);
+            if (submitted.statusCode < 200 || submitted.statusCode >= 300) {
+              if (cacheKey && submitResults.length > 0) {
+                rememberCallCache(translatedCallCache, cacheKey, {
+                  requestDigest, payloads, primaryId, primaryReceipt: submitResults[0].body,
+                });
+              }
+              return { ok: false, statusCode: submitted.statusCode, receipt: submitted.body };
+            }
+            submitResults.push(submitted);
+          }
+          const first = submitResults[0];
+          response = submitResults.length === 1
+            ? first
+            : { statusCode: first.statusCode, body: { ...first.body, receipts: submitResults.map(({ body }) => body) } };
+          accepted = submitResults.some(({ statusCode }) => statusCode === 202);
         }
 
-        if (cacheKey) {
+        const tasteFeedback = accepted || typeof target.getTranslatedAction !== 'function'
+          ? translation.tasteFeedback
+          : (cacheKey ? translatedCallCache.get(cacheKey)?.tasteFeedback : undefined);
+        if (cacheKey && (accepted || typeof target.getTranslatedAction !== 'function')) {
           rememberCallCache(translatedCallCache, cacheKey, {
             requestDigest,
             payloads,
-            primaryId: payloads[0].id,
-            primaryReceipt: submitResults[0].body,
-            ...(translation.tasteFeedback ? { tasteFeedback: translation.tasteFeedback } : {}),
+            primaryId,
+            primaryReceipt: response.body,
+            tasteFeedback,
           });
         }
 
-        if (submitResults.some((res) => res.statusCode === 202) && typeof bodyTranslator.recordHistory === 'function') {
+        if (accepted && typeof bodyTranslator.recordHistory === 'function') {
           let simulatedSeconds;
           try {
             simulatedSeconds = target.getState?.()?.simulatedSeconds;
@@ -1363,14 +1389,11 @@ export function createBodyTools(gateway, options = {}) {
           });
         }
 
-        const receipt = submitResults.length === 1
-          ? submitResults[0].body
-          : { ...submitResults[0].body, receipts: submitResults.map((res) => res.body) };
         return {
           ok: true,
-          statusCode: submitResults[0].statusCode,
-          receipt,
-          ...(translation.tasteFeedback ? { tasteFeedback: translation.tasteFeedback } : {}),
+          statusCode: response.statusCode,
+          receipt: response.body,
+          ...(tasteFeedback ? { tasteFeedback } : {}),
         };
       }
 

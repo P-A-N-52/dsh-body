@@ -129,18 +129,59 @@ async function startBodyEnv(t, {
   return { dir, statePath, gateway, tools, registeredTools };
 }
 
-test('translation history store isolates per-body directory, stays separate from body-state.json, caps at 100 per type, and matches similar Chinese descriptions', async (t) => {
-  const dirA = mkdtempSync(join(tmpdir(), 'dsh-hist-a-'));
-  const dirB = mkdtempSync(join(tmpdir(), 'dsh-hist-b-'));
-  t.after(() => {
-    rmSync(dirA, { recursive: true, force: true });
-    rmSync(dirB, { recursive: true, force: true });
-  });
+test('a translated bundle reuses every receipt across restart and rejects a changed request', async (t) => {
+  const manifestPath = join(root, 'body-modules.json');
+  let llmCalls = 0;
+  const llm = {
+    stream() {
+      llmCalls++;
+      return toolCallStream({ actions: [
+        { type: 'eat', volumeMl: 100, energyKcal: 170, mealKind: 'solid' },
+        { type: 'drink', volumeMl: 120 },
+      ] });
+    },
+  };
+  const { gateway, statePath, tools } = await startBodyEnv(t, { llm, manifestPath });
+  const args = { type: 'eat', description: '吃了点米饭，喝了水' };
+  const exec = makeAgentExec({ callId: 'restart-bundle' });
+  const accepted = await tools.body_act.execute(args, exec);
+  assert.equal(accepted.statusCode, 202);
+  const ids = accepted.receipt.receipts.map(({ id }) => id);
+  assert.equal(ids.length, 2);
+  assert.equal(llmCalls, 1);
+  await gateway.tick();
+  await gateway.stop();
 
-  const historyPathA = resolveTranslationHistoryPath({ getStatePath: () => join(dirA, 'body-state.json') });
-  const historyPathB = resolveTranslationHistoryPath({ getStatePath: () => join(dirB, 'body-state.json') });
-  assert.equal(historyPathA, join(dirA, 'logs', 'action-translations.json'));
-  assert.equal(historyPathB, join(dirB, 'logs', 'action-translations.json'));
+  const restarted = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => 0 });
+  t.after(() => restarted.stop());
+  await restarted.ready;
+  const { ctx, disposeAll } = makeMockCtx({ llm });
+  t.after(disposeAll);
+  const restartedTools = registerBodyTools(ctx, restarted);
+
+  const replay = await restartedTools.body_act.execute(args, exec);
+  assert.equal(replay.statusCode, 200);
+  assert.deepEqual(replay.receipt.receipts.map(({ id, status }) => [id, status]), ids.map((id) => [id, 'applied']));
+  assert.equal((await restartedTools.body_act.execute({ ...args, description: '喝了更多水' }, exec)).statusCode, 409);
+  assert.equal(llmCalls, 1);
+
+  const rejected = restarted.submitTranslatedActions([
+    { id: 'atomic-first', type: 'drink', volumeMl: 100 },
+    { id: 'atomic-second', type: 'missing-module' },
+  ], 'a'.repeat(64));
+  assert.equal(rejected.statusCode, 422);
+  assert.equal(restarted.getReceipt('atomic-first'), null);
+  assert.equal(restarted.getReceipt('atomic-second'), null);
+});
+
+test('translation history store isolates per-body directory, stays separate from body-state.json, caps at 100 per type, and matches similar Chinese descriptions', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-hist-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const historyPathA = resolveTranslationHistoryPath({ getStatePath: () => join(dir, 'a.json') });
+  const historyPathB = resolveTranslationHistoryPath({ getStatePath: () => join(dir, 'b.json') });
+  assert.equal(historyPathA, join(dir, 'logs', 'by-state', 'a.json', 'action-translations.json'));
+  assert.equal(historyPathB, join(dir, 'logs', 'by-state', 'b.json', 'action-translations.json'));
 
   const storeA = createBodyTranslationStore(historyPathA);
   const storeB = createBodyTranslationStore(historyPathB);
@@ -181,7 +222,11 @@ test('translation history store isolates per-body directory, stays separate from
       > scoreDescriptionSimilarity('又吃了一口米饭配红烧肉', '喝了两口冰可乐'),
   );
 
-  const refs = await storeA.getReferences('eat', '又吃了一口米饭配红烧肉');
+  const refs = await createBodyTranslationStore(historyPathA).getReferences('eat', '又吃了一口米饭配红烧肉');
+  const otherRefs = await createBodyTranslationStore(historyPathB).getReferences('eat', '又吃了一口米饭配红烧肉');
+  assert.deepEqual([...otherRefs.similar, ...otherRefs.recent].map(({ description }) => description), [
+    '另一具身体的米饭记录',
+  ]);
   assert.equal(refs.similar[0].description, '吃了一小口米饭配红烧肉');
   assert.ok(refs.recent.length <= 2);
   assert.equal(refs.recent.some((item) => item.type !== 'eat'), false);
@@ -241,7 +286,7 @@ test('body_act translates qualitative eat description via ctx.llm.stream with si
   assert.equal(Object.hasOwn(queuedRecord.action, 'description'), false);
   assert.equal(Object.hasOwn(checkpointAfterQueue, 'translationHistory'), false);
 
-  const historyPath = join(dir, 'logs', 'action-translations.json');
+  const historyPath = join(dir, 'logs', 'by-state', 'body-state.json', 'action-translations.json');
   assert.equal(existsSync(historyPath), true);
 
   await gateway.tick();
@@ -631,7 +676,7 @@ test('apply(ctx) wires translator using agentDefaultModel fallback and stores hi
   assert.equal(seenStreams[0].provider, 'deepseek');
   assert.equal(seenStreams[0].model, 'deepseek-chat');
 
-  const logPath = join(home, 'dsh-body', 'logs', 'action-translations.json');
+  const logPath = join(home, 'dsh-body', 'logs', 'by-state', 'body-state.json', 'action-translations.json');
   assert.equal(existsSync(logPath), true);
   const logDoc = JSON.parse(readFileSync(logPath, 'utf8'));
   assert.equal(logDoc.byType.eat.length, 1);
@@ -694,7 +739,7 @@ test('body_act returns digit-free tasteFeedback on intake without storing it, dr
   const queuedDrink = checkpointAfterDrink.actions[drinkRes.receipt.id];
   assert.equal(Object.hasOwn(queuedDrink.action, 'tasteFeedback'), false);
 
-  const historyDoc = JSON.parse(readFileSync(join(dir, 'logs', 'action-translations.json'), 'utf8'));
+  const historyDoc = JSON.parse(readFileSync(join(dir, 'logs', 'by-state', 'body-state.json', 'action-translations.json'), 'utf8'));
   assert.equal(Object.hasOwn(historyDoc.byType.drink[0], 'tasteFeedback'), false);
 
   const digitDropped = await tools.body_act.execute(

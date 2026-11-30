@@ -39,9 +39,10 @@ export function createBodyHttpServer({
   bindSession,
   unbindSession,
 }) {
-  async function readJsonBody(request) {
+  async function readJsonBody(request, { allowEmpty = false } = {}) {
     const type = String(request.headers['content-type'] ?? '');
-    if (!/^application\/json\s*(;|$)/i.test(type)) {
+    const isJson = /^application\/json\s*(;|$)/i.test(type);
+    if (!isJson && !allowEmpty) {
       request.resume();
       const error = new Error('Expected application/json');
       error.statusCode = 415;
@@ -64,6 +65,12 @@ export function createBodyHttpServer({
         error.statusCode = 413;
         throw error;
       }
+    }
+    if (allowEmpty && contents === '') return {};
+    if (!isJson) {
+      const error = new Error('Expected application/json');
+      error.statusCode = 415;
+      throw error;
     }
     try {
       return JSON.parse(contents);
@@ -193,40 +200,31 @@ export function createBodyHttpServer({
       const result = await bindSession(payload.sessionId.trim());
       return reply(response, 200, result);
     } catch (error) {
-      if (error?.statusCode === 409) {
-        return reply(response, 409, { ok: false, error: error.message });
+      if (error?.statusCode === 409 || error?.statusCode === 503) {
+        return reply(response, error.statusCode, { ok: false, error: error.message });
       }
       throw error;
     }
   }
 
   async function handleUnbindPost(request, response) {
-    let expectedSessionId;
-    const type = String(request.headers['content-type'] ?? '');
-    if (/^application\/json\s*(;|$)/i.test(type)) {
-      let payload;
-      try {
-        payload = await readJsonBody(request);
-      } catch (error) {
-        return reply(response, error.statusCode ?? 400, { error: error.message });
-      }
-      if (!isRecord(payload)) {
-        return reply(response, 400, { error: 'Expected a JSON object' });
-      }
-      if (payload.sessionId !== undefined) {
-        if (typeof payload.sessionId !== 'string' || !payload.sessionId.trim()) {
-          return reply(response, 400, { error: 'Expected a nonempty sessionId' });
-        }
-        expectedSessionId = payload.sessionId.trim();
-      }
-    } else {
-      request.resume();
+    let payload;
+    try {
+      payload = await readJsonBody(request, { allowEmpty: true });
+    } catch (error) {
+      return reply(response, error.statusCode ?? 400, { error: error.message });
+    }
+    if (!isRecord(payload)) {
+      return reply(response, 400, { error: 'Expected a JSON object' });
+    }
+    if (payload.sessionId !== undefined && (typeof payload.sessionId !== 'string' || !payload.sessionId.trim())) {
+      return reply(response, 400, { error: 'Expected a nonempty sessionId' });
     }
     if (typeof unbindSession !== 'function') {
       return reply(response, 501, { error: 'Binding is not supported' });
     }
     try {
-      const result = await unbindSession(expectedSessionId);
+      const result = await unbindSession(payload.sessionId?.trim());
       return reply(response, 200, result);
     } catch (error) {
       if (error?.statusCode === 409) {

@@ -259,8 +259,8 @@
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `sleep.wakePressureRateMmMin` | `0.08` | `mm/min` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
-| `sleep.sleepRecoveryHalfTimeMin` | `150` | `min` | `design` | 无 | 读取：`wake-evaluation.ts`、`sleep.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `sleep.wakePressureRateMmMin` | `0.08` | `mm/min` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `sleep.sleepRecoveryHalfTimeMin` | `150` | `min` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.naturalWakePressureThresholdMm` | `10` | `mm` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.naturalWakeMinDurationMin` | `360` | `min` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.naturalWakeMelatoninCeilingRelative` | `1.45` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
@@ -274,9 +274,9 @@
 | `sleep.lowDeepFraction` | `0.2` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.dyspneaCrisisMm` | `90` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.severeHypotensionSbpMmHg` | `78` | `mmHg` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
-| `sleep.highSympatheticLightOnlyThresholdMm` | `35` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
-| `sleep.deepRecoveryMultiplier` | `1.3` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`、`sleep.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
-| `sleep.remRecoveryMultiplier` | `0.9` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`、`sleep.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `sleep.highSympatheticLightOnlyThresholdMm` | `35` | `mm` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `sleep.deepRecoveryMultiplier` | `1.3` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `sleep.remRecoveryMultiplier` | `0.9` | `1` | `design` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `sleep.inertiaNaturalWakeMm` | `15` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
 | `sleep.inertiaLightWakeMm` | `40` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
 | `sleep.inertiaDeepWakeMm` | `65` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |

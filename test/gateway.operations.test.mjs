@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkpoint, launch } from '../test-support/harness.mjs';
+import { counterSource } from '../test-support/models.mjs';
 
 function poolSource() {
   return `
@@ -131,9 +132,12 @@ test('a transfer larger than the source is fatal and commits nothing', async (t)
     modules: {
       'source.mjs': transferSource({ initialMl: 100, amount: 200 }),
       'sink.mjs': transferSink(),
+      'counter.mjs': counterSource(),
     },
   });
 
+  const submitted = { id: 'before-fatal', type: 'eat' };
+  assert.equal((await app.post('/actions', submitted)).status, 202);
   const outcome = await app.tick();
   assert.equal(outcome.failed, true);
 
@@ -155,6 +159,13 @@ test('a transfer larger than the source is fatal and commits nothing', async (t)
   assert.match(report.fatal.reason, /200/);
   assert.equal(report.batch, null);
   assert.equal(report.heartbeat.inFlight, false);
+
+  assert.equal((await app.post('/actions', submitted)).status, 200);
+  assert.equal((await app.post('/actions', { ...submitted, volumeMl: 1 })).status, 409);
+  assert.equal((await app.post('/actions', { id: 'after-fatal', type: 'eat' })).status, 503);
+  assert.equal(app.gateway.submitAction({ id: 'internal-after-fatal', type: 'eat' }).statusCode, 503);
+  assert.equal((await app.get('/actions/after-fatal')).status, 404);
+  assert.deepEqual(Object.keys(app.state().actions), ['before-fatal']);
 
   const retried = await app.tick();
   assert.equal(retried.ran, false);

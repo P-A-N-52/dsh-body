@@ -185,6 +185,7 @@ type IO = {
   read(id: 'colon'): Readonly<ColonReading> | undefined;
   read(id: 'sleep'): Readonly<SleepReading> | undefined;
   read(id: 'pineal'): Readonly<PinealReading> | undefined;
+  read(id: 'autonomic'): Readonly<{ sympatheticMm?: unknown }> | undefined;
   read(id: 'blood'): Readonly<BloodReading> | undefined;
   read(id: 'uterus'): Readonly<UterusReading> | undefined;
   read(id: 'mammaryGlands'): Readonly<MammaryGlandsReading> | undefined;

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 
 const DEFAULT_FILE = 'bodies.json';
 const DISALLOWED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -14,6 +14,18 @@ function isValidBodyId(id) {
 
 function isValidPort(value) {
   return Number.isInteger(value) && value >= 0 && value <= 65535;
+}
+
+function statePathKey(path) {
+  // Resolve directory aliases even when the checkpoint and its directory are new.
+  let ancestor = path;
+  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) {
+    ancestor = dirname(ancestor);
+  }
+  const canonical = existsSync(ancestor)
+    ? resolve(realpathSync.native(ancestor), relative(ancestor, path))
+    : path;
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 }
 
 /**
@@ -105,13 +117,20 @@ export function resolveBodySpecs({
   }
 
   let fallbackIndex = 1;
+  const ownerByStatePath = new Map();
   const specs = bodiesConfig.ids.map((id) => {
     const spec = bodiesConfig.bodies[id];
-    const bodyStatePath = typeof spec.statePath === 'string' && spec.statePath !== ''
+    const bodyStatePath = resolve(typeof spec.statePath === 'string' && spec.statePath !== ''
       ? spec.statePath
       : (id === bodiesConfig.defaultId
         ? resolvedStatePath
-        : join(baseDir, 'bodies', id, 'body-state.json'));
+        : join(baseDir, 'bodies', id, 'body-state.json')));
+    const key = statePathKey(bodyStatePath);
+    const owner = ownerByStatePath.get(key);
+    if (owner !== undefined) {
+      throw new Error(`Bodies "${owner.id}" and "${id}" share the statePath: ${owner.path} and ${bodyStatePath}`);
+    }
+    ownerByStatePath.set(key, { id, path: bodyStatePath });
 
     let bodyPort;
     if (isValidPort(spec.port)) {
@@ -173,6 +192,7 @@ function mergeCapabilities(entries) {
  */
 export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, sessions = {} }) {
   const byId = new Map(entries.map((entry) => [entry.id, entry.gateway]));
+  const pendingBindings = new Map();
   const prefixRules = Object.keys(sessions)
     .filter((pattern) => pattern.endsWith('*') && Object.hasOwn(sessions, pattern))
     .sort((a, b) => b.length - a.length);
@@ -230,6 +250,30 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
     return findBoundGateway(normalized) ?? (requireExplicitMapping ? null : (byId.get(defaultId) ?? entries[0]?.gateway ?? null));
   }
 
+  async function coordinateBodyBind(bodyId, sessionId, bind) {
+    const target = resolveSessionTarget(sessionId);
+    const requested = byId.get(bodyId);
+    const incumbent = findBoundGateway(sessionId);
+    const pending = pendingBindings.get(sessionId);
+    if ((target.explicitlyMapped && target.id !== bodyId)
+      || (requireExplicitMapping && !target.explicitlyMapped && incumbent !== requested)
+      || (incumbent && incumbent !== requested)
+      || (pending && pending.bodyId !== bodyId)) {
+      const error = new Error('This session cannot bind to the requested body');
+      error.statusCode = 409;
+      throw error;
+    }
+    if (pending) return pending.result;
+
+    const result = Promise.resolve().then(bind);
+    pendingBindings.set(sessionId, { bodyId, result });
+    try {
+      return await result;
+    } finally {
+      pendingBindings.delete(sessionId);
+    }
+  }
+
   function requireGateway(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId.trim()) {
       throw new Error('A nonempty sessionId is required');
@@ -246,6 +290,7 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
   }
 
   return {
+    coordinateBodyBind,
     resolveId,
     resolveSessionTarget,
     gatewayFor,

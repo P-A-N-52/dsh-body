@@ -97,7 +97,7 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) 
         workerConfig = {
           profile: config?.profile ?? null,
           parameters: config?.parameters ?? null,
-          nsfw: Boolean(config?.nsfw),
+          nsfw: config?.nsfw === null ? null : Boolean(config?.nsfw),
         };
       }
       return request('describe');

@@ -10,11 +10,13 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isPlainObject as isRecord } from '../json-safe.js';
 
-export const STATE_HISTORY_RELATIVE = join('logs', 'state-history.jsonl');
-export const NOTIFICATION_HISTORY_RELATIVE = join('logs', 'notification-history.json');
-
 const defaultMaxStateEntries = 500;
 const defaultMaxNotificationEntries = 500;
+
+export function resolveBodyLogDir(statePath) {
+  const absoluteStatePath = resolve(statePath);
+  return join(dirname(absoluteStatePath), 'logs', 'by-state', basename(absoluteStatePath));
+}
 
 export function jsonValuesEqual(left, right) {
   if (Object.is(left, right)) return true;
@@ -107,9 +109,9 @@ export function createBodyLogStore({
     throw new TypeError('maxNotificationEntries must be a positive integer');
   }
 
-  const bodyDir = dirname(resolve(statePath));
-  const stateHistoryPath = join(bodyDir, STATE_HISTORY_RELATIVE);
-  const notificationHistoryPath = join(bodyDir, NOTIFICATION_HISTORY_RELATIVE);
+  const logDir = resolveBodyLogDir(statePath);
+  const stateHistoryPath = join(logDir, 'state-history.jsonl');
+  const notificationHistoryPath = join(logDir, 'notification-history.json');
 
   let baselineSnapshot = null;
   let stateLineCount = null;

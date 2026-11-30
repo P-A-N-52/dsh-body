@@ -153,9 +153,13 @@ export async function apply(ctx, config = {}) {
     manifestPath,
     nsfw,
   });
+  if (specs.length > 1 && typeof translator?.historyPath === 'string' && translator.historyPath.trim()) {
+    throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
+  }
 
   const startedEntries = [];
   const startFailures = [];
+  let coordinateBodyBind;
   for (const spec of specs) {
     try {
       startedEntries.push({
@@ -167,6 +171,14 @@ export async function apply(ctx, config = {}) {
           requireBinding: true,
           defaultNsfw: spec.nsfw,
           legacyStatePath: null,
+          coordinateBind(sessionId, bind) {
+            if (!coordinateBodyBind) {
+              const error = new Error('Body bindings are still starting');
+              error.statusCode = 503;
+              throw error;
+            }
+            return coordinateBodyBind(spec.id, sessionId, bind);
+          },
         }),
       });
     } catch (error) {
@@ -221,12 +233,14 @@ export async function apply(ctx, config = {}) {
       claimedSessions.set(initialBoundId, entry.id);
     }
   }
+  coordinateBodyBind = gateway.coordinateBodyBind;
 
   registerBodyTools(ctx, gateway, { translator });
 
   function findBoundGateway(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return null;
-    return gateway.findBoundGateway?.(sessionId) ?? null;
+    const scoped = gateway.gatewayForSession(sessionId);
+    return scoped?.getBoundSessionId() === sessionId ? scoped : null;
   }
 
   function isBoundSleepingSession(sessionId) {
@@ -403,5 +417,5 @@ export async function apply(ctx, config = {}) {
   timer.unref?.();
   ctx.effect(() => () => clearInterval(timer));
 
-  await runAllPumps();
+  runAllPumps().catch(reportDeliveryError);
 }

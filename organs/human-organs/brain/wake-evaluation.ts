@@ -8,7 +8,7 @@
  * - `importantSleepTriggered`：一般强烈不适在睡眠期跨过抬高阈值（浅睡/REM 默认 92 mm，
  *   深睡默认 95 mm），触发常规唤醒脱离睡眠而不触发剧烈惊醒；
  * - 有序动作判定：`endsWithSleepAction` / `endsWithWakeAction` 按 `io.actions` 实际先后顺序判定；
- * - `willNaturallyWakeThisRound`：与 `brain/sleep` 共享的自然转醒预测，避免通知与自主神经滞后一轮。
+ * - `settleSleepRound`：共享同轮动作、分期、压力恢复与自然醒的计算。
  *
  * 科学方向（均标 design / policy，具体阈值无独立 PSG 拟合）：
  * - `SRC-BORBELY-2016` (borbely-2016.md)：Process S 稳态压力 + Process C 生物钟联合门控转醒；
@@ -39,7 +39,9 @@ const sleepImportantThresholdMm = requireParameter(NOTIFY_PARAMS, 'brainNotify.s
 const deepSleepImportantThresholdMm = requireParameter(NOTIFY_PARAMS, 'brainNotify.deepSleepImportantThresholdMm');
 
 const SLEEP_PARAMS = loadParameters(new URL('./sleep.parameters.json', import.meta.url));
+const wakePressureRateMmMin = requireParameter(SLEEP_PARAMS, 'sleep.wakePressureRateMmMin');
 const sleepRecoveryHalfTimeMin = requireParameter(SLEEP_PARAMS, 'sleep.sleepRecoveryHalfTimeMin');
+const highSympatheticLightOnlyMm = requireParameter(SLEEP_PARAMS, 'sleep.highSympatheticLightOnlyThresholdMm');
 const deepRecoveryMultiplier = requireParameter(SLEEP_PARAMS, 'sleep.deepRecoveryMultiplier');
 const remRecoveryMultiplier = requireParameter(SLEEP_PARAMS, 'sleep.remRecoveryMultiplier');
 const naturalWakePressureThresholdMm = requireParameter(SLEEP_PARAMS, 'sleep.naturalWakePressureThresholdMm');
@@ -57,6 +59,7 @@ export const DYSPNEA_CRISIS_MM = requireParameter(SLEEP_PARAMS, 'sleep.dyspneaCr
 export const SEVERE_HYPOTENSION_SBP_MMHG = requireParameter(SLEEP_PARAMS, 'sleep.severeHypotensionSbpMmHg');
 
 export interface WakeEvalIo {
+  read(id: 'autonomic'): Readonly<{ sympatheticMm?: unknown }> | undefined;
   read(id: 'interoception'): Readonly<Record<string, unknown>> | undefined;
   read(id: 'bladder'): Readonly<Record<string, unknown>> | undefined;
   read(id: 'colon'): Readonly<Record<string, unknown>> | undefined;
@@ -118,39 +121,12 @@ export function computeNextSleepStage(
   return 'rem';
 }
 
-export function willNaturallyWakeThisRound(options: {
-  sleepPressureMm: unknown;
-  sleepDurationMin: unknown;
-  pinealMelatoninRelative: unknown;
-  hasPineal: boolean;
-  dtMin: number;
-}): boolean {
-  const startPressure = clamp(finiteOr(options.sleepPressureMm, 0), 0, 100);
-  const nextDuration = Math.max(0, finiteOr(options.sleepDurationMin, 0)) + Math.max(0, options.dtMin);
-  const melatoninRelative = finiteOr(options.pinealMelatoninRelative, 0);
-  const nextStage = computeNextSleepStage(
-    nextDuration,
-    startPressure,
-    options.hasPineal ? melatoninRelative : undefined,
-  );
-  const multiplier = nextStage === 'deep'
-    ? deepRecoveryMultiplier
-    : nextStage === 'rem'
-      ? remRecoveryMultiplier
-      : 1;
-  const effectiveHalfTime = sleepRecoveryHalfTimeMin / multiplier;
-  const nextPressure = clamp(
-    startPressure * Math.pow(0.5, Math.max(0, options.dtMin) / effectiveHalfTime),
-    0,
-    100,
-  );
-  const melatoninClear = !options.hasPineal
-    || melatoninRelative <= naturalWakeMelatoninCeilingRelative;
-  const circadianWakeReady = nextPressure < naturalWakePressureThresholdMm
-    && nextDuration >= naturalWakeMinDurationMin
-    && melatoninClear;
-  const fullRestOverride = nextPressure < fullRestNaturalWakePressureMm
-    && nextDuration >= fullRestNaturalWakeMinDurationMin;
+function shouldWakeNaturally(pressure: number, duration: number, melatonin: number | undefined): boolean {
+  const circadianWakeReady = pressure < naturalWakePressureThresholdMm
+    && duration >= naturalWakeMinDurationMin
+    && (melatonin === undefined || melatonin <= naturalWakeMelatoninCeilingRelative);
+  const fullRestOverride = pressure < fullRestNaturalWakePressureMm
+    && duration >= fullRestNaturalWakeMinDurationMin;
   return circadianWakeReady || fullRestOverride;
 }
 
@@ -292,49 +268,86 @@ export function evaluateSleepWakeSignals(
   };
 }
 
-export function evaluateSleepTransition(
-  io: WakeEvalIo,
-  options: {
-    prevSleeping: boolean;
-    sleepStage: SleepStage;
-    sleepPressureMm: unknown;
-    sleepDurationMin: unknown;
-    pinealMelatoninRelative: unknown;
-    hasPineal: boolean;
-    dtMin: number;
-    nsfwEnabled?: boolean;
-    signals?: WakeEvaluationResult;
-  },
-): { sleeping: boolean; wakeEvent: WakeEvent } {
+interface SleepRoundOptions {
+  prevSleeping: boolean;
+  sleepStage: SleepStage;
+  sleepPressureMm: unknown;
+  sleepDurationMin: unknown;
+  pinealMelatoninRelative: unknown;
+  hasPineal: boolean;
+  dtMin: number;
+  nsfwEnabled?: boolean;
+  signals?: WakeEvaluationResult;
+}
+
+export function settleSleepRound(io: WakeEvalIo, options: SleepRoundOptions): {
+  sleeping: boolean;
+  wakeEvent: WakeEvent;
+  sleepDurationMin: number;
+  sleepPressureMm: number;
+  sleepStage: SleepStage;
+} {
   const signals = options.signals ?? evaluateSleepWakeSignals(io, {
     sleepStage: options.sleepStage,
     nsfwEnabled: options.nsfwEnabled,
   });
-  if (options.prevSleeping && (signals.emergencyTriggered || signals.explicitStartleRequested)) {
-    return { sleeping: false, wakeEvent: 'startle' };
-  }
-  if (signals.endsWithWakeAction) {
-    return {
-      sleeping: false,
-      wakeEvent: options.prevSleeping ? (signals.wakeUpReason ?? 'action') : 'none',
-    };
-  }
-  if (options.prevSleeping && signals.importantSleepTriggered && !signals.endsWithSleepAction) {
-    return { sleeping: false, wakeEvent: 'important' };
+  const { prevSleeping } = options;
+  let sleeping = prevSleeping;
+  let wakeEvent: WakeEvent = 'none';
+  let duration = sleeping ? Math.max(0, finiteOr(options.sleepDurationMin, 0)) : 0;
+
+  if (prevSleeping && (signals.emergencyTriggered || signals.explicitStartleRequested)) {
+    sleeping = false;
+    wakeEvent = 'startle';
+  } else {
+    for (const action of io.actions ?? []) {
+      const type = action?.type;
+      if (type === 'sleep') {
+        if (!sleeping) duration = 0;
+        sleeping = true;
+        wakeEvent = 'none';
+      } else if (sleeping && typeof type === 'string'
+        && (type === 'wake_up' || ACTIVE_WAKING_ACTION_TYPES.has(type))) {
+        sleeping = false;
+        duration = 0;
+        wakeEvent = type === 'wake_up' && action.reason === 'speech' ? 'speech' : 'action';
+      }
+    }
+    if (sleeping && !signals.endsWithSleepAction && signals.importantSleepTriggered) {
+      sleeping = false;
+      wakeEvent = 'important';
+    }
   }
 
-  const sleeping = options.prevSleeping || signals.endsWithSleepAction;
-  const durationReset = !options.prevSleeping
-    || (signals.endsWithSleepAction && (signals.hasWakeUpAction || signals.hasActiveWakingAction));
-  const effectiveSleepDurationMin = durationReset ? 0 : options.sleepDurationMin;
-  if (sleeping && willNaturallyWakeThisRound({
-    sleepPressureMm: options.sleepPressureMm,
-    sleepDurationMin: effectiveSleepDurationMin,
-    pinealMelatoninRelative: options.pinealMelatoninRelative,
-    hasPineal: options.hasPineal,
-    dtMin: options.dtMin,
-  })) {
-    return { sleeping: false, wakeEvent: 'natural' };
+  const dtMin = Math.max(0, options.dtMin);
+  const startPressure = clamp(finiteOr(options.sleepPressureMm, 0), 0, 100);
+  if (!sleeping) {
+    return {
+      sleeping: false,
+      wakeEvent: prevSleeping ? wakeEvent : 'none',
+      sleepDurationMin: 0,
+      sleepPressureMm: clamp(startPressure + wakePressureRateMmMin * dtMin, 0, 100),
+      sleepStage: 'awake',
+    };
   }
-  return { sleeping, wakeEvent: 'none' };
+
+  const sleepDurationMin = duration + dtMin;
+  const melatonin = options.hasPineal ? finiteOr(options.pinealMelatoninRelative, 0) : undefined;
+  const stage = computeNextSleepStage(sleepDurationMin, startPressure, melatonin);
+  const sympathetic = finiteOr(io.read('autonomic')?.sympatheticMm, 0);
+  const sleepStage = stage === 'deep' && sympathetic >= highSympatheticLightOnlyMm ? 'light' : stage;
+  const multiplier = sleepStage === 'deep' ? deepRecoveryMultiplier : sleepStage === 'rem' ? remRecoveryMultiplier : 1;
+  const sleepPressureMm = clamp(startPressure * Math.pow(0.5, dtMin / (sleepRecoveryHalfTimeMin / multiplier)), 0, 100);
+  if (shouldWakeNaturally(sleepPressureMm, sleepDurationMin, melatonin)) {
+    return { sleeping: false, wakeEvent: 'natural', sleepDurationMin: 0, sleepPressureMm, sleepStage: 'awake' };
+  }
+  return { sleeping: true, wakeEvent: 'none', sleepDurationMin, sleepPressureMm, sleepStage };
+}
+
+export function evaluateSleepTransition(
+  io: WakeEvalIo,
+  options: SleepRoundOptions,
+): { sleeping: boolean; wakeEvent: WakeEvent } {
+  const { sleeping, wakeEvent } = settleSleepRound(io, options);
+  return { sleeping, wakeEvent };
 }

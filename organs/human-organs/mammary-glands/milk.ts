@@ -108,6 +108,7 @@ const fullnessHalfTimeMin = requireParameter(parameters, 'mammaryGlands.fullness
 const FALLBACK_PROLACTIN_NG_ML = 25;
 const FALLBACK_OXYTOCIN_PG_ML = 10;
 const DEFAULT_SESSION_MIN = 12;
+const FULL_PAMR_SESSION_MIN = 10;
 
 const presetLactating = getNsfwSetting() !== false && getProfileLactating();
 
@@ -249,9 +250,12 @@ export function heartbeat(io: IO): void {
       const engorgementPenalty = engorgementPamrPenaltyPer100Ml
         * (Math.max(0, storedMilkMl - 200) / 100);
       const effectivePamr = clamp(basePamr - engorgementPenalty, 0.25, 0.85);
-      const fraction = session.durationMin >= 10
-        ? effectivePamr
-        : 1 - Math.exp(-0.22 * effectivePamr * session.durationMin);
+      // Design proxy: normalize the short-session curve to reach full PAMR at the cutoff.
+      const rate = 0.22 * effectivePamr;
+      const duration = Math.min(session.durationMin, FULL_PAMR_SESSION_MIN);
+      const fraction = effectivePamr * (
+        Math.expm1(-rate * duration) / Math.expm1(-rate * FULL_PAMR_SESSION_MIN)
+      );
       const ejected = Math.min(storedMilkMl, storedMilkMl * fraction);
       ejectedMilkMl += ejected;
       storedMilkMl = Math.max(0, storedMilkMl - ejected);

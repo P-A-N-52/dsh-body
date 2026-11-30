@@ -593,17 +593,19 @@ test('apply injects sleep behavioral notice in systemPrompt.context and wakes bo
   assert.ok(listeners.get('tools/pre-execute').size >= 1);
 });
 
-test('apply records agent/inbox/inserted notification read receipt into logs/notification-history.json and cleans up listener', async (t) => {
+test('apply becomes ready during a pending notification delivery and records its later read receipt', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-index-receipt-'));
   const home = join(dir, 'profile');
   const statePath = join(dir, 'state', 'body-state.json');
   const manifestPath = setupManifest(dir);
 
   const delivered = [];
+  const delivery = Promise.withResolvers();
   const agents = new Map([
     ['session-r', {
       async inject(message) {
         delivered.push({ method: 'inject', message });
+        await delivery.promise;
       },
       async followup(message) {
         delivered.push({ method: 'followup', message });
@@ -638,10 +640,18 @@ test('apply records agent/inbox/inserted notification read receipt into logs/not
     rmSync(dir, { recursive: true, force: true });
   });
 
-  await apply(ctx, { manifestPath, statePath, port: 0, notificationIntervalMs: 10 });
-  await until(() => delivered.length === 1);
+  let pluginReady = false;
+  const ready = apply(ctx, { manifestPath, statePath, port: 0 }).then(() => { pluginReady = true; });
+  try {
+    await until(() => delivered.length === 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(pluginReady, true);
+  } finally {
+    delivery.resolve();
+    await ready;
+  }
 
-  const historyPath = join(dir, 'state', 'logs', 'notification-history.json');
+  const historyPath = join(dir, 'state', 'logs', 'by-state', 'body-state.json', 'notification-history.json');
   await until(() => existsSync(historyPath));
   let history = JSON.parse(readFileSync(historyPath, 'utf8'));
   assert.equal(history.entries[0].id, 'n-receipt-1');

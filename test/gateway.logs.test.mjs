@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startGateway } from '../gateway.js';
-import { NOTIFICATION_HISTORY_RELATIVE, STATE_HISTORY_RELATIVE } from '../gateway/logs.js';
 import { checkpoint } from '../test-support/harness.mjs';
 
 function makeTempDir() {
@@ -74,9 +73,9 @@ test('logs/ records state deltas and notification lifecycle and rolls at configu
   t.after(() => gateway.stop());
   const info = await gateway.ready;
 
-  const logsDir = join(dir, 'logs');
-  const stateLogPath = join(dir, STATE_HISTORY_RELATIVE);
-  const notificationLogPath = join(dir, NOTIFICATION_HISTORY_RELATIVE);
+  const logsDir = join(dir, 'logs', 'by-state', 'body-state.json');
+  const stateLogPath = join(logsDir, 'state-history.jsonl');
+  const notificationLogPath = join(logsDir, 'notification-history.json');
   assert.equal(existsSync(stateLogPath), true);
   assert.equal(existsSync(notificationLogPath), false);
 
@@ -190,6 +189,62 @@ test('logs/ records state deltas and notification lifecycle and rolls at configu
   assert.equal(restarted.getStateHistory().length, 3);
   assert.equal(restarted.getStateHistory().at(-1).simulatedSeconds, 480);
   assert.equal(restarted.getNotificationHistory().length, 2);
+});
+
+test('same-directory checkpoints keep state and notification history separate across restarts', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, 'log', () => {});
+  const manifestPath = join(dir, 'manifest.json');
+  writeFileSync(join(dir, 'ticker.mjs'), tickerModuleSource());
+  writeFileSync(manifestPath, JSON.stringify({ scripts: ['./ticker.mjs'], catchUpMinutes: 0 }));
+  const legacyLogDir = join(dir, 'logs');
+  mkdirSync(legacyLogDir);
+  const legacyLog = join(legacyLogDir, 'state-history.jsonl');
+  const legacyEntry = '{"actionIds":["legacy-unknown"]}\n';
+  writeFileSync(legacyLog, legacyEntry);
+
+  let clock = 0;
+  async function boot(name) {
+    const gateway = startGateway({
+      manifestPath, statePath: join(dir, name === 'alice' ? 'alice.json' : 'alice.json.tmp'), port: 0,
+      autoTick: false, now: () => clock, legacyStatePath: null,
+    });
+    t.after(() => gateway.stop());
+    const { url } = await gateway.ready;
+    return { gateway, url };
+  }
+  async function entries({ url }, type) {
+    const response = await fetch(`${url}/logs/${type}`);
+    assert.equal(response.status, 200);
+    return (await response.json()).entries;
+  }
+
+  const names = ['alice', 'bob'];
+  const bodies = await Promise.all(names.map(boot));
+  for (const [index, { gateway }] of bodies.entries()) {
+    assert.deepEqual(gateway.getNotificationHistory(), []);
+    assert.equal(gateway.submitAction({ id: names[index], type: 'poke' }).statusCode, 202);
+  }
+  for (let round = 0; round < 2; round++) {
+    clock += 60_000;
+    for (const { gateway } of bodies) await gateway.tick();
+  }
+  const noticeIds = bodies.map(({ gateway }) => gateway.getNotifications()[0].id);
+  assert.notEqual(...noticeIds);
+
+  async function assertIsolated(gateways) {
+    for (const [index, body] of gateways.entries()) {
+      assert.equal(body.gateway.getReceipt(names[index]).status, 'applied');
+      assert.equal(body.gateway.getState().parts.ticker.pokes, 1);
+      assert.deepEqual((await entries(body, 'state')).flatMap(({ actionIds }) => actionIds), [names[index]]);
+      assert.deepEqual((await entries(body, 'notifications')).map(({ id }) => id), [noticeIds[index]]);
+    }
+  }
+  await assertIsolated(bodies);
+  await Promise.all(bodies.map(({ gateway }) => gateway.stop()));
+  await assertIsolated(await Promise.all(names.map(boot)));
+  assert.equal(readFileSync(legacyLog, 'utf8'), legacyEntry);
 });
 
 test('logs/ state-history is skipped when a heartbeat commit fails and catchUp logs delta', async (t) => {

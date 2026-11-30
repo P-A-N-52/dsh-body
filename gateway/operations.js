@@ -246,3 +246,18 @@ export function applyOperations({ registry, snapshotParts, writes, adds = [], tr
 
   return next;
 }
+
+export function applyHeartbeatResult(registry, snapshot, simulatedSeconds, result) {
+  const nextParts = applyOperations({
+    registry,
+    snapshotParts: snapshot.parts,
+    writes: result.parts,
+    adds: result.adds,
+    transfers: result.transfers,
+  });
+  const parts = { ...snapshot.parts, ...nextParts };
+  return {
+    snapshot: { simulatedSeconds, parts },
+    publishedParts: Object.fromEntries(Object.keys(result.parts).map((id) => [id, parts[id]])),
+  };
+}

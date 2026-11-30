@@ -40,6 +40,7 @@ export function startGateway({
   requireBinding = false,
   defaultNsfw = false,
   legacyStatePath,
+  coordinateBind,
 } = {}) {
   if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
   if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
@@ -115,7 +116,12 @@ export function startGateway({
   async function bindSession(sessionId) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
-    const updated = await simulation.bind(sessionId);
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new TypeError('sessionId must be a nonempty string');
+    }
+    const normalized = sessionId.trim();
+    const bind = () => simulation.bind(normalized);
+    const updated = coordinateBind ? await coordinateBind(normalized, bind) : await bind();
     return {
       ok: true,
       active: updated.active,
@@ -156,7 +162,7 @@ export function startGateway({
 
   function enqueue(payload) {
     if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
-    return actions.enqueue(payload);
+    return actions.enqueue(payload, { fatal: simulation.isFatal() });
   }
 
   function ackNotification(id, meta = {}) {
@@ -281,6 +287,15 @@ export function startGateway({
     submitAction(payload) {
       requireReady();
       return enqueue(payload);
+    },
+    submitTranslatedActions(payloads, requestDigest) {
+      requireReady();
+      if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
+      return actions.enqueueTranslation(payloads, requestDigest, { fatal: simulation.isFatal() });
+    },
+    getTranslatedAction(primaryId, requestDigest) {
+      requireReady();
+      return actions.lookupTranslation(primaryId, requestDigest);
     },
     getState() {
       return structuredClone(requireReady().snapshot);

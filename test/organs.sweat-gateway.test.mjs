@@ -85,6 +85,33 @@ function waterLedgerMl(parts, {
     + cumulativeLungMl;
 }
 
+test('stop_exercise clears activity immediately and settles the already-requested water losses', async (t) => {
+  const { gateway } = await startBody(t);
+  const restingOxygen = gateway.getState().parts.bloodOxygen.oxygenConsumptionMlMin;
+  assert.equal(gateway.submitAction({ id: 'exercise', type: 'exercise', intensity: 1, durationMin: 30 }).statusCode, 202);
+  for (let round = 0; round < 3; round++) await gateway.tick();
+  const exercising = gateway.getState().parts;
+  assert.equal(exercising.skin.sweatVolumeMl, sweatMlPerRound);
+  assert.equal(exercising.lungs.respiratoryWaterLossMl, lungMlPerRound);
+  assert.ok(exercising.bloodOxygen.oxygenConsumptionMlMin > restingOxygen);
+
+  assert.equal(gateway.submitAction({ id: 'stop', type: 'stop_exercise' }).statusCode, 202);
+  await gateway.tick();
+  assert.deepEqual(gateway.getState().parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  await gateway.tick();
+  const settling = gateway.getState().parts;
+  assert.equal(settling.skin.sweatRequestMl, 0);
+  assert.equal(settling.lungs.respiratoryWaterLossRequestMl, 0);
+  assert.equal(settling.skin.sweatVolumeMl, sweatMlPerRound);
+  assert.equal(settling.lungs.respiratoryWaterLossMl, lungMlPerRound);
+  assert.ok(settling.bloodOxygen.oxygenConsumptionMlMin < exercising.bloodOxygen.oxygenConsumptionMlMin);
+  await gateway.tick();
+  const rested = gateway.getState().parts;
+  assert.equal(rested.skin.sweatVolumeMl, 0);
+  assert.equal(rested.lungs.respiratoryWaterLossMl, 0);
+  assert.equal(gateway.getReceipt('stop').status, 'applied');
+});
+
 test('a 30 minute exercise produces 18 mL of sweat and 9 mL of respiratory water loss, then stops', async (t) => {
   const { gateway } = await startBody(t);
   assert.equal(

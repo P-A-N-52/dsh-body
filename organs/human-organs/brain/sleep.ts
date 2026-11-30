@@ -19,14 +19,7 @@
  * - `SRC-PHILLIPS-2007` (phillips-2007.md)：高交感张力入睡期先驻留浅睡再平稳转深睡的开关滞回方向。
  */
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
-import {
-  ACTIVE_WAKING_ACTION_TYPES,
-  computeNextSleepStage,
-  evaluateSleepWakeSignals,
-  willNaturallyWakeThisRound,
-  type SleepStage,
-  type WakeEvent,
-} from './wake-evaluation.ts';
+import { settleSleepRound, type SleepStage, type WakeEvent } from './wake-evaluation.ts';
 
 export interface SleepState {
   sleeping: boolean;
@@ -63,11 +56,6 @@ interface SleepIo {
 }
 
 const PARAMS = loadParameters(new URL('./sleep.parameters.json', import.meta.url));
-const WAKE_PRESSURE_RATE_MM_MIN = requireParameter(PARAMS, 'sleep.wakePressureRateMmMin');
-const SLEEP_RECOVERY_HALF_TIME_MIN = requireParameter(PARAMS, 'sleep.sleepRecoveryHalfTimeMin');
-const DEEP_RECOVERY_MULTIPLIER = requireParameter(PARAMS, 'sleep.deepRecoveryMultiplier');
-const REM_RECOVERY_MULTIPLIER = requireParameter(PARAMS, 'sleep.remRecoveryMultiplier');
-const HIGH_SYMPATHETIC_LIGHT_ONLY_MM = requireParameter(PARAMS, 'sleep.highSympatheticLightOnlyThresholdMm');
 const INERTIA_NATURAL_WAKE_MM = requireParameter(PARAMS, 'sleep.inertiaNaturalWakeMm');
 const INERTIA_LIGHT_WAKE_MM = requireParameter(PARAMS, 'sleep.inertiaLightWakeMm');
 const INERTIA_DEEP_WAKE_MM = requireParameter(PARAMS, 'sleep.inertiaDeepWakeMm');
@@ -114,98 +102,24 @@ export function heartbeat(io: SleepIo): void {
   const prev = io.read('sleep');
   const prevSleeping = prev?.sleeping === true;
   const prevStage = normalizeStage(prev?.sleepStage, prevSleeping);
-  let sleeping = prevSleeping;
-  let sleepPressureMm = clamp(finiteOr(prev?.sleepPressureMm, 0), 0, 100);
-  let sleepDurationMin = sleeping ? Math.max(0, finiteOr(prev?.sleepDurationMin, 0)) : 0;
-  const prevInertia = clamp(finiteOr(prev?.sleepInertiaMm, 0), 0, 100);
-  const sympatheticMm = clamp(finiteOr(io.read('autonomic')?.sympatheticMm, 0), 0, 100);
-
-  const evalResult = evaluateSleepWakeSignals(io, { sleepStage: prevStage });
-  let wakeEvent: WakeEvent = 'none';
-
-  if (prevSleeping && (evalResult.emergencyTriggered || evalResult.explicitStartleRequested)) {
-    sleeping = false;
-    sleepDurationMin = 0;
-    wakeEvent = 'startle';
-  } else {
-    for (const action of io.actions ?? []) {
-      const type = action?.type;
-      if (type === 'sleep') {
-        if (!sleeping) {
-          sleeping = true;
-          sleepDurationMin = 0;
-        }
-        wakeEvent = 'none';
-      } else if (type === 'wake_up') {
-        if (sleeping) {
-          wakeEvent = action?.reason === 'speech' ? 'speech' : 'action';
-        }
-        sleeping = false;
-        sleepDurationMin = 0;
-      } else if (sleeping && typeof type === 'string' && ACTIVE_WAKING_ACTION_TYPES.has(type)) {
-        sleeping = false;
-        sleepDurationMin = 0;
-        wakeEvent = 'action';
-      }
-    }
-
-    if (sleeping && !evalResult.endsWithSleepAction && evalResult.importantSleepTriggered) {
-      sleeping = false;
-      sleepDurationMin = 0;
-      wakeEvent = 'important';
-    }
-  }
-
   const dtMin = Math.max(0, finiteOr(io.dt, 60) / 60);
-  let sleepStage: SleepStage = 'awake';
-  let sleepInertiaMm = 0;
+  const pineal = io.read('pineal');
+  const next = settleSleepRound(io, {
+    prevSleeping,
+    sleepStage: prevStage,
+    sleepPressureMm: prev?.sleepPressureMm,
+    sleepDurationMin: prev?.sleepDurationMin,
+    pinealMelatoninRelative: pineal?.melatoninRelative,
+    hasPineal: pineal !== undefined,
+    dtMin,
+  });
 
-  if (sleeping) {
-    const startDurationMin = sleepDurationMin;
-    const startPressureMm = sleepPressureMm;
-    const pineal = io.read('pineal');
-    const melatoninRelative = finiteOr(pineal?.melatoninRelative, 0);
-    sleepDurationMin += dtMin;
-    const rawStage = computeNextSleepStage(
-      sleepDurationMin,
-      sleepPressureMm,
-      pineal === undefined ? undefined : melatoninRelative,
-    );
-    sleepStage = sympatheticMm >= HIGH_SYMPATHETIC_LIGHT_ONLY_MM && rawStage === 'deep'
-      ? 'light'
-      : rawStage;
-    const recoveryMultiplier = sleepStage === 'deep'
-      ? DEEP_RECOVERY_MULTIPLIER
-      : sleepStage === 'rem'
-        ? REM_RECOVERY_MULTIPLIER
-        : 1;
-    const effectiveHalfTime = SLEEP_RECOVERY_HALF_TIME_MIN / recoveryMultiplier;
-    sleepPressureMm = clamp(
-      sleepPressureMm * Math.pow(0.5, dtMin / effectiveHalfTime),
-      0,
-      100,
-    );
-    if (
-      willNaturallyWakeThisRound({
-        sleepPressureMm: startPressureMm,
-        sleepDurationMin: startDurationMin,
-        pinealMelatoninRelative: melatoninRelative,
-        hasPineal: pineal !== undefined,
-        dtMin,
-      })
-    ) {
-      sleeping = false;
-      sleepDurationMin = 0;
-      sleepStage = 'awake';
-      wakeEvent = 'natural';
-      sleepInertiaMm = INERTIA_NATURAL_WAKE_MM;
-    }
-  } else {
-    sleepDurationMin = 0;
-    sleepStage = 'awake';
-    sleepPressureMm = clamp(sleepPressureMm + WAKE_PRESSURE_RATE_MM_MIN * dtMin, 0, 100);
+  let sleepInertiaMm = 0;
+  if (next.wakeEvent === 'natural') {
+    sleepInertiaMm = INERTIA_NATURAL_WAKE_MM;
+  } else if (!next.sleeping) {
     if (prevSleeping) {
-      if (wakeEvent === 'startle') {
+      if (next.wakeEvent === 'startle') {
         sleepInertiaMm = INERTIA_STARTLE_WAKE_MM;
       } else if (prevStage === 'deep') {
         sleepInertiaMm = INERTIA_DEEP_WAKE_MM;
@@ -213,20 +127,11 @@ export function heartbeat(io: SleepIo): void {
         sleepInertiaMm = INERTIA_LIGHT_WAKE_MM;
       }
     } else {
-      const inertiaRetention = INERTIA_HALF_TIME_MIN > 0
-        ? Math.pow(0.5, dtMin / INERTIA_HALF_TIME_MIN)
-        : 0;
+      const prevInertia = clamp(finiteOr(prev?.sleepInertiaMm, 0), 0, 100);
+      const inertiaRetention = INERTIA_HALF_TIME_MIN > 0 ? Math.pow(0.5, dtMin / INERTIA_HALF_TIME_MIN) : 0;
       sleepInertiaMm = clamp(prevInertia * inertiaRetention, 0, 100);
-      wakeEvent = 'none';
     }
   }
 
-  io.write({
-    sleeping,
-    sleepPressureMm,
-    sleepDurationMin,
-    sleepStage,
-    sleepInertiaMm,
-    wakeEvent,
-  });
+  io.write({ ...next, sleepInertiaMm });
 }

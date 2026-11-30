@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../index.js';
@@ -146,14 +146,13 @@ test('apply mounts peer bodies from bodies.json with independent routing, notifi
   const dir = mkdtempSync(join(tmpdir(), 'dsh-multibody-'));
   const home = join(dir, 'profile');
   const dshBodyDir = join(home, 'dsh-body');
-  const alphaDir = join(dshBodyDir, 'bodies', 'alpha');
-  const betaDir = join(dshBodyDir, 'bodies', 'beta');
-  mkdirSync(alphaDir, { recursive: true });
-  mkdirSync(betaDir, { recursive: true });
+  mkdirSync(dshBodyDir, { recursive: true });
 
   const manifestPath = setupSleepAndCounterManifest(dir);
-  const alphaStatePath = join(alphaDir, 'body-state.json');
-  const betaStatePath = join(betaDir, 'body-state.json');
+  const alphaStatePath = join(dshBodyDir, 'alice.json');
+  const betaStatePath = join(dshBodyDir, 'bob.json');
+  const alphaLogDir = join(dshBodyDir, 'logs', 'by-state', 'alice.json');
+  const betaLogDir = join(dshBodyDir, 'logs', 'by-state', 'bob.json');
 
   writeFileSync(alphaStatePath, JSON.stringify({
     ...checkpoint({
@@ -243,7 +242,8 @@ test('apply mounts peer bodies from bodies.json with independent routing, notifi
   // Pass nsfw: false at plugin level; beta overrides nsfw: true in bodies.json, alpha keeps false.
   await apply(ctx, { manifestPath, nsfw: false });
 
-  // Both bodies delivered their own notifications via independent pumps
+  // Both bodies deliver their own notifications via independent pumps.
+  await until(() => delivered.length === 2);
   assert.equal(delivered.length, 2);
   const alphaMsg = delivered.find((item) => item.sessionId === 'session-alpha');
   const betaMsg = delivered.find((item) => item.sessionId === 'qq-group-232970112');
@@ -251,9 +251,10 @@ test('apply mounts peer bodies from bodies.json with independent routing, notifi
   assert.equal(betaMsg?.method, 'followup');
 
   // agent/inbox/inserted writes receipt only to the matching body's logs/
+  await until(() => [betaLogDir, alphaLogDir].every((logDir) => existsSync(join(logDir, 'notification-history.json'))));
   emit('agent/inbox/inserted', { message: betaMsg.message });
-  const betaHistory = JSON.parse(readFileSync(join(betaDir, 'logs', 'notification-history.json'), 'utf8'));
-  const alphaHistory = JSON.parse(readFileSync(join(alphaDir, 'logs', 'notification-history.json'), 'utf8'));
+  const betaHistory = JSON.parse(readFileSync(join(betaLogDir, 'notification-history.json'), 'utf8'));
+  const alphaHistory = JSON.parse(readFileSync(join(alphaLogDir, 'notification-history.json'), 'utf8'));
   assert.equal(betaHistory.entries[0].status, 'inserted');
   assert.equal(alphaHistory.entries[0].status, 'acked');
 
@@ -283,8 +284,8 @@ test('apply mounts peer bodies from bodies.json with independent routing, notifi
   );
   assert.equal(alphaDrink.ok, true);
   assert.equal(betaDrink.ok, true);
-  const alphaTranslations = JSON.parse(readFileSync(join(alphaDir, 'logs', 'action-translations.json'), 'utf8'));
-  const betaTranslations = JSON.parse(readFileSync(join(betaDir, 'logs', 'action-translations.json'), 'utf8'));
+  const alphaTranslations = JSON.parse(readFileSync(join(alphaLogDir, 'action-translations.json'), 'utf8'));
+  const betaTranslations = JSON.parse(readFileSync(join(betaLogDir, 'action-translations.json'), 'utf8'));
   assert.deepEqual(alphaTranslations.byType.drink.map((e) => e.description), ['喝了一口水']);
   assert.deepEqual(betaTranslations.byType.drink.map((e) => e.description), ['喝了一杯温水']);
 
@@ -377,6 +378,69 @@ test('apply mounts peer bodies from bodies.json with independent routing, notifi
 
   await disposeAll();
   disposed = true;
+});
+
+test('HTTP and tool binding share the same multi-body ownership rules', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-multibody-binding-'));
+  const { ctx, registeredTools, disposeAll } = makeContext(dir, new Map());
+  t.after(async () => {
+    await disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const urls = [];
+  t.mock.method(console, 'log', (message) => {
+    const prefix = 'DSH Body Gateway listening at ';
+    if (message.startsWith(prefix)) urls.push(message.slice(prefix.length));
+  });
+  writeFileSync(join(dir, 'bodies.json'), JSON.stringify({
+    bodies: { alice: { nsfw: true }, bob: { nsfw: false } },
+    sessions: { 'session-bob': 'bob' },
+  }));
+  await apply(ctx, { statePath: join(dir, 'body-state.json'), port: 0, manifestPath: setupSleepAndCounterManifest(dir) });
+  assert.equal(urls.length, 2);
+  const health = (url) => fetch(url + '/health').then((response) => response.json());
+  const [alice, bob] = (await Promise.all(urls.map(async (url) => ({ url, nsfw: (await health(url)).nsfw }))))
+    .sort((a, b) => Number(b.nsfw) - Number(a.nsfw)).map(({ url }) => url);
+  const bindHttp = (url, sessionId) => fetch(url + '/bind', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }),
+  });
+  const [wrong, correct, fromTool] = await Promise.all([
+    bindHttp(alice, 'session-bob'),
+    bindHttp(bob, 'session-bob'),
+    registeredTools.get('body_bind').execute({}, { agent: { session: { id: 'session-bob' } } }),
+  ]);
+  assert.equal(wrong.status, 409);
+  assert.equal(correct.status, 200);
+  assert.equal(fromTool.ok, true);
+  assert.equal((await health(alice)).boundSessionId, null);
+  assert.equal((await health(bob)).boundSessionId, 'session-bob');
+  assert.equal((await bindHttp(alice, 'unassigned')).status, 409);
+});
+
+test('apply checks shared checkpoint and translator paths before starting any body', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-multibody-paths-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stateDir = join(dir, 'states');
+  const aliasDir = join(dir, 'state-alias');
+  mkdirSync(stateDir);
+  symlinkSync(stateDir, aliasDir, 'junction');
+  const alphaPath = join(stateDir, 'new', 'alpha.json');
+  const betaPath = join(dir, 'beta.json');
+  const manifestPath = setupSleepAndCounterManifest(dir);
+  const { ctx } = makeContext(dir, new Map());
+  const config = { manifestPath, statePath: join(dir, 'body-state.json'), port: 0 };
+  const configPath = join(dir, 'bodies.json');
+  writeFileSync(configPath, JSON.stringify({
+    bodies: { alpha: { statePath: alphaPath }, beta: { statePath: join(aliasDir, 'new', 'alpha.json') } },
+  }));
+  await assert.rejects(apply(ctx, config), /Bodies "alpha" and "beta" share the statePath/);
+
+  writeFileSync(configPath, JSON.stringify({
+    bodies: { alpha: { statePath: alphaPath }, beta: { statePath: betaPath } },
+  }));
+  await assert.rejects(apply(ctx, { ...config, translator: { historyPath: join(dir, 'shared.json') } }), /translator\.historyPath/);
+  assert.equal(existsSync(alphaPath), false);
+  assert.equal(existsSync(betaPath), false);
 });
 
 test('malformed bodies.json rejects startup instead of collapsing into single body, and boot does not clone manifest body-state.json', async (t) => {

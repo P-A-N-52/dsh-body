@@ -206,8 +206,8 @@ export function heartbeat(io) {
   const rootManifest = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
   const customManifestPath = join(dir, 'body-modules.wings.json');
   const scripts = rootManifest.scripts.map((entry) => relative(dir, join(root, entry)));
-  const notifyIdx = scripts.findIndex((s) => s.endsWith('brain/notify.ts'));
-  const interoIdx = scripts.findIndex((s) => s.endsWith('brain/interoception.ts'));
+  const notifyIdx = scripts.findIndex((s) => s.endsWith(join('brain', 'notify.ts')));
+  const interoIdx = scripts.findIndex((s) => s.endsWith(join('brain', 'interoception.ts')));
   assert.ok(interoIdx >= 0 && notifyIdx > interoIdx);
   // Insert wings before interoception & notify, matching manifest ordering rules.
   scripts.splice(interoIdx, 0, './wings.ts');

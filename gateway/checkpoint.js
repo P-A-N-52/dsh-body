@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { isPlainObject as isRecord } from '../json-safe.js';
 import { isPercent } from '../lib/parameters.js';
 import { digestAction, makeActionRecord, pruneActions, setAction } from './actions.js';
@@ -296,6 +297,14 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     if (record.payloadDigest !== null && typeof record.payloadDigest !== 'string') {
       throw new Error(`Invalid payloadDigest for action ${id} at ${statePath}`);
     }
+    const translation = record.translation;
+    if (translation !== undefined && (!isRecord(translation)
+      || typeof translation.requestDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(translation.requestDigest)
+      || !Array.isArray(translation.actionIds) || translation.actionIds[0] !== id
+      || translation.actionIds.some((actionId) => typeof actionId !== 'string' || !actionId)
+      || new Set(translation.actionIds).size !== translation.actionIds.length)) {
+      throw new Error(`Invalid translation metadata for action ${id} at ${statePath}`);
+    }
     if (record.status !== 'queued' && pendingIds.has(id)) {
       throw new Error(`Action ${id} is ${record.status} but still pending at ${statePath}`);
     }
@@ -392,7 +401,6 @@ export function createCheckpointStore({
   now,
 }) {
   const directory = dirname(statePath);
-  const temporaryPath = `${statePath}.tmp`;
   const actionReserveBytes = Math.min(64 * 1024, Math.floor(maxCheckpointBytes / 4));
   let current;
 
@@ -417,8 +425,19 @@ export function createCheckpointStore({
 
     const contents = encodeCheckpoint(pruned, statePath, maxCheckpointBytes, serialized);
     mkdirSync(directory, { recursive: true });
-    writeFileSync(temporaryPath, `${contents}\n`);
-    renameSync(temporaryPath, statePath);
+    const temporaryPath = join(directory, `.dsh-checkpoint-${randomUUID()}.tmp`);
+    const file = openSync(temporaryPath, 'wx');
+    try {
+      try {
+        writeFileSync(file, `${contents}\n`);
+      } finally {
+        closeSync(file);
+      }
+      renameSync(temporaryPath, statePath);
+    } catch (error) {
+      rmSync(temporaryPath, { force: true });
+      throw error;
+    }
     current = pruned;
   }
 

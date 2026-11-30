@@ -17,9 +17,11 @@ export function createNotificationPump({
   makeId = randomUUID,
   now = Date.now,
   logger = console,
+  deliveryWaitMs = 5000,
 }) {
   const delivered = new Map();
   const inFlightMessages = new Map();
+  const inFlightDeliveries = new Map();
   const insertedTimestamps = new Map();
   const ackedMessages = new Map();
   let activeRun = null;
@@ -106,6 +108,40 @@ export function createNotificationPump({
     };
   }
 
+  async function deliver(notification, agent) {
+    const { id, sessionId } = notification;
+    let message;
+    try {
+      message = buildBodyMessage(notification, makeId);
+      inFlightMessages.set(message.id, id);
+      if (notification.mode === 'wake') await agent.followup(message);
+      else await agent.inject(message);
+    } catch (error) {
+      if (message?.id) {
+        inFlightMessages.delete(message.id);
+        insertedTimestamps.delete(message.id);
+      }
+      logger.error?.(`Failed to deliver body notification ${id} to session ${sessionId}`, error);
+      return 'failed';
+    }
+
+    delivered.set(id, message.id);
+    return (await acknowledge(id)) ? 'delivered' : 'failed';
+  }
+
+  async function waitForDelivery(task) {
+    let timer;
+    const waitingLimit = new Promise((resolve) => {
+      timer = setTimeout(() => resolve('pending'), deliveryWaitMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([task, waitingLimit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function runOnce() {
     let notifications;
     try {
@@ -113,6 +149,20 @@ export function createNotificationPump({
     } catch (error) {
       logger.error?.('Failed to read body notifications', error);
       return [];
+    }
+
+    const queuedIds = new Set(notifications.map(({ id }) => id));
+    for (const id of delivered.keys()) {
+      if (!queuedIds.has(id)) delivered.delete(id);
+    }
+    for (const id of inFlightDeliveries.keys()) {
+      if (!queuedIds.has(id)) inFlightDeliveries.delete(id);
+    }
+    for (const [messageId, id] of inFlightMessages) {
+      if (!queuedIds.has(id)) {
+        inFlightMessages.delete(messageId);
+        insertedTimestamps.delete(messageId);
+      }
     }
 
     const hasBindingScope = typeof gateway.getBoundSessionId === 'function';
@@ -128,34 +178,30 @@ export function createNotificationPump({
         continue;
       }
 
+      if (inFlightDeliveries.has(id)) {
+        results.push({ id, status: 'pending' });
+        continue;
+      }
       if (delivered.has(id)) {
         results.push({ id, status: (await acknowledge(id)) ? 'delivered' : 'failed' });
         continue;
       }
 
-      let message;
+      let agent;
       try {
-        const agent = agentFor(sessionId);
-        if (!agent) {
-          results.push({ id, status: 'waiting' });
-          continue;
-        }
-        message = buildBodyMessage(notification, makeId);
-        inFlightMessages.set(message.id, id);
-        if (notification.mode === 'wake') await agent.followup(message);
-        else await agent.inject(message);
+        agent = agentFor(sessionId);
       } catch (error) {
-        if (message?.id) {
-          inFlightMessages.delete(message.id);
-          insertedTimestamps.delete(message.id);
-        }
         logger.error?.(`Failed to deliver body notification ${id} to session ${sessionId}`, error);
         results.push({ id, status: 'failed' });
         continue;
       }
-
-      delivered.set(id, message.id);
-      results.push({ id, status: (await acknowledge(id)) ? 'delivered' : 'failed' });
+      if (!agent) {
+        results.push({ id, status: 'waiting' });
+        continue;
+      }
+      const task = Promise.resolve().then(() => deliver(notification, agent)).finally(() => inFlightDeliveries.delete(id));
+      inFlightDeliveries.set(id, task);
+      results.push({ id, status: await waitForDelivery(task) });
     }
     return results;
   }

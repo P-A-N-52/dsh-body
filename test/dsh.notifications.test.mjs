@@ -190,6 +190,40 @@ test('a delivery error keeps the notification and does not stop later ones', asy
   assert.deepEqual(gateway.queue, []);
 });
 
+test('a slow host delivery does not block later notifications or trigger a second send', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gateway = fakeGateway([
+    notification({ id: 'slow', sessionId: 'session-a' }),
+    notification({ id: 'ready', sessionId: 'session-b' }),
+  ]);
+  const slow = Promise.withResolvers();
+  const sent = [];
+  const pump = createNotificationPump({
+    gateway,
+    deliveryWaitMs: 10,
+    logger: silentLogger,
+    agentFor: (id) => ({
+      async inject() {
+        sent.push(id);
+        if (id === 'session-a') await slow.promise;
+      },
+    }),
+  });
+
+  const run = pump.run();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(10);
+  assert.deepEqual(await run, [{ id: 'slow', status: 'pending' }, { id: 'ready', status: 'delivered' }]);
+  assert.deepEqual(await pump.run(), [{ id: 'slow', status: 'pending' }]);
+  assert.deepEqual(sent, ['session-a', 'session-b']);
+  assert.deepEqual(gateway.state.acks, ['ready']);
+
+  slow.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(gateway.state.acks, ['ready', 'slow']);
+  assert.deepEqual(await pump.run(), []);
+});
+
 test('a notification read error is logged instead of thrown', async () => {
   const errors = [];
   const gateway = {

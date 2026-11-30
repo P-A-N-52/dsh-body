@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
-import { relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBodyTools } from '../tools.js';
 import { checkpoint, launch, makeTempDir } from '../test-support/harness.mjs';
@@ -280,6 +281,20 @@ test('a fever pulse expires after one successful round, with one more round of d
   assert.deepEqual(adoptedOffsets(silent), [0, 2, 0, 0, 0]);
   assert.deepEqual(adoptedOffsets(sustained), [0, 2, 2, 2, 2]);
   assert.equal(silent[4].feverDrive.setpointOffsetC, 2, 'stored part stays intact but is not a fresh publication');
+
+  const scenarioPath = join(pulse.root, 'fever-pulse.json');
+  const adoptedSignal = 'thermoregulation.feverSetpointOffsetC';
+  const storedSignal = 'feverDrive.setpointOffsetC';
+  writeFileSync(scenarioPath, JSON.stringify({
+    id: 'fever-pulse', protocol: { actions: [] },
+    observe: { atMin: [1, 2, 3, 4, 5], signals: [adoptedSignal, storedSignal] },
+  }));
+  const replayScript = fileURLToPath(new URL('../tools/replay.mjs', import.meta.url));
+  const replay = JSON.parse(execFileSync(process.execPath, [replayScript, '--manifest', pulse.manifestPath, scenarioPath]));
+  const replayRounds = replay.observations.slice(1);
+  assert.deepEqual(replayRounds.map((round) => round[adoptedSignal]), adoptedOffsets(silent));
+  assert.deepEqual(replayRounds.map((round) => round[storedSignal]), [2, 2, 2, 2, 2]);
+
   assert.ok(silent[2].interoception.coldMm > 80, 'consumer uses the offset thermoregulation adopted in round 2');
   assert.equal(silent[3].interoception.coldMm, 0);
   for (let round = 0; round < silent.length; round++) {

@@ -33,6 +33,7 @@ type IO = {
   read(id: 'testes'): unknown;
   read(id: 'pituitary'): Readonly<{ prolactinNgMl?: unknown; oxytocinPgMl?: unknown }> | undefined;
   read(id: 'physicalActivity'): Readonly<{ remainingExerciseMin?: unknown; intensity?: unknown }> | undefined;
+  read(id: 'autonomic'): Readonly<{ sympatheticMm?: unknown }> | undefined;
   read(id: 'duodenum'): Readonly<{ nutrientExposure?: unknown }> | undefined;
   read(id: 'stomachGhrelin'): Readonly<{ relativeConcentration?: unknown }> | undefined;
   read(id: 'adrenal'): Readonly<{ cortisolNmolL?: unknown }> | undefined;

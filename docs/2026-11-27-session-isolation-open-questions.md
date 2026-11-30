@@ -24,7 +24,7 @@
 ## 二、已确认保持的设计边界
 
 1. **静态显式配置**：保持无 `bodies.json` 时单身体单会话独占；有 `bodies.json` 时仅 `sessions` 显式映射的会话可连入对应身体，不自动为未映射会话或通配符派生新身体。
-2. **换绑继承身体连续性**：同一具身体解绑后由另一会话显式绑定时，继承该身体的生理快照与 `<bodyDir>/logs/action-translations.json` 翻译参考历史；`brainNotify` 按 `sessionId` 各自记录提醒水位与退避步数。
+2. **换绑继承身体连续性**：同一具身体解绑后由另一会话显式绑定时，继承该身体的生理快照与 `<bodyDir>/logs/by-state/<存档文件名>/action-translations.json` 翻译参考历史；`brainNotify` 按 `sessionId` 各自记录提醒水位与退避步数。
 3. **保留显式 `body_bind` 与停机手改存档**：允许用户在对话中明确要求绑定时通过 `body_bind` 操作，也允许停机时直接手动修改 `body-state.json` 顶层的 `boundSessionId`、`active`、`nsfw`、`profile` 与 `parameters`。
 4. **重启保活与冷启动独占（2026-11-28 用户拍板）**：① 只修启动误解绑，启动保留存档 `boundSessionId`（绑定会话暂不存活不解绑）；② 守住冷启动独占，不引入基于 `agents.get` 的自动接管、pending 标记、宽限计时器或新存档字段/配置项；③ 真正废弃的旧绑定由用户显式解除（持有者解绑、回环 `POST /unbind` 或停机改存档）。
 

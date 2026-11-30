@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { resolveBodyLogDir } from './gateway/logs.js';
 import { isPlainObject as isRecord } from './json-safe.js';
 
 export const mealKinds = ['liquid', 'solid', 'mixed'];
@@ -38,7 +39,6 @@ export const DEFAULT_MIN_SIMILARITY_SCORE = 0.15;
 export const DEFAULT_TRANSLATOR_TIMEOUT_MS = 20_000;
 export const DEFAULT_TRANSLATOR_MAX_ATTEMPTS = 2;
 export const TRANSLATOR_TOOL_NAME = 'submit_translated_actions';
-export const HISTORY_FILE_RELATIVE = join('logs', 'action-translations.json');
 
 const QUANTITATIVE_OVERRIDE_KEYS = [
   'volumeMl',
@@ -238,7 +238,7 @@ export function resolveTranslationHistoryPath(gateway, options = {}) {
     ? gateway.getStatePath()
     : options?.statePath;
   if (isNonEmptyString(statePath)) {
-    return join(dirname(statePath.trim()), HISTORY_FILE_RELATIVE);
+    return join(resolveBodyLogDir(statePath), 'action-translations.json');
   }
   return null;
 }

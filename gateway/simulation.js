@@ -4,7 +4,7 @@ import { defaultClimate, legacyAirTemperature } from '../organs/body-inputs/clim
 import { setAction } from './actions.js';
 import { emptyCheckpoint } from './checkpoint.js';
 import { heartbeatSeconds } from './config.js';
-import { applyOperations, createFieldRegistry } from './operations.js';
+import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { formatError } from './runner.js';
 
 function truncateError(error) {
@@ -41,7 +41,8 @@ export function createBodySimulation({
 }) {
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
   let heartbeatWork;
-  let timer;
+  let timer = null;
+  let autoHeartbeat = false;
   let registry = new Map();
   // The last successful round's values, separate from startup patches and worker lifetime.
   let publishedParts = {};
@@ -70,7 +71,7 @@ export function createBodySimulation({
 
   async function runHeartbeat(current, batch) {
     const suppressNotifications = batch.suppressNotifications === true;
-    const { parts, notifications, adds, transfers } = await runner.heartbeat({
+    const result = await runner.heartbeat({
       snapshot: current.snapshot,
       actions: batch.actionIds.map((id) => current.actions[id].action),
       dt: heartbeatSeconds,
@@ -80,30 +81,15 @@ export function createBodySimulation({
       boundSessionId: current.boundSessionId ?? null,
       publishedParts,
     });
-    const nextParts = applyOperations({
-      registry,
-      snapshotParts: current.snapshot.parts,
-      writes: parts,
-      adds,
-      transfers,
-    });
     return {
-      publishedPartIds: Object.keys(parts),
-      snapshot: {
-        simulatedSeconds: batch.targetSimulatedSeconds,
-        parts: { ...current.snapshot.parts, ...nextParts },
-      },
-      notifications: suppressNotifications ? [] : notifications.map((notification) => ({
+      ...applyHeartbeatResult(registry, current.snapshot, batch.targetSimulatedSeconds, result),
+      notifications: suppressNotifications ? [] : result.notifications.map((notification) => ({
         id: randomUUID(),
         ...notification,
         createdAtSimulatedSeconds: batch.targetSimulatedSeconds,
         createdAtWallTimeMs: batch.targetWallTimeMs,
       })),
     };
-  }
-
-  function recordPublications({ publishedPartIds, snapshot }) {
-    publishedParts = Object.fromEntries(publishedPartIds.map((id) => [id, snapshot.parts[id]]));
   }
 
   function recordFatal(error, batchTargetSimulatedSeconds) {
@@ -194,7 +180,7 @@ export function createBodySimulation({
         next = { ...next, activeBatch: batch };
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
-        recordPublications(result);
+        publishedParts = result.publishedParts;
         remaining -= 1;
         if (remaining <= 0) {
           const elapsedAfter = Math.floor((nowMs - next.wallTimeMs) / heartbeatIntervalMs);
@@ -219,7 +205,7 @@ export function createBodySimulation({
         next = { ...next, activeBatch: batch };
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
-        recordPublications(result);
+        publishedParts = result.publishedParts;
       }
       return { checkpoint: next, catchUpError: null };
     } catch (error) {
@@ -421,7 +407,7 @@ export function createBodySimulation({
       const result = await runHeartbeat(store.current, batch);
       if (isStopping()) return { ran: true, failed: false };
       store.commit(applyBatch(store.current, result, batch));
-      recordPublications(result);
+      publishedParts = result.publishedParts;
       logs?.recordStateCommit(store.current, { reason: 'heartbeat', actionIds: batch.actionIds });
       logs?.recordNotificationsQueued(result.notifications);
       lastHeartbeat = {
@@ -474,9 +460,10 @@ export function createBodySimulation({
   }
 
   function scheduleHeartbeat(delay) {
-    if (isStopping() || fatalFailure) return;
+    if (!autoHeartbeat || timer !== null || isStopping() || fatalFailure) return;
     const wait = delay ?? Math.max(0, store.current.wallTimeMs + heartbeatIntervalMs - now());
     timer = setTimeout(() => {
+      timer = null;
       if (heartbeatWork) {
         scheduleHeartbeat(heartbeatIntervalMs);
         return;
@@ -492,6 +479,15 @@ export function createBodySimulation({
     }, wait);
   }
 
+  function resumeAutoHeartbeat() {
+    if (!autoTick || !store.current.active || isDormant() || isStopping() || fatalFailure) {
+      stop();
+      return;
+    }
+    autoHeartbeat = true;
+    scheduleHeartbeat();
+  }
+
   function start() {
     const checkpoint = store.current;
     if (!checkpoint.active || isDormant(checkpoint) || fatalFailure) return;
@@ -502,30 +498,27 @@ export function createBodySimulation({
       lastError,
       consecutiveFailures: lastError ? 1 : 0,
     };
-    if (autoTick) scheduleHeartbeat();
+    resumeAutoHeartbeat();
   }
 
   function stop() {
+    autoHeartbeat = false;
     clearTimeout(timer);
     timer = null;
     return heartbeatWork;
   }
 
   async function bind(sessionId) {
-    if (typeof sessionId !== 'string' || !sessionId.trim()) {
-      throw new TypeError('sessionId must be a nonempty string');
-    }
-    const normalized = sessionId.trim();
     const pendingWork = stop();
     if (pendingWork) await pendingWork.catch(() => undefined);
     const current = store.current;
     if (!current) throw new Error('Body Gateway is not ready');
     const wasDormant = isDormant(current);
-    if (current.boundSessionId === normalized) {
+    if (current.boundSessionId === sessionId) {
       start();
       return current;
     }
-    if (current.boundSessionId && current.boundSessionId !== normalized) {
+    if (current.boundSessionId) {
       start();
       const error = new Error('Body Gateway is already bound to another session');
       error.statusCode = 409;
@@ -534,7 +527,7 @@ export function createBodySimulation({
     const nowMs = now();
     const next = {
       ...current,
-      boundSessionId: normalized,
+      boundSessionId: sessionId,
       ...(wasDormant && current.active
         ? {
           wallTimeMs: nowMs,
@@ -544,9 +537,12 @@ export function createBodySimulation({
         }
         : {}),
     };
-    store.commit(next);
-    start();
-    return next;
+    try {
+      store.commit(next);
+      return next;
+    } finally {
+      start();
+    }
   }
 
   async function unbind(expectedSessionId = null) {
@@ -557,29 +553,33 @@ export function createBodySimulation({
       }
       expected = expectedSessionId.trim();
     }
+    if (!store.current) throw new Error('Body Gateway is not ready');
+    if (!store.current.boundSessionId) return store.current;
+
     const pendingWork = stop();
     if (pendingWork) await pendingWork.catch(() => undefined);
     const current = store.current;
-    if (!current) throw new Error('Body Gateway is not ready');
-    if (!current.boundSessionId) return current;
-    if (expected !== null && current.boundSessionId !== expected) {
-      start();
-      const error = new Error('Body Gateway is bound to a different session');
-      error.statusCode = 409;
-      throw error;
+    try {
+      if (!current.boundSessionId) return current;
+      if (expected !== null && current.boundSessionId !== expected) {
+        const error = new Error('Body Gateway is bound to a different session');
+        error.statusCode = 409;
+        throw error;
+      }
+      const remainingNotifications = Array.isArray(current.notifications)
+        ? current.notifications.filter((notification) => notification?.sessionId !== current.boundSessionId)
+        : [];
+      const next = {
+        ...current,
+        boundSessionId: null,
+        notifications: remainingNotifications,
+      };
+      store.commit(next);
+      return next;
+    } finally {
+      resumeAutoHeartbeat();
     }
-    const unboundSessionId = current.boundSessionId;
-    const remainingNotifications = Array.isArray(current.notifications)
-      ? current.notifications.filter((notification) => notification?.sessionId !== unboundSessionId)
-      : [];
-    const next = {
-      ...current,
-      boundSessionId: null,
-      notifications: remainingNotifications,
-    };
-    store.commit(next);
-    return next;
   }
 
-  return { restore, health, start, stop, tick, bind, unbind, isDormant };
+  return { restore, health, start, stop, tick, bind, unbind, isDormant, isFatal: () => fatalFailure !== null };
 }

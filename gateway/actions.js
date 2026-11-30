@@ -112,8 +112,7 @@ export function createActionQueue({
     };
   }
 
-  function enqueue(payload) {
-    const checkpoint = store.current;
+  function prepareAction(payload, checkpoint, fatal, nowMs = now()) {
     let action;
     try {
       action = structuredClone(payload);
@@ -167,6 +166,10 @@ export function createActionQueue({
       };
     }
 
+    if (fatal) {
+      return { statusCode: 503, body: { error: 'Body Gateway is halted after a fatal error' } };
+    }
+
     if (!checkpoint.active) {
       return { statusCode: 409, body: { error: 'Body Gateway is paused', active: false } };
     }
@@ -205,11 +208,11 @@ export function createActionQueue({
       return { statusCode: 429, body: { error: 'Too many pending actions' } };
     }
 
-    const nowMs = now();
     const elapsed = Math.max(0, Math.floor((nowMs - checkpoint.wallTimeMs) / heartbeatIntervalMs));
+    const wallClockSimulatedSeconds = checkpoint.snapshot.simulatedSeconds + elapsed * heartbeatSeconds;
     const batchFloor = Math.max(
-      checkpoint.snapshot.simulatedSeconds,
-      checkpoint.activeBatch?.targetSimulatedSeconds ?? checkpoint.snapshot.simulatedSeconds + elapsed * heartbeatSeconds,
+      wallClockSimulatedSeconds,
+      checkpoint.activeBatch?.targetSimulatedSeconds ?? checkpoint.snapshot.simulatedSeconds,
     );
     const effectiveAt = Math.max(batchFloor + heartbeatSeconds, checkpoint.lastEffectiveAt ?? 0);
     const record = makeActionRecord(action, effectiveAt, {
@@ -224,6 +227,10 @@ export function createActionQueue({
       actions: { ...checkpoint.actions, [action.id]: record },
       lastEffectiveAt: effectiveAt,
     };
+    return { statusCode: 202, body: receiptView(record), next };
+  }
+
+  function commitActions(next) {
     try {
       store.commit(next, { reserveForAction: true });
     } catch (error) {
@@ -232,7 +239,62 @@ export function createActionQueue({
       }
       throw error;
     }
-    return { statusCode: 202, body: receiptView(record) };
+    return null;
+  }
+
+  function enqueue(payload, { fatal = false } = {}) {
+    const { next, ...response } = prepareAction(payload, store.current, fatal);
+    return (next && commitActions(next)) || response;
+  }
+
+  function translatedReceipt(statusCode, receipts) {
+    const body = receipts.length === 1 ? receipts[0] : { ...receipts[0], receipts };
+    return { statusCode, body };
+  }
+
+  function lookupTranslation(primaryId, requestDigest) {
+    const { actions } = store.current;
+    const primary = Object.hasOwn(actions, primaryId) ? actions[primaryId] : undefined;
+    if (!primary?.translation) return null;
+    if (primary.translation.requestDigest !== requestDigest) {
+      return {
+        statusCode: 409,
+        body: { error: 'Action id already used with a different payload', existing: receiptView(primary) },
+      };
+    }
+    const records = primary.translation.actionIds.map((id) => Object.hasOwn(actions, id) ? actions[id] : null);
+    if (records.includes(null)) {
+      return { statusCode: 410, body: { error: 'Some translated action receipts have expired', existing: receiptView(primary) } };
+    }
+    return translatedReceipt(200, records.map(receiptView));
+  }
+
+  function enqueueTranslation(payloads, requestDigest, { fatal = false } = {}) {
+    const primaryId = payloads[0].id;
+    const previous = lookupTranslation(primaryId, requestDigest);
+    if (previous) return previous;
+
+    let checkpoint = store.current;
+    const receipts = [];
+    let statusCode = 200;
+    const nowMs = now();
+    for (const payload of payloads) {
+      const prepared = prepareAction(payload, checkpoint, fatal, nowMs);
+      if (prepared.statusCode !== 200 && prepared.statusCode !== 202) return prepared;
+      if (prepared.next) {
+        checkpoint = prepared.next;
+        statusCode = 202;
+      }
+      receipts.push(prepared.body);
+    }
+
+    // The request digest and all generated actions become durable together.
+    const records = { ...checkpoint.actions };
+    setAction(records, primaryId, {
+      ...records[primaryId],
+      translation: { requestDigest, actionIds: payloads.map(({ id }) => id) },
+    });
+    return commitActions({ ...checkpoint, actions: records }) ?? translatedReceipt(statusCode, receipts);
   }
 
   function reconcileActions(current) {
@@ -265,5 +327,5 @@ export function createActionQueue({
     return changed ? { ...current, pendingActionIds, actions, activeBatch } : current;
   }
 
-  return { register, capabilities, enqueue, reconcile: reconcileActions };
+  return { register, capabilities, enqueue, enqueueTranslation, lookupTranslation, reconcile: reconcileActions };
 }

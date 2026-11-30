@@ -39,7 +39,7 @@ test('stop closes the listener and can be called twice', async (t) => {
 test('a hanging module aborts the round without committing', async (t) => {
   const app = await launch(t, {
     modules: { 'hang.mjs': hangSource() },
-    scriptTimeoutMs: 100,
+    scriptTimeoutMs: 2000,
     heartbeatIntervalMs: 60_000,
   });
 
@@ -51,8 +51,8 @@ test('a hanging module aborts the round without committing', async (t) => {
   const state = app.state();
   assert.equal(state.snapshot.simulatedSeconds, 0);
   assert.equal(state.activeBatch.attempts, 1);
-  assert.match(state.activeBatch.lastError, /timed out after 100 ms/);
+  assert.match(state.activeBatch.lastError, /heartbeat .*hang\.mjs timed out after 2000 ms/);
   assert.equal(state.actions.a1.status, 'queued');
   assert.equal(state.actions.a1.attempts, 1);
-  assert.match(state.actions.a1.lastError, /timed out after 100 ms/);
+  assert.equal(state.actions.a1.lastError, state.activeBatch.lastError);
 });

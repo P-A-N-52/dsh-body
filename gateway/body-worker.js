@@ -9,7 +9,7 @@ setWorkerParameterConfig({
   profile: workerData.profile,
   parameters: workerData.parameters,
   thermalDefaults: workerData.thermalDefaults,
-  nsfw: Boolean(workerData.nsfw),
+  nsfw: workerData.nsfw,
 });
 const thermalProfile = getThermalProfile();
 

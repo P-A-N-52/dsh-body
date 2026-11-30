@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint, launch, makeTempDir, rawRequest } from '../test-support/harness.mjs';
-import { counterSource } from '../test-support/models.mjs';
-import { rmSync } from 'node:fs';
+import { checkpoint, launch, makeTempDir, rawRequest, until } from '../test-support/harness.mjs';
+import { blockingSource, counterSource } from '../test-support/models.mjs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -112,6 +112,57 @@ test('dormant Gateway with autoTick true does not advance heartbeats until bound
   assert.equal(body.gateway.isDormant(), true);
   assert.equal(body.gateway.getState().simulatedSeconds, 0);
   assert.deepEqual(body.gateway.getState().parts.counter.rounds, []);
+});
+
+test('standalone Gateway keeps ticking after both kinds of unbind', async (t) => {
+  let nowMs = 0;
+  const intervalMs = 25;
+  const body = await launch(t, {
+    modules: { 'counter.mjs': counterSource() }, autoTick: true,
+    heartbeatIntervalMs: intervalMs, gatewayOptions: { now: () => nowMs },
+  });
+
+  for (const sessionId of [null, 'session-a']) {
+    if (sessionId) await body.gateway.bindSession(sessionId);
+    const response = await body.post('/unbind', sessionId ? { sessionId } : {});
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).dormant, false);
+    const target = body.gateway.getState().simulatedSeconds + 180;
+    nowMs += 3 * intervalMs;
+    await until(() => body.gateway.getState().simulatedSeconds === target);
+    const health = await (await body.get('/health')).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.dormant, false);
+    assert.equal(health.simulatedSeconds, target);
+  }
+});
+
+test('unbinding during a heartbeat stops automatic scheduling when binding is required', async (t) => {
+  const dir = makeTempDir();
+  const startedPath = join(dir, 'started');
+  const releasePath = join(dir, 'release');
+  let nowMs = 0;
+  let clockReads = 0;
+  const body = await launch(t, {
+    dir, modules: { 'blocking.mjs': blockingSource({ startedPath, releasePath }) },
+    autoTick: true, scriptTimeoutMs: 6000, heartbeatIntervalMs: 25,
+    gatewayOptions: { requireBinding: true, now() { clockReads++; return nowMs; } },
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await body.gateway.bindSession('session-a');
+  nowMs = 75;
+  let unbind;
+  try {
+    await until(() => existsSync(startedPath));
+    unbind = body.gateway.unbindSession('session-a');
+  } finally {
+    writeFileSync(releasePath, '');
+  }
+  assert.equal((await unbind).dormant, true);
+  const readsAfterUnbind = clockReads;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(clockReads, readsAfterUnbind);
+  assert.equal(body.gateway.getState().simulatedSeconds, 60);
 });
 
 test('POST /bind and gateway.bindSession wake from dormancy, re-anchor wallTimeMs with zero catch-up, inject io.boundSessionId, and allow actions', async (t) => {
@@ -433,4 +484,19 @@ test('POST /bind and /unbind validate HTTP methods, content-type, and payloads',
 
   await assert.rejects(() => body.gateway.bindSession(''), TypeError);
   await assert.rejects(() => body.gateway.bindSession('   '), TypeError);
+
+  await body.gateway.bindSession('session-a');
+  const payload = JSON.stringify({ sessionId: 'session-other' });
+  for (const headers of [
+    { 'content-type': 'text/plain' },
+    { 'content-length': Buffer.byteLength(payload) },
+  ]) {
+    const response = await rawRequest(body.base, { method: 'POST', path: '/unbind', headers, body: payload });
+    assert.equal(response.status, 415);
+    assert.equal(body.gateway.getBoundSessionId(), 'session-a');
+  }
+  assert.equal((await body.post('/unbind', { sessionId: 'session-other' })).status, 409);
+  const empty = await rawRequest(body.base, { method: 'POST', path: '/unbind' });
+  assert.equal(empty.status, 200);
+  assert.equal(body.gateway.getBoundSessionId(), null);
 });

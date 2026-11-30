@@ -303,6 +303,36 @@ test('stop_exercise and sleep clear physicalActivity remainingExerciseMin and in
   assert.deepEqual(slept, { remainingExerciseMin: 0, intensity: 0 });
 });
 
+test('Gateway sleep state and notifications agree on sympathetic recovery and ordered wake causes', async (t) => {
+  const sessionId = 'sleep-wake-reasons';
+  const pineal = { melatoninRelative: 1 };
+  const sleep = { ...initialState, sleeping: true, sleepPressureMm: 10.053, sleepDurationMin: 373, sleepStage: 'light' };
+  for (const [sympatheticMm, expected] of [[34, 'natural'], [35, 'none']]) {
+    const gateway = await startRealBody(t, { parts: { sleep, pineal, autonomic: { sympatheticMm } }, boundSessionId: sessionId });
+    assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+    const result = gateway.getState().parts.sleep;
+    assert.equal(result.wakeEvent, expected);
+    assert.equal(result.sleeping, expected === 'none');
+    assert.equal(result.sleepPressureMm >= 10, expected === 'none');
+    assert.equal(gateway.getNotifications().some(({ text }) => /自然睡醒/.test(text)), expected === 'natural');
+  }
+
+  const meal = { type: 'eat', volumeMl: 50, energyKcal: 50, mealKind: 'solid' };
+  const speech = { type: 'wake_up', reason: 'speech' };
+  for (const [actions, expected, notice] of [
+    [[meal, speech], 'action', /因起身活动已经醒来/],
+    [[speech, meal], 'speech', /因开口说话已经醒来/],
+  ]) {
+    const gateway = await startRealBody(t, { parts: { sleep, pineal }, boundSessionId: sessionId });
+    for (const [index, action] of actions.entries()) {
+      assert.equal(gateway.submitAction({ ...action, id: `wake-order-${index}`, sessionId }).statusCode, 202);
+    }
+    assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+    assert.equal(gateway.getState().parts.sleep.wakeEvent, expected);
+    assert.ok(gateway.getNotifications().some(({ text }) => notice.test(text)));
+  }
+});
+
 test('Gateway integration: sleep clears exercise, accumulates backlog, raises wake threshold, and completes natural/startle awakening', async (t) => {
   // Phase 1: Start at local 10:00 (melatonin <= 0.9) with active exercise, marked hunger, and bladder >= 92 mm (380 mL)
   const gateway = await startRealBody(t, {

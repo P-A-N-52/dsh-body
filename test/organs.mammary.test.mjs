@@ -296,6 +296,22 @@ test('ejection requires oxytocin 5 pg/mL and applies one PAMR per action', () =>
   assertClose(breastfed.ejectedMilkMl, 67.3, 'single breastfeeding PAMR');
 });
 
+test('ejection rises to full PAMR without dropping at ten minutes', () => {
+  const prev = { ...LACTATING_STATE, storedMilkMl: 100 };
+  for (const [action, fullVolume] of [
+    [{ type: 'express_milk', bilateral: true }, 75],
+    [{ type: 'express_milk', bilateral: false }, 66],
+    [{ type: 'breastfeed' }, 67.3],
+  ]) {
+    const [short, nearlyFull, justBelow, atCutoff, aboveCutoff] = [9, 9.9, 9.999999, 10, 10.1]
+      .map((durationMin) => round({ prev, actions: [{ ...action, durationMin }] }).ejectedMilkMl);
+    assert.ok(short < nearlyFull && nearlyFull < justBelow && justBelow <= atCutoff);
+    assertClose(justBelow, fullVolume, action.type, 1e-5);
+    assertClose(atCutoff, fullVolume, action.type);
+    assert.equal(aboveCutoff, atCutoff);
+  }
+});
+
 test('an action remains pending until a later round crosses the oxytocin threshold', () => {
   const prev = { ...LACTATING_STATE, storedMilkMl: 100 };
   const belowThreshold = round({
