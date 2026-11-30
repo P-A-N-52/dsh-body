@@ -15,7 +15,7 @@
  *    后续刺激延续不重复排空，且绝不重复向 `bodyFluid` 扣水。
  */
 import {
-  getNsfwSetting,
+  getNsfwLactationSetting,
   getProfileLactating,
   loadParameters,
   requireParameter,
@@ -110,7 +110,7 @@ const FALLBACK_OXYTOCIN_PG_ML = 10;
 const DEFAULT_SESSION_MIN = 12;
 const FULL_PAMR_SESSION_MIN = 10;
 
-const presetLactating = getNsfwSetting() !== false && getProfileLactating();
+const presetLactating = getNsfwLactationSetting() !== false && getProfileLactating();
 
 export const initialState: MammaryGlandsState = {
   lactating: presetLactating,
@@ -186,7 +186,7 @@ export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
   const dtMin = Math.max(0, finiteOr(io.dt, 60) / 60);
   const dtDays = dtMin / 1440;
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwEnabled = getNsfwLactationSetting() !== false;
 
   const prevFullnessMm = clamp(finiteOr(prev.fullnessMm, 0), 0, 100);
   const decayFullness = 2 ** (-dtMin / fullnessHalfTimeMin);

@@ -96,6 +96,8 @@ export function resolveBodySpecs({
         port: resolvedPort,
         manifestPath,
         nsfw: Boolean(nsfw),
+        nsfwSexual: Boolean(nsfw),
+        nsfwLactation: Boolean(nsfw),
       }],
     };
   }
@@ -158,6 +160,8 @@ export function resolveBodySpecs({
       port: bodyPort,
       manifestPath: bodyManifestPath,
       nsfw: Boolean(spec.nsfw ?? nsfw),
+      nsfwSexual: Boolean(spec.nsfwSexual ?? spec.nsfw ?? nsfw),
+      nsfwLactation: Boolean(spec.nsfwLactation ?? spec.nsfw ?? nsfw),
     };
   });
 

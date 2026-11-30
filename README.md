@@ -66,7 +66,7 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
 | [`body-modules.json`](body-modules.json)（默认） | 47 部位 / 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环。 |
-| [`body-modules.female.json`](body-modules.female.json) | 50 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（默认非泌乳；开启 `nsfw` 后支持预设或诱导泌乳）。 |
+| [`body-modules.female.json`](body-modules.female.json) | 50 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
 | [`body-modules.male.json`](body-modules.male.json) | 49 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
 | [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 48 份参数文件 | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）。 |
 
@@ -78,7 +78,7 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 - **心肺与内分泌稳态**：心率/心输出/血压与血氧供需、呼吸通气与喘息、甲状腺/肾上腺应激（皮质醇）/甲状旁腺与血钙缓冲。
 - **睡眠节律与主动提醒**：褪黑素与昼夜节律、睡眠分期与睡眠债、自主神经状态、中枢奖赏，以及汇总全部感官信号的无数字提醒系统。
 - **冷热环境与穿衣**：支持显式设置环境温湿度和穿脱短袖/外套，结合出汗、蒸发散热与体温调节给出冷热、潮湿体感（不自动拉天气，也不自动穿脱衣）。
-- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfw: false`），按需在配置或存档顶层开启。
+- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启。
 
 > 另附未挂入默认清单的可选替换脚本（如中枢/肾性尿崩症变体、缺四肢肌肉摄糖入口等），按需在清单里替换即可。具体公式、字段与单位见各器官目录的 `README.md`。
 
@@ -88,13 +88,13 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 | --- | --- |
 | `body_bind` | 绑定、解绑当前会话与身体，或查询绑定与运行状态。 |
 | `body_state` | 获取纯定性、零数字的当前主观感受（可查看全局，也可聚焦某个部位或不适项）。 |
-| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wear_layer`、`remove_layer`；开启 `nsfw: true` 后额外开放 `sex`、`orgasm`、`express_milk`、`breastfeed`；也自动接纳自定义器官声明的新动作。 |
+| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wear_layer`、`remove_layer`；开启 `nsfwSexual`（或回退 `nsfw`）后额外开放 `sex`、`orgasm`，开启 `nsfwLactation` 后额外开放 `express_milk`、`breastfeed`；也自动接纳自定义器官声明的新动作。 |
 
 ## 自定义与扩展
 
 `dsh-body` 按“数据配置 + 独立器官模块”组织，大多数个性化调整不需要改引擎代码：
 
-- **调整个体体格与参数**：停机后在 `body-state.json` 顶层修改 `profile`（身高、体重、可选体脂、时区、女性静息泌乳预设）、`nsfw` 开关，或在顶层 `parameters` 里按 ID 覆盖任意默认参数（改法示例见 [`CONTRIBUTING.md`](CONTRIBUTING.md#个体参数覆盖示例)）。
+- **调整个体体格与参数**：停机后在 `body-state.json` 顶层修改 `profile`（身高、体重、可选体脂、时区、女性静息泌乳预设）、`nsfw` / `nsfwSexual` / `nsfwLactation` 开关，或在顶层 `parameters` 里按 ID 覆盖任意默认参数（改法示例见 [`CONTRIBUTING.md`](CONTRIBUTING.md#个体参数覆盖示例)）。
 - **自由增删或自建器官**：通过 `manifestPath` 指向自定义清单，即可增删、替换任意部位的 `.ts` 脚本。新增一个器官（哪怕是翅膀、尾巴等非标器官）只需编写单个模块并导出 `id`、`fields`、`initialState`、`heartbeat(io)`；模块还可导出自定义动作，并向 `interoception.sensations` 上报自定义体感，自动接入 `body_state` 与主动提醒链路。
 - **调整体温基准与多身体部署**：可在清单中通过 `thermalDefaults` 定制参考体温区间；在默认存档同目录放置 `bodies.json` 即可同时运行多具身体并按会话路由。详见 [Gateway 使用与开发指南](docs/gateway-and-scripts.md)。
 

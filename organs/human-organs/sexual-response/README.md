@@ -48,7 +48,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `response.ts` | `sexualResponse` | `arousalMm`、`phase`、`remainingSexMin`、`sexIntensity`、`lastOrgasmAtSimMin`、`afterglowMm`、`lastAttemptedOrgasmAtSimMin`、`lastOrgasmBlockReason` | 自己的轮初状态；轮初 `testes.testosteroneRelative`、`ovaries`（E2/P4）、`pituitary.prolactinNgMl`；`io.actions`；`io.dt`；`io.simulatedSeconds`；`getNsfwSetting()` | `response.parameters.json` |
+| `response.ts` | `sexualResponse` | `arousalMm`、`phase`、`remainingSexMin`、`sexIntensity`、`lastOrgasmAtSimMin`、`afterglowMm`、`lastAttemptedOrgasmAtSimMin`、`lastOrgasmBlockReason` | 自己的轮初状态；轮初 `testes.testosteroneRelative`、`ovaries`（E2/P4）、`pituitary.prolactinNgMl`；`io.actions`；`io.dt`；`io.simulatedSeconds`；`getNsfwSexualSetting()` | `response.parameters.json` |
 
 ## 2. 字段与单位
 

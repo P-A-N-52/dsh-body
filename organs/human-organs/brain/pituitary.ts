@@ -13,7 +13,8 @@
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
-  getNsfwSetting,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
   getProfileLactating,
   loadParameters,
   requireParameter,
@@ -88,7 +89,7 @@ const MAX_PRL_NG_ML = 300;
 const MIN_OT_PG_ML = 0;
 const MAX_OT_PG_ML = 100;
 
-const presetLactating = getNsfwSetting() !== false && getProfileLactating();
+const presetLactating = getNsfwLactationSetting() !== false && getProfileLactating();
 
 export const initialState: PituitaryState = {
   tshRelative: 1,
@@ -180,11 +181,12 @@ export function heartbeat(io: IO): void {
   const cortisolRatio = cortisolNmolL / REFERENCE_CORTISOL_NMOL_L;
   const mammary = readMammaryStimulation(io.read('mammaryGlands'));
 
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwLactationEnabled = getNsfwLactationSetting() !== false;
+  const nsfwSexualEnabled = getNsfwSexualSetting() !== false;
   const actions = io.actions ?? [];
-  const lactationActionThisRound = nsfwEnabled && mammary.present
+  const lactationActionThisRound = nsfwLactationEnabled && mammary.present
     && actions.some((a) => a?.type === 'express_milk' || a?.type === 'breastfeed');
-  const effectiveStimulationMin = nsfwEnabled
+  const effectiveStimulationMin = nsfwLactationEnabled
     ? Math.max(mammary.stimulationMin, lactationActionThisRound ? 8 : 0)
     : 0;
 
@@ -205,10 +207,10 @@ export function heartbeat(io: IO): void {
     ? sexual.lastOrgasmAtSimMin
     : null;
   const sinceOrgasmMin = lastOrgasmMin === null ? Number.POSITIVE_INFINITY : simMin - lastOrgasmMin;
-  const arousalMm = nsfwEnabled ? clamp(finiteOr(sexual?.arousalMm, 0), 0, 100) : 0;
-  const inOrgasmPrlWindow = nsfwEnabled
+  const arousalMm = nsfwSexualEnabled ? clamp(finiteOr(sexual?.arousalMm, 0), 0, 100) : 0;
+  const inOrgasmPrlWindow = nsfwSexualEnabled
     && (sexual?.phase === 'orgasm' || (sinceOrgasmMin >= 0 && sinceOrgasmMin < 8));
-  const inOrgasmOtWindow = nsfwEnabled
+  const inOrgasmOtWindow = nsfwSexualEnabled
     && (sexual?.phase === 'orgasm' || (sinceOrgasmMin >= 0 && sinceOrgasmMin < 3));
 
   const tshTarget = clamp(
@@ -222,7 +224,7 @@ export function heartbeat(io: IO): void {
     MAX_ACTH_PG_ML,
   );
 
-  const prlFloor = nsfwEnabled && mammary.lactating
+  const prlFloor = nsfwLactationEnabled && mammary.lactating
     ? Math.max(prolactinBasalNgMl, LACTATION_BASAL_PRL_NG_ML)
     : prolactinBasalNgMl;
   const sucklingPrlDrive = effectiveStimulationMin > 0

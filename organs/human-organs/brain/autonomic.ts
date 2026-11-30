@@ -14,8 +14,8 @@
  *   4. 清醒期强烈疼痛/不适与性高潮推动一过性交感升高，但高潮不置 `startleActive`。
  */
 import {
-  getDefaultCoreBaselineC, getNsfwSetting, getThermalProfile, hasParameterOverride,
-  loadParameters, requireParameter,
+  getDefaultCoreBaselineC, getNsfwLactationSetting, getNsfwSexualSetting, getThermalProfile,
+  hasParameterOverride, loadParameters, requireParameter,
 } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../sexual-response/response.ts';
 import {
@@ -133,8 +133,12 @@ export function heartbeat(io: AutonomicIo): void {
   const sleep = io.read('sleep');
   const prevSleeping = sleep?.sleeping === true;
   const sleepStage = readSleepStage(sleep?.sleepStage, prevSleeping);
-  const nsfwEnabled = getNsfwSetting() !== false;
-  const evalResult = evaluateSleepWakeSignals(io, { sleepStage, nsfwEnabled });
+  const nsfwEnabled = getNsfwSexualSetting() !== false;
+  const evalResult = evaluateSleepWakeSignals(io, {
+    sleepStage,
+    nsfwSexualEnabled: nsfwEnabled,
+    nsfwLactationEnabled: getNsfwLactationSetting() !== false,
+  });
   const dtMin = Math.max(0, finiteOr(io.dt, 60) / 60);
 
   const startleTriggered = prevSleeping
@@ -150,7 +154,8 @@ export function heartbeat(io: AutonomicIo): void {
       pinealMelatoninRelative: pineal?.melatoninRelative,
       hasPineal: pineal !== undefined,
       dtMin,
-      nsfwEnabled,
+      nsfwSexualEnabled: nsfwEnabled,
+      nsfwLactationEnabled: getNsfwLactationSetting() !== false,
       signals: evalResult,
     }).sleeping;
 

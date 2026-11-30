@@ -375,7 +375,7 @@ test('body_act rejects sex and orgasm and omits them from schema when defaultNsf
     const result = await tools.body_act.execute(args, fakeExec({ sessionId: 'session-nsfw-off', callId }));
     assert.equal(result.ok, false);
     assert.equal(result.statusCode, 400);
-    assert.equal(result.receipt.error, 'NSFW actions are disabled for this body');
+    assert.equal(result.receipt.error, 'NSFW actions are disabled for this body (nsfwSexual is false)');
   }
 
   assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')).pendingActionIds, []);

@@ -10,7 +10,7 @@
  *   （`femalePostOrgasmPauseMin`），持续刺激可连续唤起与多次高潮，刺激停止后平滑进入
  *   `resolution` 与温热余韵 `afterglowMm`（高潮跃升至 80 mm，半衰期 22 min）。
  */
-import { getNsfwSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'sexualResponse';
 export const actionTypes = ['sex', 'orgasm'];
@@ -199,7 +199,7 @@ export function evaluateSexualRelease({
     : simMin - lastOrgasmAtSimMin;
   const effectiveRefractoryMin = resolveEffectiveRefractoryMin({ ovaries, testes, pituitary });
   const refractory = sincePreviousOrgasm < effectiveRefractoryMin;
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwEnabled = getNsfwSexualSetting() !== false;
 
   const voluntaryRelease = nsfwEnabled
     && !refractory
@@ -255,7 +255,7 @@ export function heartbeat(io: IO): void {
     }
   }
 
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwEnabled = getNsfwSexualSetting() !== false;
   const attemptedOrgasm = hasOrgasmAction(io.actions);
   if (releaseInfo.released) {
     lastOrgasmAtSimMin = simMin;

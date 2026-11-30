@@ -19,7 +19,7 @@
  *     被压住的 `sleepBacklog` 顺延至随后非紧急轮次补发。
  * - 严格无数字输出与滞回指数退避（普通 20→240 min、紧急/重要 5→60 min）。
  */
-import { getNsfwSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 import {
   DYSPNEA_CRISIS_MM,
   evaluateSleepTransition,
@@ -677,7 +677,8 @@ function observeCoreSignals(
 function observeExpandedSignals(
   io: IO,
   options: {
-    nsfwEnabled: boolean;
+    nsfwSexualEnabled: boolean;
+    nsfwLactationEnabled: boolean;
     suppressBowel: boolean;
     suppressSleepiness: boolean;
     suppressMammary: boolean;
@@ -706,11 +707,11 @@ function observeExpandedSignals(
     sweatDamp: finiteOr(reading?.sweatDampMm, 0),
     stress: finiteOr(reading?.stressMm, 0),
     sleepiness: options.suppressSleepiness ? 0 : finiteOr(reading?.sleepinessMm, 0),
-    mammaryFullness: !options.nsfwEnabled || options.suppressMammary
+    mammaryFullness: !options.nsfwLactationEnabled || options.suppressMammary
       ? 0
       : finiteOr(rawMammaryFullness, 0),
-    sexualArousal: options.nsfwEnabled ? finiteOr(reading?.sexualArousalMm, 0) : 0,
-    libido: options.nsfwEnabled ? finiteOr(reading?.libidoMm, 0) : 0,
+    sexualArousal: options.nsfwSexualEnabled ? finiteOr(reading?.sexualArousalMm, 0) : 0,
+    libido: options.nsfwSexualEnabled ? finiteOr(reading?.libidoMm, 0) : 0,
   };
 
   const result = {} as ObservedExpanded;
@@ -1255,13 +1256,18 @@ export function heartbeat(io: IO): void {
     : sleep?.sleepStage === 'light' || sleep?.sleepStage === 'deep' || sleep?.sleepStage === 'rem'
       ? sleep.sleepStage
       : 'light';
-  const nsfwEnabled = getNsfwSetting() !== false;
 
   const evalIo = {
     read: (partId: string) => io.read(partId as never) as Readonly<Record<string, unknown>> | undefined,
     actions: io.actions,
   };
-  const evalResult = evaluateSleepWakeSignals(evalIo, { sleepStage, nsfwEnabled });
+  const nsfwSexualEnabled = getNsfwSexualSetting() !== false;
+  const nsfwLactationEnabled = getNsfwLactationSetting() !== false;
+  const evalResult = evaluateSleepWakeSignals(evalIo, {
+    sleepStage,
+    nsfwSexualEnabled,
+    nsfwLactationEnabled,
+  });
   let wakeReason: Exclude<WakeEvent, 'none'> | null = null;
   if (prevSleeping) {
     const pineal = io.read('pineal');
@@ -1273,7 +1279,8 @@ export function heartbeat(io: IO): void {
       pinealMelatoninRelative: pineal?.melatoninRelative,
       hasPineal: pineal !== undefined,
       dtMin: Math.max(0, finiteOr(io.dt, 60) / 60),
-      nsfwEnabled,
+      nsfwSexualEnabled,
+      nsfwLactationEnabled,
       signals: evalResult,
     });
     wakeReason = transition.sleeping || transition.wakeEvent === 'none'
@@ -1299,12 +1306,13 @@ export function heartbeat(io: IO): void {
 
   const observedCore = observeCoreSignals(io, suppressUrinary);
   const observedExpanded = observeExpandedSignals(io, {
-    nsfwEnabled,
+    nsfwSexualEnabled,
+    nsfwLactationEnabled,
     suppressBowel,
     suppressSleepiness,
     suppressMammary,
   });
-  const observedExtensible = observeExtensibleSensations(io, nsfwEnabled);
+  const observedExtensible = observeExtensibleSensations(io, nsfwSexualEnabled || nsfwLactationEnabled);
 
   let normalRelieved = false;
   let urgentRelieved = false;
@@ -1352,8 +1360,8 @@ export function heartbeat(io: IO): void {
 
   const involuntaryVoidTriggered = involuntaryVoidedMl > 0 && prevInvoluntaryVoidedMl <= 0;
   const sexualResponse = io.read('sexualResponse');
-  const sexualOrgasmPhase = nsfwEnabled && sexualResponse?.phase === 'orgasm';
-  const curLastOrgasmAtSimMin = nsfwEnabled
+  const sexualOrgasmPhase = nsfwSexualEnabled && sexualResponse?.phase === 'orgasm';
+  const curLastOrgasmAtSimMin = nsfwSexualEnabled
     ? finiteOrNull(sexualResponse?.lastOrgasmAtSimMin)
     : null;
   if (
@@ -1363,7 +1371,7 @@ export function heartbeat(io: IO): void {
   ) {
     session.lastOrgasmAtSimMin = curLastOrgasmAtSimMin;
   }
-  const orgasmEventTriggered = nsfwEnabled
+  const orgasmEventTriggered = nsfwSexualEnabled
     && !stillSleeping
     && curLastOrgasmAtSimMin !== null
     && curLastOrgasmAtSimMin !== (session.lastOrgasmAtSimMin ?? null);
@@ -1386,7 +1394,7 @@ export function heartbeat(io: IO): void {
     }
   }
 
-  const curLastAttemptedAt = nsfwEnabled
+  const curLastAttemptedAt = nsfwSexualEnabled
     ? finiteOrNull(sexualResponse?.lastAttemptedOrgasmAtSimMin)
     : null;
   if (
@@ -1397,7 +1405,7 @@ export function heartbeat(io: IO): void {
     session.lastAttemptedOrgasmAtSimMin = curLastAttemptedAt;
   }
   const curBlockReason = sexualResponse?.lastOrgasmBlockReason;
-  const blockedOrgasmReason: 'below_threshold' | 'refractory' | null = nsfwEnabled
+  const blockedOrgasmReason: 'below_threshold' | 'refractory' | null = nsfwSexualEnabled
     && !stillSleeping
     && curLastAttemptedAt !== null
     && curLastAttemptedAt !== (session.lastAttemptedOrgasmAtSimMin ?? null)

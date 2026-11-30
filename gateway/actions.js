@@ -69,14 +69,17 @@ export function pruneActions(current, nowMs, maxActionRecords, actionRetentionMs
   return { ...current, actions };
 }
 
-const NSFW_ACTIONS = new Set(['sex', 'orgasm', 'express_milk', 'breastfeed']);
+const NSFW_SEXUAL_ACTIONS = new Set(['sex', 'orgasm']);
+const NSFW_LACTATION_ACTIONS = new Set(['express_milk', 'breastfeed']);
+const NSFW_ACTIONS = new Set([...NSFW_SEXUAL_ACTIONS, ...NSFW_LACTATION_ACTIONS]);
 
 export function createActionQueue({
   store,
   now,
   heartbeatIntervalMs,
   requireBinding = false,
-  isNsfwEnabled = () => false,
+  isNsfwSexualEnabled = () => false,
+  isNsfwLactationEnabled = () => false,
 }) {
   const actionHandlers = new Map();
 
@@ -90,7 +93,8 @@ export function createActionQueue({
   }
 
   function capabilities() {
-    const allowNsfw = Boolean(isNsfwEnabled(store.current));
+    const checkpoint = store.current;
+    const allowNsfw = Boolean(isNsfwSexualEnabled(checkpoint) || isNsfwLactationEnabled(checkpoint));
     return Object.fromEntries(
       [...actionHandlers]
         .filter(([type]) => allowNsfw || !NSFW_ACTIONS.has(type))
@@ -188,10 +192,16 @@ export function createActionQueue({
         };
       }
     }
-    if (NSFW_ACTIONS.has(action.type) && !isNsfwEnabled(checkpoint)) {
+    if (NSFW_SEXUAL_ACTIONS.has(action.type) && !isNsfwSexualEnabled(checkpoint)) {
       return {
         statusCode: 403,
-        body: { error: `Action ${action.type} is disabled when nsfw is false`, nsfw: false },
+        body: { error: `Action ${action.type} is disabled when nsfwSexual is false`, nsfwSexual: false },
+      };
+    }
+    if (NSFW_LACTATION_ACTIONS.has(action.type) && !isNsfwLactationEnabled(checkpoint)) {
+      return {
+        statusCode: 403,
+        body: { error: `Action ${action.type} is disabled when nsfwLactation is false`, nsfwLactation: false },
       };
     }
     if (!actionHandlers.has(action.type)) {
