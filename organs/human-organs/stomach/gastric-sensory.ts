@@ -3,8 +3,8 @@
  * P0 没有消费者；P1 由 `brain/interoception.ts` 读取，但仍没有通知或会话消费者。
  *
  * 直接证据：无。`source-index.csv` 没有胃壁张力或机械感受末梢的人体测量；
- * `stomachSensory.referenceVolumeMl`（1000 mL）与 `stomachSensory.response.exponent`（1）
- * 都是 `design`，不是人体拟合。
+ * `stomachSensory.referenceVolumeMl`（500 mL，M45 调参后的工程值，原 1000）与
+ * `stomachSensory.response.exponent`（1）都是 `design`，不是人体拟合。
  *
  * 相关但不能替代：`SRC-LEVINE-2015` / `levine-2015`
  * （`organs/human-organs/stomach/references/notes/levine-2015.md`；原文定位 Table 1 与 Methods 第 3 节，

@@ -23,20 +23,20 @@
     {
       "id": "interoception.hunger.ghrelinGain",
       "unit": "mm/1",
-      "value": 50,
+      "value": 20,
       "status": "design",
       "range": [0, 200],
       "source": null,
-      "note": "相对浓度每变化 1 个单位；设计值，不是人体拟合"
+      "note": "相对浓度每变化 1 个单位；设计值，不是人体拟合。±20（原 ±50）为 M42 诊断后的工程调参值：±50 让餐后 ghrelin 抑制经镜像在饿/饱两侧各注入 35–50 mm 假读数"
     },
     {
       "id": "interoception.fullness.ghrelinGain",
       "unit": "mm/1",
-      "value": -50,
+      "value": -20,
       "status": "design",
       "range": [-200, 0],
       "source": null,
-      "note": "相对浓度每变化 1 个单位；设计值，不是人体拟合"
+      "note": "相对浓度每变化 1 个单位；设计值，不是人体拟合。±20（原 ±50）为 M42 诊断后的工程调参值：±50 让餐后 ghrelin 抑制经镜像在饿/饱两侧各注入 35–50 mm 假读数"
     },
     {
       "id": "interoception.hunger.mechanicalGain",
@@ -50,11 +50,11 @@
     {
       "id": "interoception.fullness.mechanicalGain",
       "unit": "mm/1",
-      "value": 100,
+      "value": 43,
       "status": "design",
       "range": [0, 200],
       "source": null,
-      "note": "机械输入 0–1 对饱满的线性斜率；设计值"
+      "note": "机械输入 0–1 对饱满的线性斜率；设计值。43（原 100）为 M42 诊断后的工程调参值：参考量降到 500 mL 后斜率 100 会让 ≥500 mL 餐的机械单项顶满 100 mm 并钳位饱腹感 2 h+"
     },
     {
       "id": "interoception.hunger.nutrientGain",

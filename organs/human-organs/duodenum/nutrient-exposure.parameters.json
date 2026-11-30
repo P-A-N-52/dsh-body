@@ -5,11 +5,11 @@
     {
       "id": "duodenum.exposure.timeConstantMin",
       "unit": "min",
-      "value": 10,
+      "value": 20,
       "status": "design",
       "range": [1, 120],
       "source": null,
-      "note": "一阶滤波时间常数；用于 P0 重放，不是人体测量"
+      "note": "一阶滤波时间常数；用于 P0 重放，不是人体测量。20 min（原 10 min）为 M42 诊断后的工程调参值：降低营养暴露峰值、拉长平台，让饱感消退更平缓"
     },
     {
       "id": "duodenum.salivaryAmylaseGain",

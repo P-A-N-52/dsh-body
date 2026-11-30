@@ -23,7 +23,7 @@
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `stomachSensory.referenceVolumeMl` | `1000` | `mL` | `design` | 无 | — |
+| `stomachSensory.referenceVolumeMl` | `500` | `mL` | `design` | 无 | — |
 | `stomachSensory.response.exponent` | `1` | `1` | `design` | 无 | — |
 
 ### ghrelin.parameters.json
@@ -41,7 +41,7 @@
 | `stomachGhrelin.distensionGain` | `0.3` | `1` | `design` | 无 | — |
 | `stomachGhrelin.nutrientGain` | `0.3` | `min/kcal` | `design` | 无 | — |
 | `stomachGhrelin.intakeGain` | `0.4` | `1` | `design` | 无 | — |
-| `stomachGhrelin.referenceIntakeKcal` | `250` | `kcal` | `design` | 无 | — |
+| `stomachGhrelin.referenceIntakeKcal` | `700` | `kcal` | `design` | 无 | — |
 
 ### motility.parameters.json
 
@@ -188,7 +188,7 @@ transfer stomach → smallIntestine: Ec
 
 摄入轮只抑制相对浓度并清零计时，不同时执行上升；经 `parseIntake` 判为非法的动作整条忽略，纯水与合法的 0 kcal 饮料不触发能量摄入项抑制、也不重置空腹计时，但仍可能受机械扩张与十二指肠营养暴露项的抑制。`parseIntake` 要求 `volumeMl` 为有限正数；`eat` 还要求有限非负 `energyKcal` 与 `mealKind ∈ {liquid, solid, mixed}`；`drink.energyKcal` 缺省为 0，给出时必须是有限非负数；可选 `durationMin` 与 `carbohydrateG` 给出时必须是有限非负数。轮初计时缺失、负值或非有限时按 0，相对浓度缺失或非有限时按基线 1。`actionTypes = ['eat', 'drink']` 只是声明，脚本复用 `motility-core.parseIntake` 做与胃完全相同的合法性校验，再检查能量是否大于 0。
 
-上升是空腹时长驱动的工程曲线：`onsetMin` 之前保持原有的向基线恢复，之后目标值按表观半时逼近 `peak`，浓度随之饱和，不会无界增长。在胃机械与营养输入为 0、沿用当前 `interoception` 参数试算时，约 6.3 h 达到 `hunger = 65 mm` 明显档、约 12.1 h 达到 85 mm 强档，20 h 时约 `G = 1.80`、`hunger = 90 mm`。这些是设计试算，不是临床阈值或论文曲线；实际通知还受会话绑定、档位与逐级退避冷却约束（已取消小时/每日硬配额），没有绑定会话时不发提醒。
+上升是空腹时长驱动的工程曲线：`onsetMin` 之前保持原有的向基线恢复，之后目标值按表观半时逼近 `peak`，不会无界增长。胃机械与营养输入为 0 时，`hunger` 读数 = 50 + 20×(G−1)（`hungerGhrelinGain = 20`）；空腹 20 h 时约 `G = 1.79`、`hunger ≈ 66 mm`。这些是设计试算，不是临床阈值或论文曲线；实际通知还受会话绑定、档位与逐级退避冷却约束（已取消小时/每日硬配额），没有绑定会话时不发提醒。
 
 旧存档缺少 `minutesSinceEnergyIntake` 时由 `initialState` 补 0；保留原 `relativeConcentration`，从升级时刻重新累计，不根据 `lastIntakeAt`、存档 `simulatedSeconds` 或当前浓度反推过去空腹时长。升级第一轮不会凭空出现高饥饿；后续重启保留该字段，不反复清零。
 
@@ -217,7 +217,7 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 
 | 参数 ID | 值 | 单位 | 状态 | 来源 |
 | --- | --- | --- | --- | --- |
-| `stomachSensory.referenceVolumeMl` | 1000 | `mL` | `design` | — |
+| `stomachSensory.referenceVolumeMl` | 500 | `mL` | `design` | — |
 | `stomachSensory.response.exponent` | 1 | `1` | `design` | — |
 
 ### 与其他器官的接口
@@ -251,7 +251,7 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 
 ## 5. 当前限制
 
-- **饥饿素上升是工程曲线**：`stomachGhrelin` 按距上次含能摄入的分钟数驱动上升，180 min 后开始、`peak = 1.8` 饱和；时间驱动、起始延迟、峰值和时间常数均为 `design`、`source: null`，不是人体测量或论文曲线。约 6.3 h / 12.1 h 到 65 / 85 mm 与 20 h 约 1.80 / 90 mm 都是设计试算，不是临床阈值或已验证结果。
+- **饥饿素上升是工程曲线**：`stomachGhrelin` 按距上次含能摄入的分钟数驱动上升，180 min 后开始、`peak = 1.8` 饱和；时间驱动、起始延迟、峰值和时间常数均为 `design`、`source: null`，不是人体测量或论文曲线。20 h 约 `G = 1.79`、`hunger ≈ 66 mm`（`hungerGhrelinGain = 20` 下的读数试算）都是设计试算，不是临床阈值或已验证结果。
 - **摄入校验与胃一致（自检）**：`stomachGhrelin` 与胃共用 `motility-core.parseIntake`；缺/非法 `volumeMl`、`eat` 的 `energyKcal` / `mealKind`，以及给出时非法的 `durationMin` / `carbohydrateG`，在两边同样被整条忽略，不会出现“胃拒绝、饥饿素接受”的分叉。`ghrelin.ts` import `motility-core.ts` 时会同时加载 `motility.parameters.json`；根清单已由 `hydration.ts` 加载同一文件，去重后不增加唯一参数文件数。
 - **不建模餐时表与餐前预期**：不能按钟点预测下一餐；不建模昼夜节律、能量剂量响应（任何正能量摄入都从 `min(当前值, 谷值)` 按剂量向下抑制，不固定落在谷值）、多日饥饿适应和能量不足病理。
 - **机械感受是代理**：`mechanical` 是归一化充盈代理，不是张力或神经放电；参考量与指数都是 `design`，不是人体拟合。

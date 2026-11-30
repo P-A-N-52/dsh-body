@@ -19,11 +19,11 @@ test('empty stomach maps to zero', () => {
 });
 
 test('reference volume maps to one', () => {
-  assert.equal(round({ volumeMl: 1000 }).mechanical, 1);
+  assert.equal(round({ volumeMl: 500 }).mechanical, 1);
 });
 
 test('half reference maps to 0.5', () => {
-  assert.ok(Math.abs(round({ volumeMl: 500 }).mechanical - 0.5) < 1e-12);
+  assert.ok(Math.abs(round({ volumeMl: 250 }).mechanical - 0.5) < 1e-12);
 });
 
 test('volume above reference clamps to one', () => {

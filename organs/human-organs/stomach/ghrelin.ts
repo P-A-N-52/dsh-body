@@ -24,8 +24,9 @@
  * 0, fasting.peak)`，仍当轮抑制但不再固定落到谷值，剂量越大降得越多；空腹计时清零。
  * 无摄入当轮：`target = clamp(空腹上升目标 − suppression, 0, fasting.peak)`，再按
  * `recovery.apparentHalfTimeMin` 一阶恢复/上升。`distensionGain=0.3`、`nutrientGain=0.3`、
- * `intakeGain=0.4`、`referenceIntakeKcal=250` 全部为 design、`source: null`，不是人体剂量曲线；
- * 两条来源只支撑方向。无摄入且扩张/暴露为 0 时 suppression = 0，轨迹与旧版逐点一致。
+ * `intakeGain=0.4`、`referenceIntakeKcal=700`（原 250，M42 诊断后的工程调参，见参数 note）
+ * 全部为 design、`source: null`，不是人体剂量曲线；两条来源只支撑方向。无摄入且扩张/暴露为 0 时
+ * suppression = 0，轨迹与旧版逐点一致。
  *
  * design（不是人体测量或拟合）
  * - `stomachGhrelin.fasting.baseline=1`、`postmeal.nadir=0.5`、`recovery.apparentHalfTimeMin=90` 全为 design。

@@ -363,7 +363,7 @@ test('Gateway integration: sleep clears exercise, accumulates backlog, raises wa
   assert.equal(state.parts.sleep.sleepStage, 'light');
   assert.equal(state.parts.physicalActivity.remainingExerciseMin, 0);
   assert.equal(state.parts.physicalActivity.intensity, 0);
-  assert.ok(state.parts.interoception.hunger >= 65);
+  assert.ok(state.parts.interoception.hunger >= 60, 'seeded ghrelin 1.5 yields hunger 60 under the 20 mm/1 gain');
   // Marked hunger is suppressed and queued into sleepBacklog while sleeping
   assert.equal(
     gateway.getNotifications().filter((n) => n.mode === 'context').length,

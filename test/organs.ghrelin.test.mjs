@@ -28,7 +28,7 @@ test('an energy-bearing eat lowers ghrelin below nadir by the intake dose', () =
   const next = round({ ...initialState }, [
     { type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'liquid' },
   ]);
-  assert.ok(Math.abs(next.relativeConcentration - 0.34) < 1e-12);
+  assert.ok(Math.abs(next.relativeConcentration - 0.4428571428571429) < 1e-12);
   assert.equal(next.minutesSinceEnergyIntake, 0);
 });
 
@@ -41,7 +41,7 @@ test('a zero-energy eat does not suppress', () => {
 
 test('an energy-bearing drink lowers ghrelin below nadir by the intake dose', () => {
   const next = round({ ...initialState }, [{ type: 'drink', volumeMl: 330, energyKcal: 140 }]);
-  assert.ok(Math.abs(next.relativeConcentration - 0.276) < 1e-12);
+  assert.ok(Math.abs(next.relativeConcentration - 0.42) < 1e-12);
   assert.equal(next.minutesSinceEnergyIntake, 0);
 });
 
@@ -71,7 +71,7 @@ test('a new energy intake lowers a value already below nadir', () => {
   const next = round({ ...initialState, relativeConcentration: 0.3 }, [
     { type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'liquid' },
   ]);
-  assert.ok(Math.abs(next.relativeConcentration - 0.14) < 1e-12);
+  assert.ok(Math.abs(next.relativeConcentration - 0.24285714285714287) < 1e-12);
   assert.equal(next.minutesSinceEnergyIntake, 0);
 });
 
@@ -132,14 +132,14 @@ test('an energy intake resets the clock and suppresses in the same round', () =>
     [{ type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'liquid' }],
   );
   assert.equal(suppressed.minutesSinceEnergyIntake, 0);
-  assert.ok(Math.abs(suppressed.relativeConcentration - 0.34) < 1e-12);
+  assert.ok(Math.abs(suppressed.relativeConcentration - 0.4428571428571429) < 1e-12);
 
   const alreadyLower = round(
     { relativeConcentration: 0.3, minutesSinceEnergyIntake: 500 },
     [{ type: 'drink', volumeMl: 330, energyKcal: 140 }],
   );
   assert.equal(alreadyLower.minutesSinceEnergyIntake, 0);
-  assert.ok(Math.abs(alreadyLower.relativeConcentration - 0.076) < 1e-12);
+  assert.ok(Math.abs(alreadyLower.relativeConcentration - 0.22) < 1e-12);
 });
 
 test('water and non-energy actions keep the same fasting state as no action', () => {
@@ -206,17 +206,17 @@ test('actions the stomach rejects do not suppress ghrelin or reset its clock', (
 
 test('stomach-accepted intake actions keep supplying energy to ghrelin', () => {
   const cases = [
-    ['liquid eat', { type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'liquid' }, 0.34],
+    ['liquid eat', { type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'liquid' }, 0.4428571428571429],
     ['solid eat with duration and carbohydrate', {
       type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'solid', durationMin: 10, carbohydrateG: 20,
-    }, 0.34],
+    }, 0.4428571428571429],
     ['mixed eat with zero duration', {
       type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'mixed', durationMin: 0,
-    }, 0.34],
+    }, 0.4428571428571429],
     ['energy drink with duration and carbohydrate', {
       type: 'drink', volumeMl: 330, energyKcal: 140, durationMin: 2, carbohydrateG: 35,
-    }, 0.276],
-    ['energy drink without optional fields', { type: 'drink', volumeMl: 330, energyKcal: 140 }, 0.276],
+    }, 0.42],
+    ['energy drink without optional fields', { type: 'drink', volumeMl: 330, energyKcal: 140 }, 0.42],
   ];
 
   for (const [label, action, expected] of cases) {
@@ -246,12 +246,13 @@ test('duodenum nutrient exposure suppresses ghrelin without any intake', () => {
 });
 
 test('intake suppression is dose dependent and can reach zero', () => {
-  const doses = [100, 250, 500].map((energyKcal) => round({ ...initialState }, [
+  const doses = [100, 250, 500, 1250].map((energyKcal) => round({ ...initialState }, [
     { type: 'eat', volumeMl: 100, energyKcal, mealKind: 'liquid' },
   ]).relativeConcentration);
-  assert.ok(Math.abs(doses[0] - 0.34) < 1e-12);
-  assert.ok(Math.abs(doses[1] - 0.1) < 1e-12);
-  assert.ok(Math.abs(doses[2]) < 1e-12);
+  assert.ok(Math.abs(doses[0] - 0.4428571428571429) < 1e-12);
+  assert.ok(Math.abs(doses[1] - 0.35714285714285715) < 1e-12);
+  assert.ok(Math.abs(doses[2] - 0.2142857142857144) < 1e-12);
+  assert.ok(Math.abs(doses[3]) < 1e-12);
 });
 
 test('distension, nutrient exposure and intake add to the suppression', () => {
@@ -312,7 +313,7 @@ test('ghrelin feedback parameters are design placeholders', () => {
     ['stomachGhrelin.distensionGain', 0.3],
     ['stomachGhrelin.nutrientGain', 0.3],
     ['stomachGhrelin.intakeGain', 0.4],
-    ['stomachGhrelin.referenceIntakeKcal', 250],
+    ['stomachGhrelin.referenceIntakeKcal', 700],
   ]) {
     const parameter = byId[parameterId];
     assert.ok(parameter, `${parameterId} must be declared`);
@@ -322,9 +323,9 @@ test('ghrelin feedback parameters are design placeholders', () => {
   }
 });
 
-test('maximum distension, exposure and a 500 kcal intake reach zero', () => {
+test('maximum distension, exposure and a 1750 kcal intake reach zero', () => {
   const next = round({ ...initialState }, [
-    { type: 'eat', volumeMl: 100, energyKcal: 500, mealKind: 'liquid' },
+    { type: 'eat', volumeMl: 100, energyKcal: 1750, mealKind: 'liquid' },
   ], {
     stomachSensory: { mechanical: 1 },
     duodenum: { nutrientExposure: 1 },
