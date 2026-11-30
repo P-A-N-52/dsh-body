@@ -1261,3 +1261,29 @@ test('getNsfwSetting hides sexualArousalMm, libidoMm, and mammary fullness from 
   assert.equal(shown.mammaryFullnessMm, 85);
   assert.equal(shown.discomfort, 50);
 });
+
+test('libidoMm follows nsfwSexual while mammaryFullnessMm follows nsfwLactation independently', (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // lactation-only body: libido silenced, mammary fullness still readable.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: true });
+  const lactationOnly = round({
+    sexualResponse: { arousalMm: 90 },
+    testes: { testosteroneRelative: 1.5 },
+    mammaryGlands: { fullnessMm: 85 },
+  });
+  assert.equal(lactationOnly.libidoMm, 0);
+  assert.equal(lactationOnly.sexualArousalMm, 0);
+  assert.equal(lactationOnly.mammaryFullnessMm, 85);
+
+  // sexual-only body: the mirror image.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: false });
+  const sexualOnly = round({
+    sexualResponse: { arousalMm: 90 },
+    testes: { testosteroneRelative: 1.5 },
+    mammaryGlands: { fullnessMm: 85 },
+  });
+  assert.ok(sexualOnly.libidoMm > 0);
+  assert.equal(sexualOnly.sexualArousalMm, 90);
+  assert.equal(sexualOnly.mammaryFullnessMm, 0);
+});

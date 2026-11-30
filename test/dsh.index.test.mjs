@@ -784,3 +784,43 @@ test('apply keeps a non-loaded boundSessionId across boot and preserves cold-sta
 
   await disposeAll();
 });
+
+test('apply forwards nsfwSexual and nsfwLactation plugin config to body_act enum and body_bind receipt', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-index-nsfw-'));
+  const home = join(dir, 'profile');
+  const statePath = join(dir, 'state', 'body-state.json');
+  const manifestPath = setupManifest(dir);
+
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+
+  const { ctx, registeredTools, disposeAll } = makeContext(home, new Map());
+  t.after(async () => {
+    await disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await apply(ctx, { manifestPath, statePath, port: 0, nsfwSexual: false, nsfwLactation: true });
+
+  const actEnum = registeredTools.get('body_act').parameters.properties.type.enum;
+  assert.equal(actEnum.includes('sex'), false);
+  assert.equal(actEnum.includes('express_milk'), true);
+  assert.equal(actEnum.includes('breastfeed'), true);
+
+  assert.match(
+    registeredTools.get('body_act').parameters.properties.durationMin.description,
+    /exercise, express_milk, or breastfeed/,
+  );
+
+  const bindResult = await registeredTools.get('body_bind').execute(
+    { action: 'bind' },
+    { agent: { session: { id: 'session-a' } } },
+  );
+  assert.equal(bindResult.ok, true);
+  assert.equal(bindResult.bound, true);
+  assert.equal(bindResult.nsfwSexual, false);
+  assert.equal(bindResult.nsfwLactation, true);
+  assert.equal(bindResult.nsfw, true);
+
+  await disposeAll();
+});

@@ -1208,9 +1208,16 @@ export function createBodyTools(gateway, options = {}) {
     enumerable: true,
     configurable: true,
     get() {
-      return isNsfwSexualEnabled(gateway)
-        ? 'Optional explicit override: exercise, sex, express_milk, or breastfeed duration in minutes; intake duration otherwise. Omit when passing description.'
-        : 'Optional explicit override: exercise duration in minutes when type is exercise; intake duration otherwise. Omit when passing description.';
+      const nsfwSexual = isNsfwSexualEnabled(gateway);
+      const nsfwLactation = isNsfwLactationEnabled(gateway);
+      const kinds = nsfwSexual && nsfwLactation
+        ? 'exercise, sex, express_milk, or breastfeed'
+        : nsfwSexual
+          ? 'exercise or sex'
+          : nsfwLactation
+            ? 'exercise, express_milk, or breastfeed'
+            : 'exercise';
+      return `Optional explicit override: ${kinds} duration in minutes; intake duration otherwise. Omit when passing description.`;
     },
   });
 

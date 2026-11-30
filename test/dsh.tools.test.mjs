@@ -31,9 +31,13 @@ async function startBody(t, {
   profile,
   parameters,
   defaultNsfw = false,
+  defaultNsfwSexual,
+  defaultNsfwLactation,
   requireBinding = false,
   active,
   nsfw,
+  nsfwSexual,
+  nsfwLactation,
   boundSessionId,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-tools-'));
@@ -43,6 +47,8 @@ async function startBody(t, {
     ...(parameters !== undefined ? { parameters } : {}),
     ...(active !== undefined ? { active } : {}),
     ...(nsfw !== undefined ? { nsfw } : {}),
+    ...(nsfwSexual !== undefined ? { nsfwSexual } : {}),
+    ...(nsfwLactation !== undefined ? { nsfwLactation } : {}),
     ...(boundSessionId !== undefined ? { boundSessionId } : {}),
   };
   writeFileSync(statePath, JSON.stringify(seed));
@@ -56,6 +62,8 @@ async function startBody(t, {
     now: () => 0,
     requireBinding,
     defaultNsfw,
+    ...(defaultNsfwSexual !== undefined ? { defaultNsfwSexual } : {}),
+    ...(defaultNsfwLactation !== undefined ? { defaultNsfwLactation } : {}),
   });
   t.after(async () => {
     await gateway.stop();
@@ -1344,4 +1352,70 @@ test('body_state surfaces discomfort focus, wakeEvent, reward wanting/satiety, a
   assertNoDigits(metabolism, 'calc-urgent');
   assert.ok(metabolism.feelings.some((f) => f.area === 'metabolism' && f.level === 'urgent' && f.feeling.includes('麻木')));
   assert.ok(metabolism.feelings.some((f) => f.area === 'metabolism' && f.level === 'urgent' && f.feeling.includes('混浊')));
+});
+
+test('body_state focus redaction and feelings follow the per-category switches', async (t) => {
+  const parts = {
+    interoception: {
+      hunger: 30,
+      sexualArousalMm: 92,
+      libidoMm: 88,
+      mammaryFullnessMm: 86,
+    },
+    sexualResponse: { phase: 'plateau', arousalMm: 92 },
+    mammaryGlands: { fullnessMm: 86 },
+  };
+
+  // lactation-only body: sexual focus redacts, mammary focus stays visible.
+  const lactationOnly = await startBody(t, {
+    parts,
+    nsfw: false,
+    nsfwLactation: true,
+  });
+  const sexFocus = await lactationOnly.tools.body_state.execute({ focus: 'sex' }, fakeExec({ callId: 'lo-sex' }));
+  assert.equal(sexFocus.status, 'active');
+  assert.equal(sexFocus.feelings, null);
+  assert.equal(sexFocus.summary, '该感知功能当前未开启。');
+  const arousalFocus = await lactationOnly.tools.body_state.execute({ focus: 'libido' }, fakeExec({ callId: 'lo-libido' }));
+  assert.equal(arousalFocus.feelings, null);
+  const milkFocus = await lactationOnly.tools.body_state.execute({ focus: 'milk' }, fakeExec({ callId: 'lo-milk' }));
+  assert.ok(Array.isArray(milkFocus.feelings) && milkFocus.feelings.some((f) => f.area === 'mammary'));
+  const bareNsfwFocus = await lactationOnly.tools.body_state.execute({ focus: 'nsfw' }, fakeExec({ callId: 'lo-nsfw' }));
+  assert.ok(Array.isArray(bareNsfwFocus.feelings) && bareNsfwFocus.feelings.length >= 1);
+
+  // sexual-only body: the mirror image.
+  const sexualOnly = await startBody(t, {
+    parts,
+    nsfw: false,
+    nsfwSexual: true,
+  });
+  const sexVisible = await sexualOnly.tools.body_state.execute({ focus: 'sex' }, fakeExec({ callId: 'so-sex' }));
+  assert.ok(Array.isArray(sexVisible.feelings) && sexVisible.feelings.some((f) => f.area === 'sexual'));
+  const milkHidden = await sexualOnly.tools.body_state.execute({ focus: 'mammaryGlands' }, fakeExec({ callId: 'so-milk' }));
+  assert.equal(milkHidden.feelings, null);
+
+  // body_act enum and 400 messages follow the same split.
+  const lactEnum = lactationOnly.tools.body_act.parameters.properties.type.enum;
+  assert.equal(lactEnum.includes('sex'), false);
+  assert.equal(lactEnum.includes('express_milk'), true);
+  const sexEnum = sexualOnly.tools.body_act.parameters.properties.type.enum;
+  assert.equal(sexEnum.includes('sex'), true);
+  assert.equal(sexEnum.includes('express_milk'), false);
+
+  assert.match(
+    lactationOnly.tools.body_act.parameters.properties.durationMin.description,
+    /exercise, express_milk, or breastfeed/,
+  );
+  assert.match(
+    sexualOnly.tools.body_act.parameters.properties.durationMin.description,
+    /exercise or sex/,
+  );
+
+  const blockedSex = await sexualOnly.tools.body_act.execute(
+    { type: 'express_milk' },
+    fakeExec({ sessionId: 'so-session', callId: 'so-milk-act' }),
+  );
+  assert.equal(blockedSex.ok, false);
+  assert.equal(blockedSex.statusCode, 400);
+  assert.equal(blockedSex.receipt.error, 'NSFW actions are disabled for this body (nsfwLactation is false)');
 });

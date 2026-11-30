@@ -1092,6 +1092,16 @@ test('per-category nsfw getters split independently and fall back to the legacy 
     assert.equal(getNsfwCategorySetting('sexual'), true);
     assert.equal(getNsfwCategorySetting('lactation'), false);
     assert.throws(() => getNsfwCategorySetting('other'), /Unknown nsfw category/);
+
+    // the deprecated union alias stays consistent under split keys
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: false });
+    assert.equal(getNsfwSetting(), true);
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: true });
+    assert.equal(getNsfwSetting(), true);
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: false });
+    assert.equal(getNsfwSetting(), false);
+    setWorkerParameterConfig({ nsfwSexual: false, nsfwLactation: true });
+    assert.equal(getNsfwSetting(), true);
   } finally {
     setWorkerParameterConfig();
   }
