@@ -15,7 +15,7 @@
  * - `SRC-DIJK-1995` (dijk-1995.md)：深睡慢波由高睡眠压力主导，后期及昼夜生物夜相位后移向 REM；
  * - `SRC-PHILLIPS-2007` (phillips-2007.md)：醒-睡双向切换开关与阈值滞回方向。
  */
-import { getNsfwSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export type SleepStage = 'awake' | 'light' | 'deep' | 'rem';
 export type WakeEvent = 'none' | 'natural' | 'action' | 'important' | 'startle' | 'speech';
@@ -132,9 +132,10 @@ function shouldWakeNaturally(pressure: number, duration: number, melatonin: numb
 
 export function evaluateSleepWakeSignals(
   io: WakeEvalIo,
-  options: { sleepStage: SleepStage; nsfwEnabled?: boolean },
+  options: { sleepStage: SleepStage; nsfwSexualEnabled?: boolean; nsfwLactationEnabled?: boolean },
 ): WakeEvaluationResult {
-  const nsfwEnabled = options.nsfwEnabled ?? (getNsfwSetting() !== false);
+  const nsfwSexualEnabled = options.nsfwSexualEnabled ?? (getNsfwSexualSetting() !== false);
+  const nsfwLactationEnabled = options.nsfwLactationEnabled ?? (getNsfwLactationSetting() !== false);
   let hasSleepAction = false;
   let hasWakeUpAction = false;
   let wakeUpReason: 'speech' | 'action' | null = null;
@@ -220,11 +221,17 @@ export function evaluateSleepWakeSignals(
     ['muscleFatigue', finiteOr(intero?.muscleFatigueMm, 0)],
     ['sweatDamp', finiteOr(intero?.sweatDampMm, 0)],
     ['stress', finiteOr(intero?.stressMm, 0)],
-    ...(nsfwEnabled
+    ...(nsfwSexualEnabled || nsfwLactationEnabled
       ? ([
-        ['mammaryFullness', finiteOr(intero?.mammaryFullnessMm ?? mammary?.fullnessMm, 0)],
-        ['sexualArousal', finiteOr(intero?.sexualArousalMm, 0)],
-        ['libido', finiteOr(intero?.libidoMm, 0)],
+        ...(nsfwLactationEnabled
+          ? [['mammaryFullness', finiteOr(intero?.mammaryFullnessMm ?? mammary?.fullnessMm, 0)] as [string, number]]
+          : []),
+        ...(nsfwSexualEnabled
+          ? ([
+            ['sexualArousal', finiteOr(intero?.sexualArousalMm, 0)],
+            ['libido', finiteOr(intero?.libidoMm, 0)],
+          ] as Array<[string, number]>)
+          : []),
       ] as Array<[string, number]>)
       : []),
   ];
@@ -242,7 +249,7 @@ export function evaluateSleepWakeSignals(
       const entry = rawSensations[key];
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const rec = entry as { intensityMm?: unknown; urgent?: unknown; nsfw?: unknown };
-      if (rec.nsfw === true && !nsfwEnabled) continue;
+      if (rec.nsfw === true && !(nsfwSexualEnabled || nsfwLactationEnabled)) continue;
       if (typeof rec.intensityMm !== 'number' || !Number.isFinite(rec.intensityMm)) continue;
       if (rec.urgent === true && rec.intensityMm >= defaultMarked) {
         emergencyIds.push(`sensation:${key}`);
@@ -276,7 +283,8 @@ interface SleepRoundOptions {
   pinealMelatoninRelative: unknown;
   hasPineal: boolean;
   dtMin: number;
-  nsfwEnabled?: boolean;
+  nsfwSexualEnabled?: boolean;
+  nsfwLactationEnabled?: boolean;
   signals?: WakeEvaluationResult;
 }
 
@@ -289,7 +297,8 @@ export function settleSleepRound(io: WakeEvalIo, options: SleepRoundOptions): {
 } {
   const signals = options.signals ?? evaluateSleepWakeSignals(io, {
     sleepStage: options.sleepStage,
-    nsfwEnabled: options.nsfwEnabled,
+    nsfwSexualEnabled: options.nsfwSexualEnabled,
+    nsfwLactationEnabled: options.nsfwLactationEnabled,
   });
   const { prevSleeping } = options;
   let sleeping = prevSleeping;

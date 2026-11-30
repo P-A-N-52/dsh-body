@@ -9,6 +9,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BASE_ACTION_TYPES,
   NSFW_ACTION_TYPES,
+  NSFW_LACTATION_ACTION_TYPES,
+  NSFW_SEXUAL_ACTION_TYPES,
   TRANSLATABLE_ACTION_TYPES,
   createBodyActionTranslator,
   extractExplicitOverrides,
@@ -23,23 +25,39 @@ export { mealKinds };
 
 const DISALLOWED_PART_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-const NSFW_ONLY_FOCUS_ALIASES = new Set([
-  'nsfw',
+const NSFW_SEXUAL_FOCUS_ALIASES = new Set([
   'sex',
   'orgasm',
   'sexual',
   'sexualresponse',
+  'testes',
+  'epididymis',
+  'arousal',
+  'libido',
+]);
+
+const NSFW_LACTATION_FOCUS_ALIASES = new Set([
   'mammary',
   'mammaryglands',
   'milk',
   'breastfeed',
   'express_milk',
-  'testes',
-  'epididymis',
-  'arousal',
-  'libido',
   'lactation',
 ]);
+
+const NSFW_ONLY_FOCUS_ALIASES = new Set(['nsfw', ...NSFW_SEXUAL_FOCUS_ALIASES, ...NSFW_LACTATION_FOCUS_ALIASES]);
+
+/**
+ * A focus alias is redacted when the category it belongs to is switched off;
+ * the bare `nsfw` alias is redacted only when both categories are off.
+ */
+function focusRedactedFor(lowerFocus, { nsfwSexualEnabled, nsfwLactationEnabled }) {
+  const requiresSexual = NSFW_SEXUAL_FOCUS_ALIASES.has(lowerFocus);
+  const requiresLactation = NSFW_LACTATION_FOCUS_ALIASES.has(lowerFocus);
+  if (requiresSexual && !requiresLactation) return !nsfwSexualEnabled;
+  if (requiresLactation && !requiresSexual) return !nsfwLactationEnabled;
+  return NSFW_ONLY_FOCUS_ALIASES.has(lowerFocus) && !nsfwSexualEnabled && !nsfwLactationEnabled;
+}
 
 const FOCUS_AREA_ALIASES = new Map([
   ['all', 'all'],
@@ -186,7 +204,17 @@ function sanitizeFocusLabel(rawFocus) {
 }
 
 function isNsfwEnabled(gateway) {
-  return Boolean(gateway?.getNsfw?.());
+  return Boolean(gateway?.getNsfw?.() ?? gateway?.getNsfwSexual?.() ?? gateway?.getNsfwLactation?.());
+}
+
+function isNsfwSexualEnabled(gateway) {
+  if (typeof gateway?.getNsfwSexual === 'function') return Boolean(gateway.getNsfwSexual());
+  return isNsfwEnabled(gateway);
+}
+
+function isNsfwLactationEnabled(gateway) {
+  if (typeof gateway?.getNsfwLactation === 'function') return Boolean(gateway.getNsfwLactation());
+  return isNsfwEnabled(gateway);
 }
 
 function getGatewayHealthSafe(gateway) {
@@ -283,16 +311,18 @@ function getExtraActionTypes(gateway) {
 }
 
 function getAllowedActionTypes(gateway) {
-  const nsfwEnabled = isNsfwEnabled(gateway);
+  const nsfwSexual = isNsfwSexualEnabled(gateway);
+  const nsfwLactation = isNsfwLactationEnabled(gateway);
   return [
     ...BASE_ACTION_TYPES,
-    ...(nsfwEnabled ? NSFW_ACTION_TYPES : []),
+    ...((nsfwSexual ? NSFW_SEXUAL_ACTION_TYPES : [])),
+    ...((nsfwLactation ? NSFW_LACTATION_ACTION_TYPES : [])),
     ...getExtraActionTypes(gateway),
   ];
 }
 
-function validateAction(args, extraActionTypes = [], nsfwEnabled = false) {
-  return validateStructuredAction(args, extraActionTypes, nsfwEnabled);
+function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false } = {}) {
+  return validateStructuredAction(args, extraActionTypes, { nsfwSexual, nsfwLactation });
 }
 
 function collectCustomSensations(parts, nsfwEnabled) {
@@ -344,7 +374,7 @@ function collectCustomSensations(parts, nsfwEnabled) {
   return [...entries.values()];
 }
 
-function evaluateAllAreas(snapshot, nsfwEnabled) {
+function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled }) {
   const parts = isPlainRecord(snapshot?.parts) ? snapshot.parts : {};
   const intero = readPart(parts, 'interoception');
   const sleepPart = readPart(parts, 'sleep');
@@ -678,7 +708,7 @@ function evaluateAllAreas(snapshot, nsfwEnabled) {
   if (!sleeping && (wantingMm ?? 0) >= 70) {
     if ((hungerMm ?? 0) >= 60) {
       push('hunger', 'marked', '心里正涌起明显的进食渴求，很想吃点可口的东西。');
-    } else if (!nsfwEnabled) {
+    } else if (!nsfwSexualEnabled) {
       push('stress', 'marked', '心里升起一阵强烈的期待与渴求感，情绪跃跃欲试。');
     }
   }
@@ -697,7 +727,7 @@ function evaluateAllAreas(snapshot, nsfwEnabled) {
     push('reproductive', 'steady', '处于排卵窗口期，小腹一侧隐约有轻微牵扯感。');
   }
 
-  if (nsfwEnabled) {
+  if (nsfwSexualEnabled) {
     const uterineContractionMm = readMm(uterusPart, 'contractionMm') ?? 0;
     if (uterineContractionMm >= 50) {
       push('reproductive', 'marked', '小腹深处伴随节律性收紧与收缩感。');
@@ -708,105 +738,116 @@ function evaluateAllAreas(snapshot, nsfwEnabled) {
     if (pelvicCongestionMm >= 55) {
       push('reproductive', 'mild', '盆腔与下腹一阵温热充盈沉胀。');
     }
+  }
 
+  if (nsfwSexualEnabled || nsfwLactationEnabled) {
     const sexualPart = readPart(parts, 'sexualResponse');
-    const phase = typeof sexualPart?.phase === 'string' ? sexualPart.phase : undefined;
-    const arousalMm = readMm(sexualPart, 'arousalMm') ?? readMm(intero, 'sexualArousalMm');
-    const afterglowMm = readMm(sexualPart, 'afterglowMm') ?? 0;
-    const epididymisPart = readPart(parts, 'epididymis');
-    const ejaculatedMl = readNum(epididymisPart, 'ejaculatedMl') ?? 0;
-    const testosterone = readNum(readPart(parts, 'testes'), 'testosteroneRelative');
-    const libidoMm = readMm(intero, 'libidoMm')
-      ?? (testosterone !== undefined ? clamp(100 * (testosterone - 0.5), 0, 100) : undefined);
     const mammaryPart = readPart(parts, 'mammaryGlands');
-    const mammaryFullnessMm = readMm(mammaryPart, 'fullnessMm') ?? readMm(intero, 'mammaryFullnessMm');
-    const ejectedMilkMl = readNum(mammaryPart, 'ejectedMilkMl') ?? 0;
-    const pendingEjectionCount = Array.isArray(mammaryPart?.pendingEjections)
-      ? mammaryPart.pendingEjections.length
-      : 0;
-    const mammaryLactating = mammaryPart?.lactating === true;
-    const galactorrhea = mammaryPart?.galactorrhea === true;
 
-    const lastOrgasmMin = readNum(sexualPart, 'lastOrgasmAtSimMin');
-    const lastAttemptMin = readNum(sexualPart, 'lastAttemptedOrgasmAtSimMin');
-    const blockReason = typeof sexualPart?.lastOrgasmBlockReason === 'string'
-      ? sexualPart.lastOrgasmBlockReason
-      : 'none';
-    const currentSimSeconds = readNum(snapshot, 'simulatedSeconds');
-    const recentBlockedOrgasm = lastAttemptMin !== undefined
-      && currentSimSeconds !== undefined
-      && (currentSimSeconds / 60) - lastAttemptMin <= 3
-      && (lastOrgasmMin === undefined || lastAttemptMin > lastOrgasmMin)
-      && (blockReason === 'below_threshold' || blockReason === 'refractory');
+    if (nsfwSexualEnabled) {
+      const phase = typeof sexualPart?.phase === 'string' ? sexualPart.phase : undefined;
+      const arousalMm = readMm(sexualPart, 'arousalMm') ?? readMm(intero, 'sexualArousalMm');
+      const afterglowMm = readMm(sexualPart, 'afterglowMm') ?? 0;
+      const epididymisPart = readPart(parts, 'epididymis');
+      const ejaculatedMl = readNum(epididymisPart, 'ejaculatedMl') ?? 0;
+      const testosterone = readNum(readPart(parts, 'testes'), 'testosteroneRelative');
+      const libidoMm = readMm(intero, 'libidoMm')
+        ?? (testosterone !== undefined ? clamp(100 * (testosterone - 0.5), 0, 100) : undefined);
 
-    if (ejaculatedMl > 0) {
-      push('sexual', 'strong', '刚经历过强烈的射精排出，下身阵阵抽动后随之松弛下来。');
-    }
-    if (phase === 'orgasm') {
-      push('sexual', 'strong', '体内正经历强烈的快感波峰，感官高度集中，呼吸紊乱。');
-    } else if (phase === 'refractory') {
-      push('sexual', 'mild', '处于高潮过后的余韵与不应期，身体慵懒微热，反应趋于平缓。');
-    } else if (phase === 'resolution') {
-      if (afterglowMm >= 35) {
-        push('sexual', 'mild', '兴奋退潮后温热余韵尚存，呼吸渐缓、周身松软舒适。');
-      } else if ((arousalMm ?? 0) >= 65) {
-        push('sexual', 'mild', '方才的燥热余波尚未完全平息，感官仍有些敏锐。');
-      } else if ((arousalMm ?? 0) >= 25) {
-        push('sexual', 'mild', '刚才积起的温热敏感正在慢慢回落散去。');
+      const lastOrgasmMin = readNum(sexualPart, 'lastOrgasmAtSimMin');
+      const lastAttemptMin = readNum(sexualPart, 'lastAttemptedOrgasmAtSimMin');
+      const blockReason = typeof sexualPart?.lastOrgasmBlockReason === 'string'
+        ? sexualPart.lastOrgasmBlockReason
+        : 'none';
+      const currentSimSeconds = readNum(snapshot, 'simulatedSeconds');
+      const recentBlockedOrgasm = lastAttemptMin !== undefined
+        && currentSimSeconds !== undefined
+        && (currentSimSeconds / 60) - lastAttemptMin <= 3
+        && (lastOrgasmMin === undefined || lastAttemptMin > lastOrgasmMin)
+        && (blockReason === 'below_threshold' || blockReason === 'refractory');
+
+      if (ejaculatedMl > 0) {
+        push('sexual', 'strong', '刚经历过强烈的射精排出，下身阵阵抽动后随之松弛下来。');
       }
-    } else if (phase === 'plateau' || (arousalMm ?? 0) >= 85) {
-      if ((arousalMm ?? 0) >= 75) {
-        push('sexual', 'strong', '体内翻涌着炽热而饱满的冲动，敏感得仿佛临近顶点，随时可能推过去。');
-      } else {
-        push('sexual', 'marked', '兴奋已积蓄成饱满紧绷的高台，局部阵阵发麻发紧。');
+      if (phase === 'orgasm') {
+        push('sexual', 'strong', '体内正经历强烈的快感波峰，感官高度集中，呼吸紊乱。');
+      } else if (phase === 'refractory') {
+        push('sexual', 'mild', '处于高潮过后的余韵与不应期，身体慵懒微热，反应趋于平缓。');
+      } else if (phase === 'resolution') {
+        if (afterglowMm >= 35) {
+          push('sexual', 'mild', '兴奋退潮后温热余韵尚存，呼吸渐缓、周身松软舒适。');
+        } else if ((arousalMm ?? 0) >= 65) {
+          push('sexual', 'mild', '方才的燥热余波尚未完全平息，感官仍有些敏锐。');
+        } else if ((arousalMm ?? 0) >= 25) {
+          push('sexual', 'mild', '刚才积起的温热敏感正在慢慢回落散去。');
+        }
+      } else if (phase === 'plateau' || (arousalMm ?? 0) >= 85) {
+        if ((arousalMm ?? 0) >= 75) {
+          push('sexual', 'strong', '体内翻涌着炽热而饱满的冲动，敏感得仿佛临近顶点，随时可能推过去。');
+        } else {
+          push('sexual', 'marked', '兴奋已积蓄成饱满紧绷的高台，局部阵阵发麻发紧。');
+        }
+      } else if (phase === 'excitement' || (arousalMm ?? 0) >= 65) {
+        if ((arousalMm ?? 0) >= 45) {
+          push('sexual', 'marked', '明显的燥热与悸动在蔓延，感官变得相当敏锐。');
+        } else if ((arousalMm ?? 0) >= 25) {
+          push('sexual', 'mild', '体内的温热和躁动感正在稳步爬升，敏感度逐渐加深。');
+        } else {
+          push('sexual', 'mild', '身体刚刚泛起一点轻热与敏感的悸动，唤起才刚开始蓄积。');
+        }
+      } else if ((arousalMm ?? 0) >= 40) {
+        push('sexual', 'mild', '隐约有一点温热悸动的感觉。');
+      } else if ((libidoMm ?? 0) >= 85) {
+        push('sexual', 'strong', '体内的欲求感很强，容易泛起冲动。');
+      } else if ((libidoMm ?? 0) >= 65) {
+        push('sexual', 'marked', '隐约有些欲念浮动。');
+      } else if ((libidoMm ?? 0) >= 45) {
+        push('sexual', 'mild', '心底隐约浮现温热渴望。');
       }
-    } else if (phase === 'excitement' || (arousalMm ?? 0) >= 65) {
-      if ((arousalMm ?? 0) >= 45) {
-        push('sexual', 'marked', '明显的燥热与悸动在蔓延，感官变得相当敏锐。');
-      } else if ((arousalMm ?? 0) >= 25) {
-        push('sexual', 'mild', '体内的温热和躁动感正在稳步爬升，敏感度逐渐加深。');
-      } else {
-        push('sexual', 'mild', '身体刚刚泛起一点轻热与敏感的悸动，唤起才刚开始蓄积。');
+
+      if (recentBlockedOrgasm) {
+        push(
+          'sexual',
+          'mild',
+          blockReason === 'refractory'
+            ? '刚才试图再推一次高潮，但身体仍处在不应余缓期里，没能立刻叠上去。'
+            : '刚才试着往顶点推了一下，但目前的唤起火候还不够深，没能跨过释放门槛。',
+        );
       }
-    } else if ((arousalMm ?? 0) >= 40) {
-      push('sexual', 'mild', '隐约有一点温热悸动的感觉。');
-    } else if ((libidoMm ?? 0) >= 85) {
-      push('sexual', 'strong', '体内的欲求感很强，容易泛起冲动。');
-    } else if ((libidoMm ?? 0) >= 65) {
-      push('sexual', 'marked', '隐约有些欲念浮动。');
-    } else if ((libidoMm ?? 0) >= 45) {
-      push('sexual', 'mild', '心底隐约浮现温热渴望。');
     }
 
-    if (recentBlockedOrgasm) {
-      push(
-        'sexual',
-        'mild',
-        blockReason === 'refractory'
-          ? '刚才试图再推一次高潮，但身体仍处在不应余缓期里，没能立刻叠上去。'
-          : '刚才试着往顶点推了一下，但目前的唤起火候还不够深，没能跨过释放门槛。',
-      );
-    }
+    if (nsfwLactationEnabled) {
+      const mammaryFullnessMm = readMm(mammaryPart, 'fullnessMm') ?? readMm(intero, 'mammaryFullnessMm');
+      const ejectedMilkMl = readNum(mammaryPart, 'ejectedMilkMl') ?? 0;
+      const pendingEjectionCount = Array.isArray(mammaryPart?.pendingEjections)
+        ? mammaryPart.pendingEjections.length
+        : 0;
+      const mammaryLactating = mammaryPart?.lactating === true;
+      const galactorrhea = mammaryPart?.galactorrhea === true;
 
-    const mammaryBand = bandOf(mammaryFullnessMm);
-    if (ejectedMilkMl > 0) {
-      push('mammary', 'mild', '正在顺利排乳，温热乳汁涌出后胸部胀重感明显舒缓。');
-    } else if (pendingEjectionCount > 0) {
-      push('mammary', 'mild', '胸部正承受持续的刺激与牵拉感，伴随隐约发麻的排乳前兆。');
-    } else if (mammaryBand === 3) {
-      push('mammary', 'strong', '胸部胀痛沉重得十分明显。');
-    } else if (mammaryBand === 2) {
-      push('mammary', 'marked', '胸口觉得有些发胀沉重。');
-    } else if (mammaryBand === 1) {
-      push('mammary', 'mild', '胸部略微有一点发胀感。');
-    } else if (galactorrhea) {
-      push('mammary', 'mild', '乳头偶尔渗出少许稀薄乳汁。');
-    } else if (mammaryLactating) {
-      push('mammary', 'steady', '胸部有温和产乳充实感，目前没有发胀不适。');
+      const mammaryBand = bandOf(mammaryFullnessMm);
+      if (ejectedMilkMl > 0) {
+        push('mammary', 'mild', '正在顺利排乳，温热乳汁涌出后胸部胀重感明显舒缓。');
+      } else if (pendingEjectionCount > 0) {
+        push('mammary', 'mild', '胸部正承受持续的刺激与牵拉感，伴随隐约发麻的排乳前兆。');
+      } else if (mammaryBand === 3) {
+        push('mammary', 'strong', '胸部胀痛沉重得十分明显。');
+      } else if (mammaryBand === 2) {
+        push('mammary', 'marked', '胸口觉得有些发胀沉重。');
+      } else if (mammaryBand === 1) {
+        push('mammary', 'mild', '胸部略微有一点发胀感。');
+      } else if (galactorrhea) {
+        push('mammary', 'mild', '乳头偶尔渗出少许稀薄乳汁。');
+      } else if (mammaryLactating) {
+        push('mammary', 'steady', '胸部有温和产乳充实感，目前没有发胀不适。');
+      }
     }
   }
 
-  const customSensations = collectCustomSensations(parts, nsfwEnabled);
+  const customSensations = collectCustomSensations(
+    parts,
+    nsfwSexualEnabled || nsfwLactationEnabled,
+  );
   for (const item of customSensations) {
     const band = bandOf(item.intensityMm);
     if (!item.urgent && band === 0) continue;
@@ -833,7 +874,7 @@ function evaluateAllAreas(snapshot, nsfwEnabled) {
   };
 }
 
-function steadyMessageForArea(area, { sleeping, exercising, nsfwEnabled }) {
+function steadyMessageForArea(area, { sleeping, exercising, nsfwSexualEnabled, nsfwLactationEnabled }) {
   switch (area) {
     case 'hunger': return '胃部舒缓平稳，既不饿也不撑。';
     case 'thirst': return '口腔湿润，目前不觉得口渴。';
@@ -854,15 +895,15 @@ function steadyMessageForArea(area, { sleeping, exercising, nsfwEnabled }) {
     case 'discomfort': return '目前没有明显的呛咳、梗堵或躯体不适感。';
     case 'reproductive': return '下腹平稳舒适，没有坠胀或绞痛感。';
     case 'sexual':
-      return nsfwEnabled
+      return nsfwSexualEnabled
         ? '当前处于平静休息状态，没有明显的兴奋或悸动。'
         : '该感知功能当前未开启。';
     case 'mammary':
-      return nsfwEnabled
+      return nsfwLactationEnabled
         ? '胸部感觉轻松平稳，没有明显发胀。'
         : '该感知功能当前未开启。';
     case 'nsfw':
-      return nsfwEnabled
+      return nsfwSexualEnabled || nsfwLactationEnabled
         ? '当前处于平静休息状态，没有明显的兴奋或胀痛感。'
         : '该感知功能当前未开启。';
     default:
@@ -895,9 +936,11 @@ function buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted }
 
 export function buildBodyFeelingsSummary(
   snapshot,
-  { focus = 'all', part, nsfw = false, dormant = false, active = true } = {},
+  { focus = 'all', part, nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
 ) {
-  const nsfwEnabled = Boolean(nsfw);
+  const nsfwEnabled = Boolean(nsfwSexual ?? nsfw) || Boolean(nsfwLactation ?? nsfw);
+  const nsfwSexualEnabled = Boolean(nsfwSexual ?? nsfw);
+  const nsfwLactationEnabled = Boolean(nsfwLactation ?? nsfw);
   const rawFocus = typeof part === 'string' ? part : focus;
   const trimmedFocus = typeof rawFocus === 'string' ? rawFocus.trim() : '';
   const lowerFocus = trimmedFocus.toLowerCase();
@@ -917,7 +960,7 @@ export function buildBodyFeelingsSummary(
   if (!active) {
     return {
       status: 'paused',
-      focus: NSFW_ONLY_FOCUS_ALIASES.has(lowerFocus) && !nsfwEnabled ? 'redacted' : resolvedFocus,
+      focus: focusRedactedFor(lowerFocus, { nsfwSexualEnabled, nsfwLactationEnabled }) ? 'redacted' : resolvedFocus,
       feelings: [],
       summary: '身体当前处于手动暂停状态，生理时钟未在推进，无法感知实时变化。',
     };
@@ -926,13 +969,13 @@ export function buildBodyFeelingsSummary(
   if (dormant) {
     return {
       status: 'dormant',
-      focus: NSFW_ONLY_FOCUS_ALIASES.has(lowerFocus) && !nsfwEnabled ? 'redacted' : resolvedFocus,
+      focus: focusRedactedFor(lowerFocus, { nsfwSexualEnabled, nsfwLactationEnabled }) ? 'redacted' : resolvedFocus,
       feelings: [],
       summary: '身体当前处于未绑定休眠状态，生理时钟已冻结，默认未绑定当前会话。',
     };
   }
 
-  if (NSFW_ONLY_FOCUS_ALIASES.has(lowerFocus) && !nsfwEnabled) {
+  if (NSFW_ONLY_FOCUS_ALIASES.has(lowerFocus) && focusRedactedFor(lowerFocus, { nsfwSexualEnabled, nsfwLactationEnabled })) {
     return {
       status: snapshot?.parts?.sleep?.sleeping === true ? 'sleeping' : 'active',
       focus: resolvedFocus,
@@ -954,7 +997,7 @@ export function buildBodyFeelingsSummary(
     };
   }
 
-  const evaluation = evaluateAllAreas(snapshot, nsfwEnabled);
+  const evaluation = evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled });
   const { status, exercising, sleeping, feelings } = evaluation;
 
   if (!mappedArea || mappedArea === 'all') {
@@ -985,7 +1028,7 @@ export function buildBodyFeelingsSummary(
         'thirst',
         'urinary',
         'reproductive',
-        ...(nsfwEnabled ? ['mammary'] : []),
+        ...(nsfwLactationEnabled ? ['mammary'] : []),
       ]);
       const interoDiscomfortMm = readMm(readPart(parts, 'interoception'), 'discomfort') ?? 0;
       matched = feelings.filter(
@@ -1010,7 +1053,8 @@ export function buildBodyFeelingsSummary(
     const steadyText = steadyMessageForArea(mappedArea ?? trimmedFocus, {
       sleeping,
       exercising,
-      nsfwEnabled,
+      nsfwSexualEnabled,
+      nsfwLactationEnabled,
     });
     const steadyEntry = {
       area: mappedArea ?? resolvedFocus,
@@ -1038,11 +1082,13 @@ export function buildBodyFeelingsSummary(
 
 export function formatBodyFeelingsContext(
   snapshot,
-  { nsfw = false, dormant = false, active = true } = {},
+  { nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
 ) {
   const result = buildBodyFeelingsSummary(snapshot, {
     focus: 'all',
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
     dormant,
     active,
   });
@@ -1059,12 +1105,16 @@ function currentBindStatus(gateway) {
   const boundSessionId = health?.boundSessionId ?? gateway?.getBoundSessionId?.() ?? null;
   const dormant = Boolean(gateway?.isDormant?.() ?? health?.dormant ?? false);
   const active = health?.active !== false;
-  const nsfw = Boolean(gateway?.getNsfw?.() ?? health?.nsfw ?? false);
+  const nsfwSexual = isNsfwSexualEnabled(gateway);
+  const nsfwLactation = isNsfwLactationEnabled(gateway);
+  const nsfw = Boolean(gateway?.getNsfw?.() ?? health?.nsfw ?? (nsfwSexual || nsfwLactation));
   return {
     bound: typeof boundSessionId === 'string' && boundSessionId !== '',
     dormant,
     active,
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
     boundSessionId,
   };
 }
@@ -1158,9 +1208,16 @@ export function createBodyTools(gateway, options = {}) {
     enumerable: true,
     configurable: true,
     get() {
-      return isNsfwEnabled(gateway)
-        ? 'Optional explicit override: exercise, sex, express_milk, or breastfeed duration in minutes; intake duration otherwise. Omit when passing description.'
-        : 'Optional explicit override: exercise duration in minutes when type is exercise; intake duration otherwise. Omit when passing description.';
+      const nsfwSexual = isNsfwSexualEnabled(gateway);
+      const nsfwLactation = isNsfwLactationEnabled(gateway);
+      const kinds = nsfwSexual && nsfwLactation
+        ? 'exercise, sex, express_milk, or breastfeed'
+        : nsfwSexual
+          ? 'exercise or sex'
+          : nsfwLactation
+            ? 'exercise, express_milk, or breastfeed'
+            : 'exercise';
+      return `Optional explicit override: ${kinds} duration in minutes; intake duration otherwise. Omit when passing description.`;
     },
   });
 
@@ -1169,7 +1226,7 @@ export function createBodyTools(gateway, options = {}) {
     enumerable: true,
     configurable: true,
     get() {
-      return isNsfwEnabled(gateway)
+      return isNsfwSexualEnabled(gateway)
         ? 'Optional explicit override: relative exercise or sex intensity, greater than 0 and at most 1. Omit when passing description.'
         : 'Optional explicit override: relative exercise intensity, greater than 0 and at most 1. Omit when passing description.';
     },
@@ -1255,10 +1312,22 @@ export function createBodyTools(gateway, options = {}) {
       }
       const gateError = buildGateErrorResponse(target, sessionId);
       if (gateError) return gateError;
-      const nsfwEnabled = isNsfwEnabled(target);
+      const nsfwSexualEnabled = isNsfwSexualEnabled(target);
+      const nsfwLactationEnabled = isNsfwLactationEnabled(target);
       const extraActionTypes = getExtraActionTypes(target);
-      if (NSFW_ACTION_TYPES.includes(input.type) && !nsfwEnabled) {
-        return { ok: false, statusCode: 400, receipt: { error: 'NSFW actions are disabled for this body' } };
+      if (NSFW_SEXUAL_ACTION_TYPES.includes(input.type) && !nsfwSexualEnabled) {
+        return {
+          ok: false,
+          statusCode: 400,
+          receipt: { error: 'NSFW actions are disabled for this body (nsfwSexual is false)' },
+        };
+      }
+      if (NSFW_LACTATION_ACTION_TYPES.includes(input.type) && !nsfwLactationEnabled) {
+        return {
+          ok: false,
+          statusCode: 400,
+          receipt: { error: 'NSFW actions are disabled for this body (nsfwLactation is false)' },
+        };
       }
 
       const explicitCallId = typeof exec?.callId === 'string' && exec.callId !== '' ? exec.callId : null;
@@ -1317,7 +1386,8 @@ export function createBodyTools(gateway, options = {}) {
           type: input.type,
           description: rawDescription,
           explicitConstraints,
-          nsfwEnabled,
+          nsfwSexualEnabled,
+          nsfwLactationEnabled,
         }, exec);
         if (!translation.ok) {
           return {
@@ -1397,7 +1467,10 @@ export function createBodyTools(gateway, options = {}) {
         };
       }
 
-      const invalid = validateAction(input, extraActionTypes, nsfwEnabled);
+      const invalid = validateAction(input, extraActionTypes, {
+        nsfwSexual: nsfwSexualEnabled,
+        nsfwLactation: nsfwLactationEnabled,
+      });
       if (invalid !== null) {
         return { ok: false, statusCode: 400, receipt: { error: invalid } };
       }
@@ -1439,9 +1512,15 @@ export function createBodyTools(gateway, options = {}) {
     configurable: true,
     get() {
       const allowed = getAllowedActionTypes(gateway).join(', ');
-      const translatableHint = isNsfwEnabled(gateway)
+      const nsfwSexual = isNsfwSexualEnabled(gateway);
+      const nsfwLactation = isNsfwLactationEnabled(gateway);
+      const translatableHint = nsfwSexual && nsfwLactation
         ? 'eat, drink, exercise, sex, express_milk, or breastfeed'
-        : 'eat, drink, or exercise';
+        : nsfwSexual
+          ? 'eat, drink, exercise, or sex'
+          : nsfwLactation
+            ? 'eat, drink, exercise, express_milk, or breastfeed'
+            : 'eat, drink, or exercise';
       return `Submit a body action (${allowed}) to the Gateway. `
         + `For ${translatableHint}, pass natural-language description and omit physiology numbers unless exact measurements are known; `
         + 'the background translator converts description into structured parameters using this body\'s recent references. '
@@ -1557,6 +1636,8 @@ export function createBodyTools(gateway, options = {}) {
         focus: input.focus,
         part: input.part,
         nsfw,
+        nsfwSexual: bindStatus.nsfwSexual,
+        nsfwLactation: bindStatus.nsfwLactation,
         dormant,
         active,
       });
@@ -1711,11 +1792,19 @@ export function createBodyTools(gateway, options = {}) {
           const boundSessionId = updated?.boundSessionId ?? sessionId;
           const active = updated?.active !== false;
           const dormant = Boolean(updated?.dormant ?? target?.isDormant?.() ?? false);
-          const nsfw = Boolean(updated?.nsfw ?? isNsfwEnabled(target));
+          const nsfwSexual = Boolean(updated?.nsfwSexual ?? isNsfwSexualEnabled(target));
+          const nsfwLactation = Boolean(updated?.nsfwLactation ?? isNsfwLactationEnabled(target));
+          const nsfw = Boolean(updated?.nsfw ?? (nsfwSexual || nsfwLactation));
           let feeling;
           if (active && !dormant && typeof target?.getState === 'function') {
             try {
-              const summary = formatBodyFeelingsContext(target.getState(), { nsfw, dormant, active });
+              const summary = formatBodyFeelingsContext(target.getState(), {
+                nsfw,
+                nsfwSexual,
+                nsfwLactation,
+                dormant,
+                active,
+              });
               if (summary) feeling = summary;
             } catch {
               feeling = undefined;
@@ -1727,6 +1816,8 @@ export function createBodyTools(gateway, options = {}) {
             dormant,
             active,
             nsfw,
+            nsfwSexual,
+            nsfwLactation,
             boundSessionId,
             ...(feeling ? { feeling } : {}),
           };

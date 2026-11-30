@@ -122,6 +122,8 @@ function migrateV1(saved, statePath) {
     ...(saved.profile !== undefined ? { profile: saved.profile } : {}),
     ...(saved.parameters !== undefined ? { parameters: saved.parameters } : {}),
     ...(saved.nsfw !== undefined ? { nsfw: saved.nsfw } : {}),
+    ...(saved.nsfwSexual !== undefined ? { nsfwSexual: saved.nsfwSexual } : {}),
+    ...(saved.nsfwLactation !== undefined ? { nsfwLactation: saved.nsfwLactation } : {}),
     ...(saved.boundSessionId !== undefined ? { boundSessionId: saved.boundSessionId } : {}),
   };
 }
@@ -182,10 +184,10 @@ function checkpointActive(saved, statePath) {
   return saved.active;
 }
 
-function assertCheckpointNsfw(nsfw, statePath) {
+function assertCheckpointNsfw(nsfw, label, statePath) {
   if (nsfw === undefined) return;
   if (typeof nsfw !== 'boolean') {
-    throw new Error(`Invalid body nsfw flag at ${statePath}`);
+    throw new Error(`Invalid body ${label} flag at ${statePath}`);
   }
 }
 
@@ -201,7 +203,9 @@ function migrateCheckpoint(saved, statePath) {
   const active = checkpointActive(saved, statePath);
   assertCheckpointProfile(saved.profile, statePath);
   assertCheckpointParameters(saved.parameters, statePath);
-  assertCheckpointNsfw(saved.nsfw, statePath);
+  assertCheckpointNsfw(saved.nsfw, 'nsfw', statePath);
+  assertCheckpointNsfw(saved.nsfwSexual, 'nsfwSexual', statePath);
+  assertCheckpointNsfw(saved.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(saved.boundSessionId, statePath);
   const version = saved.schemaVersion ?? 1;
   if (!Number.isSafeInteger(version) || version < 1) {
@@ -226,7 +230,9 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   }
   assertCheckpointProfile(checkpoint.profile, statePath);
   assertCheckpointParameters(checkpoint.parameters, statePath);
-  assertCheckpointNsfw(checkpoint.nsfw, statePath);
+  assertCheckpointNsfw(checkpoint.nsfw, 'nsfw', statePath);
+  assertCheckpointNsfw(checkpoint.nsfwSexual, 'nsfwSexual', statePath);
+  assertCheckpointNsfw(checkpoint.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(checkpoint.boundSessionId, statePath);
   const snapshot = checkpoint.snapshot;
   if (!isRecord(snapshot)

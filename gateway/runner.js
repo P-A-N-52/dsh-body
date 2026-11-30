@@ -13,7 +13,7 @@ export function formatError(error) {
 }
 
 export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) {
-  let workerConfig = { profile: null, parameters: null, nsfw: false };
+  let workerConfig = { profile: null, parameters: null, nsfw: false, nsfwSexual: false, nsfwLactation: false };
   let worker;
   let pending;
   let termination;
@@ -50,6 +50,8 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) 
         profile: workerConfig.profile,
         parameters: workerConfig.parameters,
         nsfw: workerConfig.nsfw,
+        nsfwSexual: workerConfig.nsfwSexual,
+        nsfwLactation: workerConfig.nsfwLactation,
       },
       name: 'dsh-body',
     });
@@ -98,6 +100,8 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) 
           profile: config?.profile ?? null,
           parameters: config?.parameters ?? null,
           nsfw: config?.nsfw === null ? null : Boolean(config?.nsfw),
+          nsfwSexual: config?.nsfwSexual === null ? null : Boolean(config?.nsfwSexual),
+          nsfwLactation: config?.nsfwLactation === null ? null : Boolean(config?.nsfwLactation),
         };
       }
       return request('describe');

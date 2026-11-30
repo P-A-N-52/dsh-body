@@ -51,7 +51,7 @@
 | `cycleSuppression` | `1` | 慢性高催乳素血症或已建立 `mammaryGlands.lactating` 累积的 HPO 抑制度 `[0, 0.95]`（5 天半衰期） |
 | `highProlactinDays` | `d` | 当前连续 `prolactinNgMl >= 35 ng/mL` 的累计天数；低于阈值清零，满 7 天前不启动高 PRL 抑制，已建立泌乳的抑制路径不受此等待窗限制 |
 
-`initialState` 默认取 `startCycleDay = 5`；若身体顶层配置 `profile.lactating = true` 且 `nsfw` 允许，初始 `cycleSuppression = 0.75`。
+`initialState` 默认取 `startCycleDay = 5`；若身体顶层配置 `profile.lactating = true` 且泌乳开关允许（`nsfwLactation`，未配置时回退旧版 `nsfw`），初始 `cycleSuppression = 0.75`。
 
 ## 2. 消费者、参数与证据
 

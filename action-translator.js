@@ -15,7 +15,9 @@ export const BASE_ACTION_TYPES = [
   'sleep',
   'wake_up',
 ];
-export const NSFW_ACTION_TYPES = ['sex', 'orgasm', 'express_milk', 'breastfeed'];
+export const NSFW_SEXUAL_ACTION_TYPES = ['sex', 'orgasm'];
+export const NSFW_LACTATION_ACTION_TYPES = ['express_milk', 'breastfeed'];
+export const NSFW_ACTION_TYPES = [...NSFW_SEXUAL_ACTION_TYPES, ...NSFW_LACTATION_ACTION_TYPES];
 export const ZERO_PAYLOAD_ACTION_TYPES = [
   'urinate',
   'defecate',
@@ -95,10 +97,17 @@ export function validateLactationAction(args) {
   return null;
 }
 
-export function validateStructuredAction(args, extraActionTypes = [], nsfwEnabled = false) {
+function nsfwCategoryBlocks(actionType, { nsfwSexual, nsfwLactation }) {
+  if (NSFW_SEXUAL_ACTION_TYPES.includes(actionType)) return !nsfwSexual;
+  if (NSFW_LACTATION_ACTION_TYPES.includes(actionType)) return !nsfwLactation;
+  return false;
+}
+
+export function validateStructuredAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false } = {}) {
   if (!isRecord(args)) return 'action must be a plain object';
-  if (NSFW_ACTION_TYPES.includes(args.type) && !nsfwEnabled) {
-    return 'NSFW actions are disabled for this body';
+  if (nsfwCategoryBlocks(args.type, { nsfwSexual, nsfwLactation })) {
+    const category = NSFW_SEXUAL_ACTION_TYPES.includes(args.type) ? 'nsfwSexual' : 'nsfwLactation';
+    return `NSFW actions are disabled for this body (${category} is false)`;
   }
   if (args.type === 'orgasm') {
     if (args.continueStimulation !== undefined && typeof args.continueStimulation !== 'boolean') {
@@ -115,7 +124,8 @@ export function validateStructuredAction(args, extraActionTypes = [], nsfwEnable
   if (args.type !== 'drink' && args.type !== 'eat') {
     const allowed = [
       ...BASE_ACTION_TYPES,
-      ...(nsfwEnabled ? NSFW_ACTION_TYPES : []),
+      ...(nsfwSexual ? NSFW_SEXUAL_ACTION_TYPES : []),
+      ...(nsfwLactation ? NSFW_LACTATION_ACTION_TYPES : []),
       ...extraActionTypes,
     ];
     return `type must be one of ${allowed.join(', ')}`;
@@ -521,7 +531,7 @@ export function buildTranslatorToolSchema(allowedQuantitativeTypes) {
   };
 }
 
-export function buildTranslatorSystemPrompt({ nsfwEnabled = false } = {}) {
+export function buildTranslatorSystemPrompt({ nsfwSexualEnabled = false, nsfwLactationEnabled = false } = {}) {
   const lines = [
     '你是虚拟身体 Gateway 的“动作定量翻译官”。你的唯一职责是把自然语言身体动作描述精准翻译为客观生理参数，并通过调用 submit_translated_actions 工具提交。',
     '严禁直接回复正文或解释说明，必须调用 submit_translated_actions 一次。',
@@ -532,8 +542,10 @@ export function buildTranslatorSystemPrompt({ nsfwEnabled = false } = {}) {
     '- eat / drink 可选 fatG（食物中膳食长链脂肪当量克数，>= 0）：只用明确成分或食物和份量足够可信的估值；不明就省略，确认不含脂肪才填 0。不从 kcal 反推，不额外增加 energyKcal。',
     '- exercise：必填 intensity（0 < intensity <= 1）与 durationMin（> 0，min）。强度参考：散步慢走 0.15–0.25，快走/家务 0.30–0.45，慢跑/中速骑行 0.50–0.65，高强度跑/HIIT 0.75–0.90，极限冲刺 0.95–1.0。',
   ];
-  if (nsfwEnabled) {
+  if (nsfwSexualEnabled) {
     lines.push('- sex：必填 intensity（0 < intensity <= 1，代表局部/感官性刺激强度：温和 0.25–0.40、中等 0.45–0.65、剧烈 0.70–0.85）、durationMin（> 0，min）与 exertion（0 <= exertion <= 1，代表全身骨骼肌体力负荷：躺卧轻抚或单人轻柔自慰设 0–0.08，非插入伴侣爱抚设 0.08–0.20，主动伴侣性交设 0.30–0.65）。');
+  }
+  if (nsfwLactationEnabled) {
     lines.push('- express_milk / breastfeed：可选 durationMin（0 < durationMin <= 120，单次吸奶/哺乳耗时 min，如简短 8–10、常规 15–20）与 bilateral（boolean，是否双侧）。');
   }
   lines.push(
@@ -709,13 +721,13 @@ async function collectStreamBlocks(stream, signal) {
   return { finish, blocks };
 }
 
-function sanitizeTranslatedAction(rawAction, requestedType, nsfwEnabled, explicitOverrides) {
+function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explicitOverrides) {
   if (!isRecord(rawAction)) {
     return { error: 'Each translated action must be an object' };
   }
   const type = rawAction.type;
   const allowedForTool = TRANSLATABLE_ACTION_TYPES.filter(
-    (t) => nsfwEnabled || !NSFW_ACTION_TYPES.includes(t),
+    (t) => !nsfwCategoryBlocks(t, nsfwSwitches),
   );
   if (!allowedForTool.includes(type)) {
     return { error: `Translated action type "${String(type)}" is not allowed` };
@@ -763,7 +775,7 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwEnabled, explici
     delete clean.bilateral;
   }
 
-  const invalid = validateStructuredAction(clean, [], nsfwEnabled);
+  const invalid = validateStructuredAction(clean, [], nsfwSwitches);
   if (invalid !== null) {
     return { error: invalid };
   }
@@ -773,7 +785,7 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwEnabled, explici
   return { action: clean };
 }
 
-function parseTranslatedResult({ blocks, finish }, requestedType, nsfwEnabled, explicitConstraints) {
+function parseTranslatedResult({ blocks, finish }, requestedType, nsfwSwitches, explicitConstraints) {
   if (finish?.kind === 'error' || finish?.kind === 'aborted') {
     const message = finish.failure?.message || `LLM stream finished with ${finish.kind}`;
     return { error: message, terminalKind: finish.kind };
@@ -826,7 +838,7 @@ function parseTranslatedResult({ blocks, finish }, requestedType, nsfwEnabled, e
     if (applyExplicitHere) appliedExplicitToMatchingType = true;
     const explicitOverrides = applyExplicitHere ? explicitConstraints
       : (hasExplicitIntakeFat && rawActions.length === 1 ? { fatG: explicitConstraints.fatG } : {});
-    const checked = sanitizeTranslatedAction(rawActions[i], requestedType, nsfwEnabled, explicitOverrides);
+    const checked = sanitizeTranslatedAction(rawActions[i], requestedType, nsfwSwitches, explicitOverrides);
     if (checked.error) {
       return { error: `actions[${i}]: ${checked.error}` };
     }
@@ -895,7 +907,13 @@ export function createBodyActionTranslator({
     ? config.maxAttempts
     : DEFAULT_TRANSLATOR_MAX_ATTEMPTS;
 
-  async function translate({ type, description, explicitConstraints = {}, nsfwEnabled = false }, exec) {
+  async function translate({
+    type,
+    description,
+    explicitConstraints = {},
+    nsfwSexualEnabled = false,
+    nsfwLactationEnabled = false,
+  }, exec) {
     const llm = tryGetService(ctx, 'llm');
     if (!llm || typeof llm.stream !== 'function') {
       return {
@@ -919,9 +937,13 @@ export function createBodyActionTranslator({
     });
 
     const allowedQuantitativeTypes = TRANSLATABLE_ACTION_TYPES.filter(
-      (t) => nsfwEnabled || !NSFW_ACTION_TYPES.includes(t),
+      (t) => (nsfwSexualEnabled || !NSFW_SEXUAL_ACTION_TYPES.includes(t))
+        && (nsfwLactationEnabled || !NSFW_LACTATION_ACTION_TYPES.includes(t)),
     );
-    const system = buildTranslatorSystemPrompt({ nsfwEnabled });
+    const system = buildTranslatorSystemPrompt({
+      nsfwSexualEnabled,
+      nsfwLactationEnabled,
+    });
     const tools = [buildTranslatorToolSchema(allowedQuantitativeTypes)];
     const deadline = createAbortSignal(exec?.signal, timeoutMs);
 
@@ -988,7 +1010,10 @@ export function createBodyActionTranslator({
           };
         }
 
-        const parsed = parseTranslatedResult(collected, type, nsfwEnabled, explicitConstraints);
+        const parsed = parseTranslatedResult(collected, type, {
+          nsfwSexual: nsfwSexualEnabled,
+          nsfwLactation: nsfwLactationEnabled,
+        }, explicitConstraints);
         if (parsed.actions) {
           return parsed.tasteFeedback
             ? { ok: true, actions: parsed.actions, tasteFeedback: parsed.tasteFeedback }

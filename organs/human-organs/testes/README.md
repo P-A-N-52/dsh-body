@@ -70,7 +70,7 @@
 | [`interoception`](../brain/README.md) | 轮初 `testes.testosteroneRelative` | 男性基础 `libidoMm` 计算，并与 `reward.wantingMm` / `satietyMm`、高 PRL、不适、低血糖及高压力耦合 |
 
 - 两个消费者均做可选软读，且只读轮初快照，形成一轮滞后。
-- `interoception.libidoMm` 不进入 `discomfort`，现已受 `nsfw: true` 门控接入 `brainNotify` 与纯定性 `body_state`（默认 `nsfw: false` 时置 0 并屏蔽通知与暴露）；原始数值由 `GET /state` / `gateway.getState()` 返回。
+- `interoception.libidoMm` 不进入 `discomfort`，现已受 `nsfwSexual` 门控（未配置时回退旧版 `nsfw`）接入 `brainNotify` 与纯定性 `body_state`（默认关闭时置 0 并屏蔽通知与暴露）；原始数值由 `GET /state` / `gateway.getState()` 返回。
 
 ## 5. 未建模与未验证
 

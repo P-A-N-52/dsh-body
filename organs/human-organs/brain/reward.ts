@@ -10,7 +10,7 @@
  *   `interoception.stressMm`，增强 `autonomic` 副交感放松）；
  * - `satietyMm`：享乐饱足抑制（响应高潮与高催乳素 `SRC-KRUGER-2003` 及十二指肠餐后营养暴露）。
  */
-import { getNsfwSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../sexual-response/response.ts';
 import { evaluateSleepTransition } from './wake-evaluation.ts';
 
@@ -108,7 +108,8 @@ export function heartbeat(io: IO): void {
   const prevHedonic = clamp(finiteOr(prev?.hedonicMm, basalHedonicMm), 0, 100);
   const prevSatiety = clamp(finiteOr(prev?.satietyMm, 0), 0, 100);
   const dtMin = Math.max(0, finiteOr(io.dt, 60) / 60);
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwSexualEnabled = getNsfwSexualSetting() !== false;
+  const nsfwLactationEnabled = getNsfwLactationSetting() !== false;
 
   const sleep = io.read('sleep');
   const prevSleeping = sleep?.sleeping === true;
@@ -128,7 +129,8 @@ export function heartbeat(io: IO): void {
       pinealMelatoninRelative: pineal?.melatoninRelative,
       hasPineal: pineal !== undefined,
       dtMin,
-      nsfwEnabled,
+      nsfwSexualEnabled,
+      nsfwLactationEnabled,
     });
   const sleeping = transition.sleeping;
   const sexual = io.read('sexualResponse');
@@ -144,9 +146,9 @@ export function heartbeat(io: IO): void {
     actions: io.actions ?? [],
     simulatedSeconds: io.simulatedSeconds,
   });
-  const releasedThisRound = nsfwEnabled && !sleeping && releaseInfo.released;
+  const releasedThisRound = nsfwSexualEnabled && !sleeping && releaseInfo.released;
 
-  const arousalMm = nsfwEnabled ? clamp(finiteOr(sexual?.arousalMm, 0), 0, 100) : 0;
+  const arousalMm = nsfwSexualEnabled ? clamp(finiteOr(sexual?.arousalMm, 0), 0, 100) : 0;
   const prolactinNgMl = Math.max(0, finiteOr(pituitary?.prolactinNgMl, 8));
   const oxytocinPgMl = Math.max(0, finiteOr(pituitary?.oxytocinPgMl, 2));
 
@@ -172,8 +174,8 @@ export function heartbeat(io: IO): void {
   );
   const stressPenalty = stressSuppressionGain * Math.max(cortisolStressMm, painMm);
 
-  const oxytocinBonus = nsfwEnabled ? oxytocinHedonicGainMmPerPgMl * Math.max(0, oxytocinPgMl - 2) : 0;
-  const prlSatietyHold = nsfwEnabled ? clamp((prolactinNgMl - 12) * 1.5, 0, 45) : 0;
+  const oxytocinBonus = nsfwSexualEnabled ? oxytocinHedonicGainMmPerPgMl * Math.max(0, oxytocinPgMl - 2) : 0;
+  const prlSatietyHold = nsfwLactationEnabled ? clamp((prolactinNgMl - 12) * 1.5, 0, 45) : 0;
 
   const hedonicTarget = sleeping
     ? basalHedonicMm
@@ -200,7 +202,7 @@ export function heartbeat(io: IO): void {
     ? 0
     : clamp(
       basalWantingMm
-        + (nsfwEnabled ? sexWantingGain * arousalMm : 0)
+        + (nsfwSexualEnabled ? sexWantingGain * arousalMm : 0)
         + ghrelinWantingGainMm * Math.max(0, ghrelinRel - 1)
         - 0.55 * satietyMm
         - 0.6 * stressPenalty,

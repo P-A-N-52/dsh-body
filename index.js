@@ -23,7 +23,8 @@ function buildBodyCognitionPrompt() {
   return lines.join('\n');
 }
 
-const NSFW_CONTEXT_NOTICE = '[亲密与泌乳能力] 当前身体已开启亲密互动与泌乳护理能力（body_act 支持 sex、orgasm、express_milk、breastfeed，并可用 description 描述行为）。';
+const NSFW_SEXUAL_CONTEXT_NOTICE = '[亲密能力] 当前身体已开启亲密互动能力（body_act 支持 sex、orgasm，并可用 description 描述行为）。';
+const NSFW_LACTATION_CONTEXT_NOTICE = '[泌乳能力] 当前身体已开启泌乳护理能力（body_act 支持 express_milk、breastfeed，并可用 description 描述行为）。';
 
 const SLEEP_CONTEXT_NOTICE = [
   '[睡眠状态行为规则]',
@@ -143,7 +144,7 @@ async function awaitBodyReady(entry, timeoutMs) {
 }
 
 export async function apply(ctx, config = {}) {
-  const { manifestPath, statePath, port, nsfw, translator, bootTimeoutMs } = config ?? {};
+  const { manifestPath, statePath, port, nsfw, nsfwSexual, nsfwLactation, translator, bootTimeoutMs } = config ?? {};
   const resolvedStatePath = statePath ?? join(resolveBodyHome(ctx), 'dsh-body', 'body-state.json');
   const resolvedPort = port === undefined || port === '' ? undefined : Number(port);
   const resolvedBootTimeoutMs = resolveBootTimeoutMs(bootTimeoutMs);
@@ -152,6 +153,8 @@ export async function apply(ctx, config = {}) {
     resolvedPort,
     manifestPath,
     nsfw,
+    nsfwSexual,
+    nsfwLactation,
   });
   if (specs.length > 1 && typeof translator?.historyPath === 'string' && translator.historyPath.trim()) {
     throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
@@ -170,6 +173,8 @@ export async function apply(ctx, config = {}) {
           port: spec.port,
           requireBinding: true,
           defaultNsfw: spec.nsfw,
+          defaultNsfwSexual: spec.nsfwSexual,
+          defaultNsfwLactation: spec.nsfwLactation,
           legacyStatePath: null,
           coordinateBind(sessionId, bind) {
             if (!coordinateBodyBind) {
@@ -393,15 +398,23 @@ export async function apply(ctx, config = {}) {
             return '';
           }
           const snapshot = scoped.getState();
-          const scopedNsfw = Boolean(scoped.getNsfw?.() ?? health?.nsfw);
+          const scopedNsfwSexual = Boolean(
+            scoped.getNsfwSexual?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
+          );
+          const scopedNsfwLactation = Boolean(
+            scoped.getNsfwLactation?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
+          );
           const base = formatBodyFeelingsContext(snapshot, {
-            nsfw: scopedNsfw,
+            nsfw: scopedNsfwSexual || scopedNsfwLactation,
+            nsfwSexual: scopedNsfwSexual,
+            nsfwLactation: scopedNsfwLactation,
             dormant: false,
             active: true,
           });
           const parts = [];
           if (base) parts.push(base);
-          if (scopedNsfw) parts.push(NSFW_CONTEXT_NOTICE);
+          if (scopedNsfwSexual) parts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
+          if (scopedNsfwLactation) parts.push(NSFW_LACTATION_CONTEXT_NOTICE);
           if (snapshot?.parts?.sleep?.sleeping === true) parts.push(SLEEP_CONTEXT_NOTICE);
           return parts.join('\n');
         } catch {

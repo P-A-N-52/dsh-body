@@ -39,11 +39,21 @@ export function startGateway({
   maxNotificationHistory = defaultMaxNotificationHistory,
   requireBinding = false,
   defaultNsfw = false,
+  defaultNsfwSexual,
+  defaultNsfwLactation,
   legacyStatePath,
   coordinateBind,
 } = {}) {
   if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
   if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
+  if (defaultNsfwSexual !== undefined && typeof defaultNsfwSexual !== 'boolean') {
+    throw new TypeError('defaultNsfwSexual must be a boolean');
+  }
+  if (defaultNsfwLactation !== undefined && typeof defaultNsfwLactation !== 'boolean') {
+    throw new TypeError('defaultNsfwLactation must be a boolean');
+  }
+  const defaultNsfwSexualFallback = defaultNsfwSexual ?? defaultNsfw;
+  const defaultNsfwLactationFallback = defaultNsfwLactation ?? defaultNsfw;
   if (legacyStatePath !== undefined && legacyStatePath !== null && typeof legacyStatePath !== 'string') {
     throw new TypeError('legacyStatePath must be a string or null');
   }
@@ -88,13 +98,20 @@ export function startGateway({
     actionRetentionMs,
     now,
   });
-  const activeNsfw = (checkpoint) => Boolean(checkpoint?.nsfw ?? defaultNsfw);
+  const activeNsfw = (checkpoint) => activeNsfwSexual(checkpoint) || activeNsfwLactation(checkpoint);
+  const activeNsfwSexual = (checkpoint) => Boolean(
+    checkpoint?.nsfwSexual ?? checkpoint?.nsfw ?? defaultNsfwSexualFallback,
+  );
+  const activeNsfwLactation = (checkpoint) => Boolean(
+    checkpoint?.nsfwLactation ?? checkpoint?.nsfw ?? defaultNsfwLactationFallback,
+  );
   const actions = createActionQueue({
     store,
     now,
     heartbeatIntervalMs,
     requireBinding,
-    isNsfwEnabled: activeNsfw,
+    isNsfwSexualEnabled: activeNsfwSexual,
+    isNsfwLactationEnabled: activeNsfwLactation,
   });
   const runner = createBodyRunner(manifest);
   let stopping = false;
@@ -112,6 +129,8 @@ export function startGateway({
     isStopping: () => stopping,
     requireBinding,
     getNsfw: activeNsfw,
+    getNsfwSexual: activeNsfwSexual,
+    getNsfwLactation: activeNsfwLactation,
   });
   async function bindSession(sessionId) {
     requireReady();
@@ -128,6 +147,8 @@ export function startGateway({
       dormant: simulation.isDormant(updated),
       boundSessionId: updated.boundSessionId ?? null,
       nsfw: activeNsfw(updated),
+      nsfwSexual: activeNsfwSexual(updated),
+      nsfwLactation: activeNsfwLactation(updated),
     };
   }
   async function unbindSession(expectedSessionId = null) {
@@ -140,6 +161,8 @@ export function startGateway({
       dormant: simulation.isDormant(updated),
       boundSessionId: updated.boundSessionId ?? null,
       nsfw: activeNsfw(updated),
+      nsfwSexual: activeNsfwSexual(updated),
+      nsfwLactation: activeNsfwLactation(updated),
     };
   }
   const http = createBodyHttpServer({
@@ -217,6 +240,8 @@ export function startGateway({
           profile: saved?.profile ?? null,
           parameters: saved?.parameters ?? null,
           nsfw: activeNsfw(saved),
+          nsfwSexual: activeNsfwSexual(saved),
+          nsfwLactation: activeNsfwLactation(saved),
         });
       } catch (error) {
         throw new Error(`Failed to load body modules: ${formatError(error)}`, { cause: error });
@@ -326,6 +351,12 @@ export function startGateway({
     },
     getNsfw() {
       return activeNsfw(store.current);
+    },
+    getNsfwSexual() {
+      return activeNsfwSexual(store.current);
+    },
+    getNsfwLactation() {
+      return activeNsfwLactation(store.current);
     },
     getBoundSessionId() {
       return store.current?.boundSessionId ?? null;

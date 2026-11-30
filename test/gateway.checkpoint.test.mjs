@@ -299,6 +299,27 @@ test('checkpoint preserves valid nsfw and boundSessionId across restarts and rej
     );
   }
 
+  const categorySeed = {
+    ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }),
+    nsfwSexual: true,
+    nsfwLactation: false,
+  };
+  const categoryApp = await launch(t, { seed: categorySeed });
+  assert.equal(categoryApp.state().nsfwSexual, true);
+  assert.equal(categoryApp.state().nsfwLactation, false);
+
+  for (const invalidCategory of ['nsfwSexual', 'nsfwLactation']) {
+    await assert.rejects(
+      launch(t, {
+        seed: {
+          ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }),
+          [invalidCategory]: 'yes',
+        },
+      }),
+      /Invalid body nsfwSexual flag|Invalid body nsfwLactation flag/,
+    );
+  }
+
   for (const invalidBinding of ['', '   ', 123, {}]) {
     await assert.rejects(
       launch(t, {

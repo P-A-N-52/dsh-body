@@ -83,6 +83,8 @@ export function resolveBodySpecs({
   resolvedPort,
   manifestPath,
   nsfw,
+  nsfwSexual,
+  nsfwLactation,
 }) {
   const bodiesConfig = readBodiesConfig(resolvedStatePath);
   if (!bodiesConfig) {
@@ -96,6 +98,8 @@ export function resolveBodySpecs({
         port: resolvedPort,
         manifestPath,
         nsfw: Boolean(nsfw),
+        nsfwSexual: Boolean(nsfwSexual ?? nsfw),
+        nsfwLactation: Boolean(nsfwLactation ?? nsfw),
       }],
     };
   }
@@ -158,6 +162,8 @@ export function resolveBodySpecs({
       port: bodyPort,
       manifestPath: bodyManifestPath,
       nsfw: Boolean(spec.nsfw ?? nsfw),
+      nsfwSexual: Boolean(spec.nsfwSexual ?? spec.nsfw ?? nsfwSexual ?? nsfw),
+      nsfwLactation: Boolean(spec.nsfwLactation ?? spec.nsfw ?? nsfwLactation ?? nsfw),
     };
   });
 
@@ -317,6 +323,18 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
         return Boolean(requireGateway(sessionId).getNsfw?.());
       }
       return entries.some((entry) => Boolean(entry.gateway.getNsfw?.()));
+    },
+    getNsfwSexual(sessionId) {
+      if (typeof sessionId === 'string' && sessionId.trim()) {
+        return Boolean(requireGateway(sessionId).getNsfwSexual?.());
+      }
+      return entries.some((entry) => Boolean(entry.gateway.getNsfwSexual?.()));
+    },
+    getNsfwLactation(sessionId) {
+      if (typeof sessionId === 'string' && sessionId.trim()) {
+        return Boolean(requireGateway(sessionId).getNsfwLactation?.());
+      }
+      return entries.some((entry) => Boolean(entry.gateway.getNsfwLactation?.()));
     },
     isDormant(sessionId) {
       return requireGateway(sessionId).isDormant?.();

@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getBodyProfile,
+  getNsfwCategorySetting,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
   getNsfwSetting,
   getNumericParameterOverride,
   getParameterOverride,
@@ -1059,6 +1062,46 @@ test('setWorkerParameterConfig validates and exposes nsfw setting cleanly', () =
       () => setWorkerParameterConfig({ nsfw: 'yes' }),
       /nsfw setting must be a boolean/,
     );
+  } finally {
+    setWorkerParameterConfig();
+  }
+});
+
+test('per-category nsfw getters split independently and fall back to the legacy flag', () => {
+  try {
+    // legacy-only seed: both categories follow nsfw
+    setWorkerParameterConfig({ nsfw: true });
+    assert.equal(getNsfwSexualSetting(), true);
+    assert.equal(getNsfwLactationSetting(), true);
+    setWorkerParameterConfig({ nsfw: false });
+    assert.equal(getNsfwSexualSetting(), false);
+    assert.equal(getNsfwLactationSetting(), false);
+
+    // a dedicated true switch wins over the legacy false flag
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: true });
+    assert.equal(getNsfwSexualSetting(), true);
+    assert.equal(getNsfwLactationSetting(), false);
+
+    // unconfigured categories resolve to null, not false
+    setWorkerParameterConfig();
+    assert.equal(getNsfwSexualSetting(), null);
+    assert.equal(getNsfwLactationSetting(), null);
+
+    // getNsfwCategorySetting routes by id and rejects unknown categories
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: true });
+    assert.equal(getNsfwCategorySetting('sexual'), true);
+    assert.equal(getNsfwCategorySetting('lactation'), false);
+    assert.throws(() => getNsfwCategorySetting('other'), /Unknown nsfw category/);
+
+    // the deprecated union alias stays consistent under split keys
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: false });
+    assert.equal(getNsfwSetting(), true);
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: true });
+    assert.equal(getNsfwSetting(), true);
+    setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: false });
+    assert.equal(getNsfwSetting(), false);
+    setWorkerParameterConfig({ nsfwSexual: false, nsfwLactation: true });
+    assert.equal(getNsfwSetting(), true);
   } finally {
     setWorkerParameterConfig();
   }

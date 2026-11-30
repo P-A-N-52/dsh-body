@@ -190,6 +190,8 @@ test('POST /bind and gateway.bindSession wake from dormancy, re-anchor wallTimeM
     dormant: false,
     boundSessionId: 'session-alpha',
     nsfw: true,
+    nsfwSexual: true,
+    nsfwLactation: true,
   });
 
   const health = await (await body.get('/health')).json();
@@ -347,6 +349,8 @@ test('POST /unbind and gateway.unbindSession return Gateway to dormant without a
     dormant: true,
     boundSessionId: null,
     nsfw: false,
+    nsfwSexual: false,
+    nsfwLactation: false,
   });
 
   assert.equal(body.gateway.isDormant(), true);
@@ -414,6 +418,8 @@ test('bind/unbind preserve active: false when body is paused', async (t) => {
     dormant: false,
     boundSessionId: 'session-paused',
     nsfw: true,
+    nsfwSexual: true,
+    nsfwLactation: true,
   });
 
   assert.deepEqual(await body.tick(), { ran: false, failed: false, paused: true });
@@ -435,6 +441,8 @@ test('bind/unbind preserve active: false when body is paused', async (t) => {
     dormant: true,
     boundSessionId: null,
     nsfw: true,
+    nsfwSexual: true,
+    nsfwLactation: true,
   });
 });
 

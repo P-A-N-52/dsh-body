@@ -15,8 +15,9 @@
  * `sleep`、`salivaryGlands`、`testes`、`thermoregulation`、`bloodCalcium`、`esophagus`、
  * `colon`、`glucose`、`heart`、`blood`、`physicalActivity`、`skin` 与
  * `muscleHead`/`muscleTrunk`/`muscleLimbs` 都是可选部位的软读：
- * 未加载时按基线/0；其中 `sexualArousalMm`、`libidoMm` 与 `mammaryFullness` 受全局
- * `nsfw` 开关门控（`getNsfwSetting() === false` 时置 0）；`esophagus.chokingMm` 只留在
+ * 未加载时按基线/0；其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 受 `nsfwSexual`
+ * 开关门控、`mammaryFullness` 受 `nsfwLactation` 开关门控（对应类别 `false` 时置 0，
+ * 未配置时回退旧版 `nsfw` 开关）；`esophagus.chokingMm` 只留在
  * `discomfort` 内，不单独输出或发通知。本脚本不发送通知；`sweatDampMm`、
  * `muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 使用自身上一轮状态，其余读数不回灌。
  *
@@ -138,14 +139,18 @@
  * - `sleepinessMm`：未加载 `sleep` 时保留原松果体褪黑素公式逐点不变；加载 `sleep` 时结合
  *   `sleep.sleepPressureMm`（若同时存在 `pineal` 则取 `clamp(0.4 × melatoninMm + 0.8 × sleepPressureMm, 0, 100)`，
  *   否则直接取 `sleepPressureMm`）。
- * - `nsfw` 门控：`getNsfwSetting() === false` 时将 `sexualArousalMm`、`libidoMm` 与
- *   `discomfort` 内的乳腺胀奶贡献置 0；`null`（未配置的单测上下文）与 `true` 保持可读。
+ * - `nsfw` 门控：`getNsfwSexualSetting() === false` 时将 `sexualArousalMm`、`libidoMm`
+ *   与 `afterglowMm` 置 0，`getNsfwLactationSetting() === false` 时将 `mammaryFullness`
+ *   （含 `discomfort` 内的乳腺胀奶贡献）置 0；未配置时各自回退旧版 `nsfw` 开关；
+ *   `null`（未配置的单测上下文）与 `true` 保持可读；标记 `nsfw: true` 的扩展感受在
+ *   两个类别均关闭时屏蔽。
  * - 只读轮初快照，同一轮摄入下一轮才反映；不建模恶心、腹胀、疼痛本身（只把
  *   `uterus.crampMm` 痉挛代理并入 `discomfort` 与 `uterineCrampMm`）、过度饱满、餐食成分与
  *   个体差异；不调用 io.notify。
  */
 import {
-  getNsfwSetting,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
   getThermalProfile,
   hasParameterOverride,
   loadParameters,
@@ -638,7 +643,9 @@ function computeMuscleGlycogenDepletion(io: IO): number {
 }
 
 export function heartbeat(io: IO): void {
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwSexualEnabled = getNsfwSexualSetting() !== false;
+  const nsfwLactationEnabled = getNsfwLactationSetting() !== false;
+  const nsfwEnabled = nsfwSexualEnabled || nsfwLactationEnabled;
   const dtMin = Math.max(0, finiteOr(io.dt, 60) / 60);
   const prevInteroception = io.read(id);
 
@@ -684,15 +691,15 @@ export function heartbeat(io: IO): void {
     0,
   );
   const uterineCrampMm = clamp(finiteOr(io.read('uterus')?.crampMm, 0), 0, 100);
-  const mammaryFullness = nsfwEnabled
+  const mammaryFullness = nsfwLactationEnabled
     ? clamp(finiteOr(io.read('mammaryGlands')?.fullnessMm, 0), 0, 100)
     : 0;
   const esophagealChoking = clamp(finiteOr(io.read('esophagus')?.chokingMm, 0), 0, 100);
   const sexualResponse = io.read('sexualResponse');
-  const sexualArousalMm = nsfwEnabled
+  const sexualArousalMm = nsfwSexualEnabled
     ? clamp(finiteOr(sexualResponse?.arousalMm, 0), 0, 100)
     : 0;
-  const afterglowMm = nsfwEnabled
+  const afterglowMm = nsfwSexualEnabled
     ? clamp(finiteOr(sexualResponse?.afterglowMm, 0), 0, 100)
     : 0;
 
@@ -811,7 +818,7 @@ export function heartbeat(io: IO): void {
   const satietyPenaltyMm = hasReward ? 0.45 * satietyMm : 0;
   const prolactinPenaltyMm = 0.7 * Math.max(0, prolactinNgMl - 15);
   const physioLibidoPenaltyMm = 0.5 * discomfort + 0.5 * hypoglycemiaMm + 0.35 * Math.max(0, stressMm - 25);
-  const libidoMm = nsfwEnabled
+  const libidoMm = nsfwSexualEnabled
     ? clamp(
       endocrineLibidoMm + wantingBoostMm - satietyPenaltyMm - prolactinPenaltyMm - physioLibidoPenaltyMm,
       0,

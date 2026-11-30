@@ -38,6 +38,8 @@ export function createBodySimulation({
   isStopping,
   requireBinding = false,
   getNsfw = (checkpoint) => Boolean(checkpoint?.nsfw),
+  getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
+  getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
 }) {
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
   let heartbeatWork;
@@ -355,6 +357,8 @@ export function createBodySimulation({
       dormant: isDormant(checkpoint),
       boundSessionId: checkpoint.boundSessionId ?? null,
       nsfw: Boolean(getNsfw(checkpoint)),
+      nsfwSexual: Boolean(getNsfwSexual(checkpoint)),
+      nsfwLactation: Boolean(getNsfwLactation(checkpoint)),
       port,
       simulatedSeconds: checkpoint.snapshot.simulatedSeconds,
       wallTimeMs: checkpoint.wallTimeMs,

@@ -13,7 +13,7 @@
  *   哺乳期高催产素脉冲（`oxytocinPgMl > 6`）驱动温和 ~30 mm 宫缩，按 4 min 半衰期消退；
  * - `pelvicCongestionMm`：随性唤起 `0.85 * arousalMm` 上升（4 min），停止后按 12 min 消退。
  */
-import { getNsfwSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../sexual-response/response.ts';
 
 export const id = 'uterus';
@@ -147,7 +147,7 @@ export function heartbeat(io: IO): void {
   const endometriumRelative = target
     + (prevEndometrium - target) * 2 ** (-dtDays / endometriumHalfTimeDays);
 
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwEnabled = getNsfwSexualSetting() !== false;
   const sexual = io.read('sexualResponse');
   const pituitary = io.read('pituitary');
   const testes = io.read('testes');

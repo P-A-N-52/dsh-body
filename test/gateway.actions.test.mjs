@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, makeTempDir, until } from '../test-support/harness.mjs';
+import { checkpoint, launch, makeTempDir, until } from '../test-support/harness.mjs';
 import {
   blockingSource,
   counterSource,
@@ -227,4 +227,42 @@ test('a failed batch survives restart and is applied exactly once', async (t) =>
   state = second.state();
   assert.equal(state.snapshot.simulatedSeconds, 120);
   assert.deepEqual(state.snapshot.parts.flaky.applied, ['a1']);
+});
+
+test('nsfw action gating is per category with the legacy nsfw flag as fallback', async (t) => {
+  const modules = { 'counter.mjs': counterSource({ actionTypes: ['eat', 'sex', 'orgasm', 'express_milk', 'breastfeed'] }) };
+  const baseSeed = { ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }) };
+
+  const scenarios = [
+    // [seed extras, expected: {sex, express_milk}] — value-independent on/off matrix
+    [{ nsfw: true }, { sex: 202, express_milk: 202 }],
+    [{ nsfw: false }, { sex: 403, express_milk: 403 }],
+    [{}, { sex: 403, express_milk: 403 }],
+    [{ nsfw: false, nsfwSexual: true }, { sex: 202, express_milk: 403 }],
+    [{ nsfw: false, nsfwLactation: true }, { sex: 403, express_milk: 202 }],
+    [{ nsfw: true, nsfwSexual: false }, { sex: 403, express_milk: 202 }],
+  ];
+
+  for (const [extras, expected] of scenarios) {
+    const app = await launch(t, {
+      modules,
+      seed: { ...baseSeed, ...extras },
+      gatewayOptions: { defaultNsfw: false },
+    });
+    const capabilities = await (await app.get('/capabilities')).json();
+    for (const [type, expectedStatus] of Object.entries(expected)) {
+      const response = await app.post('/actions', { id: `a-${type}`, type });
+      assert.equal(response.status, expectedStatus, `${JSON.stringify(extras)} -> ${type}`);
+      if (expectedStatus === 403) {
+        const body = await response.json();
+        const expectedKey = type === 'sex' || type === 'orgasm' ? 'nsfwSexual' : 'nsfwLactation';
+        assert.equal(body[expectedKey], false, `${JSON.stringify(extras)} -> ${type} body`);
+        assert.match(body.error, new RegExp(`is disabled when ${expectedKey} is false`));
+      }
+    }
+    const listedSex = Object.hasOwn(capabilities, 'sex');
+    const listedMilk = Object.hasOwn(capabilities, 'express_milk');
+    assert.equal(listedSex, expected.sex === 202, `${JSON.stringify(extras)} -> capabilities sex`);
+    assert.equal(listedMilk, expected.express_milk === 202, `${JSON.stringify(extras)} -> capabilities express_milk`);
+  }
 });

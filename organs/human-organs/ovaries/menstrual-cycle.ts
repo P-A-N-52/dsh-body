@@ -11,7 +11,7 @@
  *   压低激素高峰并延缓周期推进。
  */
 import {
-  getNsfwSetting,
+  getNsfwLactationSetting,
   getProfileLactating,
   loadParameters,
   requireParameter,
@@ -174,7 +174,7 @@ function stepSuppressionSegment(
   return { end, suppressionIntegral };
 }
 
-const presetLactating = getNsfwSetting() !== false && getProfileLactating();
+const presetLactating = getNsfwLactationSetting() !== false && getProfileLactating();
 const initialCycleDay = wrapCycleDay(startCycleDay);
 const initialSuppression = presetLactating ? 0.75 : 0;
 const initialHormones = computeHormones(initialCycleDay, initialSuppression);
@@ -216,7 +216,7 @@ export function heartbeat(io: IO): void {
 
   const prolactinNgMl = Math.max(0, finiteOr(io.read('pituitary')?.prolactinNgMl, 8));
   const mammary = io.read('mammaryGlands');
-  const nsfwEnabled = getNsfwSetting() !== false;
+  const nsfwEnabled = getNsfwLactationSetting() !== false;
   const mammaryLactating = nsfwEnabled && mammary?.lactating === true;
   const stimulationMin = Math.max(0, finiteOr(mammary?.stimulationMin, 0));
 
