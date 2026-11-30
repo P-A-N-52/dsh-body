@@ -36,7 +36,7 @@ suppression = distensionGain × stomachSensory.mechanical
 target = 原目标 − suppression（再按既有半时恢复/上升，钳到原上下限）
 ```
 
-参数 `stomachGhrelin.distensionGain = 0.3`、`nutrientGain = 0.3`、`intakeGain = 0.4`、`referenceIntakeKcal = 250`（均 design）。无摄入且无暴露时行为不变。
+参数 `stomachGhrelin.distensionGain = 0.3`、`nutrientGain = 0.3`、`intakeGain = 0.4`、`referenceIntakeKcal = 250`（均 design）。无摄入且无暴露时行为不变。（2026-12-01 M45 工程调参：`referenceIntakeKcal` 默认值 250 → 700——250 让任何正常餐都触发接近最大摄入抑制、把饿读数压到 0；公式与本 spec 的结构不变，见 `ghrelin.parameters.json` 的 note。）
 
 ### `smallIntestine`
 

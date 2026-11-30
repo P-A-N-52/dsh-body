@@ -217,7 +217,7 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 
 | 参数 ID | 值 | 单位 | 状态 | 来源 |
 | --- | --- | --- | --- | --- |
-| `stomachSensory.referenceVolumeMl` | 1000 | `mL` | `design` | — |
+| `stomachSensory.referenceVolumeMl` | 500 | `mL` | `design` | — |
 | `stomachSensory.response.exponent` | 1 | `1` | `design` | — |
 
 ### 与其他器官的接口

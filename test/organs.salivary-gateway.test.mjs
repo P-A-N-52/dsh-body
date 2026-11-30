@@ -131,7 +131,7 @@ test('a carbohydrate meal raises nutrient exposure by the stimulated salivary am
   assert.ok(before.stomach.emptiedCarbohydrateG > 0, 'the meal must empty carbohydrate');
   assertClose(before.salivaryGlands.salivaRateMlPerMin, BASAL_RATE_ML_PER_MIN * MEAL_GAIN, 'stimulated saliva');
 
-  const arrivalWithoutGain = before.stomach.emptiedKcal * (1 - Math.exp(-1 / 10));
+  const arrivalWithoutGain = before.stomach.emptiedKcal * (1 - Math.exp(-1 / 20));
   const expected = arrivalWithoutGain * (1 + 0.05 * MEAL_GAIN);
   assertClose(exposure, expected, 'exposure with the amylase gain');
   assert.ok(exposure > arrivalWithoutGain, 'the amylase gain must raise exposure above the unstimulated base');

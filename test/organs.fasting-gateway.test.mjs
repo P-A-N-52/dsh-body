@@ -71,12 +71,14 @@ test('1200 rounds without energy intake raises hunger and an energy drink suppre
   assert.equal(fasted.stomachGhrelin.minutesSinceEnergyIntake, 1200);
   assert.ok(fasted.stomachGhrelin.relativeConcentration >= 1.7);
   assert.ok(fasted.stomachGhrelin.relativeConcentration <= 1.8);
-  assert.ok(fasted.interoception.hunger >= 85);
+  assert.ok(fasted.interoception.hunger >= 60, '20 h of fasting crosses the 60 mm level under the 20 mm/1 ghrelin gain');
 
   const fastingNotifications = hungerNotifications(gateway.getNotifications());
   assert.ok(fastingNotifications.length > 0);
   assert.ok(fastingNotifications.every((notification) => notification.sessionId === sessionId));
-  assert.ok(fastingNotifications.some((notification) => notification.mode === 'wake'));
+  // The recalibrated ghrelin gain (20 mm/1) caps fasting hunger at ~66 mm (peak 1.8),
+  // which is the marked level (context notice) and never the 85 mm strong level.
+  assert.ok(fastingNotifications.every((notification) => notification.mode === 'context'));
 
   const beforeDrinkCount = gateway.getNotifications().length;
   assert.equal(gateway.submitAction({
@@ -90,7 +92,7 @@ test('1200 rounds without energy intake raises hunger and an energy drink suppre
   await gateway.tick();
   const suppressed = gateway.getState().parts;
   assert.ok(
-    Math.abs(suppressed.stomachGhrelin.relativeConcentration - 0.276) < 1e-12,
+    Math.abs(suppressed.stomachGhrelin.relativeConcentration - 0.42) < 1e-12,
     `ghrelin ${suppressed.stomachGhrelin.relativeConcentration} should be nadir minus the 140 kcal dose`,
   );
   assert.equal(suppressed.stomachGhrelin.minutesSinceEnergyIntake, 0);

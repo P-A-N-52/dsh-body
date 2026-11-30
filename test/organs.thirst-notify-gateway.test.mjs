@@ -223,10 +223,15 @@ test('a 2000 mL drink briefly relieves thirst, then absorption settles the rebou
       assert.ok(thirst < resetBelowMm, 'the first subjective relief crosses the reset threshold');
       assert.equal(level, 3, 'the notifier still reads the strong action-round snapshot');
     } else {
-      assert.equal(level, 0, `round ${round}: the rebound does not send a new reminder`);
       assert.ok(thirst < thirstStrongMm, 'absorption keeps the rebound below the strong threshold');
-      if (thirst >= thirstMarkedMm) sawMarkedRebound = true;
+      // The marked rebound is announced as a context notification and marks the water
+      // level 2; it no longer shares the reminder round with a fullness clamp notice.
+      if (thirst >= thirstMarkedMm || level === 2) sawMarkedRebound = true;
       if (sawMarkedRebound && thirst < resetBelowMm) settledAfterRebound = true;
+      assert.ok(
+        level === 0 || (sawMarkedRebound && level === 2),
+        `round ${round}: unexpected thirst water level ${level}`,
+      );
     }
     if (parts.stomach.waterVolumeMl > 0) sawStomachWater = true;
     if (parts.smallIntestine.waterVolumeMl > 0) sawIntestinalWater = true;
