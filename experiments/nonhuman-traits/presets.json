@@ -1,0 +1,25 @@
+{
+  "commonScripts": [
+    "../../organs/human-organs/brain/interoception.ts",
+    "../../organs/human-organs/brain/notify.ts"
+  ],
+  "traits": {
+    "fluke": "./whale-tail.mjs",
+    "wings": "./wings.mjs",
+    "balanceTail": "./balance-tail.mjs",
+    "scaleCover": "./scales.mjs",
+    "thermal": "./thermal.mjs",
+    "dreamResonance": "./dream-reserve.mjs",
+    "crimsonRation": "./crimson-reserve.mjs"
+  },
+  "presets": {
+    "whale": { "traits": ["fluke"] },
+    "dragon": {
+      "traits": ["wings", "balanceTail", "scaleCover", "thermal"],
+      "parameters": { "nonhumanTraits.baselineC": 32 }
+    },
+    "dragon-37": { "traits": ["wings", "balanceTail", "scaleCover", "thermal"] },
+    "succubus": { "traits": ["dreamResonance"] },
+    "vampire": { "traits": ["crimsonRation"] }
+  }
+}
