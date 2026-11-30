@@ -23,7 +23,7 @@
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `duodenum.exposure.timeConstantMin` | `10` | `min` | `design` | 无 | — |
+| `duodenum.exposure.timeConstantMin` | `20` | `min` | `design` | 无 | — |
 | `duodenum.salivaryAmylaseGain` | `0.05` | `1` | `design` | 无 | — |
 | `duodenum.referenceSalivaRateMlPerMin` | `0.5` | `mL/min` | `design` | 无 | — |
 

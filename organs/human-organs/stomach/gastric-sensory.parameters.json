@@ -5,11 +5,11 @@
     {
       "id": "stomachSensory.referenceVolumeMl",
       "unit": "mL",
-      "value": 1000,
+      "value": 500,
       "status": "design",
       "range": [200, 3000],
       "source": null,
-      "note": "归一化参考量，不截断胃容量"
+      "note": "归一化参考量，不截断胃容量。500 mL（常见胃内容量参考量级）为 M42 诊断后的工程调参值：1000 mL 让 240–600 mL 餐的机械读数只有 0.24–0.60，小餐分辨不开、大餐立刻钳位"
     },
     {
       "id": "stomachSensory.response.exponent",

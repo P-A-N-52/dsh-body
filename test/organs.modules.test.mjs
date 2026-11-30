@@ -180,7 +180,7 @@ test('duodenum treats a missing or invalid stomach reading as zero exposure', as
   }
 });
 
-test('duodenum filters 10 kcal/min with the 10 min time constant', async () => {
+test('duodenum filters 10 kcal/min with the 20 min time constant', async () => {
   const { heartbeat } = await import('../organs/human-organs/duodenum/nutrient-exposure.ts');
   let written;
   heartbeat({
@@ -190,7 +190,7 @@ test('duodenum filters 10 kcal/min with the 10 min time constant', async () => {
     simulatedSeconds: 60,
     write: (next) => { written = next; },
   });
-  assert.ok(Math.abs(written.nutrientExposure - 10 * (1 - Math.exp(-0.1))) < 1e-12);
+  assert.ok(Math.abs(written.nutrientExposure - 10 * (1 - Math.exp(-0.05))) < 1e-12);
 });
 
 function duodenumRound(heartbeat, { stomach, salivaryGlands, state, dt = 60 } = {}) {
@@ -219,7 +219,7 @@ function assertClose(actual, expected, label, tolerance = 1e-12) {
 
 test('duodenum applies the salivary amylase gain to carbohydrate meals', async () => {
   const { heartbeat } = await import('../organs/human-organs/duodenum/nutrient-exposure.ts');
-  const base = 10 * (1 - Math.exp(-0.1));
+  const base = 10 * (1 - Math.exp(-0.05));
 
   const basal = duodenumRound(heartbeat, {
     stomach: { emptiedKcal: 10, emptiedCarbohydrateG: 5 },
@@ -241,14 +241,14 @@ test('duodenum applies the salivary amylase gain to carbohydrate meals', async (
   assertClose(
     second.nutrientExposure,
     stimulated.nutrientExposure
-      + (1 - Math.exp(-0.1)) * (10 * 1.15 - stimulated.nutrientExposure),
+      + (1 - Math.exp(-0.05)) * (10 * 1.15 - stimulated.nutrientExposure),
     'gain applies to arrival rather than compounding on the state',
   );
 });
 
 test('duodenum leaves non-carbohydrate meals unchanged', async () => {
   const { heartbeat } = await import('../organs/human-organs/duodenum/nutrient-exposure.ts');
-  const base = 10 * (1 - Math.exp(-0.1));
+  const base = 10 * (1 - Math.exp(-0.05));
   for (const [label, stomach] of [
     ['no carbohydrate field', { emptiedKcal: 10 }],
     ['zero carbohydrate', { emptiedKcal: 10, emptiedCarbohydrateG: 0 }],
@@ -264,7 +264,7 @@ test('duodenum leaves non-carbohydrate meals unchanged', async () => {
 
 test('duodenum uses zero salivary gain when salivaryGlands is missing', async () => {
   const { heartbeat } = await import('../organs/human-organs/duodenum/nutrient-exposure.ts');
-  const base = 10 * (1 - Math.exp(-0.1));
+  const base = 10 * (1 - Math.exp(-0.05));
   for (const salivaryGlands of [undefined, null]) {
     const written = duodenumRound(heartbeat, {
       stomach: { emptiedKcal: 10, emptiedCarbohydrateG: 5 },

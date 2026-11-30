@@ -86,11 +86,11 @@
     {
       "id": "stomachGhrelin.referenceIntakeKcal",
       "unit": "kcal",
-      "value": 250,
+      "value": 700,
       "status": "design",
       "range": [1, 2000],
       "source": null,
-      "note": "摄入抑制的参考一餐能量；只为把 kcal 归一，不是实测餐量"
+      "note": "摄入抑制的参考一餐能量；只为把 kcal 归一，不是实测餐量。700 kcal（典型一餐量级）为 M42 诊断后的工程调参值：250 让任何正常餐都触发接近最大摄入抑制，把饿读数压到 0"
     }
   ]
 }

@@ -122,10 +122,10 @@
 | --- | ---: | --- | --- | --- | --- |
 | `interoception.hunger.baselineMm` | `50` | `mm` | `design` | 无 | — |
 | `interoception.fullness.baselineMm` | `0` | `mm` | `design` | 无 | — |
-| `interoception.hunger.ghrelinGain` | `50` | `mm/1` | `design` | 无 | — |
-| `interoception.fullness.ghrelinGain` | `-50` | `mm/1` | `design` | 无 | — |
+| `interoception.hunger.ghrelinGain` | `20` | `mm/1` | `design` | 无 | — |
+| `interoception.fullness.ghrelinGain` | `-20` | `mm/1` | `design` | 无 | — |
 | `interoception.hunger.mechanicalGain` | `-20` | `mm/1` | `design` | 无 | — |
-| `interoception.fullness.mechanicalGain` | `100` | `mm/1` | `design` | 无 | — |
+| `interoception.fullness.mechanicalGain` | `43` | `mm/1` | `design` | 无 | — |
 | `interoception.hunger.nutrientGain` | `-5` | `mm/(kcal/min)` | `design` | 无 | — |
 | `interoception.fullness.nutrientGain` | `10` | `mm/(kcal/min)` | `design` | 无 | — |
 | `interoception.thirst.fallbackMm` | `0` | `mm` | `design` | 无 | 用于初值及上游口渴缺失或非有限时的回退；正常优先使用 `hypothalamusThirst.thirst`，不是慢渴模型的调节项。 |

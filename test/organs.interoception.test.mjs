@@ -167,14 +167,14 @@ test('the discomfort onset is a 70 mm design parameter with no source', () => {
 test('ghrelin at half the fasting baseline lowers hunger and raises fullness', () => {
   assert.deepEqual(
     round({ ghrelin: { relativeConcentration: 0.5 } }),
-    { ...BASELINE, hunger: 25, fullness: 25 },
+    { ...BASELINE, hunger: 40, fullness: 10 },
   );
 });
 
 test('full mechanical input raises fullness and lowers hunger', () => {
   assert.deepEqual(
     round({ sensory: { mechanical: 1 } }),
-    { ...BASELINE, hunger: 30, fullness: 100, discomfort: 100 },
+    { ...BASELINE, hunger: 30, fullness: 43, discomfort: 0 },
   );
 });
 
@@ -247,10 +247,10 @@ test('discomfort stays at zero at and below the 70 mm onset', () => {
 });
 
 test('each feeling at 85 mm yields 50 discomfort', () => {
-  assert.equal(round({ ghrelin: { relativeConcentration: 1.7 } }).hunger, 85);
-  assert.equal(round({ ghrelin: { relativeConcentration: 1.7 } }).discomfort, 50);
-  assert.equal(round({ sensory: { mechanical: 0.85 } }).fullness, 85);
-  assert.equal(round({ sensory: { mechanical: 0.85 } }).discomfort, 50);
+  assert.equal(round({ ghrelin: { relativeConcentration: 2.75 } }).hunger, 85);
+  assert.equal(round({ ghrelin: { relativeConcentration: 2.75 } }).discomfort, 50);
+  assert.equal(round({ sensory: { mechanical: 1 }, ghrelin: { relativeConcentration: 1 } }).fullness, 43);
+  assert.equal(round({ sensory: { mechanical: 1 }, ghrelin: { relativeConcentration: 1 } }).discomfort, 0);
   assert.equal(round({ thirst: { thirst: 85 } }).discomfort, 50);
   assert.equal(round({ bladder: { volumeMl: 348.5 } }).urinaryUrgency, 85);
   assert.equal(round({ bladder: { volumeMl: 348.5 } }).discomfort, 50);
@@ -492,26 +492,26 @@ test('dyspnea is a readout: other readings and discomfort stay point-identical',
 test('discomfort takes the strongest feeling instead of summing them', () => {
   const allAt85 = round({
     sensory: { mechanical: 1 },
-    ghrelin: { relativeConcentration: 2.9 },
+    ghrelin: { relativeConcentration: 3.75 },
     duodenum: { nutrientExposure: 8 },
     thirst: { thirst: 85 },
     bladder: { volumeMl: 348.5 },
   });
   assert.deepEqual(
     allAt85,
-    { ...BASELINE, hunger: 85, fullness: 85, thirst: 85, urinaryUrgency: 85, discomfort: 50 },
+    { ...BASELINE, hunger: 45, fullness: 68, thirst: 85, urinaryUrgency: 85, discomfort: 50 },
   );
 
   const oneAt100 = round({
     sensory: { mechanical: 1 },
-    ghrelin: { relativeConcentration: 2.9 },
+    ghrelin: { relativeConcentration: 3.75 },
     duodenum: { nutrientExposure: 8 },
     thirst: { thirst: 100 },
     bladder: { volumeMl: 348.5 },
   });
   assert.deepEqual(
     oneAt100,
-    { ...BASELINE, hunger: 85, fullness: 85, thirst: 100, urinaryUrgency: 85, discomfort: 100 },
+    { ...BASELINE, hunger: 45, fullness: 68, thirst: 100, urinaryUrgency: 85, discomfort: 100 },
   );
 });
 
@@ -640,7 +640,7 @@ test('negative inputs clamp to zero before the gains', () => {
       ghrelin: { relativeConcentration: -2 },
       duodenum: { nutrientExposure: -3 },
     }),
-    { ...BASELINE, hunger: 0, fullness: 50 },
+    { ...BASELINE, hunger: 30, fullness: 20 },
   );
 });
 

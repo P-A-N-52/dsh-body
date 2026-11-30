@@ -906,7 +906,7 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     import.meta.url,
   ));
   assert.deepEqual(duodenum, {
-    'duodenum.exposure.timeConstantMin': 10,
+    'duodenum.exposure.timeConstantMin': 20,
     'duodenum.salivaryAmylaseGain': 0.05,
     'duodenum.referenceSalivaRateMlPerMin': 0.5,
   });
