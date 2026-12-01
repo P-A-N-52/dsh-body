@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+
+// M55：sexual-response 随 NSFW 内容仓分发；裸主仓未装载时，依赖它结算高潮/不应期
+// 的用例显式跳过（装包口径由副仓 test/organs.sexual-response-gateway.test.mjs 覆盖）。
+const packMounted = nsfwPackPresent();
+const requiresPack = { skip: packMounted ? false : 'requires the dsh-body-nsfw pack (sexual-response organ not mounted)' };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const maleManifestPath = join(root, 'body-modules.male.json');
@@ -77,11 +82,13 @@ test('the male manifest boots forty-nine parts with testes, epididymis and rewar
   const { gateway } = await startBody(t);
   const parts = gateway.getState().parts;
 
-  assert.equal(Object.keys(parts).length, 49);
+  // 裸主仓 48 部位（无 sexualResponse）；拉包 49。
+  assert.equal(Object.keys(parts).length, packMounted ? 49 : 48);
+  assert.equal(Object.hasOwn(parts, 'sexualResponse'), packMounted);
   assert.deepEqual(parts.testes, { testosteroneRelative: 1, sleepDebtDays: 0 });
   assert.deepEqual(parts.reward, { wantingMm: 25, hedonicMm: 15, satietyMm: 0 });
   assert.deepEqual(parts.epididymis, { spermStorageMl: 0, ejaculatedMl: 0 });
-  assert.ok(parts.sexualResponse, 'sexualResponse must be loaded');
+  assert.ok(packMounted ? parts.sexualResponse : parts.interoception, 'pack adds sexualResponse; bare repo still boots interoception');
   assert.ok(parts.interoception, 'interoception must be loaded');
   const initialRegionGlycogen = {
     muscleHead: 15,
@@ -95,11 +102,16 @@ test('the male manifest boots forty-nine parts with testes, epididymis and rewar
       glycogenConsumedG: 0,
     }, region);
   }
-  assert.deepEqual(gateway.getCapabilities().sex, ['physicalActivity', 'sexualResponse']);
-  assert.deepEqual(gateway.getCapabilities().orgasm, ['sexualResponse']);
+  if (packMounted) {
+    assert.deepEqual(gateway.getCapabilities().sex, ['physicalActivity', 'sexualResponse']);
+    assert.deepEqual(gateway.getCapabilities().orgasm, ['sexualResponse']);
+  } else {
+    assert.equal(Object.hasOwn(gateway.getCapabilities(), 'sex'), false);
+    assert.equal(Object.hasOwn(gateway.getCapabilities(), 'orgasm'), false);
+  }
 });
 
-test('seeded high testosterone raises the arousal target and libidoMm', async (t) => {
+test('seeded high testosterone raises the arousal target and libidoMm', requiresPack, async (t) => {
   const baseline = await startBody(t);
   const high = await startBody(t, { parts: { testes: { testosteroneRelative: 2 } } });
 
@@ -129,7 +141,7 @@ test('seeded high testosterone raises the arousal target and libidoMm', async (t
   );
 });
 
-test('a seeded orgasm drains sperm storage one round later and recovery follows', async (t) => {
+test('a seeded orgasm drains sperm storage one round later and recovery follows', requiresPack, async (t) => {
   const { gateway } = await startBody(t, {
     parts: {
       sexualResponse: arousalState(80),
@@ -165,7 +177,7 @@ test('a seeded orgasm drains sperm storage one round later and recovery follows'
   assertClose(parts.epididymis.spermStorageMl, 0.004, 'recovery keeps accumulating');
 });
 
-test('a restart continues testosterone, sperm recovery and the orgasm record', async (t) => {
+test('a restart continues testosterone, sperm recovery and the orgasm record', requiresPack, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-male-restart-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify(checkpoint({
