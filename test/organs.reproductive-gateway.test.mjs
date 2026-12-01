@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const femaleManifestPath = join(root, 'body-modules.female.json');
+
+// M55：sexual-response 随 NSFW 内容仓分发；裸主仓未装载时依赖它的用例显式跳过。
+const packMounted = nsfwPackPresent();
 const initialBodyWaterMl = 30000;
 
 function silence(t) {
@@ -82,7 +85,9 @@ test('the female manifest boots 50 parts and pays menses and milk into the water
   silence(t);
   const { gateway } = await startBody(t, { parts: { ovaries: { cycleDay: 0 } } });
   const booted = gateway.getState().parts;
-  assert.equal(Object.keys(booted).length, 50);
+  // 裸主仓 49 部位（无 sexualResponse）；拉包 50。
+  assert.equal(Object.keys(booted).length, packMounted ? 50 : 49);
+  assert.equal(Object.hasOwn(booted, 'sexualResponse'), packMounted);
   assert.ok(booted.reward, 'reward must be loaded');
   assert.ok(booted.ovaries, 'ovaries must be loaded');
   assert.ok(booted.uterus, 'uterus must be loaded');
@@ -99,7 +104,7 @@ test('the female manifest boots 50 parts and pays menses and milk into the water
       glycogenConsumedG: 0,
     }, region);
   }
-  assert.ok(booted.sexualResponse, 'sexualResponse must be loaded');
+  if (packMounted) assert.ok(booted.sexualResponse, 'sexualResponse must be loaded');
   assert.ok(booted.bloodOxygen, 'bloodOxygen must be loaded');
   assert.ok(booted.lungsVentilation, 'lungsVentilation must be loaded');
   assert.ok(booted.hypothalamusEndocrine, 'hypothalamusEndocrine must be loaded');
