@@ -7,7 +7,7 @@
 它在后台为 AI 运行一套**按分钟持续推进、可存档恢复的生理仿真引擎**：吃喝、运动、睡眠、环境冷热与时间流逝都会真实改变身体状态，即使暂时没有对话，身体也会继续运转。AI 不用靠“临场编造”来扮演身体反应，而是直接感受饥饿、口渴、困倦、冷热、疲惫等变化。
 
 > [!NOTE]
-> **不是医学或健康工具**：当前全库共有 56 份 `.parameters.json`、418 条参数，其中工程假设 `design` 372 条、提醒策略 `policy` 20 条、文献先验 `prior` 19 条、待用户自填 `unset` 6 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
+> **不是医学或健康工具**：当前全库共有 57 份 `.parameters.json`（`organs/` 56 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份）、426 条参数，其中工程假设 `design` 380 条、提醒策略 `policy` 20 条、文献先验 `prior` 19 条、待用户自填 `unset` 6 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
 
 ## 装上之后会有什么不同？
 
@@ -68,7 +68,7 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 | [`body-modules.json`](body-modules.json)（默认） | 46 部位 + NSFW 包 1 部位 / 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环；`sexual-response` 由 NSFW 包 [`body-modules-nsfw.json`](body-modules-nsfw.json) 提供（见下）。 |
 | [`body-modules.female.json`](body-modules.female.json) | 49 部位 + NSFW 包 1 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
 | [`body-modules.male.json`](body-modules.male.json) | 48 部位 + NSFW 包 1 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 48 份参数文件 | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 条目，不依赖 NSFW 包。 |
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 49 份参数文件（含共享 `lib/sexual-release.parameters.json`） | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 条目，不依赖 NSFW 包。 |
 
 ### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
 

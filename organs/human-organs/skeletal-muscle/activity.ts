@@ -18,7 +18,7 @@
  * - 不建模运动类型、姿势、肌糖原、疲劳、心肺反应、核心/皮肤温度、体温调节或个体差异。
  * - 旧存档缺字段按 0，不反推过去活动；剩余时间与强度随存档保留，重启可续用。
  */
-import { evaluateSexualRelease } from '../sexual-response/response.ts';
+import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 
 export const id = 'physicalActivity';
 export const actionTypes = ['exercise', 'sex', 'stop_exercise'];

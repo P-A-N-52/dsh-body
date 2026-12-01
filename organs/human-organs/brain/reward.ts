@@ -10,8 +10,8 @@
  *   `interoception.stressMm`，增强 `autonomic` 副交感放松）；
  * - `satietyMm`：享乐饱足抑制（响应高潮与高催乳素 `SRC-KRUGER-2003` 及十二指肠餐后营养暴露）。
  */
+import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
-import { evaluateSexualRelease } from '../sexual-response/response.ts';
 import { evaluateSleepTransition } from './wake-evaluation.ts';
 
 export const id = 'reward';
