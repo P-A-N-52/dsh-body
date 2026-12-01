@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkpoint, launch } from '../test-support/harness.mjs';
+import { checkpoint, launch, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -56,6 +56,9 @@ function assertAllNumbersFinite(value, path = 'parts') {
     }
   }
 }
+
+// M55：该 24h 轨迹经 sexualResponse 结算高潮/不应期；裸主仓未装载时显式跳过。
+const requiresPack = { skip: nsfwPackPresent() ? false : 'requires the dsh-body-nsfw pack (sexual-response organ not mounted)' };
 
 for (const manifest of MANIFESTS) {
   test(`24h (1440-round) fasting temperature and glucose proxy regression (${manifest.name})`, async (t) => {
@@ -254,7 +257,7 @@ test('30-minute hard exercise + 60-minute recovery (neutral)', async (t) => {
   assert.ok(Math.abs(totalBurnedG - 15) < 1e-6, `total burned ${totalBurnedG}`);
 });
 
-test('male continuous sex (intensity: 1, durationMin: 30) at 08:00 (male)', async (t) => {
+test('male continuous sex (intensity: 1, durationMin: 30) at 08:00 (male)', requiresPack, async (t) => {
   const safeApp = await bootManifest(t, 'body-modules.male.json', {
     simulatedSeconds: 8 * 3600,
   });
