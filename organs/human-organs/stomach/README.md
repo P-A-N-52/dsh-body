@@ -229,7 +229,7 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 
 `mechanical = min(1, volumeMl / referenceVolumeMl) ^ exponent`。
 
-`overfullnessMl` 的定义（`design`、`source: null`，时间原点与 `mechanical` 相同——都读轮初快照）：
+`overfullnessMm` 的定义（`design`、`source: null`，时间原点与 `mechanical` 相同——都读轮初快照）：
 
 ```text
 overfullnessMm = clamp(100 × (volumeMl − distension.onsetMl)
