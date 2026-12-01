@@ -7,7 +7,7 @@
 它在后台为 AI 运行一套**按分钟持续推进、可存档恢复的生理仿真引擎**：吃喝、运动、睡眠、环境冷热与时间流逝都会真实改变身体状态，即使暂时没有对话，身体也会继续运转。AI 不用靠“临场编造”来扮演身体反应，而是直接感受饥饿、口渴、困倦、冷热、疲惫等变化。
 
 > [!NOTE]
-> **不是医学或健康工具**：当前全库共有 57 份 `.parameters.json`（`organs/` 56 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份）、426 条参数，其中工程假设 `design` 380 条、提醒策略 `policy` 20 条、文献先验 `prior` 19 条、待用户自填 `unset` 6 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
+> **不是医学或健康工具**：当前全库共有 56 份 `.parameters.json`（`organs/` 55 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份；`sexual-response` 的参数随 M55 拆仓归内容仓）、420 条参数，其中工程假设 `design` 374 条、提醒策略 `policy` 20 条、文献先验 `prior` 19 条、待用户自填 `unset` 6 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
 
 ## 装上之后会有什么不同？
 
@@ -65,16 +65,25 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
-| [`body-modules.json`](body-modules.json)（默认） | 46 部位 + NSFW 包 1 部位 / 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环；`sexual-response` 由 NSFW 包 [`body-modules-nsfw.json`](body-modules-nsfw.json) 提供（见下）。 |
-| [`body-modules.female.json`](body-modules.female.json) | 49 部位 + NSFW 包 1 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
-| [`body-modules.male.json`](body-modules.male.json) | 48 部位 + NSFW 包 1 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 49 份参数文件（含共享 `lib/sexual-release.parameters.json`） | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 条目，不依赖 NSFW 包。 |
+| [`body-modules.json`](body-modules.json)（默认） | 46 部位（装 NSFW 包 47）/ 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环；`sexual-response` 由 NSFW 内容仓提供（可选拉包，见下）。 |
+| [`body-modules.female.json`](body-modules.female.json) | 49 部位（装 NSFW 包 50）/ 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
+| [`body-modules.male.json`](body-modules.male.json) | 48 部位（装 NSFW 包 49）/ 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位（装 NSFW 包 54）/ 48 份参数文件（含共享 `lib/sexual-release.parameters.json`） | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 可选条目（`optionalScripts`），未装 NSFW 包时静默降级，装包后自动装载（见下）。 |
 
 ### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
 
 `sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
 
-内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**当前本仓（M52–M53 阶段）仍跟踪并内置 `body-modules-nsfw.json` 与 `sexual-response/` 目录并以此提供包功能，现有主仓里不要执行安装或卸载命令**（清单链接会 EEXIST，器官链接会嵌进现有目录成为悬空链接）——「clone 该仓 + 双符号链接」是隔离探针与 M55 物理切换（先在 M54 解耦共享判据，再物理删除内置文件）之后的约定，两个链接的相对目标深度不同、解析机制与命令见该仓 README。届时本 README 同步更新。
+内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记 + 测试）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**M55 起主仓不再内置包文件**（已从仓库删除并加入 `.gitignore`）：拉包 = clone 内容仓到本仓同级后放两个符号链接；卸载 = 删除这两个链接（裸仓不报错，`optionalScripts` 静默降级）。两个链接的相对目标深度不同（清单一层向上、器官目录三层向上）：
+
+```bash
+# 拉包（在主仓根目录执行；内容仓需与主仓同级）
+git clone <dsh-body-nsfw 仓库地址> ../dsh-body-nsfw
+ln -s ../dsh-body-nsfw/body-modules-nsfw.json body-modules-nsfw.json
+ln -s ../../../dsh-body-nsfw/organs/human-organs/sexual-response organs/human-organs/sexual-response
+# 卸载（删两个链接即可，裸仓静默降级）
+rm body-modules-nsfw.json organs/human-organs/sexual-response
+```
 
 装载后的行为仍受 `nsfwSexual` 门控（M46 语义不变）：**未拉包**（模块未装载）时 `sex` / `orgasm` 返回 `403`，文案为 "unavailable because its module is not loaded"（`nsfwModuleLoaded: false`）；**拉了包但开关关**时同样 `403`，文案为 "disabled when nsfwSexual is false"（`nsfwSexual: false`）。前者提示「能力不可用（未拉包）」，后者提示「能力未开启（开关关）」。
 
