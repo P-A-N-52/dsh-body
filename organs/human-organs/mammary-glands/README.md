@@ -81,7 +81,7 @@
 
 ## 乳腺泌乳（`mammaryGlands`）
 
-`mammaryGlands` 实现双环路泌乳—排乳切片（动作 `express_milk` 与 `breastfeed`，受 `nsfwLactation`（未配置时回退旧版 `nsfw`）门控）：
+`mammaryGlands` 实现双环路泌乳—排乳切片（动作 `express_milk` 与 `breastfeed`，受 `nsfwLactation`（未配置时回退旧版 `nsfw`）门控；`milk.ts` 自带门控元数据 `nsfwActionCategories = { nsfwLactation: ['express_milk', 'breastfeed'] }`，Gateway 装载后据此把两个动作聚合进 `nsfwLactation` 类别，见 [`docs/gateway-and-scripts.md`](../../../docs/gateway-and-scripts.md) 第 3 节）：
 1. **非妊娠诱导状态机**：纯持续高催乳素（`pituitary.prolactinNgMl >= 45 ng/mL`）可在数天内跨越 `galactorrheaThreshold = 0.25` 出现微量溢乳（`galactorrhea: true`，无机械吸吮刺激时 `inductionProgress` 封顶 `0.35`，不可直接进入规整泌乳，`SRC-PAGEWILSON-2007`）；必须叠加多日规律排空/吸吮刺激方跨越 `1.0` 进入规整 `lactating`；同时支持身体存档顶层 `profile.lactating: true` 稳态启动（初始 `storedMilkMl = 120 mL`、`inductionProgress = 1`）。
 2. **局部充盈度自抑制**：`DF = storedMilkMl / storageCapacityMl`（容量按体重缩放基准 `360 mL`，`SRC-KENT-2006` `prior`），产奶速率受 `1 − DF²` 强自抑制；不排空时高充盈自动刹停产奶并转化为 `fullnessMm`（半衰期 15 min）。
 3. **催产素喷乳反射与单次水账**：水（`milkMl`）与乳糖（`lactoseG`）在**合成入储备池 `storedMilkMl`**时向 `bodyFluid` / `glucose` 结算一次；执行 `express_milk` / `breastfeed` 先把会话参数写入 `pendingEjections`，待轮初 `pituitary.oxytocinPgMl >= 5 pg/mL` 按单次 `PAMR`（亲喂 67.3% `SRC-KENT-2006`、双侧泵乳 75% `SRC-PRIME-2012`，单侧 0.66；伴过胀衰减 `-0.14 / 100 mL`）从 `storedMilkMl` 向外排出 `ejectedMilkMl`。默认催产素未达到阈值时，会话随存档等待后续轮次；同轮多个动作按提交顺序各结算一次，动作后的 `stimulationMin` 延续只维持激素刺激，不重复套用 PAMR，且绝不重复向 `bodyFluid` 扣水。

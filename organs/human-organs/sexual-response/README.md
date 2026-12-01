@@ -2,7 +2,7 @@
 
 **功能标签：** 神经、生殖（性反应周期薄切片；支持性别分化）。
 
-`sexual-response/response.ts` 维护 `sexualResponse` 部位，接收 `sex { durationMin, intensity, exertion? }` 与 `orgasm { continueStimulation?: boolean }`，按 `rest` / `excitement` / `plateau` / `orgasm` / `refractory` / `resolution` 推进，并输出 `afterglowMm`（高潮后温热余韵，峰值 `80 mm`，22 min 半衰期）及共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin` 供 `brain/autonomic.ts`、`brain/reward.ts`、`skeletal-muscle/activity.ts` 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。
+`sexual-response/response.ts` 维护 `sexualResponse` 部位，接收 `sex { durationMin, intensity, exertion? }` 与 `orgasm { continueStimulation?: boolean }`，按 `rest` / `excitement` / `plateau` / `orgasm` / `refractory` / `resolution` 推进，并输出 `afterglowMm`（高潮后温热余韵，峰值 `80 mm`，22 min 半衰期）及共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin` 供 `brain/autonomic.ts`、`brain/reward.ts`、`skeletal-muscle/activity.ts` 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。模块自带动作门控元数据 `nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] }`（`response.ts` 导出），Gateway 装载后据此把两个动作聚合进 `nsfwSexual` 类别（见 [`docs/gateway-and-scripts.md`](../../../docs/gateway-and-scripts.md) 第 3 节）。
 
 - **性别分化、周期耦合与低中强度饱和（design）：** 男性（`testes` 加载）与中性身体保留 `refractoryMin = 20 min` 基础不应期，并在 `pituitary.prolactinNgMl > 14 ng/mL` 时温和延长（`+0.5 × (PRL − 14)`，最多 `+15 min`）；女性（加载 `ovaries` 且无 `testes`）取消固定 20 min 绝对不应期，仅保留 `femalePostOrgasmPauseMin = 2 min` 防连跳短停顿，持续刺激可连续唤起与多次高潮，高含 E2 / 排卵窗口对目标与上升速率给出柔和 `[0.9, 1.15]` 正向增益。唤醒稳态目标通过双曲饱和曲线（`stimulusHalfSaturation = 0.022`、`stimulusFloorWeight = 0.77`，潜伏期量级参考 `SRC-LEVIN-1985`，两项形状系数属工程 `design` 占位）使持续温和刺激（如 `intensity = 0.25–0.40`）亦可随时间越过 `70 mm` 门槛，而极微弱试探性接触（`0.05–0.10`）仍停留在门槛下。
 

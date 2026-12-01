@@ -4,6 +4,7 @@ import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { getThermalProfile, setWorkerParameterConfig } from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
 import { createFieldRegistry } from './operations.js';
+import { normalizeNsfwActionCategories } from './actions.js';
 
 setWorkerParameterConfig({
   profile: workerData.profile,
@@ -26,7 +27,9 @@ function freezeJson(value) {
   return Object.freeze(value);
 }
 
-function describe({ id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields }) {
+function describe({
+  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, nsfwActionCategories,
+}) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
   }
@@ -51,6 +54,13 @@ function describe({ id, heartbeat, step, actionTypes = [], functions = {}, initi
   if (!Array.isArray(resetOnStart) || resetOnStart.some((field) => typeof field !== 'string' || !Object.hasOwn(initialState, field))) {
     throw new Error('resetOnStart must list fields defined in initialState');
   }
+  const categories = normalizeNsfwActionCategories(nsfwActionCategories, id);
+  for (const categoryActionTypes of Object.values(categories)) {
+    const undeclared = categoryActionTypes.filter((type) => !actionTypes.includes(type));
+    if (undeclared.length > 0) {
+      throw new Error(`Body module "${id}" nsfwActionCategories lists actions not in its actionTypes: ${undeclared.join(', ')}`);
+    }
+  }
 
   const initialStateCopy = structuredClone(initialState);
   assertJsonValue(initialStateCopy, 'initialState');
@@ -62,6 +72,7 @@ function describe({ id, heartbeat, step, actionTypes = [], functions = {}, initi
     resetOnStart,
     actionTypes,
     fields: fieldsCopy,
+    ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
   };
 }
 
@@ -100,7 +111,7 @@ async function describeModules() {
     });
   }
 
-  descriptions = [...modules.values()].map(({ description }) => description);
+  descriptions = [...modules.values()].map(({ url, description }) => ({ ...description, url }));
   createFieldRegistry(descriptions);
   return descriptions;
 }

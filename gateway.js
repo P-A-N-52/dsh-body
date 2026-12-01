@@ -333,6 +333,9 @@ export function startGateway({
       requireReady();
       return actions.capabilities();
     },
+    getNsfwActionCategories() {
+      return actions.getNsfwCategories();
+    },
     getNotifications() {
       return structuredClone(requireReady().notifications);
     },

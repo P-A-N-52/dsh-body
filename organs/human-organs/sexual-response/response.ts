@@ -1,7 +1,10 @@
 /*
  * 部位 `sexualResponse`：支持两性差异、睾酮/卵巢周期调制与性后余韵的性反应周期模块。
- * 本部位唯一写者；导出共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin`
- * 供 `brain/autonomic.ts`、`brain/reward.ts` 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。
+ * 本部位唯一写者；动作 `sex` / `orgasm` 受 `nsfwSexual` 门控（元数据
+ * `nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] }` 由 Gateway 聚合，
+ * 见 docs/gateway-and-scripts.md 第 3 节）。导出共享纯函数 `evaluateSexualRelease`
+ * 与 `resolveEffectiveRefractoryMin` 供 `brain/autonomic.ts`、`brain/reward.ts`
+ * 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。
  *
  * 差异与余韵（design）：
  * - 男性（`testes` 加载）与中性身体保留 `refractoryMin`（20 min）基础不应期，高 PRL（>14 ng/mL）
@@ -14,6 +17,7 @@ import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../..
 
 export const id = 'sexualResponse';
 export const actionTypes = ['sex', 'orgasm'];
+export const nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] };
 
 type Phase = 'rest' | 'excitement' | 'plateau' | 'orgasm' | 'refractory' | 'resolution';
 type OrgasmBlockReason = 'none' | 'below_threshold' | 'refractory';
