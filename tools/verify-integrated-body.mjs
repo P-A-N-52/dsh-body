@@ -88,8 +88,8 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
 const PACKAGED_MANIFESTS = [
   // 裸主仓（未拉 NSFW 包）口径：46/49/48 根/女/男清单部位；脂质预设保留 sexual-response
   // 条目但脚本文件缺失，readManifest 静默裁剪（53 部位，missingScripts 有记录）。
-  // 拉包口径（可选，通过 exists() 显式开启，当前默认关闭）：根/女/男 +1（47/50/49）、
-  // 脂质预设恢复 54；见 verifyPackagedManifests 的 mountedPack 参数。
+  // 拉包口径（DSH_BODY_NSFW_REPO 指向内容仓时经 mountedPack 开启）：每份清单 +1
+  // （47/50/49、脂质预设恢复 54）；见 verifyPackagedManifests 的 mountedPack 参数。
   { label: 'root', file: 'body-modules.json', expectedParts: 46 },
   { label: 'female', file: 'body-modules.female.json', expectedParts: 49 },
   { label: 'male', file: 'body-modules.male.json', expectedParts: 48 },
@@ -315,7 +315,8 @@ export async function verifyPackagedManifests({ workDir = null, mountedPack = fa
       });
       gateways.push(gateway);
       const partCount = Object.keys(gateway.getState().parts).length;
-      assert.equal(partCount, manifest.expectedParts,
+      const expectedParts = manifest.expectedParts + (mountedPack ? 1 : 0);
+      assert.equal(partCount, expectedParts,
         `${manifest.label}: loaded ${partCount} parts, expected ${manifest.expectedParts}`);
       assert.equal(manifestJson.startupScripts.length, 1, `${manifest.label}: startup script count`);
       for (let round = 1; round <= 3; round += 1) {
