@@ -1337,29 +1337,50 @@ test('libidoMm follows nsfwSexual while mammaryFullnessMm follows nsfwLactation 
   assert.equal(sexualOnly.mammaryFullnessMm, 0);
 });
 
-test('incretin saturation keeps the default-off formula point-identical and tracks exposure monotonic', (t) => {
+async function incretinInstance(tag) {
+  const module = await import(`../organs/human-organs/brain/interoception.ts?incretin-${tag}`);
+  return module.heartbeat;
+}
+
+function exposureRound(heartbeat, { nutrientExposure, overfullnessMm = 0 } = {}) {
+  let written;
+  heartbeat({
+    read: (partId) => {
+      if (partId === 'duodenum') return { nutrientExposure };
+      if (partId === 'stomachSensory') return { mechanical: 0, overfullnessMm };
+      return undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { written = next; },
+  });
+  return written;
+}
+
+test('incretin saturation: same-trajectory on/off contrast, saturation shape, and silent zero exposure', async (t) => {
   t.after(() => setWorkerParameterConfig());
 
-  // Default (gain 0): the readout matches a body whose only difference is the gain,
-  // so the parameter adds no behavior of its own at the same exposure.
-  const off = round({ duodenum: { nutrientExposure: 3 } });
-  assert.ok(off.fullness > 0);
+  // Params bake at import time, so each instance is imported under its own config.
+  const offHeartbeat = await incretinInstance('off');
+  const exposure = 3;
+  const offRound = exposureRound(offHeartbeat, { nutrientExposure: exposure });
+  assert.ok(offRound.fullness > 0);
 
-  // Enabled: fullness rises with exposure and stays separable across trajectories.
+  // Same trajectory with the gain on: strictly higher, and the on-off gap equals
+  // the saturation term. Below the 100 mm clamp the term is analytic, so the
+  // contrast is checked as an inequality on the gap itself.
   setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
-  const lowExposure = round({ duodenum: { nutrientExposure: 2 } });
-  const highExposure = round({ duodenum: { nutrientExposure: 4 } });
-  assert.ok(highExposure.fullness > lowExposure.fullness, 'higher exposure must raise fullness');
-  const largerLow = round({ duodenum: { nutrientExposure: 3 } });
-  assert.ok(largerLow.fullness > lowExposure.fullness, 'midpoint exposure stays above the low trajectory');
-  assert.ok(off.fullness < highExposure.fullness, 'gain 0 stays below the enabled high-exposure round');
-});
+  const onHeartbeat = await incretinInstance('on');
+  const onRound = exposureRound(onHeartbeat, { nutrientExposure: exposure });
+  assert.ok(onRound.fullness > offRound.fullness, 'enabling the gain must raise fullness on the same trajectory');
+  assert.ok(onRound.fullness - offRound.fullness < 6,
+    'the gap is the saturation term, bounded by the asymptote (6 mm here)');
+  const stronger = exposureRound(onHeartbeat, { nutrientExposure: exposure * 4 });
+  assert.ok(stronger.fullness > onRound.fullness, 'a higher exposure scores higher still');
 
-test('incretin saturation separates same-total meal patterns only through exposure trajectories', (t) => {
-  t.after(() => setWorkerParameterConfig());
-
-  // Same exposure level: the gain must not fire without nutrient exposure.
-  setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
-  const dryRound = round({ duodenum: { nutrientExposure: 0 } });
-  assert.equal(dryRound.fullness, 0);
+  // Zero exposure never fires the term: on and off instances agree exactly.
+  const offDry = exposureRound(offHeartbeat, { nutrientExposure: 0 });
+  const onDry = exposureRound(onHeartbeat, { nutrientExposure: 0 });
+  assert.equal(onDry.fullness, offDry.fullness);
 });
