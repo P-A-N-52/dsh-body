@@ -70,9 +70,11 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 | [`body-modules.male.json`](body-modules.male.json) | 48 部位 + NSFW 包 1 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
 | [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 48 份参数文件 | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 条目，不依赖 NSFW 包。 |
 
-### NSFW DLC 包（`body-modules-nsfw.json`）
+### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
 
-`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**同目录**存在 `body-modules-nsfw.json`（NSFW DLC 包），会自动把它的脚本合并装载（追加在主清单之后）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。也就是说，拉取 NSFW 包 = 把 `body-modules-nsfw.json` 放到主清单同目录（随包发布时已含在 `files` 清单里）。
+`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
+
+内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**当前本仓（M52–M53 阶段）仍跟踪并内置 `body-modules-nsfw.json` 与 `sexual-response/` 目录并以此提供包功能，现有主仓里不要执行安装或卸载命令**（清单链接会 EEXIST，器官链接会嵌进现有目录成为悬空链接）——「clone 该仓 + 双符号链接」是隔离探针与 M55 物理切换（先在 M54 解耦共享判据，再物理删除内置文件）之后的约定，两个链接的相对目标深度不同、解析机制与命令见该仓 README。届时本 README 同步更新。
 
 装载后的行为仍受 `nsfwSexual` 门控（M46 语义不变）：**未拉包**（模块未装载）时 `sex` / `orgasm` 返回 `403`，文案为 "unavailable because its module is not loaded"（`nsfwModuleLoaded: false`）；**拉了包但开关关**时同样 `403`，文案为 "disabled when nsfwSexual is false"（`nsfwSexual: false`）。前者提示「能力不可用（未拉包）」，后者提示「能力未开启（开关关）」。
 
@@ -84,7 +86,7 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 - **心肺与内分泌稳态**：心率/心输出/血压与血氧供需、呼吸通气与喘息、甲状腺/肾上腺应激（皮质醇）/甲状旁腺与血钙缓冲。
 - **睡眠节律与主动提醒**：褪黑素与昼夜节律、睡眠分期与睡眠债、自主神经状态、中枢奖赏，以及汇总全部感官信号的无数字提醒系统。
 - **冷热环境与穿衣**：支持显式设置环境温湿度和穿脱短袖/外套，结合出汗、蒸发散热与体温调节给出冷热、潮湿体感（不自动拉天气，也不自动穿脱衣）。
-- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启；性反应模块还要求先放置 NSFW 包 `body-modules-nsfw.json`（见上）。
+- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启；性反应模块还要求先放置 NSFW 包（`body-modules-nsfw.json`，内容仓 `dsh-body-nsfw`，见上）。
 
 > 另附未挂入默认清单的可选替换脚本（如中枢/肾性尿崩症变体、缺四肢肌肉摄糖入口等），按需在清单里替换即可。具体公式、字段与单位见各器官目录的 `README.md`。
 
