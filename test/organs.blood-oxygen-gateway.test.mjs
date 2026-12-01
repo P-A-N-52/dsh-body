@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
@@ -107,7 +107,9 @@ test('exercise and sex raise demand and ventilation with SpO2 at baseline from t
     'sex must be blocked when nsfw defaults to false',
   );
 
-  for (const type of ['exercise', 'sex']) {
+  // M55：sex 分支需要 NSFW 包的 sexualResponse 模块（裸主仓未装载，202 不可达）。
+  // 裸仓下 sex 侧的可用性由上方 403 断言（开关关）与下方 unavailable 分支覆盖。
+  for (const type of ['exercise', ...(nsfwPackPresent() ? ['sex'] : [])]) {
     const body = createBody(t, { defaultNsfw: type === 'sex' });
     const gateway = await body.start();
     assert.equal(
@@ -136,6 +138,18 @@ test('exercise and sex raise demand and ventilation with SpO2 at baseline from t
       peakVentilationMlMin > 6000,
       `${type}: ventilation must rise above resting, got ${peakVentilationMlMin}`,
     );
+  }
+
+  if (!nsfwPackPresent()) {
+    const bare = createBody(t, { defaultNsfw: true });
+    const gateway = await bare.start();
+    assert.equal(
+      gateway.submitAction({ id: 'sex-unavailable', type: 'sex', intensity: 1, durationMin: 10 }).statusCode,
+      403,
+      'bare repo: sex stays unavailable with the switch on because the module is not mounted',
+    );
+    assert.equal(Object.hasOwn(gateway.getCapabilities(), 'sex'), false,
+      'bare repo: sex capability stays hidden');
   }
 });
 
