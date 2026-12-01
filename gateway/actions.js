@@ -140,6 +140,15 @@ export function createActionQueue({
   });
   const registeredModuleIds = new Set();
 
+  // `physicalActivity`（主清单常驻）也声明 `sex`，所以 handler 存在不代表 NSFW 包在：
+  // 以「sexualResponse 已装载，或存在常驻模块之外的声明者」判定可用性。
+  // prepareAction 的 403 unavailable 与 capabilities 的过滤共用这同一判定源，
+  // 避免开关开时 capabilities 广告 sex 而提交却 403 unavailable 的矩阵格不一致。
+  function nsfwPackHandles(type) {
+    if (registeredModuleIds.has('sexualResponse')) return true;
+    return (actionHandlers.get(type) ?? []).some((moduleId) => moduleId !== 'physicalActivity');
+  }
+
   function register(modules) {
     const aggregated = aggregateNsfwActions(modules);
     // 元数据与内置基线取并集：内置模块声明恰好构成基线；第三方模块只有显式
@@ -162,7 +171,10 @@ export function createActionQueue({
   function capabilities() {
     const checkpoint = store.current;
     return Object.fromEntries(
-      [...actionHandlers].filter(([type]) => gate.blocks(type, checkpoint) === null)
+      [...actionHandlers].filter(([type]) => {
+        if (gate.categories.nsfwSexual.has(type) && !nsfwPackHandles(type)) return false;
+        return gate.blocks(type, checkpoint) === null;
+      })
         .map(([type, ids]) => [type, [...ids]]),
     );
   }
@@ -258,12 +270,7 @@ export function createActionQueue({
       }
     }
     if (gate.categories.nsfwSexual.has(action.type)) {
-      // `physicalActivity`（主清单常驻）也声明 `sex`，所以 handler 存在不代表 NSFW 包在：
-      // 以「sexualResponse 已装载，或存在常驻模块之外的声明者」判定可用性。
-      const sexHandlers = actionHandlers.get(action.type) ?? [];
-      const packHandled = registeredModuleIds.has('sexualResponse')
-        || sexHandlers.some((moduleId) => moduleId !== 'physicalActivity');
-      if (!packHandled) {
+      if (!nsfwPackHandles(action.type)) {
         return {
           statusCode: 403,
           body: {

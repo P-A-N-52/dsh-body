@@ -122,6 +122,22 @@ test('without the pack sex/orgasm return 403 unavailable regardless of the nsfwS
   }
 });
 
+test('with nsfwSexual enabled but no pack, capabilities hide sex/orgasm until the pack is placed', async (t) => {
+  const { manifestPath } = makeManifestDir(t, { manifestPath: rootManifestPath, includeNsfwPack: false });
+  const gateway = await startBody(t, { manifestPath, defaultNsfw: true });
+  const caps = gateway.getCapabilities();
+  assert.equal(Object.hasOwn(caps, 'sex'), false, 'switch on but pack absent: sex must stay hidden');
+  assert.equal(Object.hasOwn(caps, 'orgasm'), false, 'switch on but pack absent: orgasm must stay hidden');
+  assert.deepEqual(caps.exercise, ['physicalActivity'], 'ungated actions keep advertising');
+  await gateway.stop();
+
+  const { manifestPath: packedManifestPath } = makeManifestDir(t, { manifestPath: rootManifestPath, includeNsfwPack: true });
+  const packed = await startBody(t, { manifestPath: packedManifestPath, defaultNsfw: true });
+  const packedCaps = packed.getCapabilities();
+  assert.deepEqual(packedCaps.sex, ['physicalActivity', 'sexualResponse'], 'placing the pack restores sex');
+  assert.deepEqual(packedCaps.orgasm, ['sexualResponse'], 'placing the pack restores orgasm');
+});
+
 test('without the pack interoception keeps libidoMm and sexualArousalMm at zero and body_state hides sexual focus', async (t) => {
   const { manifestPath } = makeManifestDir(t, { manifestPath: rootManifestPath, includeNsfwPack: false });
   const gateway = await startBody(t, { manifestPath, defaultNsfw: true });
