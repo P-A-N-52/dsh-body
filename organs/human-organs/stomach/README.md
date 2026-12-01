@@ -25,6 +25,8 @@
 | --- | ---: | --- | --- | --- | --- |
 | `stomachSensory.referenceVolumeMl` | `500` | `mL` | `design` | 无 | — |
 | `stomachSensory.response.exponent` | `1` | `1` | `design` | 无 | — |
+| `stomachSensory.distension.onsetMl` | `1000` | `mL` | `design` | 无 | — |
+| `stomachSensory.distension.referenceMl` | `3000` | `mL` | `design` | 无 | — |
 
 ### ghrelin.parameters.json
 
@@ -56,6 +58,9 @@
 | `stomach.emptying.energyDensityGainMinPerKcalPerMl` | `53.75` | `min/(kcal/mL)` | `fitted_dev` | 无 | — |
 | `stomach.emptying.solidHalfTimeMin` | `68.7` | `min` | `design` | 无 | — |
 | `stomach.gastricInhibitionGain` | `0.5` | `1` | `design` | 无 | — |
+| `stomach.emptying.capacityGain` | `0.5` | `1` | `design` | 无 | — |
+| `stomach.emptying.capacityOnsetMl` | `600` | `mL` | `design` | 无 | — |
+| `stomach.emptying.capacityReferenceMl` | `1500` | `mL` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -144,9 +149,16 @@ transfer stomach → smallIntestine: Ec
 
 - 非固餐组（原算法组）：`baseVolumeMl = max(0, volumeMl − solidVolumeMl)`、`baseEnergyKcal = max(0, energyKcal − solidEnergyKcal)`；`energyDensity = baseVolumeMl > 0 ? baseEnergyKcal / baseVolumeMl : 0`（`kcal/mL`）；`h = halfTimeMin + energyDensityGain × energyDensity`（`min`）；`emptiedMlFromBase = max(0, baseVolumeMl − baselineMl) × (1 − 2^(−dtMin/h))`，`emptiedKcalFromBase = emptiedMlFromBase × energyDensity`。
 - 固餐组：`solidFraction = 1 − 2^(−dtMin/solidHalfTimeMin)`；`emptiedMlFromSolid = solidVolumeMl × solidFraction`，`emptiedKcalFromSolid = solidEnergyKcal × solidFraction`；不设另一个残余偏置。
+- 容量因子（`design`、`source: null`，M49）：两组排空比例再乘
+  `capacityFactor = 1 − capacityGain × clamp((volumeMl − capacityOnsetMl) / (capacityReferenceMl − capacityOnsetMl), 0, 1)`。
+  默认 `capacityGain = 0.5`：胃内容量 ≤ 600 mL 时因子为 1（小餐轨迹不变），到 1500 mL 线性降到 0.5，
+  超过 1500 mL 不再进一步压低。这提供「大餐排空更慢、滞留更久」的读数区分；它只缩放排空比例，
+  不是容量上限——不截断 `volumeMl`、不拒绝摄入、溢出拒绝不建模。设 `capacityGain = 0` 时因子恒为 1，
+  与无容量项的旧轨迹逐点一致（旧档兼容口径）。两个阈值与线性形状都是工程假设，不是人体测量。
+- 肠抑胃反射（`design`）：两组排空还乘 `1 − gastricInhibitionGain × clamp(duodenum.nutrientExposure, 0, 1)`；容量因子与肠抑胃反射相乘叠加，互不覆盖。
 - `emptiedMl = emptiedMlFromBase + emptiedMlFromSolid`，`emptiedKcal = emptiedKcalFromBase + emptiedKcalFromSolid`；两组在模型内互不改变对方的速率。
 - 摄入切片在本轮排空之后进入总量；只有 `eat` 的 `mealKind: "solid"` 进入固餐小计，`drink`、`liquid`、`mixed` 进入非固餐组。`mealQueue` 只保留待释放量，并保留每份切片的 `mealKind`；同一个动作只登记一次。
-- 旧存档缺少 `solidVolumeMl` / `solidEnergyKcal` 时按 0 加载；已经入胃的存量（`volumeMl` / `energyKcal`）全部按原算法推进，不猜历史餐型。`mealQueue` 里尚未释放的切片保留原来的 `mealKind`，以后逐轮释放时照常入账：`solid` 进固餐小计，其余进非固餐组。
+- 旧存档缺少 `solidVolumeMl` / `solidEnergyKcal` 时按 0 加载；已经入胃的存量（`volumeMl` / `energyKcal`）全部按原算法推进，不猜历史餐型。`mealQueue` 里尚未释放的切片保留原来的 `mealKind`，以后逐轮释放时照常入账：`solid` 进固餐小计，其余进非固餐组。存量超过新容量阈值的旧档（例如预置 5 L）首轮起按当前容量因子减速排空：读数与轨迹变化对旧档透明（无状态形状变化、无一次性修正），不需要迁移。
 
 摄入动作：`drink` 需要 `volumeMl > 0`，可选 `energyKcal`（有限数、`>= 0`，缺省 0）、`carbohydrateG`（有限数、`>= 0`，缺省 0）与 `durationMin`，固定按 `liquid` 处理；白水省略能量/碳水或填 0，可乐、果汁、牛奶等含能饮料填实际已知成分。`eat` 需要 `volumeMl`、`energyKcal ≥ 0`、`mealKind`（`liquid` / `solid` / `mixed`），碳水与时长可选。两者都按轮切片进入，避免一次大餐整体落在同一轮；仅有 `mealKind: "solid"` 的 `eat` 计入固餐小计。字段缺失、单位或取值非法的动作被忽略；`body_act` 支持可选 `carbohydrateG`，`body_state` 仅返回纯定性感受摘要（无数字），原始数值由 `GET /state` / `gateway.getState()` 返回。体积/能量之外的成分、黏度、碳酸、甜味剂不进入方程。
 
@@ -156,8 +168,11 @@ transfer stomach → smallIntestine: Ec
 | `stomach.emptying.baselineMl` | 0 | `mL` | `design` | `SRC-MUDIE-2014` |
 | `stomach.emptying.energyDensityGainMinPerKcalPerMl` | 53.75 | `min/(kcal/mL)` | `fitted_dev` | `SRC-CAMPS-2016` |
 | `stomach.emptying.solidHalfTimeMin` | 68.7 | `min` | `design` | `SRC-VASAVID-2014` |
+| `stomach.emptying.capacityGain` | 0.5 | `1` | `design` | — |
+| `stomach.emptying.capacityOnsetMl` | 600 | `mL` | `design` | — |
+| `stomach.emptying.capacityReferenceMl` | 1500 | `mL` | `design` | — |
 
-`solidHalfTimeMin` 的 68.7 min 是 Vasavid 2014 健康成人米饭鸡蛋标准餐的标记固相半排空时间中位数（`reported`）；把它当作一阶排空的固定半时是工程简化（`design`），参数文件的 `[1, 240]` 只是工程调参范围，不是人体百分位。模型不按固餐体积或能量密度再加权，也不复现论文的早期滞后与完整曲线。
+`solidHalfTimeMin` 的 68.7 min 是 Vasavid 2014 健康成人米饭鸡蛋标准餐的标记固相半排空时间中位数（`reported`）；把它当作一阶排空的固定半时是工程简化（`design`），参数文件的 `[1, 240]` 只是工程调参范围，不是人体百分位。模型不按固餐体积或能量密度再加权，也不复现论文的早期滞后与完整曲线。三个容量参数（`capacityGain` / `capacityOnsetMl` / `capacityReferenceMl`）全部是 `design`、`source: null`：线性软饱和是工程形状，600 / 1500 mL 是常见胃容量量级的工程取值，不是人体测量、生理容量上限、饱腹阈值或胃排空文献的拟合值。
 
 ### `stomachGhrelin`
 
@@ -210,15 +225,34 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `mechanical` | `1` | 胃壁机械感受代理，取值 0–1；不是胃壁张力，也不是迷走传入放电 |
+| `overfullnessMm` | `mm` | 过充盈胀感代理 0–100 mm（M49）：机械读数在参考量处饱和后继续区分更大胃内容量；不是胃内压、疼痛测量或临床胃扩张标准 |
 
 `mechanical = min(1, volumeMl / referenceVolumeMl) ^ exponent`。
 
-`mechanical` 读的是轮初快照里的 `stomach.volumeMl`，同一轮摄入要到下一轮才反映。P1 的 `brain/interoception.ts` 读取这个字段，`brainNotify` 按会话水位与退避冷却决定是否提醒；模型已读确认仍未实现。
+`overfullnessMl` 的定义（`design`、`source: null`，时间原点与 `mechanical` 相同——都读轮初快照）：
+
+```text
+overfullnessMm = clamp(100 × (volumeMl − distension.onsetMl)
+                          / (distension.referenceMl − distension.onsetMl), 0, 100)
+```
+
+它在 `mechanical` 饱和（≥ 500 mL 参考量）之后、默认 1000 mL 起才起效，到 3000 mL 饱和于
+100 mm，中间随胃内容量线性上升：1.2 L 读 10 mm、2 L 读 50 mm、5 L 封顶 100 mm。这补上
+M44 指出的「机械饱和后 5 L 与 1.2 L 读数完全相同」的过充盈盲区；≤ 1000 mL 时恒为 0，
+不改变小餐的既有读数。区间端点与线性斜率都是工程假设，不是人体测量；两个阈值都不是生理
+容量上限，模型不截断胃体积、不拒绝摄入（溢出拒绝不建模，见 §5）。
+
+`mechanical` 与 `overfullnessMm` 读的都是轮初快照里的 `stomach.volumeMl`，同一轮摄入要到
+下一轮才反映。P1 的 `brain/interoception.ts` 读取这两个字段（`overfullnessMm` 经
+`interoception.fullness.overfullnessGainMmPerMm` 进入 fullness），`brainNotify` 按会话水位与
+退避冷却决定是否提醒；模型已读确认仍未实现。
 
 | 参数 ID | 值 | 单位 | 状态 | 来源 |
 | --- | --- | --- | --- | --- |
 | `stomachSensory.referenceVolumeMl` | 500 | `mL` | `design` | — |
 | `stomachSensory.response.exponent` | 1 | `1` | `design` | — |
+| `stomachSensory.distension.onsetMl` | 1000 | `mL` | `design` | — |
+| `stomachSensory.distension.referenceMl` | 3000 | `mL` | `design` | — |
 
 ### 与其他器官的接口
 
@@ -234,7 +268,10 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
 
 - 迷走神经与肠神经系统的反馈；
-- CCK、GLP-1、胃泌素、促胰液素等胃肠激素；
+- CCK、GLP-1、胃泌素、促胰液素等胃肠激素（激素**浓度状态**不建模；十二指肠营养暴露与
+  过充盈胀感只是两个工程代理，见 §2）；
+- 胃容量的**硬上限截断与溢出拒绝**：容量因子只按比例减慢排空（见「动力方程」），不截断
+  `volumeMl`、不拒绝摄入，也不产生「装不下」的动作回执；没有不可逾越的生理上限建模；
 - 餐时表、餐前预期与昼夜节律（饥饿素只按空腹时长做工程上升，不知道下一餐何时到来）；
 - 能量剂量响应、多日饥饿适应与能量不足病理；
 - 体位、运动、胃酸分泌、黏膜与胃内混合。
@@ -255,12 +292,14 @@ P1 的 `brain/interoception.ts` 读取 `relativeConcentration`，`brainNotify` �
 - **摄入校验与胃一致（自检）**：`stomachGhrelin` 与胃共用 `motility-core.parseIntake`；缺/非法 `volumeMl`、`eat` 的 `energyKcal` / `mealKind`，以及给出时非法的 `durationMin` / `carbohydrateG`，在两边同样被整条忽略，不会出现“胃拒绝、饥饿素接受”的分叉。`ghrelin.ts` import `motility-core.ts` 时会同时加载 `motility.parameters.json`；根清单已由 `hydration.ts` 加载同一文件，去重后不增加唯一参数文件数。
 - **不建模餐时表与餐前预期**：不能按钟点预测下一餐；不建模昼夜节律、能量剂量响应（任何正能量摄入都从 `min(当前值, 谷值)` 按剂量向下抑制，不固定落在谷值）、多日饥饿适应和能量不足病理。
 - **机械感受是代理**：`mechanical` 是归一化充盈代理，不是张力或神经放电；参考量与指数都是 `design`，不是人体拟合。
+- **过充盈胀感是工程代理（M49）**：`overfullnessMm` 只解决「机械饱和后大胃容量读数不可分」的读数问题；线性斜率、1000 mL 起效点与 3000 mL 饱和点都是 `design`、`source: null`，不是胃容积测量、胃内压或疼痛阈值，也没有人体的胀感剂量曲线。GLP-1/CCK 等激素浓度仍不建模。
+- **排空容量因子是工程形状（M49）**：排空比例乘线性软饱和因子（600 mL 起效、1500 mL 减半）是 `design`、`source: null`，不是胃排空文献的容量项拟合；它不是容量上限，不截断体积、不拒绝摄入。M45 校准的三个小餐场景（240 mL 水 / 355 kcal 液餐 / 330 mL 可乐）与 600 mL 典型餐的轮初容量都在起效点及以下，排空轨迹与 M45 验收口径一致；只有 > 600 mL 的大餐侧出现新行为。
 - **固餐半时是参考值的工程借用**：`stomach.emptying.solidHalfTimeMin = 68.7 min` 来自 Vasavid 2014 健康成人米饭鸡蛋标准餐的标记固相半排空时间中位数，参数状态是 `design`。论文报告的是标记保留比例，不是胃总内容量 mL 或 kcal，也没有同能量同体积的液餐对照；模型不复现 18.6 min 的滞后和完整曲线，不能据此说“任何固餐都比任何液餐慢”，也不把 68.7 min 当已验证的人体参数。
 - **`mixed` 不拆分固液**：`mixed` 仍走非固餐组，不推断固液占比；没有研磨、分层或显式滞后。
 - **非固餐组的 13 min 截距仍是白水工程假设**：`stomach.emptying.halfTimeMin` 用于扣除固餐小计后的原算法组（`drink`、`liquid`、`mixed` 与旧存档已入胃存量），13 min 来自 Mudie 2014 白水摘要，摘要未写 T50 定义与起算点。
 - **旧存档不猜已入胃存量餐型**：缺少 `solidVolumeMl` / `solidEnergyKcal` 时按 0 加载，已经入胃的 `volumeMl` / `energyKcal` 按原算法推进，不重置也不推定为固体；`mealQueue` 中尚未释放的切片仍按各自的 `mealKind` 入账。
 - **能量密度增益是开发集拟合**：53.75 只用 Camps 2016 同一批 15 人的 thin-100 与 thin-500 两臂，标为 `fitted_dev`，不是独立验证。
-- 没有不可排空残余：`baselineMl` 只是可调偏置，模型允许胃排到 0。
+- 没有不可排空残余：`baselineMl` 只是可调偏置，模型允许胃排到 0。也没有容量上限：胃体积可以超过任何参考量，只受摄入动作驱动。
 - **水是饮料体积的代理**：`drink` 的全部 `volumeMl` 记为水，不反推纯水含量；含糖、含奶、碳酸或含酒精饮料一律按总体积入水账本。`eat`（含 `liquid` / `mixed`）不产水。这是 `design`，不是实测。
 - **水比例拆分是工程近似**：`emptiedWaterMl` 按非固餐排出量中的水占比计算，不区分饮品成分、胃内分层、研磨或胃酸分泌；固餐排出不带水。
 - **13 min 不是吸收半时**：它只是白水胃排空的工程截距；真实小肠吸收时间尺度在 `small-intestine/water-absorption.ts`，20 min 也是 `design`。

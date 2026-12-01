@@ -37,6 +37,10 @@
  * 肠抑胃反射（design）：轮初读取 `duodenum.nutrientExposure`，经核心按
  * `1 − 0.5 × clamp(exposure, 0, 1)` 缩放两组排空；水子集仍按非固餐排出量与轮初水占比拆分，
  * 因此水与碳水一起随暴露减慢。`duodenum` 未加载按 0，已加载但读数非法抛错。
+ *
+ * 容量因子（design，M49）：核心按 `1 − capacityGain × clamp((V − onset)/(reference − onset), 0, 1)`
+ * 缩放两组排空（默认 `capacityGain = 0.5`，> 600 mL 起效、1500 mL 减半；设 0 与旧轨迹逐点一致），
+ * 水与碳水按比例随非固餐排出一起变慢；本脚本不新增参数，仍读同目录 motility.parameters.json。
  */
 import {
   advanceStomach,

@@ -170,6 +170,10 @@ test('interleaved solid, water and mixed conserve both groups every round', () =
   const solidRetained = 2 ** (-1 / 68.7);
   const nonSolidHalfTime = (volumeMl, energyKcal) =>
     13 + 53.75 * (volumeMl > 0 ? energyKcal / volumeMl : 0);
+  const capacityFactor = (volumeMl) => {
+    const degree = Math.min(1, Math.max(0, (volumeMl - 600) / (1500 - 600)));
+    return 1 - 0.5 * degree;
+  };
   let emptiedMl = 0;
   let emptiedKcal = 0;
   let intakeMl = 0;
@@ -204,21 +208,35 @@ test('interleaved solid, water and mixed conserve both groups every round', () =
 
   const thirdRoundStart = state;
   state = settle(round(state), 0, 0);
-  assert.ok(Math.abs(state.solidVolumeMl - (thirdRoundStart.solidVolumeMl * solidRetained + 100)) < 1e-9);
-  assert.ok(Math.abs(state.solidEnergyKcal - (thirdRoundStart.solidEnergyKcal * solidRetained + 200 / 3)) < 1e-9);
+  const thirdCapacity = capacityFactor(thirdRoundStart.volumeMl);
+  assert.ok(
+    Math.abs(
+      state.solidVolumeMl
+      - (thirdRoundStart.solidVolumeMl * (solidRetained * thirdCapacity + (1 - thirdCapacity)) + 100),
+    ) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(
+      state.solidEnergyKcal
+      - (thirdRoundStart.solidEnergyKcal * (solidRetained * thirdCapacity + (1 - thirdCapacity)) + 200 / 3),
+    ) < 1e-9,
+  );
   assert.equal(state.mealQueue.length, 0);
 
   const fourthRoundStart = state;
   const nonSolidVolumeMl = fourthRoundStart.volumeMl - fourthRoundStart.solidVolumeMl;
   const nonSolidEnergyKcal = fourthRoundStart.energyKcal - fourthRoundStart.solidEnergyKcal;
   const nonSolidDensity = nonSolidEnergyKcal / nonSolidVolumeMl;
-  const nonSolidEmptiedMl = nonSolidVolumeMl * (1 - 2 ** (-1 / nonSolidHalfTime(nonSolidVolumeMl, nonSolidEnergyKcal)));
+  const fourthCapacity = capacityFactor(fourthRoundStart.volumeMl);
+  const solidFraction = solidRetained * fourthCapacity + (1 - fourthCapacity);
+  const nonSolidEmptiedMl = nonSolidVolumeMl
+    * (1 - 2 ** (-1 / nonSolidHalfTime(nonSolidVolumeMl, nonSolidEnergyKcal))) * fourthCapacity;
   state = settle(round(state), 0, 0);
   assert.equal(state.mealQueue.length, 0);
-  assert.ok(Math.abs(state.solidVolumeMl - fourthRoundStart.solidVolumeMl * solidRetained) < 1e-9);
-  assert.ok(Math.abs(state.solidEnergyKcal - fourthRoundStart.solidEnergyKcal * solidRetained) < 1e-9);
-  assert.ok(Math.abs(state.emptiedMl - (fourthRoundStart.solidVolumeMl * (1 - solidRetained) + nonSolidEmptiedMl)) < 1e-9);
-  assert.ok(Math.abs(state.emptiedKcal - (fourthRoundStart.solidEnergyKcal * (1 - solidRetained) + nonSolidEmptiedMl * nonSolidDensity)) < 1e-9);
+  assert.ok(Math.abs(state.solidVolumeMl - fourthRoundStart.solidVolumeMl * solidFraction) < 1e-9);
+  assert.ok(Math.abs(state.solidEnergyKcal - fourthRoundStart.solidEnergyKcal * solidFraction) < 1e-9);
+  assert.ok(Math.abs(state.emptiedMl - (fourthRoundStart.solidVolumeMl * (1 - solidFraction) + nonSolidEmptiedMl)) < 1e-9);
+  assert.ok(Math.abs(state.emptiedKcal - (fourthRoundStart.solidEnergyKcal * (1 - solidFraction) + nonSolidEmptiedMl * nonSolidDensity)) < 1e-9);
 });
 
 test('an old state without solid subtotals follows the original liquid curve', () => {
@@ -418,4 +436,97 @@ test('gastric inhibition gain is a design placeholder', () => {
   assert.equal(parameter.unit, '1');
   assert.equal(parameter.status, 'design');
   assert.equal(parameter.source, null);
+});
+
+test('a 1500 mL residual empties more slowly than a 240 mL residual at the default gain', () => {
+  const small = round({ ...initialState, volumeMl: 240 });
+  const large = round({ ...initialState, volumeMl: 1500 });
+  const smallFraction = small.emptiedMl / 240;
+  const largeFraction = large.emptiedMl / 1500;
+  assert.ok(smallFraction > 0);
+  assert.ok(largeFraction > 0);
+  assert.ok(
+    largeFraction < smallFraction,
+    `large meals must empty proportionally slower (${largeFraction} vs ${smallFraction})`,
+  );
+});
+
+test('large and small meals produce distinguishable emptying trajectories over time', () => {
+  let smallState = { ...initialState, volumeMl: 240 };
+  let largeState = { ...initialState, volumeMl: 1500 };
+  let smallEmptied = 0;
+  let largeEmptied = 0;
+  for (let i = 0; i < 10; i++) {
+    smallState = round(smallState);
+    largeState = round(largeState);
+    smallEmptied += smallState.emptiedMl;
+    largeEmptied += largeState.emptiedMl;
+  }
+  const smallFraction = smallEmptied / 240;
+  const largeFraction = largeEmptied / 1500;
+  assert.ok(
+    largeFraction < smallFraction * 0.9,
+    `ten-round emptying fractions must separate (${largeFraction} vs ${smallFraction})`,
+  );
+});
+
+test('sub-onset volumes keep the original trajectory while the default gain is 0.5', () => {
+  const next = round({ ...initialState, volumeMl: 240 });
+  const expected = 240 * (1 - 2 ** (-1 / 13));
+  assert.ok(Math.abs(next.emptiedMl - expected) < 1e-9);
+});
+
+test('halfway-to-reference volume empties at the midpoint factor of the default gain', () => {
+  // (1050 − 600) / (1500 − 600) = 0.5 → factor = 1 − 0.5 × 0.5 = 0.75
+  const next = round({ ...initialState, volumeMl: 1050 });
+  const expected = 1050 * (1 - 2 ** (-1 / 13)) * 0.75;
+  assert.ok(Math.abs(next.emptiedMl - expected) < 1e-9);
+});
+
+test('at and beyond the reference volume the factor bottoms out at 1 − gain', () => {
+  const atReference = round({ ...initialState, volumeMl: 1500 });
+  const beyond = round({ ...initialState, volumeMl: 5000 });
+  const expected = 1500 * (1 - 2 ** (-1 / 13)) * 0.5;
+  assert.ok(Math.abs(atReference.emptiedMl - expected) < 1e-9);
+  assert.ok(Math.abs(beyond.emptiedMl / 5000 - atReference.emptiedMl / 1500) < 1e-12);
+});
+
+test('solid emptying is scaled by the same capacity factor', () => {
+  const start = {
+    ...initialState,
+    volumeMl: 1500,
+    energyKcal: 300,
+    solidVolumeMl: 1500,
+    solidEnergyKcal: 300,
+  };
+  const next = round(start);
+  const solidFraction = (1 - 2 ** (-1 / 68.7)) * 0.5;
+  assert.ok(Math.abs(next.emptiedMl - 1500 * solidFraction) < 1e-9);
+  assert.ok(Math.abs(next.emptiedKcal - 300 * solidFraction) < 1e-9);
+  assert.ok(Math.abs(next.solidVolumeMl - (1500 - 1500 * solidFraction)) < 1e-9);
+});
+
+test('capacity and duodenum inhibition compose multiplicatively', () => {
+  const start = { ...initialState, volumeMl: 1500 };
+  const control = round(start);
+  const exposed = round(start, [], { nutrientExposure: 1 });
+  assert.ok(Math.abs(exposed.emptiedMl - control.emptiedMl * 0.5) < 1e-12);
+});
+
+test('capacity parameters are design placeholders with no source', () => {
+  const data = JSON.parse(readFileSync(
+    new URL('../organs/human-organs/stomach/motility.parameters.json', import.meta.url),
+    'utf8',
+  ));
+  for (const [id, value] of [
+    ['stomach.emptying.capacityGain', 0.5],
+    ['stomach.emptying.capacityOnsetMl', 600],
+    ['stomach.emptying.capacityReferenceMl', 1500],
+  ]) {
+    const parameter = data.parameters.find((entry) => entry.id === id);
+    assert.ok(parameter, `${id} must be declared`);
+    assert.equal(parameter.value, value);
+    assert.equal(parameter.status, 'design');
+    assert.equal(parameter.source, null);
+  }
 });

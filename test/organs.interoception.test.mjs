@@ -178,6 +178,55 @@ test('full mechanical input raises fullness and lowers hunger', () => {
   );
 });
 
+test('overfullness adds to fullness only, and zero overfullness keeps the old readings', () => {
+  assert.deepEqual(round({ sensory: { mechanical: 0.5, overfullnessMm: 0 } }), {
+    ...BASELINE, hunger: 40, fullness: 21.5, discomfort: 0,
+  });
+  assert.deepEqual(
+    round({ sensory: { mechanical: 0.5, overfullnessMm: 10 } }),
+    { ...BASELINE, hunger: 40, fullness: 26.5, discomfort: 0 },
+  );
+  assert.equal(round({ sensory: { overfullnessMm: 100 } }).fullness, 50);
+  assert.equal(round({ sensory: { overfullnessMm: 100 } }).hunger, 50);
+  assert.equal(round({ sensory: { overfullnessMm: 100 } }).discomfort, 0);
+});
+
+test('overfullness clamps, falls back to zero, and stays monotonic', () => {
+  assert.equal(round({ sensory: { overfullnessMm: 250 } }).fullness, 50);
+  assert.equal(round({ sensory: { overfullnessMm: -20 } }).fullness, 0);
+  assert.equal(round({ sensory: { overfullnessMm: Number.NaN } }).fullness, 0);
+  // 输入侧非有限一律按缺失默认 0（finiteOr 惯例）；钳位只作用于有限输入。
+  assert.equal(round({ sensory: { overfullnessMm: Number.POSITIVE_INFINITY } }).fullness, 0);
+  assert.equal(round({ sensory: {} }).fullness, 0);
+  let previous = -1;
+  for (const overfullnessMm of [0, 10, 30, 60, 99, 100]) {
+    const value = round({ sensory: { mechanical: 0, overfullnessMm } }).fullness;
+    assert.ok(value >= previous, `fullness must not decrease as overfullness rises past ${overfullnessMm}`);
+    previous = value;
+  }
+});
+
+test('overfullness distinguishes a 1.2 L from a 5 L stomach through the chain', () => {
+  // gastric-sensory defaults: mechanical saturates at 1 for both; overfullness is 10 vs 100 mm.
+  const small = round({ sensory: { mechanical: 1, overfullnessMm: 10 } });
+  const large = round({ sensory: { mechanical: 1, overfullnessMm: 100 } });
+  assert.equal(small.fullness, 48);
+  assert.equal(large.fullness, 93);
+  assert.ok(large.fullness > small.fullness);
+});
+
+test('the overfullness gain parameter is a design placeholder with no source', () => {
+  const entry = parameterFile.parameters.find(
+    (item) => item.id === 'interoception.fullness.overfullnessGainMmPerMm',
+  );
+  assert.ok(entry, 'interoception.fullness.overfullnessGainMmPerMm must be declared');
+  assert.equal(entry.value, 0.5);
+  assert.equal(entry.unit, 'mm/mm');
+  assert.equal(entry.status, 'design');
+  assert.equal(entry.source, null);
+  assert.equal(loadParameters(parametersUrl)['interoception.fullness.overfullnessGainMmPerMm'], 0.5);
+});
+
 test('nutrient exposure at 10 kcal/min saturates fullness and clamps hunger at zero', () => {
   assert.deepEqual(
     round({ duodenum: { nutrientExposure: 10 } }),

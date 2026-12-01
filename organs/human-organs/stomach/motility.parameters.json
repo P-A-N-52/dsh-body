@@ -46,6 +46,33 @@
       "range": [0, 1],
       "source": null,
       "note": "肠抑胃反射的工程增益：inhibition = 1 − gain × clamp(duodenum.nutrientExposure, 0, 1)，同时缩放非固餐与固餐排空。暴露单位是 kcal/min，先钳到 [0, 1] 再乘增益；满暴露时排空减半。不是肠抑胃反射或 CCK/GLP-1 的人体测量"
+    },
+    {
+      "id": "stomach.emptying.capacityGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "胃排空的容量软饱和幅度（M49）：排空比例乘 1 − gain × clamp((V − onset) / (reference − onset), 0, 1)。0 关闭容量项，轨迹与无容量项逐点一致；默认 0.5 时参考量 1500 mL 的排空比例减半，用于区分大餐小餐排空轨迹。线性饱和是工程形状，不是人体测量，也不是容量上限或溢出拒绝"
+    },
+    {
+      "id": "stomach.emptying.capacityOnsetMl",
+      "unit": "mL",
+      "value": 600,
+      "status": "design",
+      "range": [100, 4000],
+      "source": null,
+      "note": "容量因子起效的胃内容量：低于该值排空不加容量项，常见一餐（240–600 mL）不受影响。工程取值（常见胃容量参考量级），不是生理容量上限或饱腹阈值"
+    },
+    {
+      "id": "stomach.emptying.capacityReferenceMl",
+      "unit": "mL",
+      "value": 1500,
+      "status": "design",
+      "range": [200, 6000],
+      "source": null,
+      "note": "容量因子达到满幅度（1 − capacityGain）的胃内容量；大于该值不再进一步压低排空。工程取值（大量饮水后可观察到的胃容量量级），不是生理上限；不截断体积、不拒绝摄入"
     }
   ]
 }

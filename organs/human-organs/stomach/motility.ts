@@ -23,6 +23,10 @@
  * 肠抑胃反射（design）：轮初读取 `duodenum.nutrientExposure`，经核心按
  * `1 − 0.5 × clamp(exposure, 0, 1)` 缩放两组排空；`duodenum` 未加载按 0，已加载但读数非法抛错。
  *
+ * 容量因子（design，M49）：核心按 `1 − capacityGain × clamp((V − onset)/(reference − onset), 0, 1)`
+ * 缩放两组排空；默认 `capacityGain = 0.5`（> 600 mL 起效、1500 mL 减半），设为 0 则与无容量项的
+ * 旧轨迹逐点一致。本入口不新增参数，仍读同目录 motility.parameters.json。
+ *
  * 根清单的饮水链入口是 `hydration.ts`；同一清单不能同时加载两个 `stomach`。
  */
 import {
