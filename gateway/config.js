@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isPlainObject as isRecord } from '../json-safe.js';
 import { readThermalDefaults } from '../lib/thermal-profile.js';
@@ -10,7 +10,10 @@ export const maxNotificationTextLength = 4000;
 const defaultCatchUpMinutes = 720;
 const defaultScriptTimeoutMs = 10_000;
 
-export function readManifest(path) {
+/** Optional NSFW DLC manifest: merged after the main manifest when the file exists next to it, silently skipped otherwise. */
+export const nsfwManifestFilename = 'body-modules-nsfw.json';
+
+export function readManifestFile(path) {
   const {
     startupScripts = [], scripts, thermalDefaults,
     catchUpMinutes = defaultCatchUpMinutes, scriptTimeoutMs = defaultScriptTimeoutMs,
@@ -56,4 +59,18 @@ export function readManifest(path) {
     catchUpMinutes,
     scriptTimeoutMs,
   };
+}
+
+/**
+ * 读取清单；同目录存在 NSFW DLC 清单（`body-modules-nsfw.json`）时把它的脚本合并装载
+ * （追加在主清单之后），清单文件不存在时静默降级为纯主清单模式，绝不报错；
+ * 清单存在但内容非法时照常抛错。`mergeNsfw: false` 跳过 DLC 检测，只读主清单本身。
+ */
+export function readManifest(path, options = {}) {
+  const manifest = readManifestFile(path);
+  if (options.mergeNsfw === false) return manifest;
+  const nsfwManifestPath = join(dirname(path), nsfwManifestFilename);
+  if (!existsSync(nsfwManifestPath)) return manifest;
+  const nsfwScripts = readManifestFile(nsfwManifestPath).scripts;
+  return { ...manifest, scripts: [...manifest.scripts, ...nsfwScripts] };
 }

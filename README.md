@@ -65,10 +65,16 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
-| [`body-modules.json`](body-modules.json)（默认） | 47 部位 / 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环。 |
-| [`body-modules.female.json`](body-modules.female.json) | 50 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
-| [`body-modules.male.json`](body-modules.male.json) | 49 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 48 份参数文件 | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）。 |
+| [`body-modules.json`](body-modules.json)（默认） | 46 部位 + NSFW 包 1 部位 / 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环；`sexual-response` 由 NSFW 包 [`body-modules-nsfw.json`](body-modules-nsfw.json) 提供（见下）。 |
+| [`body-modules.female.json`](body-modules.female.json) | 49 部位 + NSFW 包 1 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
+| [`body-modules.male.json`](body-modules.male.json) | 48 部位 + NSFW 包 1 部位 / 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 54 部位 / 48 份参数文件 | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 条目，不依赖 NSFW 包。 |
+
+### NSFW DLC 包（`body-modules-nsfw.json`）
+
+`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**同目录**存在 `body-modules-nsfw.json`（NSFW DLC 包），会自动把它的脚本合并装载（追加在主清单之后）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。也就是说，拉取 NSFW 包 = 把 `body-modules-nsfw.json` 放到主清单同目录（随包发布时已含在 `files` 清单里）。
+
+装载后的行为仍受 `nsfwSexual` 门控（M46 语义不变）：**未拉包**（模块未装载）时 `sex` / `orgasm` 返回 `403`，文案为 "unavailable because its module is not loaded"（`nsfwModuleLoaded: false`）；**拉了包但开关关**时同样 `403`，文案为 "disabled when nsfwSexual is false"（`nsfwSexual: false`）。前者提示「能力不可用（未拉包）」，后者提示「能力未开启（开关关）」。
 
 ### 目前模拟了哪些生理过程？
 
@@ -78,7 +84,7 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 - **心肺与内分泌稳态**：心率/心输出/血压与血氧供需、呼吸通气与喘息、甲状腺/肾上腺应激（皮质醇）/甲状旁腺与血钙缓冲。
 - **睡眠节律与主动提醒**：褪黑素与昼夜节律、睡眠分期与睡眠债、自主神经状态、中枢奖赏，以及汇总全部感官信号的无数字提醒系统。
 - **冷热环境与穿衣**：支持显式设置环境温湿度和穿脱短袖/外套，结合出汗、蒸发散热与体温调节给出冷热、潮湿体感（不自动拉天气，也不自动穿脱衣）。
-- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启。
+- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启；性反应模块还要求先放置 NSFW 包 `body-modules-nsfw.json`（见上）。
 
 > 另附未挂入默认清单的可选替换脚本（如中枢/肾性尿崩症变体、缺四肢肌肉摄糖入口等），按需在清单里替换即可。具体公式、字段与单位见各器官目录的 `README.md`。
 
