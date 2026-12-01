@@ -148,7 +148,8 @@ test('seeded lactating female with prolactin drives milk, the lactose sink and d
   await gateway.ready;
 
   const booted = gateway.getState().parts;
-  assert.equal(Object.keys(booted).length, JSON.parse(readFileSync(femaleManifestPath, 'utf8')).scripts.length);
+  assert.equal(Object.keys(booted).length, JSON.parse(readFileSync(femaleManifestPath, 'utf8')).scripts.length + 1,
+    'the female manifest plus the repo-root NSFW pack must load every listed script');
   assert.ok(booted.mammaryGlands, 'the female manifest must load mammaryGlands');
   assert.ok(booted.reward, 'the female manifest must load reward');
   assert.equal(booted.mammaryGlands.lactating, true);
@@ -277,7 +278,8 @@ test('the root manifest has no lactation part and still boots with the three-sin
   await gateway.ready;
 
   const parts = gateway.getState().parts;
-  assert.equal(Object.keys(parts).length, JSON.parse(readFileSync(rootManifestPath, 'utf8')).scripts.length);
+  assert.equal(Object.keys(parts).length, JSON.parse(readFileSync(rootManifestPath, 'utf8')).scripts.length + 1,
+    'the root manifest plus the repo-root NSFW pack must load every listed script');
   assert.ok(parts.breastComposition, 'tissue composition is available without lactation');
   assert.equal(Object.hasOwn(parts, 'mammaryGlands'), false);
   assert.ok(parts.reward);

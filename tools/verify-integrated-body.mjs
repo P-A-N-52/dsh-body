@@ -5,7 +5,8 @@
  *
  * 检查内容（与任务一一对应）：
  * 1. `verifyPackagedManifests`：npm pack 到临时目录并解包，从解包目录启动人体根/女/男清单与
- *    可选脂质预设，核对加载部位数（当前 47/50/49/54）与启动脚本数，并逐轮心跳若干轮。
+ *    可选脂质预设，核对加载部位数（主清单 46/49/48 部位 + 同目录 NSFW 清单各 1 部位 = 47/50/49；
+ *    脂质预设自含 sexual-response，54 部位）与启动脚本数，并逐轮心跳若干轮。
  * 2. `verifyThermalPair`：同一第三方包外脚本经 `io.getThermalProfile()` 并行读取 37 °C 默认
  *    人体与虚构 32 °C（31.5–32.5）个体；各自静态参考正确、互不污染、无 `body_act`，
  *    32 °C 个体安静基线无错误冷感/唤醒。
@@ -82,6 +83,8 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
   'bodyFluid.waterDeficit',
 ]);
 const PACKAGED_MANIFESTS = [
+  // 46/49/48 主清单部位 + 同目录 body-modules-nsfw.json 补回 sexual-response = 47/50/49。
+  // 脂质预设自带 sexual-response（54），不受 NSFW 拆分影响。
   { label: 'root', file: 'body-modules.json', expectedParts: 47 },
   { label: 'female', file: 'body-modules.female.json', expectedParts: 50 },
   { label: 'male', file: 'body-modules.male.json', expectedParts: 49 },
@@ -894,7 +897,11 @@ export async function runSeventyTwoHourReplay({ rootDir = repoRoot, manifestPath
     const clock = createClock();
     const statePath = join(workDir, 'body-state.json');
     gateway = await bootBody({ rootDir, manifestPath: resolvedManifestPath, statePath, clock });
-    assert.equal(Object.keys(gateway.getState().parts).length, 47, 'the replay boots the 47-part root manifest');
+    assert.equal(
+      Object.keys(gateway.getState().parts).length,
+      47,
+      'the replay boots the 46-script root manifest plus the repo-root NSFW pack (47 parts)',
+    );
 
     const sums = { deliveredWaterMl: 0, emptiedCarbohydrateG: 0, paidSweatMl: 0, voidedMl: 0, defecatedG: 0 };
     const glucoseSeries = [];

@@ -48,8 +48,7 @@
     "./organs/human-organs/skin/sweat.ts",
     "./organs/human-organs/testes/testosterone.ts",
     "./organs/human-organs/epididymis/storage.ts",
-    "./organs/human-organs/mammary-glands/composition.ts",
-    "./organs/human-organs/sexual-response/response.ts"
+    "./organs/human-organs/mammary-glands/composition.ts"
   ],
   "catchUpMinutes": 720,
   "scriptTimeoutMs": 10000

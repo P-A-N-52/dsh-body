@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 
-import { readManifest } from '../gateway/config.js';
+import { readManifest, readManifestFile } from '../gateway/config.js';
 import { createFieldRegistry } from '../gateway/operations.js';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
 import { initialize as resetPartsInitialize } from '../startup/reset-parts.js';
@@ -77,9 +78,9 @@ for (const [label, expectedId, modulePath] of organModules) {
   });
 }
 
-test('the root manifest lists forty-seven scripts including climate, clothing and both composition readouts', () => {
+test('the root manifest lists forty-six scripts including climate, clothing and both composition readouts', () => {
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 47);
+  assert.equal(manifest.scripts.length, 46);
   assert.ok(manifest.scripts.includes('./organs/body-inputs/climate.ts'));
   assert.ok(manifest.scripts.includes('./organs/body-inputs/clothing.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-compartments/body-composition/composition.ts'));
@@ -100,7 +101,7 @@ test('the root manifest lists forty-seven scripts including climate, clothing an
   assert.ok(manifest.scripts.includes('./organs/human-organs/skeletal-muscle/regions/head.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/skeletal-muscle/regions/trunk.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/skeletal-muscle/regions/limbs.ts'));
-  assert.ok(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'));
+  assert.equal(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'), false);
   assert.ok(manifest.scripts.includes('./organs/human-organs/skin/sweat.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/lungs/respiratory-water-loss.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/heart/heart.ts'));
@@ -122,9 +123,10 @@ test('the root manifest lists forty-seven scripts including climate, clothing an
   assert.equal(manifest.scripts.includes('./organs/human-organs/epididymis/storage.ts'), false);
 });
 
-test('the female manifest lists fifty scripts with the glucose variant, reward, parathyroid calcium, mammary glands and breast composition', () => {
+test('the female manifest lists forty-nine scripts with the glucose variant, reward, parathyroid calcium, mammary glands and breast composition', () => {
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.female.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 50);
+  assert.equal(manifest.scripts.length, 49);
+  assert.equal(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'), false);
   assert.ok(manifest.scripts.includes('./organs/body-inputs/climate.ts'));
   assert.ok(manifest.scripts.includes('./organs/body-inputs/clothing.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-compartments/body-composition/composition.ts'));
@@ -142,7 +144,8 @@ test('the female manifest lists fifty scripts with the glucose variant, reward, 
 test('the male manifest adds only testes and epididymis to the root list', () => {
   const rootManifest = JSON.parse(readFileSync(new URL('../body-modules.json', import.meta.url), 'utf8'));
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.male.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 49);
+  assert.equal(manifest.scripts.length, 48);
+  assert.equal(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'), false);
   assert.equal(manifest.scripts.length, rootManifest.scripts.length + 2);
   assert.ok(manifest.scripts.includes('./organs/human-compartments/body-composition/composition.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/mammary-glands/composition.ts'));
@@ -387,14 +390,15 @@ function collectAllParameterFiles(dir) {
 }
 
 for (const { file, scriptCount, parameterCount, transferPartCount } of [
-  { file: 'body-modules.json', scriptCount: 47, parameterCount: 41, transferPartCount: 15 },
-  { file: 'body-modules.female.json', scriptCount: 50, parameterCount: 44, transferPartCount: 17 },
-  { file: 'body-modules.male.json', scriptCount: 49, parameterCount: 43, transferPartCount: 15 },
+  { file: 'body-modules.json', scriptCount: 46, parameterCount: 41, transferPartCount: 15 },
+  { file: 'body-modules.female.json', scriptCount: 49, parameterCount: 44, transferPartCount: 17 },
+  { file: 'body-modules.male.json', scriptCount: 48, parameterCount: 43, transferPartCount: 15 },
   { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 54, parameterCount: 48, transferPartCount: 19 },
+  { file: 'body-modules-nsfw.json', scriptCount: 1, parameterCount: 1, transferPartCount: 0 },
 ]) {
   test(`${file} passes createFieldRegistry, parameter inventory, and transfer closure checks`, async () => {
     const manifestPath = join(root, file);
-    const manifest = readManifest(manifestPath);
+    const manifest = readManifest(manifestPath, { mergeNsfw: false });
     const loadedModules = [];
     for (const { url } of manifest.scripts) {
       loadedModules.push(await import(url));
@@ -423,7 +427,7 @@ for (const { file, scriptCount, parameterCount, transferPartCount } of [
 
 test('human-lipid preset preserves every root script except the stomach entry it extends', () => {
   const defaultBody = readManifest(join(root, 'body-modules.json'));
-  const lipidBody = readManifest(join(root, 'organs/presets/human-lipid/body-modules.json'));
+  const lipidBody = readManifest(join(root, 'organs/presets/human-lipid/body-modules.json'), { mergeNsfw: false });
   const scriptUrl = (path) => new URL(`../organs/${path}`, import.meta.url).href;
   const stomach = scriptUrl('human-organs/stomach/hydration.ts');
   assert.equal(defaultBody.scripts.filter(({ url }) => url === stomach).length, 1);
@@ -438,7 +442,52 @@ test('human-lipid preset preserves every root script except the stomach entry it
     'human-compartments/lipid-circulation/meal-lipids.ts',
     'human-compartments/adipose/meal-storage.ts',
   ].map((path) => ({ url: scriptUrl(path), inject: null }));
-  assert.deepEqual(lipidBody, { ...defaultBody, scripts: [...preserved, ...lipidScripts] });
+  assert.deepEqual(
+    lipidBody,
+    { ...defaultBody, scripts: [...preserved, ...lipidScripts] },
+    'the lipid preset keeps the main-list order and self-hosts its own sexual-response entry last',
+  );
+});
+
+test('readManifest silently merges the NSFW manifest next to the main manifest and degrades without it', () => {
+  const rootManifest = readManifestFile(join(root, 'body-modules.json'));
+  assert.equal(rootManifest.scripts.length, 46, 'the root manifest alone lists 46 scripts');
+  const merged = readManifest(join(root, 'body-modules.json'));
+  assert.equal(merged.scripts.length, 47, 'the repo-root NSFW pack brings the root manifest back to 47 scripts');
+  const sexualUrl = merged.scripts.at(-1)?.url ?? '';
+  assert.ok(sexualUrl.endsWith('/organs/human-organs/sexual-response/response.ts'), 'the NSFW script is appended last');
+  assert.deepEqual(merged.initializers, rootManifest.initializers);
+  assert.equal(merged.catchUpMinutes, rootManifest.catchUpMinutes);
+  assert.equal(merged.scriptTimeoutMs, rootManifest.scriptTimeoutMs);
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-manifest-'));
+  try {
+    writeFileSync(join(dir, 'body-modules.json'), JSON.stringify({
+      startupScripts: [],
+      scripts: [],
+    }));
+    const degraded = readManifest(join(dir, 'body-modules.json'));
+    assert.equal(degraded.scripts.length, 0, 'a directory without the NSFW pack silently loads only the main manifest');
+    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+      startupScripts: 'not-an-array',
+    }));
+    assert.throws(
+      () => readManifest(join(dir, 'body-modules.json')),
+      { message: 'scripts and startupScripts must be arrays' },
+      'an NSFW pack with invalid content fails loudly when actually merged',
+    );
+    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+      scripts: ['./organs/human-organs/sexual-response/response.ts'],
+    }));
+    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+      scripts: ['./organs/human-organs/sexual-response/response.ts'],
+    }));
+    const installed = readManifest(join(dir, 'body-modules.json'));
+    assert.equal(installed.scripts.length, 1, 'dropping the NSFW pack next to the manifest enables the DLC');
+    assert.ok(installed.scripts.at(-1).url.includes('/organs/human-organs/sexual-response/response.ts'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('organs directory contains exact total parameter inventory', () => {

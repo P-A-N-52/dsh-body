@@ -138,6 +138,8 @@ export function createActionQueue({
     isNsfwSexualEnabled,
     isNsfwLactationEnabled,
   });
+  const registeredModuleIds = new Set();
+
   function register(modules) {
     const aggregated = aggregateNsfwActions(modules);
     // 元数据与内置基线取并集：内置模块声明恰好构成基线；第三方模块只有显式
@@ -149,6 +151,7 @@ export function createActionQueue({
       isNsfwLactationEnabled,
     });
     for (const { id, actionTypes } of modules) {
+      registeredModuleIds.add(id);
       for (const type of actionTypes) {
         if (!actionHandlers.has(type)) actionHandlers.set(type, []);
         actionHandlers.get(type).push(id);
@@ -251,6 +254,22 @@ export function createActionQueue({
         return {
           statusCode: 403,
           body: { error: 'Action sessionId does not match the bound session' },
+        };
+      }
+    }
+    if (gate.categories.nsfwSexual.has(action.type)) {
+      // `physicalActivity`（主清单常驻）也声明 `sex`，所以 handler 存在不代表 NSFW 包在：
+      // 以「sexualResponse 已装载，或存在常驻模块之外的声明者」判定可用性。
+      const sexHandlers = actionHandlers.get(action.type) ?? [];
+      const packHandled = registeredModuleIds.has('sexualResponse')
+        || sexHandlers.some((moduleId) => moduleId !== 'physicalActivity');
+      if (!packHandled) {
+        return {
+          statusCode: 403,
+          body: {
+            error: `Action ${action.type} is unavailable because its module is not loaded (the optional NSFW manifest is absent)`,
+            nsfwModuleLoaded: false,
+          },
         };
       }
     }

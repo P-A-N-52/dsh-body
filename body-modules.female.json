@@ -49,8 +49,7 @@
     "./organs/human-organs/ovaries/menstrual-cycle.ts",
     "./organs/human-organs/uterus/uterus.ts",
     "./organs/human-organs/mammary-glands/milk.ts",
-    "./organs/human-organs/mammary-glands/composition.ts",
-    "./organs/human-organs/sexual-response/response.ts"
+    "./organs/human-organs/mammary-glands/composition.ts"
   ],
   "catchUpMinutes": 720,
   "scriptTimeoutMs": 10000
