@@ -62,6 +62,11 @@
  *   nutrientExposure 一条）、输入钳位与缺失默认值（mechanical 0、相对饥饿素 1、
  *   nutrientExposure 0）全部是工程假设。没有来源把机械感受、营养暴露或相对饥饿素校准到
  *   0–100 mm VAS；上述研究只支撑方向、时间窗或定性排序。
+ * - 肠促胰素（GLP-1/CCK）饱和项：`fullness` 额外加
+ *   `incretinGain × N / (N + incretinHalfSaturationKcalPerMin)`（N 为轮初营养暴露，
+ *   `design`）。默认幅值 0 项为 0，等价旧公式；半饱和常数 8 kcal/min 与 `reward.ts`
+ *   的 mealDrive 尺度一致，都是工程形状，不是剂量-响应测量。只改读数侧，不建浓度状态、
+ *   不动排空与胆囊（未建模边界见 README）。
  * - 口渴：轮初慢驱动 `hypothalamusThirst.thirst` 钳到 0–100 mm（缺失回落 0 mm），再乘
  *   `1 − oralThirstReliefFraction`。快信号用上一轮已提交 `stomach.deliveredWaterMl` 填补剩余
  *   缓解空间，之后按 2 min 半衰；20 mL 填补半份剩余空间（均为 `design`）。只合成体感，
@@ -452,6 +457,8 @@ const fullnessOverfullnessGainMm = requireParameter(
 );
 const hungerNutrientGain = requireParameter(parameters, 'interoception.hunger.nutrientGain');
 const fullnessNutrientGain = requireParameter(parameters, 'interoception.fullness.nutrientGain');
+const fullnessIncretinGain = requireParameter(parameters, 'interoception.fullness.incretinGain');
+const fullnessIncretinHalfSaturationKcalPerMin = requirePositiveParameter('interoception.fullness.incretinHalfSaturationKcalPerMin');
 const thirstFallbackMm = requireParameter(parameters, 'interoception.thirst.fallbackMm');
 const oralReliefHalfTimeMin = requirePositiveParameter('interoception.thirst.oralReliefHalfTimeMin');
 const oralReliefHalfDoseMl = requirePositiveParameter('interoception.thirst.oralReliefHalfDoseMl');
@@ -677,7 +684,9 @@ export function heartbeat(io: IO): void {
       + fullnessGhrelinGain * (ghrelin - 1)
       + fullnessMechanicalGain * mechanical
       + fullnessOverfullnessGainMm * overfullnessMm
-      + fullnessNutrientGain * nutrient,
+      + fullnessNutrientGain * nutrient
+      + fullnessIncretinGain * nutrient
+        / (nutrient + fullnessIncretinHalfSaturationKcalPerMin),
     fullnessBaseline,
   );
   const slowThirstMm = clampMm(finiteOr(io.read('hypothalamusThirst')?.thirst, thirstFallbackMm));

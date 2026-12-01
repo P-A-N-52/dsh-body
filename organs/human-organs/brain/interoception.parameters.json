@@ -84,6 +84,24 @@
       "note": "营养暴露对饱满的线性斜率；设计值"
     },
     {
+      "id": "interoception.fullness.incretinGain",
+      "unit": "mm",
+      "value": 0,
+      "status": "design",
+      "range": [0, 50],
+      "source": null,
+      "note": "肠促胰素（GLP-1/CCK）饱腹增益项的渐近幅值；默认 0 即整体关闭（关掉后与无此项的旧公式逐点一致）。剂量-响应斜率没有通用人体测量，纯工程形状（M50 切片）；不建 GLP-1/CCK 浓度状态"
+    },
+    {
+      "id": "interoception.fullness.incretinHalfSaturationKcalPerMin",
+      "unit": "kcal/min",
+      "value": 8,
+      "status": "design",
+      "range": [0.1, 50],
+      "source": null,
+      "note": "肠促胰素饱和项的半饱和营养暴露；8 kcal/min 与 reward.ts mealDrive 使用的同一工程尺度一致（design），不是 GLP-1/CCK 剂量-响应测量"
+    },
+    {
       "id": "interoception.thirst.fallbackMm",
       "unit": "mm",
       "value": 0,

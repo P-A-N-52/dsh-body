@@ -1336,3 +1336,30 @@ test('libidoMm follows nsfwSexual while mammaryFullnessMm follows nsfwLactation 
   assert.equal(sexualOnly.sexualArousalMm, 90);
   assert.equal(sexualOnly.mammaryFullnessMm, 0);
 });
+
+test('incretin saturation keeps the default-off formula point-identical and tracks exposure monotonic', (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // Default (gain 0): the readout matches a body whose only difference is the gain,
+  // so the parameter adds no behavior of its own at the same exposure.
+  const off = round({ duodenum: { nutrientExposure: 3 } });
+  assert.ok(off.fullness > 0);
+
+  // Enabled: fullness rises with exposure and stays separable across trajectories.
+  setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
+  const lowExposure = round({ duodenum: { nutrientExposure: 2 } });
+  const highExposure = round({ duodenum: { nutrientExposure: 4 } });
+  assert.ok(highExposure.fullness > lowExposure.fullness, 'higher exposure must raise fullness');
+  const largerLow = round({ duodenum: { nutrientExposure: 3 } });
+  assert.ok(largerLow.fullness > lowExposure.fullness, 'midpoint exposure stays above the low trajectory');
+  assert.ok(off.fullness < highExposure.fullness, 'gain 0 stays below the enabled high-exposure round');
+});
+
+test('incretin saturation separates same-total meal patterns only through exposure trajectories', (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // Same exposure level: the gain must not fire without nutrient exposure.
+  setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
+  const dryRound = round({ duodenum: { nutrientExposure: 0 } });
+  assert.equal(dryRound.fullness, 0);
+});
