@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readManifest } from '../gateway/config.js';
 import { createFieldRegistry } from '../gateway/operations.js';
+import { setWorkerParameterConfig } from '../lib/parameters.js';
 import { initialize as resetPartsInitialize } from '../startup/reset-parts.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -310,6 +311,44 @@ test('duodenum rejects an invalid saliva rate for carbohydrate meals', async () 
     assert.equal(writes.length, 0, `${label}: must not write`);
   }
 });
+
+test('interoception incretin saturation separates exposure trajectories and defaults to off', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // Same duodenum trajectory, gain off: hunger/fullness equal the pre-saturation values.
+  const modulePath = '../organs/human-organs/brain/interoception.ts';
+  const off = await import(`${modulePath}?incretin-off`);
+  const exposure = 3;
+  const offRound = interoceptionRound(off.heartbeat, { duodenum: { nutrientExposure: exposure } });
+  assert.ok(offRound.fullness > 0);
+
+  // Gain on: same trajectory scores higher, and a higher trajectory scores higher still.
+  setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
+  const on = await import(`${modulePath}?incretin-on`);
+  const onRound = interoceptionRound(on.heartbeat, { duodenum: { nutrientExposure: exposure } });
+  assert.ok(onRound.fullness > offRound.fullness, 'enabling the gain must raise fullness on the same trajectory');
+  const higher = interoceptionRound(on.heartbeat, { duodenum: { nutrientExposure: exposure * 2 } });
+  assert.ok(higher.fullness > onRound.fullness, 'higher exposure must raise fullness further');
+  // The increment shrinks as exposure grows (saturation), but never reverses.
+  const evenHigher = interoceptionRound(on.heartbeat, { duodenum: { nutrientExposure: exposure * 4 } });
+  assert.ok(evenHigher.fullness >= higher.fullness, 'saturation is monotone non-decreasing');
+});
+
+function interoceptionRound(heartbeat, { duodenum, dt = 60 } = {}) {
+  let written;
+  heartbeat({
+    read: (partId) => {
+      if (partId === 'duodenum') return duodenum;
+      if (partId === 'stomach') return { deliveredWaterMl: 0, lastIntakeAt: null };
+      return undefined;
+    },
+    actions: [],
+    dt,
+    simulatedSeconds: 60,
+    write: (next) => { written = next; },
+  });
+  return written;
+}
 
 function collectParameterFilesLoadedByScripts(scriptPaths) {
   const visited = new Set();

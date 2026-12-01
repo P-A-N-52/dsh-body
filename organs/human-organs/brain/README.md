@@ -129,6 +129,8 @@
 | `interoception.fullness.overfullnessGainMmPerMm` | `0.5` | `mm/mm` | `design` | 无 | — |
 | `interoception.hunger.nutrientGain` | `-5` | `mm/(kcal/min)` | `design` | 无 | — |
 | `interoception.fullness.nutrientGain` | `10` | `mm/(kcal/min)` | `design` | 无 | — |
+| `interoception.fullness.incretinGain` | `0` | `mm` | `design` | 无 | — |
+| `interoception.fullness.incretinHalfSaturationKcalPerMin` | `8` | `kcal/min` | `design` | 无 | — |
 | `interoception.thirst.fallbackMm` | `0` | `mm` | `design` | 无 | 用于初值及上游口渴缺失或非有限时的回退；正常优先使用 `hypothalamusThirst.thirst`，不是慢渴模型的调节项。 |
 | `interoception.thirst.oralReliefHalfTimeMin` | `2` | `min` | `design` | 无 | 实际入胃饮水后短暂解渴的半时；只削主观渴读数，不补体液、不回写 ADH。 |
 | `interoception.thirst.oralReliefHalfDoseMl` | `20` | `mL` | `design` | 无 | 产生该快路缓解的实际入胃水量参考半剂量；同样只作用于主观渴读数。 |
@@ -671,7 +673,9 @@ hunger   = clamp(hungerBaseline   + hungerGhrelinGain   × (G − 1)
 fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
                                   + fullnessMechanicalGain × M
                                   + fullnessOverfullnessGainMmPerMm × F_o
-                                  + fullnessNutrientGain   × N, 0, 100)
+                                  + fullnessNutrientGain   × N
+                                  + fullnessIncretinGain   × N / (N + incretinHalfSaturationKcalPerMin),
+                                  0, 100)
 ```
 
 `F_o` 是过充盈胀感软读（M49）：`stomachSensory.overfullnessMm`（胃内容量 1000–3000 mL 区间的
@@ -679,6 +683,8 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 饱和后「5 L 与 1.2 L 相同」的过充盈盲区。它只进 `fullness`（默认增益 0.5 mm/mm，`design`、
 `source: null`），不进 `hunger`、不新增 `discomfort` 通道——过饱仍由既有 `fullness` 路进入
 `discomfort`。`stomachSensory` 未加载或字段缺失/非有限按 0；增益设 0 时与旧轨迹逐点一致。
+
+`fullness` 末项是肠促胰素（GLP-1/CCK）饱腹增益（M50 切片，`design`）：由轮初 `duodenum.nutrientExposure`（kcal/min 一阶滤波）直接驱动，`fullnessIncretinGain` 是渐近幅值（默认 `0` = 关闭，关掉后与旧公式逐点一致），半饱和常数默认 `8 kcal/min`（与 `reward.ts` 的 mealDrive 工程尺度一致）。它只是同一营养暴露读数上的一个非线性工程形状，没有 GLP-1/CCK 浓度状态或剂量-响应测量支撑；不建浓度状态、不动胃排空、不动胆囊。
 
 各感受输出互不串写：`thirst` 不参与饥饿/饱满方程，其余读数也不参与；`discomfort` 只读本轮已算出的七路感受及非标扩展贡献取最大值，不回写它们；独立读数（除已写入 `discomfort` 的 `uterineCrampMm` / 乳腺 / 食管外）不进入 `discomfort`。输入到输出有**一轮偏移**（这是 `interoception` 自身的偏移；`notify` 在它之上再晚一轮，见 §8）：同一轮的摄入先由胃脚本记账，下一轮的轮初快照里才出现新的 `mechanical`、`relativeConcentration` 与 `nutrientExposure`；其余上游部位本轮写出的状态同样最早下一轮才被体感读到，不会同轮。
 
@@ -697,6 +703,8 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | `interoception.fullness.overfullnessGainMmPerMm` | 0.5 | `mm/mm` | `design` | — |
 | `interoception.hunger.nutrientGain` | -5 | `mm/(kcal/min)` | `design` | — |
 | `interoception.fullness.nutrientGain` | 10 | `mm/(kcal/min)` | `design` | — |
+| `interoception.fullness.incretinGain` | 0 | `mm` | `design` | — |
+| `interoception.fullness.incretinHalfSaturationKcalPerMin` | 8 | `kcal/min` | `design` | — |
 | `interoception.thirst.fallbackMm` | 0 | `mm` | `design` | `SRC-HUGHES-2018` |
 | `interoception.thirst.oralReliefHalfTimeMin` | 2（范围 [0.5, 10]） | `min` | `design` | — |
 | `interoception.thirst.oralReliefHalfDoseMl` | 20（范围 [5, 250]） | `mL` | `design` | — |
@@ -708,9 +716,9 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | `interoception.sweatDamp.halfTimeMin` | 5 | `min` | `design` | `SRC-KENNY-2008` |
 | `interoception.sweatDamp.referenceEvapRateMlMin` | 4.5 | `mL/min` | `design` | `SRC-CRAMER-2019` |
 
-`interoception.thirst.oralReliefHalfTimeMin`、`interoception.thirst.oralReliefHalfDoseMl` 与 `interoception.muscleFatigue.halfTimeMin` 是方程分母，必须为正有限数。覆盖不满足时由 `interoception.ts` 在装载时报出具体参数 ID，Gateway 不会就绪；修正该覆盖后再启动，不会静默代用默认值或留到心跳反复重试。原疲劳半时范围为 `[1, 240] min`，没有约定 `0` 的特殊语义。这是这三个分母的局部校验，不改变通用参数系统。
+`interoception.thirst.oralReliefHalfTimeMin`、`interoception.thirst.oralReliefHalfDoseMl`、`interoception.muscleFatigue.halfTimeMin` 与 `interoception.fullness.incretinHalfSaturationKcalPerMin` 是方程分母，必须为正有限数。覆盖不满足时由 `interoception.ts` 在装载时报出具体参数 ID，Gateway 不会就绪；修正该覆盖后再启动，不会静默代用默认值或留到心跳反复重试。原疲劳半时范围为 `[1, 240] min`，没有约定 `0` 的特殊语义。这是这四个分母的局部校验，不改变通用参数系统。
 
-前九个参数与不适起始值 `status: "design"`、`source: null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。十一项全是工程假设。过充盈增益 `overfullnessGainMmPerMm` 只作用于 `fullness`（0.5 mm/mm 使 1.2 L 胀感贡献 5 mm、2 L 贡献 25 mm，5 L 封顶 50 mm），是 M49 为区分机械饱和后的大胃容量加的工程读数项。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 与 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数归 [`sexual-response`](../sexual-response/README.md)，奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
+前九个参数、不适起始值与肠促胰素两项的 `status` 均为 `design`，`source` 均为 `null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。这些增益与常数都是工程假设：过充盈增益 `overfullnessGainMmPerMm` 只作用于 `fullness`（0.5 mm/mm 使 1.2 L 胀感贡献 5 mm、2 L 贡献 25 mm、5 L 封顶 50 mm），是 M49 为区分机械饱和后的大胃容量加的工程读数项；肠促胰素（GLP-1/CCK）链没有浓度状态，`fullnessIncretinGain` / `incretinHalfSaturationKcalPerMin` 只是轮初营养暴露读数上的工程饱和形状（M50 切片），不是 GLP-1/CCK 浓度或剂量-响应人体测量，胃排空与胆囊也不受它影响。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 与 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数归 [`sexual-response`](../sexual-response/README.md)，奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
 
 ### `hypothalamus-adh.parameters.json`
 
@@ -821,7 +829,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 - 节律/睡眠/自主神经/HPA/睾酮参考笔记见：[`references/notes/borbely-2016.md`](references/notes/borbely-2016.md)（`SRC-BORBELY-2016`）、[`references/notes/phillips-2007.md`](references/notes/phillips-2007.md)（`SRC-PHILLIPS-2007`）、[`references/notes/dijk-1995.md`](references/notes/dijk-1995.md)（`SRC-DIJK-1995`）、[`references/notes/somers-1993.md`](references/notes/somers-1993.md)（`SRC-SOMERS-1993`）、[`../pineal/references/notes/zeitzer-2000.md`](../pineal/references/notes/zeitzer-2000.md)（`SRC-ZEITZER-2000`）、[`../adrenal/references/notes/clow-2004.md`](../adrenal/references/notes/clow-2004.md)（`SRC-CLOW-2004`）、[`../testes/references/notes/leproult-2011.md`](../testes/references/notes/leproult-2011.md)（`SRC-LEPROULT-2011`）。
 - 昼夜、自主神经与防梦游设计见：[`docs/superpowers/specs/2026-11-25-circadian-sleep-autonomic-design.md`](../../../docs/superpowers/specs/2026-11-25-circadian-sleep-autonomic-design.md)。
 - 个体差异（指脑部脚本内部的年龄/性别/BMI/胃排空/膀胱容量参数；顶层个体差异 `profile` 与稀疏 `parameters` 覆盖由 `lib/parameters.js` 注入，其中 `profile.timezoneOffsetMin` 控制生物钟时区偏移）；
-- CCK、GLP-1 等肠激素，以及迷走与中枢反馈；
+- CCK、GLP-1 等肠激素，以及迷走与中枢反馈；`fullnessIncretinGain` 只是营养暴露上的一个工程饱和项（M50 切片），没有浓度状态、剂量-响应标定或餐型（脂 / 糖）区分的完整建模；
 - 血浆/尿渗透压、电解质、RAAS；
 - 口咽感受器与口咽反馈到 ADH 的生理机制、习惯化、饮水动机与自动喝水；当前只用实际入胃饮水量构造快缓解代理；
 - 乳腺解剖、乳房体积/压力与乳汁详细成分（当前 `milk.ts` 仅含基于参考产奶率 `0.54 mL/min`、`360 mL` 存储容量与 PAMR 排乳效率的工程状态机）；

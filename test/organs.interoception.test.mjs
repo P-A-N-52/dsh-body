@@ -1336,3 +1336,51 @@ test('libidoMm follows nsfwSexual while mammaryFullnessMm follows nsfwLactation 
   assert.equal(sexualOnly.sexualArousalMm, 90);
   assert.equal(sexualOnly.mammaryFullnessMm, 0);
 });
+
+async function incretinInstance(tag) {
+  const module = await import(`../organs/human-organs/brain/interoception.ts?incretin-${tag}`);
+  return module.heartbeat;
+}
+
+function exposureRound(heartbeat, { nutrientExposure, overfullnessMm = 0 } = {}) {
+  let written;
+  heartbeat({
+    read: (partId) => {
+      if (partId === 'duodenum') return { nutrientExposure };
+      if (partId === 'stomachSensory') return { mechanical: 0, overfullnessMm };
+      return undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { written = next; },
+  });
+  return written;
+}
+
+test('incretin saturation: same-trajectory on/off contrast, saturation shape, and silent zero exposure', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // Params bake at import time, so each instance is imported under its own config.
+  const offHeartbeat = await incretinInstance('off');
+  const exposure = 3;
+  const offRound = exposureRound(offHeartbeat, { nutrientExposure: exposure });
+  assert.ok(offRound.fullness > 0);
+
+  // Same trajectory with the gain on: strictly higher, and the on-off gap equals
+  // the saturation term. Below the 100 mm clamp the term is analytic, so the
+  // contrast is checked as an inequality on the gap itself.
+  setWorkerParameterConfig({ parameters: { 'interoception.fullness.incretinGain': 6 } });
+  const onHeartbeat = await incretinInstance('on');
+  const onRound = exposureRound(onHeartbeat, { nutrientExposure: exposure });
+  assert.ok(onRound.fullness > offRound.fullness, 'enabling the gain must raise fullness on the same trajectory');
+  assert.ok(onRound.fullness - offRound.fullness < 6,
+    'the gap is the saturation term, bounded by the asymptote (6 mm here)');
+  const stronger = exposureRound(onHeartbeat, { nutrientExposure: exposure * 4 });
+  assert.ok(stronger.fullness > onRound.fullness, 'a higher exposure scores higher still');
+
+  // Zero exposure never fires the term: on and off instances agree exactly.
+  const offDry = exposureRound(offHeartbeat, { nutrientExposure: 0 });
+  const onDry = exposureRound(onHeartbeat, { nutrientExposure: 0 });
+  assert.equal(onDry.fullness, offDry.fullness);
+});

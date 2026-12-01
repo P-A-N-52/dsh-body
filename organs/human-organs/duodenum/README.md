@@ -43,7 +43,7 @@
 | --- | --- | --- |
 | `nutrientExposure` | `kcal/min` | 近期营养到达速率的滤波代理；不是吸收入血速率，不是肠内容量，也不是浓度 |
 
-`fields` 声明为 `absolute` 写入，只有 `duodenum` 脚本写它。当前消费者：`brain/interoception.ts` 把该字段用于饥饿/饱满的线性项，`blood-oxygen/oxygen.ts` 把它用于餐后消化氧耗；两者都只软读这个代理。本脚本自己的上游软读是 `salivaryGlands.salivaRateMlPerMin`（见下）。肠激素、吸收与通知消费者仍未实现。
+`fields` 声明为 `absolute` 写入，只有 `duodenum` 脚本写它。当前消费者：`brain/interoception.ts` 把该字段用于饥饿/饱满的线性项与肠促胰素（GLP-1/CCK）饱和项（M50 切片，读数侧工程形状，默认关闭），`blood-oxygen/oxygen.ts` 把它用于餐后消化氧耗；两者都只软读这个代理。本脚本自己的上游软读是 `salivaryGlands.salivaRateMlPerMin`（见下）。肠激素浓度状态、吸收与通知消费者仍未实现。
 
 滤波逻辑：
 
@@ -69,8 +69,8 @@
 当前接胃流出能量与唾液产率两条输入：前者决定到达速率，后者只在含碳水餐时缩放到达速率；自身状态仍只做一阶滤波。以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
 
 - 唾液淀粉酶浓度、活性、pH 与餐食成分；当前只按唾液产率比例缩放到达速率，不建酶动力学；
-- CCK、GLP-1、促胰液素等肠激素反馈；
-- 胆囊收缩、胰酶与胆汁分泌；
+- CCK、GLP-1、促胰液素等肠激素反馈：不建浓度状态，也不区分同热量脂餐/糖餐（同 kcal 不同成分的完整区分需要浓度建模，出现需求时另行立项 `incretin.ts`）；`brain/interoception.ts` 的 `fullnessIncretinGain` 只是本字段读数侧的工程饱和项（默认 0 = 关闭），本脚本不感知它；
+- 胆囊收缩、胰酶与胆汁分泌：`gallbladder` 不读本字段，肠促胰素切片也不接胆囊；
 - 肠道渗透压、肠内容量与吸收；
 - 食物热效应（TEF）、消化氧耗与能量代谢；`bloodOxygen` 只按固定 `design` 比例使用本字段，不表示吸收、产热或氧耗已被测量；
 - 肠神经系统与迷走反馈。
