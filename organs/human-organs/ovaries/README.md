@@ -2,7 +2,7 @@
 
 **功能标签：** 生殖（女性周期钟、性激素绝对浓度代理）。
 
-`ovaries` 只有一个脚本 `menstrual-cycle.ts`，按 29.3 d 周期（`SRC-BULL-2019`）与 `SRC-STRICKER-2006` 每日血清中位数表插值输出 `estradiolPmolL`（pmol/L）、`progesteroneNmolL`（nmol/L）、`lhIuL`（IU/L）、`fshIuL`（IU/L），以及受慢性持续高 PRL 与规整泌乳刺激调节的慢时间常数 `cycleSuppression`（0–0.95，半衰期 5 天）。它没有动作、没有 `transfer`、不发送通知。主要消费者包括 [`uterus`](../uterus/README.md)、[`interoception`](../brain/README.md)（女性排卵期 E2 促进 / 黄体期 P4 抑制 `libidoMm`）与 [`sexualResponse`](../sexual-response/README.md)（女性性反应分型与排卵/卵泡唤醒增幅）。
+`ovaries` 只有一个脚本 `menstrual-cycle.ts`，按 29.3 d 周期（`SRC-BULL-2019`）与 `SRC-STRICKER-2006` 每日血清中位数表插值输出 `estradiolPmolL`（pmol/L）、`progesteroneNmolL`（nmol/L）、`lhIuL`（IU/L）、`fshIuL`（IU/L），以及受慢性持续高 PRL 与规整泌乳刺激调节的慢时间常数 `cycleSuppression`（0–0.95，半衰期 5 天）。它没有动作、没有 `transfer`、不发送通知。主要消费者包括 [`uterus`](../uterus/README.md)、[`interoception`](../brain/README.md)（女性排卵期 E2 促进 / 黄体期 P4 抑制 `libidoMm`）与 `sexualResponse`（女性性反应分型与排卵/卵泡唤醒增幅；模块 M55 起随内容仓 `dsh-body-nsfw` 分发）。
 
 **状态口径。** 当前实现：脚本与参数在 `organs/human-organs/ovaries/`，只随独立女性清单 `body-modules.female.json` 加载（根清单 43 部位 / 39 份唯一参数文件；女性清单 46 / 42；男性清单 45 / 41）。`cycleLengthDays = 29.3`、`follicularLengthDays = 16.9`、`lutealLengthDays = 12.4` 标 `prior`（`SRC-BULL-2019`）；Stricker 日中位数轨迹来自 `stricker-2006.md`，`hyperprolactinemiaThresholdNgMl = 35 ng/mL`、`suppressionOnsetDays = 7 d` 与 `suppressionHalfTimeDays = 5 d` 标 `design`（参考 `SRC-HOSKOVA-2022` / `SRC-PAGEWILSON-2007`）。
 

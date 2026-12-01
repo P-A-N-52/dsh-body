@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -58,7 +58,6 @@ const organModules = [
   ['breast composition', 'breastComposition', '../organs/human-organs/mammary-glands/composition.ts'],
   ['testes', 'testes', '../organs/human-organs/testes/testosterone.ts'],
   ['epididymis', 'epididymis', '../organs/human-organs/epididymis/storage.ts'],
-  ['sexual response', 'sexualResponse', '../organs/human-organs/sexual-response/response.ts'],
   ['skin sweat', 'skin', '../organs/human-organs/skin/sweat.ts'],
   ['lungs respiratory water loss', 'lungs', '../organs/human-organs/lungs/respiratory-water-loss.ts'],
   ['lungs ventilation', 'lungsVentilation', '../organs/human-organs/lungs/ventilation.ts'],
@@ -393,8 +392,9 @@ for (const { file, scriptCount, parameterCount, transferPartCount } of [
   { file: 'body-modules.json', scriptCount: 46, parameterCount: 41, transferPartCount: 15 },
   { file: 'body-modules.female.json', scriptCount: 49, parameterCount: 44, transferPartCount: 17 },
   { file: 'body-modules.male.json', scriptCount: 48, parameterCount: 43, transferPartCount: 15 },
-  { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 54, parameterCount: 49, transferPartCount: 19 },
-  { file: 'body-modules-nsfw.json', scriptCount: 1, parameterCount: 2, transferPartCount: 0 },
+  // M55：脂质预设保留 sexual-response 条目；裸主仓脚本文件缺失被 readManifest 裁剪
+  // （53 脚本、48 份参数），拉包后由 organs.nsfw-dlc-gateway.test.mjs 的装包布局覆盖 54。
+  { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 53, parameterCount: 48, transferPartCount: 19 },
 ]) {
   test(`${file} passes createFieldRegistry, parameter inventory, and transfer closure checks`, async () => {
     const manifestPath = join(root, file);
@@ -442,23 +442,75 @@ test('human-lipid preset preserves every root script except the stomach entry it
     'human-compartments/lipid-circulation/meal-lipids.ts',
     'human-compartments/adipose/meal-storage.ts',
   ].map((path) => ({ url: scriptUrl(path), inject: null }));
+  // M55：sexual-response 条目在裸主仓被缺文件裁剪（moved to dsh-body-nsfw），拉包后由
+  // 缺文件裁剪的反向操作恢复——清单文本仍然声明它，这里核对清单 JSON 与裁剪后形态两头。
+  const lipidManifestJson = JSON.parse(
+    readFileSync(join(root, 'organs/presets/human-lipid/body-modules.json'), 'utf8'),
+  );
+  assert.ok(
+    lipidManifestJson.scripts.includes('../../human-organs/sexual-response/response.ts'),
+    'the lipid preset manifest still declares the optional sexual-response entry',
+  );
+  assert.deepEqual(
+    lipidManifestJson.optionalScripts,
+    ['../../human-organs/sexual-response/response.ts'],
+    'only the sexual-response entry is optional; lipid entries are required',
+  );
   assert.deepEqual(
     lipidBody,
-    { ...defaultBody, scripts: [...preserved, ...lipidScripts] },
-    'the lipid preset keeps the main-list order and self-hosts its own sexual-response entry last',
+    {
+      ...defaultBody,
+      scripts: [...preserved, ...lipidScripts],
+      optionalScripts: ['../../human-organs/sexual-response/response.ts'],
+      missingScripts: ['../../human-organs/sexual-response/response.ts'],
+    },
+    'the lipid preset keeps the main-list order, drops only the absent sexual-response file, and self-hosts its lipid entries last',
   );
 });
 
+test('a required manifest entry whose file is missing still fails the boot loudly', () => {
+  // 塔的要求：缺文件静默裁剪只对 optionalScripts 生效；普通必填条目缺失必须抛错，
+  // 绝不能把清单损坏静默吞掉。
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-required-script-'));
+  try {
+    writeFileSync(join(dir, 'body-modules.json'), JSON.stringify({
+      startupScripts: [],
+      scripts: ['./organs/gone.ts'],
+    }));
+    assert.throws(
+      () => readManifest(join(dir, 'body-modules.json')),
+      (error) => /Manifest script not found: organs\/gone\.ts/.test(error.message)
+        && /optionalScripts/.test(error.message),
+      'a required entry with a missing file must throw with the repair hint',
+    );
+    // 声明成 optionalScripts 之后同一缺失才允许静默降级。
+    writeFileSync(join(dir, 'body-modules.json'), JSON.stringify({
+      startupScripts: [],
+      scripts: ['./organs/gone.ts'],
+      optionalScripts: ['./organs/gone.ts'],
+    }));
+    const degraded = readManifest(join(dir, 'body-modules.json'));
+    assert.equal(degraded.scripts.length, 0);
+    assert.deepEqual(degraded.missingScripts, ['organs/gone.ts']);
+    // optionalScripts 声明的条目文件在场时照常装载，missingScripts 不出现。
+    mkdirSync(join(dir, 'organs'), { recursive: true });
+    writeFileSync(join(dir, 'organs/gone.ts'), 'export const id = "gone";\n');
+    const restored = readManifest(join(dir, 'body-modules.json'));
+    assert.equal(restored.scripts.length, 1);
+    assert.equal(restored.missingScripts, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('readManifest silently merges the NSFW manifest next to the main manifest and degrades without it', () => {
+  // M55：主仓不再跟踪 body-modules-nsfw.json（内容在 dsh-body-nsfw 仓）；裸主仓根清单
+  // 永远是 46 脚本，合并行为改在临时目录里用 fixture 清单核对（含缺文件裁剪）。
   const rootManifest = readManifestFile(join(root, 'body-modules.json'));
   assert.equal(rootManifest.scripts.length, 46, 'the root manifest alone lists 46 scripts');
-  const merged = readManifest(join(root, 'body-modules.json'));
-  assert.equal(merged.scripts.length, 47, 'the repo-root NSFW pack brings the root manifest back to 47 scripts');
-  const sexualUrl = merged.scripts.at(-1)?.url ?? '';
-  assert.ok(sexualUrl.endsWith('/organs/human-organs/sexual-response/response.ts'), 'the NSFW script is appended last');
-  assert.deepEqual(merged.initializers, rootManifest.initializers);
-  assert.equal(merged.catchUpMinutes, rootManifest.catchUpMinutes);
-  assert.equal(merged.scriptTimeoutMs, rootManifest.scriptTimeoutMs);
+  const bare = readManifest(join(root, 'body-modules.json'));
+  assert.equal(bare.scripts.length, 46, 'the bare repo has no repo-root NSFW pack to merge');
+  assert.equal(bare.missingScripts, undefined, 'the bare root manifest has no absent entries');
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-manifest-'));
   try {
@@ -476,15 +528,37 @@ test('readManifest silently merges the NSFW manifest next to the main manifest a
       { message: 'scripts and startupScripts must be arrays' },
       'an NSFW pack with invalid content fails loudly when actually merged',
     );
-    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+    // 装包布局：清单链接指向内容仓（这里是临时替身），器官文件经第二个链接在场；
+    // readManifest 按清单链接所在目录解析条目，条目再被器官目录链接重定向到包内。
+    // 包清单同样声明 optionalScripts（真实包清单按主仓口径装载必在场；缺文件降级由
+    // 下方专门核对）。
+    writeFileSync(join(dir, 'pack-manifest.json'), JSON.stringify({
       scripts: ['./organs/human-organs/sexual-response/response.ts'],
+      optionalScripts: ['./organs/human-organs/sexual-response/response.ts'],
     }));
-    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
-      scripts: ['./organs/human-organs/sexual-response/response.ts'],
-    }));
+    assert.throws(
+      () => readManifest(join(dir, 'body-modules.json')),
+      { message: 'scripts and startupScripts must be arrays' },
+      'the invalid pack manifest keeps failing until replaced',
+    );
+    rmSync(join(dir, 'body-modules-nsfw.json'));
+    symlinkSync(join(dir, 'pack-manifest.json'), join(dir, 'body-modules-nsfw.json'));
+    mkdirSync(join(dir, 'organs/human-organs/sexual-response'), { recursive: true });
+    writeFileSync(join(dir, 'organs/human-organs/sexual-response/response.ts'), 'export const id = "sexualResponse";\n');
     const installed = readManifest(join(dir, 'body-modules.json'));
     assert.equal(installed.scripts.length, 1, 'dropping the NSFW pack next to the manifest enables the DLC');
     assert.ok(installed.scripts.at(-1).url.includes('/organs/human-organs/sexual-response/response.ts'));
+
+    // 缺文件裁剪：同一清单、器官文件不在场 → 条目静默降级并记录 missingScripts
+    //（fixture 清单的该条目必须声明 optionalScripts，见下方必填缺失测试）。
+    rmSync(join(dir, 'organs/human-organs/sexual-response/response.ts'));
+    writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+      scripts: ['./organs/human-organs/sexual-response/response.ts'],
+      optionalScripts: ['./organs/human-organs/sexual-response/response.ts'],
+    }));
+    const degradedEntry = readManifest(join(dir, 'body-modules.json'));
+    assert.equal(degradedEntry.scripts.length, 0, 'an absent optional script is silently dropped');
+    assert.deepEqual(degradedEntry.missingScripts, ['organs/human-organs/sexual-response/response.ts']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -492,7 +566,8 @@ test('readManifest silently merges the NSFW manifest next to the main manifest a
 
 test('organs directory contains exact total parameter inventory', () => {
   const allParameters = collectAllParameterFiles(join(root, 'organs'));
-  assert.equal(allParameters.length, 56);
+  // M55：response.parameters.json 随 sexual-response 迁到 dsh-body-nsfw（56 → 55）。
+  assert.equal(allParameters.length, 55);
 });
 
 test('every organ and compartment directory has a non-empty README.md', () => {

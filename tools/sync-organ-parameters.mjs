@@ -201,7 +201,12 @@ function inventory() {
   }
   const entries = new Map();
   const addEntry = (file, label) => {
-    if (!files.includes(file)) throw new Error(`未找到清单入口 ${file}`);
+    if (!files.includes(file)) {
+      // M55 双模式：脂质预设保留 sexual-response 条目，裸主仓（未拉 NSFW 包）该文件在
+      // dsh-body-nsfw 内容仓里、解析后不存在（与 gateway/config.js 的缺文件裁剪一致）。
+      // 装包布局由本地安装链接提供文件，届时按普通入口扫描。目录不存在则整个跳过。
+      return;
+    }
     if (!entries.has(file)) entries.set(file, []);
     entries.get(file).push(label);
   };

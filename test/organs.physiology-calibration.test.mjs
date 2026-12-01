@@ -5,13 +5,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 import { createBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST_ROOT = join(root, 'body-modules.json');
 const MANIFEST_FEMALE = join(root, 'body-modules.female.json');
 const MANIFEST_MALE = join(root, 'body-modules.male.json');
+
+// M55：Calibration 1–3 经 sexualResponse 结算高潮/不应期；裸主仓未装载该模块时显式跳过。
+const requiresPack = { skip: nsfwPackPresent() ? false : 'requires the dsh-body-nsfw pack (sexual-response organ not mounted)' };
 
 function silence(t) {
   for (const method of ['log', 'error', 'warn']) {
@@ -86,7 +89,7 @@ async function startCalibratedBody(t, {
   };
 }
 
-test('Calibration 1: gentle sex (intensity 0.35, exertion 0.05) climbs past 70 mm for orgasm without phantom exertion or heavy sweat', async (t) => {
+test('Calibration 1: gentle sex (intensity 0.35, exertion 0.05) climbs past 70 mm for orgasm without phantom exertion or heavy sweat', requiresPack, async (t) => {
   const body = await startCalibratedBody(t, {
     manifestPath: MANIFEST_FEMALE,
     defaultNsfw: true,
@@ -131,7 +134,7 @@ test('Calibration 1: gentle sex (intensity 0.35, exertion 0.05) climbs past 70 m
   assert.equal(postOrgasm.parts.sexualResponse.lastOrgasmAtSimMin, 17);
 });
 
-test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown notification, explains in body_state for <=3 min, and resets male refractory notice', async (t) => {
+test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown notification, explains in body_state for <=3 min, and resets male refractory notice', requiresPack, async (t) => {
   // Female below_threshold block while normal cooldown is active from bladder urgency
   const female = await startCalibratedBody(t, {
     manifestPath: MANIFEST_FEMALE,
@@ -227,7 +230,7 @@ test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown not
   );
 });
 
-test('Calibration 3: orgasm halts sex and exertion without rebound, while continueStimulation: true supports consecutive female climaxes', async (t) => {
+test('Calibration 3: orgasm halts sex and exertion without rebound, while continueStimulation: true supports consecutive female climaxes', requiresPack, async (t) => {
   const body = await startCalibratedBody(t, {
     manifestPath: MANIFEST_FEMALE,
     defaultNsfw: true,

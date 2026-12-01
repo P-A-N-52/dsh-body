@@ -2,6 +2,8 @@
 
 这是一个与根清单并列的**完整选配身体**，不是第二个时钟，也不替换默认、女性或男性身体。保留根清单所有部位，只把 `stomach/hydration.ts` 换成复用其实现的 `hydration-lipid.ts`，另加肝供胆、胆囊与胆道交付、胰外分泌、小肠脂质、肠淋巴、循环脂质、脂肪组织七个写者。清单、脚本和参数随 npm 包的 `organs/` 发布。
 
+**性反应条目随 NSFW 包按需装载（M55 双模式）：** 本清单保留 `sexual-response/response.ts` 条目，但该条目是可选的——裸主仓（未拉 NSFW 包）启动时该脚本文件缺失，Gateway 会静默裁掉这一条（`readManifest` 的缺文件裁剪，53 部位），其余部位照常；拉包（主仓根目录放 `body-modules-nsfw.json` 清单链接、`organs/human-organs/sexual-response` 器官目录链接，见主仓 README「NSFW DLC 包」）后同一路径解析到包内容，恢复 54 部位完整装载。装载与 `nsfwSexual` 门控语义与根清单一致：未拉包时 `sex` / `orgasm` 不存在，拉包未开开关 403 `disabled`。不要在本清单里删掉该条目来"关闭"性反应——降级由文件在场与否自动决定。
+
 ## 启用与吃喝
 
 停止目标 Gateway。在 DSH 插件配置（多身体时为 `bodies.json` 中相应身体条目）或 `startGateway` 参数中选择绝对路径，并使用**独立存档**：

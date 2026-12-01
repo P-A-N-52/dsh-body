@@ -29,6 +29,11 @@ function manifestWithTransientFailure(t) {
   manifest.startupScripts = manifest.startupScripts.map(fromHere);
   manifest.scripts = manifest.scripts.map((entry) => typeof entry === 'string'
     ? fromHere(entry) : { ...entry, path: fromHere(entry.path) });
+  // optionalScripts 声明的是清单相对路径，必须与重写后的 scripts 条目同口径重写，
+  // 否则必填核对会把这条可选条目当成缺失的必填条目抛错（M55 optionalScripts 语义）。
+  if (Array.isArray(manifest.optionalScripts)) {
+    manifest.optionalScripts = manifest.optionalScripts.map(fromHere);
+  }
   manifest.scripts.push('./abort-once.mjs');
   writeFileSync(join(dir, 'abort-once.mjs'), `
 import { existsSync, writeFileSync } from 'node:fs';

@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 import { createBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
 const initialBodyWaterMl = 30000;
+const packMounted = nsfwPackPresent();
 const partIds = [
   'adrenal',
   'autonomic',
@@ -50,7 +51,6 @@ const partIds = [
   'pituitary',
   'reward',
   'salivaryGlands',
-  'sexualResponse',
   'skin',
   'sleep',
   'smallIntestine',
@@ -59,6 +59,7 @@ const partIds = [
   'stomachSensory',
   'thermoregulation',
   'thyroid',
+  ...(nsfwPackPresent() ? ['sexualResponse'] : []),
 ];
 
 function fakeExec({ sessionId = 'water-session', callId = 'call-1' } = {}) {
@@ -249,16 +250,20 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
       glycogenConsumedG: 0,
     }, region);
   }
-  assert.deepEqual(loaded.sexualResponse, {
-    arousalMm: 0,
-    phase: 'rest',
-    remainingSexMin: 0,
-    sexIntensity: 0,
-    lastOrgasmAtSimMin: null,
-    afterglowMm: 0,
-    lastAttemptedOrgasmAtSimMin: null,
-    lastOrgasmBlockReason: 'none',
-  });
+  if (packMounted) {
+    assert.deepEqual(loaded.sexualResponse, {
+      arousalMm: 0,
+      phase: 'rest',
+      remainingSexMin: 0,
+      sexIntensity: 0,
+      lastOrgasmAtSimMin: null,
+      afterglowMm: 0,
+      lastAttemptedOrgasmAtSimMin: null,
+      lastOrgasmBlockReason: 'none',
+    });
+  } else {
+    assert.equal(Object.hasOwn(loaded, 'sexualResponse'), false);
+  }
   assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
   assert.deepEqual(loaded.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
 

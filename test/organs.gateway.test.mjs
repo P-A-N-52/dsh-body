@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('the root manifest loads all forty-seven body parts', async (t) => {
+test('the root manifest loads all forty-six body parts', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-organ-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify({
@@ -40,6 +40,8 @@ test('the root manifest loads all forty-seven body parts', async (t) => {
   assert.deepEqual(capabilities.stop_exercise, ['physicalActivity']);
   assert.deepEqual(capabilities.sleep, ['sleep']);
   assert.deepEqual(capabilities.wake_up, ['sleep']);
+  // M55：sexual-response 迁 NSFW 包。裸主仓（当前树无包）不装载 sexualResponse：
+  // sex/orgasm 能力隐藏；拉包后才出现。装包口径由 organs.nsfw-dlc-gateway.test.mjs 覆盖。
   assert.equal(Object.hasOwn(capabilities, 'sex'), false);
   assert.equal(Object.hasOwn(capabilities, 'orgasm'), false);
   assert.deepEqual(
@@ -104,7 +106,6 @@ test('the root manifest loads all forty-seven body parts', async (t) => {
     'pituitary',
     'reward',
     'salivaryGlands',
-    'sexualResponse',
     'skin',
     'sleep',
     'smallIntestine',
@@ -230,16 +231,11 @@ test('the root manifest loads all forty-seven body parts', async (t) => {
   });
   assert.equal(first.parts.bladder.volumeMl, 0);
   assert.deepEqual(first.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
-  assert.deepEqual(first.parts.sexualResponse, {
-    arousalMm: 0,
-    phase: 'rest',
-    remainingSexMin: 0,
-    sexIntensity: 0,
-    lastOrgasmAtSimMin: null,
-    afterglowMm: 0,
-    lastAttemptedOrgasmAtSimMin: null,
-    lastOrgasmBlockReason: 'none',
-  });
+  if (nsfwPackPresent()) {
+    assert.ok(first.parts.sexualResponse, 'the mounted pack adds sexualResponse');
+  } else {
+    assert.equal(Object.hasOwn(first.parts, 'sexualResponse'), false);
+  }
   assert.equal(first.parts.interoception.sexualArousalMm, 0);
   assert.equal(first.parts.interoception.libidoMm, 0, 'root manifest has no testes, so libido falls back to 0');
   assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });

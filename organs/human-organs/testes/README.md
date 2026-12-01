@@ -66,7 +66,7 @@
 
 | 消费者 | 读什么 | 用途 |
 | --- | --- | --- |
-| [`sexualResponse`](../sexual-response/README.md) | 轮初 `testes.testosteroneRelative` | 按 `factor = 0.5 + 0.5 × testosteroneRelative` 缩放唤醒目标；男性及中性保留 20 min 基础不应期（并随 `pituitary.prolactinNgMl > 14` 温和延长最多 +15 min） |
+| `sexualResponse`（随内容仓 `dsh-body-nsfw` 分发） | 轮初 `testes.testosteroneRelative` | 按 `factor = 0.5 + 0.5 × testosteroneRelative` 缩放唤醒目标；男性及中性保留 20 min 基础不应期（并随 `pituitary.prolactinNgMl > 14` 温和延长最多 +15 min） |
 | [`interoception`](../brain/README.md) | 轮初 `testes.testosteroneRelative` | 男性基础 `libidoMm` 计算，并与 `reward.wantingMm` / `satietyMm`、高 PRL、不适、低血糖及高压力耦合 |
 
 - 两个消费者均做可选软读，且只读轮初快照，形成一轮滞后。
@@ -89,5 +89,5 @@
 - 设计：[`2026-11-24-male-reproductive-design.md`](../../../docs/superpowers/specs/2026-11-24-male-reproductive-design.md)
 - 模块测试：[`test/organs.testes.test.mjs`](../../../test/organs.testes.test.mjs)
 - 真实 Gateway 男性清单测试：[`test/organs.male-reproductive-gateway.test.mjs`](../../../test/organs.male-reproductive-gateway.test.mjs)
-- 消费者：[`sexual-response`](../sexual-response/README.md)、[`brain`](../brain/README.md)
+- 消费者：`sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）、[`brain`](../brain/README.md)
 - 共享来源登记簿：[`../references/source-index.csv`](../references/source-index.csv)（本切片未新增来源行）

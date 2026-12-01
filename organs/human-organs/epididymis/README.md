@@ -62,7 +62,7 @@ spermStorageMl = ejaculated ? 0 : recoveredMl
 ejaculatedMl   = ejaculated ? prev.spermStorageMl : 0
 ```
 
-- **一轮排空时序：** [`sexualResponse`](../sexual-response/README.md) 在高潮轮将 `lastOrgasmAtSimMin` 记为该轮轮末仿真分钟 `io.simulatedSeconds / 60`；该新值只在下一轮的轮初快照里可见。下一轮的 `roundStartSimMin` 恰好等于上一轮的轮末仿真分钟，因此排空记账比高潮事件晚一轮（60 s 轮下晚 1 min），且只触发一次。
+- **一轮排空时序：** `sexualResponse`（模块随内容仓 `dsh-body-nsfw` 分发）在高潮轮将 `lastOrgasmAtSimMin` 记为该轮轮末仿真分钟 `io.simulatedSeconds / 60`；该新值只在下一轮的轮初快照里可见。下一轮的 `roundStartSimMin` 恰好等于上一轮的轮末仿真分钟，因此排空记账比高潮事件晚一轮（60 s 轮下晚 1 min），且只触发一次。
 - **排空当轮丢弃恢复量：** `ejaculated` 为真时只把轮初存量 `prev.spermStorageMl` 记入 `ejaculatedMl`，`spermStorageMl` 直接置 `0`（不保留当轮恢复量），与“排空”语义一致；下一轮再从 0 重新恢复。
 
 同目录参数（`owner: epididymis`）：
@@ -96,5 +96,5 @@ ejaculatedMl   = ejaculated ? prev.spermStorageMl : 0
 - 设计：[`2026-11-24-male-reproductive-design.md`](../../../docs/superpowers/specs/2026-11-24-male-reproductive-design.md)
 - 模块测试：[`test/organs.epididymis.test.mjs`](../../../test/organs.epididymis.test.mjs)
 - 真实 Gateway 男性清单测试：[`test/organs.male-reproductive-gateway.test.mjs`](../../../test/organs.male-reproductive-gateway.test.mjs)
-- 上游与关联：[`sexual-response`](../sexual-response/README.md)、[`testes`](../testes/README.md)
+- 上游与关联：`sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）、[`testes`](../testes/README.md)
 - 共享来源登记簿：[`../references/source-index.csv`](../references/source-index.csv)（本切片未新增来源行）

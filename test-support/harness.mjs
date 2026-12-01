@@ -2,7 +2,16 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+
+/**
+ * NSFW 包（body-modules 清单同目录的 DLC 清单 + sexual-response 器官）当前是否在场。
+ * M55 起主仓裸树不带包；测试用它在裸仓口径与拉包口径之间分支或显式跳过依赖包的用例。
+ */
+export function nsfwPackPresent(root = join(dirname(fileURLToPath(import.meta.url)), '..')) {
+  return existsSync(join(root, 'body-modules-nsfw.json'));
+}
 
 export function checkpoint({
   wallTimeMs = Date.now(),

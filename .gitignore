@@ -6,3 +6,7 @@ body-state.json.tmp
 /systems/nervous/notifications/
 .tower/
 .superpowers/
+
+# NSFW 包本地安装链接（M55 双模式：clone dsh-body-nsfw 后放入，主仓不跟踪包内容）
+/body-modules-nsfw.json
+/organs/human-organs/sexual-response

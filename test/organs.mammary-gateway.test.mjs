@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+
+// M55：sexual-response 随 NSFW 内容仓分发。乳腺用例经高潮/唤起联动（defaultNsfw 路径）
+// 与「主清单 + 包 = 全部脚本」的部位数口径依赖包；裸主仓未装载时显式跳过。
+const requiresPack = { skip: nsfwPackPresent() ? false : 'requires the dsh-body-nsfw pack (sexual-response organ not mounted)' };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
@@ -114,7 +118,7 @@ test('default female manifest does not lactate and starts with prolactin 8 ng/mL
   assert.equal(accumulator.milkMl, 0);
 });
 
-test('seeded lactating female with prolactin drives milk, the lactose sink and discomfort without ratcheting', async (t) => {
+test('seeded lactating female with prolactin drives milk, the lactose sink and discomfort without ratcheting', requiresPack, async (t) => {
   silence(t);
   const safeDir = mkdtempSync(join(tmpdir(), 'dsh-mammary-safe-'));
   const safeStatePath = writeState(safeDir, {
@@ -148,8 +152,8 @@ test('seeded lactating female with prolactin drives milk, the lactose sink and d
   await gateway.ready;
 
   const booted = gateway.getState().parts;
-  assert.equal(Object.keys(booted).length, JSON.parse(readFileSync(femaleManifestPath, 'utf8')).scripts.length + 1,
-    'the female manifest plus the repo-root NSFW pack must load every listed script');
+  assert.equal(Object.keys(booted).length, JSON.parse(readFileSync(femaleManifestPath, 'utf8')).scripts.length,
+    'the bare female manifest must load every listed script (no NSFW pack on the bare tree)');
   assert.ok(booted.mammaryGlands, 'the female manifest must load mammaryGlands');
   assert.ok(booted.reward, 'the female manifest must load reward');
   assert.equal(booted.mammaryGlands.lactating, true);
@@ -266,7 +270,7 @@ test('a default-oxytocin expression survives restart and ejects once when let-do
   assert.equal(gateway.getState().parts.mammaryGlands.ejectedMilkMl, 0, 'stimulation continuation cannot eject twice');
 });
 
-test('the root manifest has no lactation part and still boots with the three-sink glucose entry', async (t) => {
+test('the root manifest has no lactation part and still boots with the three-sink glucose entry', requiresPack, async (t) => {
   silence(t);
   const dir = mkdtempSync(join(tmpdir(), 'dsh-mammary-root-'));
   const statePath = writeState(dir);
@@ -278,8 +282,8 @@ test('the root manifest has no lactation part and still boots with the three-sin
   await gateway.ready;
 
   const parts = gateway.getState().parts;
-  assert.equal(Object.keys(parts).length, JSON.parse(readFileSync(rootManifestPath, 'utf8')).scripts.length + 1,
-    'the root manifest plus the repo-root NSFW pack must load every listed script');
+  assert.equal(Object.keys(parts).length, JSON.parse(readFileSync(rootManifestPath, 'utf8')).scripts.length,
+    'the bare root manifest must load every listed script (no NSFW pack on the bare tree)');
   assert.ok(parts.breastComposition, 'tissue composition is available without lactation');
   assert.equal(Object.hasOwn(parts, 'mammaryGlands'), false);
   assert.ok(parts.reward);

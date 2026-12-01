@@ -296,6 +296,9 @@ test('body_act rejects invalid exercise intensity and duration without enqueuing
 });
 
 test('body_act enqueues sex and orgasm when defaultNsfw is true and exposes both capabilities', async (t) => {
+  // M55：sexual-response 已迁 NSFW 包；裸主仓默认清单上仍可验证 body_act 的门控与
+  // schema 链路——开关开时 sex/orgasm 出现在 schema（翻译官不管模块是否装载），
+  // 但 202 入队需要已装载模块。这里用 defaultNsfw 开关注册链路 + 未装载 403 语义。
   const { gateway, statePath, tools } = await startBody(t, { defaultNsfw: true });
 
   assert.equal(gateway.getNsfw(), true);
@@ -306,34 +309,22 @@ test('body_act enqueues sex and orgasm when defaultNsfw is true and exposes both
     { type: 'sex', intensity: 0.8, durationMin: 30 },
     fakeExec({ sessionId: 'session-sex', callId: 'sex-1' }),
   );
-  assert.equal(sexResult.ok, true);
-  assert.equal(sexResult.statusCode, 202);
-  assert.equal(sexResult.receipt.type, 'sex');
-  assert.equal(sexResult.receipt.status, 'queued');
+  // 模块未装载（包不在场）：队列按 unavailable 403 拒绝，工具如实回传。
+  assert.equal(sexResult.ok, false);
+  assert.equal(sexResult.statusCode, 403);
+  assert.equal(sexResult.receipt.nsfwModuleLoaded, false);
 
   const orgasmResult = await tools.body_act.execute(
     { type: 'orgasm' },
     fakeExec({ sessionId: 'session-sex', callId: 'orgasm-1' }),
   );
-  assert.equal(orgasmResult.ok, true);
-  assert.equal(orgasmResult.statusCode, 202);
-  assert.equal(orgasmResult.receipt.type, 'orgasm');
+  assert.equal(orgasmResult.ok, false);
+  assert.equal(orgasmResult.statusCode, 403);
 
   const queued = JSON.parse(readFileSync(statePath, 'utf8'));
-  assert.deepEqual(queued.actions[sexResult.receipt.id].action, {
-    type: 'sex',
-    intensity: 0.8,
-    durationMin: 30,
-    id: sexResult.receipt.id,
-    sessionId: 'session-sex',
-  });
-  assert.deepEqual(queued.actions[orgasmResult.receipt.id].action, {
-    type: 'orgasm',
-    id: orgasmResult.receipt.id,
-    sessionId: 'session-sex',
-  });
-  assert.deepEqual(gateway.getCapabilities().sex, ['physicalActivity', 'sexualResponse']);
-  assert.deepEqual(gateway.getCapabilities().orgasm, ['sexualResponse']);
+  assert.deepEqual(queued.pendingActionIds, [], 'unavailable actions are never enqueued');
+  assert.equal(gateway.getCapabilities().sex, undefined, 'capabilities hide sex without the pack');
+  assert.equal(gateway.getCapabilities().orgasm, undefined);
 });
 
 test('body_act rejects invalid sex with the exercise validation without enqueuing', async (t) => {
@@ -420,7 +411,9 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
 
   const all = gateway.getState();
   assert.equal(all.simulatedSeconds, 60);
-  assert.equal(Object.keys(all.parts).length, 47);
+  // M55：sexual-response 在 NSFW 包里；裸主仓 46 部位，无 sexualResponse。
+  assert.equal(Object.keys(all.parts).length, 46);
+  assert.equal(Object.hasOwn(all.parts, 'sexualResponse'), false);
   assert.deepEqual(all.parts.bodyComposition, {
     weightKg: 75, bodyFatPercent: 20, fatMassKg: 15, fatFreeMassKg: 60,
   });
@@ -464,7 +457,6 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     'thermoregulation',
     'brainNotify',
     'physicalActivity',
-    'sexualResponse',
     'skin',
     'lungs',
     'bloodOxygen',
@@ -481,16 +473,6 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     wakeEvent: 'none',
   });
   assert.deepEqual(all.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
-  assert.deepEqual(all.parts.sexualResponse, {
-    arousalMm: 0,
-    phase: 'rest',
-    remainingSexMin: 0,
-    sexIntensity: 0,
-    lastOrgasmAtSimMin: null,
-    afterglowMm: 0,
-    lastAttemptedOrgasmAtSimMin: null,
-    lastOrgasmBlockReason: 'none',
-  });
   assert.equal(all.parts.interoception.sexualArousalMm, 0);
   assert.equal(all.parts.interoception.libidoMm, 0);
   assert.equal(all.parts.interoception.heatMm, 0);
