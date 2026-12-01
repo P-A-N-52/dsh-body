@@ -67,7 +67,8 @@ const parametersFiles = [
   { label: 'organs/human-organs/uterus/uterus.parameters.json', url: new URL('../organs/human-organs/uterus/uterus.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/mammary-glands/milk.parameters.json', url: new URL('../organs/human-organs/mammary-glands/milk.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/mammary-glands/composition.parameters.json', url: new URL('../organs/human-organs/mammary-glands/composition.parameters.json', import.meta.url) },
-  { label: 'organs/human-organs/sexual-response/response.parameters.json', url: new URL('../organs/human-organs/sexual-response/response.parameters.json', import.meta.url) },
+  // M55：response.parameters.json 随 sexual-response 迁到 dsh-body-nsfw 内容仓；主仓
+  // 参数目录不再包含它（引用行同步移除，见下方 sexualResponse 参数归属测试）。
   { label: 'lib/sexual-release.parameters.json', url: new URL('../lib/sexual-release.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/testes/testosterone.parameters.json', url: new URL('../organs/human-organs/testes/testosterone.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/epididymis/storage.parameters.json', url: new URL('../organs/human-organs/epididymis/storage.parameters.json', import.meta.url) },
@@ -244,8 +245,9 @@ test('glucose parameters keep the fixed design defaults', () => {
   assert.deepEqual(byId['glucose.residualDisposalHalfTimeMin'].range, [10, 300]);
 });
 
-test('the parameter inventory covers fifty-seven files across the adult manifests, optional chains, lib-level shared criteria and breast composition', () => {
-  assert.equal(parametersFiles.length, 57);
+test('the parameter inventory covers fifty-six files across the adult manifests, optional chains, lib-level shared criteria and breast composition', () => {
+  // M55：response.parameters.json 随 sexual-response 迁 dsh-body-nsfw（57 → 56）。
+  assert.equal(parametersFiles.length, 56);
   const labels = parametersFiles.map(({ label }) => label);
   assert.equal(
     labels.some((label) => label.includes('/skeletal-muscle/regions/')),
@@ -273,7 +275,8 @@ test('the parameter inventory covers fifty-seven files across the adult manifest
   assert.ok(labels.includes('organs/human-organs/uterus/uterus.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/mammary-glands/milk.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/mammary-glands/composition.parameters.json'));
-  assert.ok(labels.includes('organs/human-organs/sexual-response/response.parameters.json'));
+  // M55：response.parameters.json 已迁 dsh-body-nsfw；主仓 labels 不再含它。
+  assert.equal(labels.includes('organs/human-organs/sexual-response/response.parameters.json'), false);
   assert.ok(labels.includes('organs/human-organs/testes/testosterone.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/epididymis/storage.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/brain/hypothalamus-endocrine.parameters.json'));
@@ -481,62 +484,33 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
 });
 
 test('sexualResponse keeps six design defaults in the organ and four shared release-criterion defaults in lib', () => {
-  const data = readParameters(new URL(
-    '../organs/human-organs/sexual-response/response.parameters.json',
-    import.meta.url,
-  ));
+  // M55：器官参数文件随 sexual-response 迁到 dsh-body-nsfw 内容仓；主仓只保留共享判据
+  // 4 项（lib/sexual-release.parameters.json）。heartbeat 专属 6 项的值随包仓版本走。
+  const data = readParameters(new URL('../lib/sexual-release.parameters.json', import.meta.url));
   const byId = Object.fromEntries(data.parameters.map((parameter) => [parameter.id, parameter]));
 
   assert.deepEqual(Object.keys(byId).sort(), [
-    'sexualResponse.afterglowHalfTimeMin',
-    'sexualResponse.arousalHalfTimeMin',
-    'sexualResponse.orgasmDurationMin',
-    'sexualResponse.resolutionHalfTimeMin',
-    'sexualResponse.stimulusFloorWeight',
-    'sexualResponse.stimulusHalfSaturation',
+    'sexualResponse.femalePostOrgasmPauseMin',
+    'sexualResponse.orgasmAllowedMm',
+    'sexualResponse.orgasmForcedMm',
+    'sexualResponse.refractoryMin',
   ]);
 
   const expected = {
-    'sexualResponse.arousalHalfTimeMin': 5,
-    'sexualResponse.resolutionHalfTimeMin': 15,
-    'sexualResponse.orgasmDurationMin': 1,
-    'sexualResponse.afterglowHalfTimeMin': 22,
-    'sexualResponse.stimulusHalfSaturation': 0.022,
-    'sexualResponse.stimulusFloorWeight': 0.77,
+    'sexualResponse.orgasmAllowedMm': 70,
+    'sexualResponse.orgasmForcedMm': 95,
+    'sexualResponse.refractoryMin': 20,
+    'sexualResponse.femalePostOrgasmPauseMin': 2,
   };
   for (const [parameterId, value] of Object.entries(expected)) {
     assert.equal(byId[parameterId].value, value, `${parameterId}: value`);
     assert.equal(byId[parameterId].status, 'design', `${parameterId}: status`);
     assert.equal(byId[parameterId].source, null, `${parameterId}: source`);
   }
-  assert.equal(byId['sexualResponse.arousalHalfTimeMin'].unit, 'min');
-  assert.equal(byId['sexualResponse.afterglowHalfTimeMin'].unit, 'min');
-
-  // 共享释放判据 4 项已上移 lib/sexual-release.parameters.json（ID 与默认值不变）。
-  const release = readParameters(new URL('../lib/sexual-release.parameters.json', import.meta.url));
-  const releaseById = Object.fromEntries(release.parameters.map((parameter) => [parameter.id, parameter]));
-  assert.deepEqual(Object.keys(releaseById).sort(), [
-    'sexualResponse.femalePostOrgasmPauseMin',
-    'sexualResponse.orgasmAllowedMm',
-    'sexualResponse.orgasmForcedMm',
-    'sexualResponse.refractoryMin',
-  ]);
-  const releaseExpected = {
-    'sexualResponse.orgasmAllowedMm': 70,
-    'sexualResponse.orgasmForcedMm': 95,
-    'sexualResponse.refractoryMin': 20,
-    'sexualResponse.femalePostOrgasmPauseMin': 2,
-  };
-  for (const [parameterId, value] of Object.entries(releaseExpected)) {
-    assert.equal(releaseById[parameterId].value, value, `${parameterId}: value`);
-    assert.equal(releaseById[parameterId].status, 'design', `${parameterId}: status`);
-    assert.equal(releaseById[parameterId].source, null, `${parameterId}: source`);
-  }
-  assert.equal(releaseById['sexualResponse.orgasmAllowedMm'].unit, 'mm');
-  assert.equal(releaseById['sexualResponse.orgasmForcedMm'].unit, 'mm');
-  assert.equal(releaseById['sexualResponse.refractoryMin'].unit, 'min');
-  assert.equal(releaseById['sexualResponse.femalePostOrgasmPauseMin'].unit, 'min');
+  assert.equal(byId['sexualResponse.orgasmAllowedMm'].unit, 'mm');
+  assert.equal(byId['sexualResponse.refractoryMin'].unit, 'min');
 });
+
 
 test('ovaries carries the Bull cycle priors and hyperprolactinemia design entries, and uterus takes Bull/Hallberg/Bakos/Blaicher entries', () => {
   const ovaries = readParameters(new URL(

@@ -57,5 +57,6 @@
     "../../human-compartments/adipose/meal-storage.ts"
   ],
   "catchUpMinutes": 720,
-  "scriptTimeoutMs": 10000
+  "scriptTimeoutMs": 10000,
+  "optionalScripts": ["../../human-organs/sexual-response/response.ts"]
 }

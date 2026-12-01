@@ -15,11 +15,14 @@ export const nsfwManifestFilename = 'body-modules-nsfw.json';
 
 export function readManifestFile(path) {
   const {
-    startupScripts = [], scripts, thermalDefaults,
+    startupScripts = [], scripts, thermalDefaults, optionalScripts,
     catchUpMinutes = defaultCatchUpMinutes, scriptTimeoutMs = defaultScriptTimeoutMs,
   } = JSON.parse(readFileSync(path, 'utf8'));
   if (!Array.isArray(scripts) || !Array.isArray(startupScripts)) {
     throw new Error('scripts and startupScripts must be arrays');
+  }
+  if (optionalScripts !== undefined && !Array.isArray(optionalScripts)) {
+    throw new Error('optionalScripts must be an array of manifest-relative paths');
   }
   if (!Number.isSafeInteger(catchUpMinutes) || catchUpMinutes < 0) {
     throw new Error('catchUpMinutes must be a nonnegative integer');
@@ -55,6 +58,8 @@ export function readManifestFile(path) {
   return {
     initializers: startupScripts.map(scriptUrl),
     scripts: scripts.map(readScript),
+    // 可选脚本条目（缺文件时静默降级；见 dropMissingScripts）。声明值是清单相对路径数组。
+    optionalScripts: Array.isArray(optionalScripts) ? [...optionalScripts] : [],
     thermalDefaults: readThermalDefaults(thermalDefaults),
     catchUpMinutes,
     scriptTimeoutMs,
@@ -62,25 +67,31 @@ export function readManifestFile(path) {
 }
 
 /**
- * 可选脚本条目的存在性裁剪：清单里登记的脚本解析后文件不存在时，把该条目静默丢弃而不是
- * 让 Gateway 启动失败。服务于两类可选内容：
- * - 脂质预设清单自带的 `sexual-response` 条目：裸主仓（未拉 NSFW 包）没有该文件，预设照常
- *   启动（条目静默降级）；拉包（主仓根目录放入清单与器官目录符号链接）后同一路径解析到包
- *   仓的模块，条目恢复完整装载。同一相对路径两种布局统一，不需要两份清单。
- * - 初始清单与 NSFW DLC 清单（`body-modules-nsfw.json`）里的普通必选条目不受影响：它们的
- *   文件随仓库/包一起存在，缺失仍属清单错误，维持“清单存在但内容非法时照常抛错”的语义。
- * `missingScripts` 记录被裁剪的相对路径，供调用方（如测试与 verify 工具）核对降级口径。
+ * 可选脚本条目的存在性裁剪。只有清单显式列入 `optionalScripts` 的条目才允许静默降级：
+ * 解析后文件不存在时把该条目丢弃（记录进返回值 `missingScripts`），其余（必填）条目缺
+ * 文件照常抛错——清单损坏绝不能被静默吞掉。
+ *
+ * 现有唯一用途是脂质预设清单自带的 `sexual-response` 条目（`optionalScripts: ["../../
+ * human-organs/sexual-response/response.ts"]`）：裸主仓（未拉 NSFW 包）没有该文件，预设
+ * 照常启动（条目静默降级）；拉包（主仓根目录放入清单与器官目录符号链接）后同一路径解析
+ * 到包仓的模块，条目恢复完整装载。同一相对路径两种布局统一，不需要两份清单。
  */
 function dropMissingScripts(manifest, manifestPath) {
   const directory = dirname(manifestPath);
+  const optionalSet = new Set(manifest.optionalScripts ?? []);
   const kept = [];
   const missingScripts = [];
   for (const script of manifest.scripts) {
-    if (existsSync(fileURLToPath(script.url))) {
+    const scriptPath = fileURLToPath(script.url);
+    if (existsSync(scriptPath)) {
       kept.push(script);
-    } else {
-      missingScripts.push(relative(directory, fileURLToPath(script.url)));
+      continue;
     }
+    const entry = relative(directory, scriptPath).split('\\').join('/');
+    if (!optionalSet.has(entry) && !optionalSet.has(`./${entry}`)) {
+      throw new Error(`Manifest script not found: ${entry} (declare it in optionalScripts to allow silent degradation)`);
+    }
+    missingScripts.push(entry);
   }
   if (missingScripts.length > 0) return { ...manifest, scripts: kept, missingScripts };
   return manifest;
@@ -90,13 +101,17 @@ function dropMissingScripts(manifest, manifestPath) {
  * 读取清单；同目录存在 NSFW DLC 清单（`body-modules-nsfw.json`）时把它的脚本合并装载
  * （追加在主清单之后），清单文件不存在时静默降级为纯主清单模式，绝不报错；
  * 清单存在但内容非法时照常抛错。`mergeNsfw: false` 跳过 DLC 检测，只读主清单本身。
- * 两种清单里解析后文件不存在的可选脚本条目会被静默裁剪（见 `dropMissingScripts`）。
+ * 合并后对全部脚本条目（含 DLC 侧）做一次缺文件核对：只有 `optionalScripts` 声明的
+ * 可选条目才静默裁剪（见 `dropMissingScripts`），必填条目缺失抛错。
  */
 export function readManifest(path, options = {}) {
-  const manifest = dropMissingScripts(readManifestFile(path), path);
-  if (options.mergeNsfw === false) return manifest;
+  const manifest = readManifestFile(path);
+  if (options.mergeNsfw === false) return dropMissingScripts(manifest, path);
   const nsfwManifestPath = join(dirname(path), nsfwManifestFilename);
-  if (!existsSync(nsfwManifestPath)) return manifest;
-  const nsfwScripts = readManifestFile(nsfwManifestPath).scripts;
-  return { ...manifest, scripts: [...manifest.scripts, ...nsfwScripts] };
+  if (!existsSync(nsfwManifestPath)) return dropMissingScripts(manifest, path);
+  const nsfwManifest = readManifestFile(nsfwManifestPath);
+  // 可选声明取两份清单的并集：主清单与 DLC 清单各自声明自己的可选条目。
+  const optionalScripts = [...new Set([...manifest.optionalScripts, ...nsfwManifest.optionalScripts])];
+  const merged = { ...manifest, optionalScripts, scripts: [...manifest.scripts, ...nsfwManifest.scripts] };
+  return dropMissingScripts(merged, path);
 }

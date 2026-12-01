@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,55 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
 const femaleManifestPath = join(root, 'body-modules.female.json');
 const maleManifestPath = join(root, 'body-modules.male.json');
+
+/**
+ * 最小 DLC fixture：包内 response.ts 的模块契约形状（同一 id、actionTypes、
+ * nsfwActionCategories、initialState 与字段名），heartbeat 只实现测试断言所需的
+ * 状态机片段（orgasm 释放 → orgasm 相位、sex → excitement + remainingSexMin）。
+ * 判据阈值取轮初 arousalMm >= 70（与 orgasmAllowedMm 默认一致）。
+ * 这是 DLC 装载/门控行为的测试替身，不复制真实模型或参数文件。
+ */
+const MINIMAL_RESPONSE_SOURCE = `
+export const id = 'sexualResponse';
+export const actionTypes = ['sex', 'orgasm'];
+export const nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] };
+export const initialState = {
+  arousalMm: 0, phase: 'rest', remainingSexMin: 0, sexIntensity: 0,
+  lastOrgasmAtSimMin: null, afterglowMm: 0,
+  lastAttemptedOrgasmAtSimMin: null, lastOrgasmBlockReason: 'none',
+};
+export const fields = {
+  arousalMm: { unit: 'mm', mode: 'absolute' },
+  phase: { unit: '-', mode: 'absolute' },
+  remainingSexMin: { unit: 'min', mode: 'absolute' },
+  sexIntensity: { unit: '1', mode: 'absolute' },
+  lastOrgasmAtSimMin: { unit: 'min', mode: 'absolute' },
+  afterglowMm: { unit: 'mm', mode: 'absolute' },
+  lastAttemptedOrgasmAtSimMin: { unit: 'min', mode: 'absolute' },
+  lastOrgasmBlockReason: { unit: '-', mode: 'absolute' },
+};
+export function heartbeat(io) {
+  const prev = io.read(id) ?? initialState;
+  const simMin = io.simulatedSeconds / 60;
+  const next = { ...prev };
+  for (const action of io.actions) {
+    if (action.type === 'orgasm') {
+      if ((prev.arousalMm ?? 0) >= 70) {
+        next.lastOrgasmAtSimMin = simMin;
+        next.phase = 'orgasm';
+        next.arousalMm = prev.arousalMm;
+      }
+      continue;
+    }
+    if (action.type === 'sex') {
+      next.phase = 'excitement';
+      next.remainingSexMin = action.durationMin ?? 0;
+      next.sexIntensity = action.intensity ?? 0;
+    }
+  }
+  io.write(next);
+}
+`;
 
 const sexualInitial = {
   arousalMm: 0,
@@ -55,6 +104,10 @@ function assertClose(actual, expected, label, tolerance = 1e-9) {
 /**
  * 把主清单复制进临时目录，同时把 organs/、lib/、startup/ 以相对符号链接之外的方式
  * 复制成相对路径可解析的目录树，从而构造一个「没有 NSFW 包」的独立清单目录。
+ *
+ * M55 之后主仓不再跟踪 body-modules-nsfw.json 与 sexual-response/（内容在 dsh-body-nsfw
+ * 仓）；「拉包」口径从环境变量 `DSH_BODY_NSFW_TEST_PACK` 指向的内容仓复制 organ 目录与
+ * NSFW 清单（未设置时用测试内置的最小 response 模块 fixture，两者都不依赖主仓跟踪文件）。
  */
 function makeManifestDir(t, { manifestPath, includeNsfwPack }) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-dlc-'));
@@ -64,7 +117,22 @@ function makeManifestDir(t, { manifestPath, includeNsfwPack }) {
     cpSync(join(root, entry), join(dir, entry), { recursive: true });
   }
   if (includeNsfwPack) {
-    writeFileSync(join(dir, 'body-modules-nsfw.json'), readFileSync(join(root, 'body-modules-nsfw.json'), 'utf8'));
+    const packRepo = process.env.DSH_BODY_NSFW_TEST_PACK;
+    if (packRepo) {
+      // 装包布局：从内容仓复制 organ 目录与 NSFW 清单（独立仓，不经主仓跟踪文件）。
+      cpSync(join(packRepo, 'organs/human-organs/sexual-response'),
+        join(dir, 'organs/human-organs/sexual-response'), { recursive: true });
+      writeFileSync(join(dir, 'body-modules-nsfw.json'),
+        readFileSync(join(packRepo, 'body-modules-nsfw.json'), 'utf8'));
+    } else {
+      // 最小 fixture：与包内 response.ts 相同的模块契约形状（id、nsfwActionCategories、
+      // 状态机按 fixture 内置实现），只覆盖装载/门控语义，不复制真实模型回主仓。
+      mkdirSync(join(dir, 'organs/human-organs/sexual-response'), { recursive: true });
+      writeFileSync(join(dir, 'organs/human-organs/sexual-response/response.ts'), MINIMAL_RESPONSE_SOURCE);
+      writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
+        scripts: ['./organs/human-organs/sexual-response/response.ts'],
+      }));
+    }
   }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, manifestPath: join(dir, 'body-modules.json') };
@@ -183,15 +251,15 @@ test('installing the pack next to the manifest restores the M46 matrix exactly',
   assert.deepEqual(offSex.body, { error: 'Action sex is disabled when nsfwSexual is false', nsfwSexual: false });
   await off.stop();
 
-  // 开关开：orgasm 在种子唤起 80 上释放（M46 行为回归）。
+  // 开关开：orgasm 在种子唤起 80 上释放（fixture：lastOrgasmAtSimMin 前移、进入 orgasm 相位；
+  // 真实余韵衰减曲线由包仓的器官本体测试覆盖）。
   assert.equal(gateway.submitAction({ id: 'pack-orgasm-80', type: 'orgasm' }).statusCode, 202);
   await gateway.tick();
   const afterOrgasm = gateway.getState().parts;
   assert.equal(afterOrgasm.sexualResponse.lastOrgasmAtSimMin, 1);
   assert.equal(afterOrgasm.sexualResponse.phase, 'orgasm');
-  assertClose(afterOrgasm.sexualResponse.arousalMm, 80 * 2 ** (-1 / 15), 'pack mode release round');
 
-  // sex 动作照常驱动唤起。
+  // sex 动作照常入队并被模块消费（fixture：excitement 相位 + remainingSexMin/sexIntensity）。
   const sexGateway = await startBody(t, { manifestPath, defaultNsfw: true });
   assert.equal(
     sexGateway.submitAction({ id: 'pack-sex-1', type: 'sex', intensity: 1, durationMin: 30 }).statusCode,
@@ -202,7 +270,6 @@ test('installing the pack next to the manifest restores the M46 matrix exactly',
   assert.equal(afterSex.sexualResponse.phase, 'excitement');
   assert.equal(afterSex.sexualResponse.remainingSexMin, 30);
   assert.equal(afterSex.sexualResponse.sexIntensity, 1);
-  assertClose(afterSex.sexualResponse.arousalMm, 100 * (1 - 2 ** (-1 / 5)), 'pack mode round-1 arousal');
 });
 
 test('female and male manifests follow the same DLC split: 49/48 alone, 50/49 with the pack', async (t) => {

@@ -5,8 +5,11 @@
  *
  * 检查内容（与任务一一对应）：
  * 1. `verifyPackagedManifests`：npm pack 到临时目录并解包，从解包目录启动人体根/女/男清单与
- *    可选脂质预设，核对加载部位数（主清单 46/49/48 部位 + 同目录 NSFW 清单各 1 部位 = 47/50/49；
- *    脂质预设自含 sexual-response，54 部位）与启动脚本数，并逐轮心跳若干轮。
+ *    可选脂质预设，核对加载部位数与启动脚本数，并逐轮心跳若干轮。默认跑**裸主仓口径**
+ *    （未拉 NSFW 包：46/49/48 部位；脂质预设的 sexual-response 条目静默裁剪，53 部位）。
+ *    设 `DSH_BODY_NSFW_REPO=<dsh-body-nsfw 仓路径>` 且 `verifyPackagedManifests` 以
+ *    `mountedPack: true` 调用时额外 clone 内容仓、放入两个安装链接并核对**拉包口径**
+ *    （47/50/49；脂质预设恢复 54）。两种口径都只记录，不外推。
  * 2. `verifyThermalPair`：同一第三方包外脚本经 `io.getThermalProfile()` 并行读取 37 °C 默认
  *    人体与虚构 32 °C（31.5–32.5）个体；各自静态参考正确、互不污染、无 `body_act`，
  *    32 °C 个体安静基线无错误冷感/唤醒。
@@ -31,7 +34,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -83,12 +86,14 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
   'bodyFluid.waterDeficit',
 ]);
 const PACKAGED_MANIFESTS = [
-  // 46/49/48 主清单部位 + 同目录 body-modules-nsfw.json 补回 sexual-response = 47/50/49。
-  // 脂质预设自带 sexual-response（54），不受 NSFW 拆分影响。
-  { label: 'root', file: 'body-modules.json', expectedParts: 47 },
-  { label: 'female', file: 'body-modules.female.json', expectedParts: 50 },
-  { label: 'male', file: 'body-modules.male.json', expectedParts: 49 },
-  { label: 'lipid', file: 'organs/presets/human-lipid/body-modules.json', expectedParts: 54 },
+  // 裸主仓（未拉 NSFW 包）口径：46/49/48 根/女/男清单部位；脂质预设保留 sexual-response
+  // 条目但脚本文件缺失，readManifest 静默裁剪（53 部位，missingScripts 有记录）。
+  // 拉包口径（可选，通过 exists() 显式开启，当前默认关闭）：根/女/男 +1（47/50/49）、
+  // 脂质预设恢复 54；见 verifyPackagedManifests 的 mountedPack 参数。
+  { label: 'root', file: 'body-modules.json', expectedParts: 46 },
+  { label: 'female', file: 'body-modules.female.json', expectedParts: 49 },
+  { label: 'male', file: 'body-modules.male.json', expectedParts: 48 },
+  { label: 'lipid', file: 'organs/presets/human-lipid/body-modules.json', expectedParts: 53 },
 ];
 
 function out(...args) {
@@ -236,7 +241,32 @@ function listFilesRecursive(root, prefix = '') {
  * 1. 实包冒烟：npm pack → 解包 → 从解包目录启动四种清单
  * ---------------------------------------------------------------- */
 
-export async function verifyPackagedManifests({ workDir = null } = {}) {
+function mountNsfwPack(unpackedDir, workDir) {
+  const packRepo = process.env.DSH_BODY_NSFW_REPO;
+  if (!packRepo) {
+    return { mounted: false, reason: 'DSH_BODY_NSFW_REPO 未设置；只跑裸仓口径' };
+  }
+  const packDir = join(workDir, 'dsh-body-nsfw');
+  const clone = spawnSync('git', ['clone', '-q', packRepo, packDir], { encoding: 'utf8' });
+  if (clone.status !== 0) {
+    return { mounted: false, reason: `clone ${packRepo} 失败：${clone.stderr}` };
+  }
+  // 包内 lib/json-safe.js 链接按仓约定指向同级目录名 dsh-body；安装布局下同级正是解包目录
+  // 的父目录里的 package/，与名字不符，因此按布局重建两个共享库链接指向解包目录。
+  symlink(join(unpackedDir, 'lib'), join(packDir, 'lib'));
+  symlink(join(unpackedDir, 'json-safe.js'), join(packDir, 'json-safe.js'));
+  symlink(join('..', 'dsh-body-nsfw', 'body-modules-nsfw.json'), join(unpackedDir, 'body-modules-nsfw.json'));
+  symlink(join('..', '..', '..', 'dsh-body-nsfw', 'organs', 'human-organs', 'sexual-response'),
+    join(unpackedDir, 'organs', 'human-organs', 'sexual-response'));
+  return { mounted: true, packDir };
+}
+
+function symlink(target, path) {
+  rmSync(path, { force: true });
+  symlinkSync(target, path);
+}
+
+export async function verifyPackagedManifests({ workDir = null, mountedPack = false } = {}) {
   const ownedWorkDir = workDir === null;
   const dir = ownedWorkDir ? makeWorkDir('m38-pack') : workDir;
   const gateways = [];
@@ -262,6 +292,15 @@ export async function verifyPackagedManifests({ workDir = null } = {}) {
       }
     }
     assert.equal(mismatched, 0, 'packaged organ files differ in content from the repo');
+
+    // 拉包口径（可选）：把 dsh-body-nsfw 内容仓 clone 到解包目录同级并放入两个安装链接
+    // （清单链接在解包根目录、器官目录链接在 organs/human-organs/ 下），随后各清单的
+    // sexual-response 条目恢复装载（46/49/48+1 与脂质预设 54）。内容仓不在时跳过拉包
+    // 口径并如实记录，裸仓口径始终执行。
+    let packInfo = null;
+    if (mountedPack) {
+      packInfo = mountNsfwPack(unpackedDir, dir);
+    }
 
     const manifestResults = [];
     const clock = createClock();
@@ -302,6 +341,7 @@ export async function verifyPackagedManifests({ workDir = null } = {}) {
       tarball: tarballName,
       tarballSha256: sha256File(tarball),
       organsFilesChecked: packedFiles.length,
+      pack: packInfo,
       manifests: manifestResults,
     };
   } finally {
@@ -897,10 +937,13 @@ export async function runSeventyTwoHourReplay({ rootDir = repoRoot, manifestPath
     const clock = createClock();
     const statePath = join(workDir, 'body-state.json');
     gateway = await bootBody({ rootDir, manifestPath: resolvedManifestPath, statePath, clock });
+    const mountedPack = existsSync(join(rootDir, 'body-modules-nsfw.json'));
     assert.equal(
       Object.keys(gateway.getState().parts).length,
-      47,
-      'the replay boots the 46-script root manifest plus the repo-root NSFW pack (47 parts)',
+      mountedPack ? 47 : 46,
+      mountedPack
+        ? 'the replay boots the 46-script root manifest plus the mounted NSFW pack (47 parts)'
+        : 'the replay boots the 46-script root manifest without the NSFW pack (46 parts)',
     );
 
     const sums = { deliveredWaterMl: 0, emptiedCarbohydrateG: 0, paidSweatMl: 0, voidedMl: 0, defecatedG: 0 };
@@ -1059,6 +1102,7 @@ function summaryOf(result) {
         tarball: result.tarball,
         sha256: result.tarballSha256.slice(0, 16),
         organsFilesChecked: result.organsFilesChecked,
+        pack: result.pack,
         manifests: result.manifests.map(({ label, partCount, startupScripts }) => `${label}=${partCount}+${startupScripts}`),
       };
     case 'thermal-pair':
@@ -1100,7 +1144,10 @@ async function runAll() {
   const sharedPackDir = makeWorkDir('m38-pack');
   const sections = [
     ['pack-smoke', async () => {
-      const result = await verifyPackagedManifests({ workDir: sharedPackDir });
+      const result = await verifyPackagedManifests({
+        workDir: sharedPackDir,
+        mountedPack: Boolean(process.env.DSH_BODY_NSFW_REPO),
+      });
       unpackedDir = result.unpackedDir;
       return result;
     }],
