@@ -1,6 +1,6 @@
 # 脑：体感、睡眠节律与上报（brain）
 
-`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm` 与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）与享乐饱足抑制（`satietyMm`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
+`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃过充盈胀感、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满（含过充盈胀感项）、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm` 与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）与享乐饱足抑制（`satietyMm`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
 
 实现状态：脚本与参数已在 `organs/human-organs/brain/`，十一个大脑脚本（含中枢奖赏 `reward.ts`）均随三份主清单及选配脂质清单加载；`body_bind` / `body_state`（纯定性零数值）/ `body_act` 工具（含进食/饮水翻译官顺手返回的零数字纯文本 `tasteFeedback`）、DSH `systemPrompt` 挂载与通知投递在 `index.js` / `tools.js` / `notifications.js`。当前根清单 45 部位、40 份唯一参数文件，女性清单 48 部位、43 份，男性清单 47 部位、42 份，选配脂质清单 52 部位、47 份，全库共 55 份唯一参数文件；`uterus`、`ovaries` 与 `mammaryGlands` 只随女性清单 `body-modules.female.json` 加载，`testes` / `epididymis` 只随男性清单 `body-modules.male.json` 加载，`parathyroid` 与 `bloodCalcium` 已挂载进三份主清单及选配脂质清单。
 
@@ -126,6 +126,7 @@
 | `interoception.fullness.ghrelinGain` | `-20` | `mm/1` | `design` | 无 | — |
 | `interoception.hunger.mechanicalGain` | `-20` | `mm/1` | `design` | 无 | — |
 | `interoception.fullness.mechanicalGain` | `43` | `mm/1` | `design` | 无 | — |
+| `interoception.fullness.overfullnessGainMmPerMm` | `0.5` | `mm/mm` | `design` | 无 | — |
 | `interoception.hunger.nutrientGain` | `-5` | `mm/(kcal/min)` | `design` | 无 | — |
 | `interoception.fullness.nutrientGain` | `10` | `mm/(kcal/min)` | `design` | 无 | — |
 | `interoception.thirst.fallbackMm` | `0` | `mm` | `design` | 无 | 用于初值及上游口渴缺失或非有限时的回退；正常优先使用 `hypothalamusThirst.thirst`，不是慢渴模型的调节项。 |
@@ -410,14 +411,14 @@
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `hunger` | `mm` | 饥饿的 0–100 mm VAS 代理 |
-| `fullness` | `mm` | 饱满的 0–100 mm VAS 代理 |
+| `fullness` | `mm` | 饱满的 0–100 mm VAS 代理；含机械感受、过充盈胀感（M49）、相对饥饿素与营养暴露四路线性项 |
 | `thirst` | `mm` | 主观口渴的 0–100 mm 代理；用快速缓解比例减弱轮初 `hypothalamusThirst.thirst` 的慢驱动 |
 | `oralThirstReliefFraction` | `1` | 持久化快缓解状态，范围 [0,1]；`null` 表示尚未初始化，不是缺水观测 |
 | `thirstProjectionAtSimulatedSeconds` | `s` | 与主观口渴同轮写入的轮末仿真秒（`io.simulatedSeconds`）；初值 `null`，用于补算已知快缓解状态的时间缺口，以及 `body_state` 核对读数是否属于当前提交 |
 | `urinaryUrgency` | `mm` | 尿意的 0–100 mm 代理；由轮初 `bladder.volumeMl` 归一化 |
 | `discomfort` | `mm` | 不适的 0–100 mm 代理；七个感受（饥饿、饱满、口渴、尿意、子宫痉挛、乳腺胀奶、食管呛咳）超过 70 mm 舒适区后的强度取最大值 |
 | `sexualArousalMm` | `mm` | 性反应周期的唤醒读数 0–100 mm；把 `sexualResponse.arousalMm` 原样钳位后读出，不是性欲、情绪或生殖器测量 |
-| `libidoMm` | `mm` | 性欲的 0–100 mm 代理；男性由 `testes.testosteroneRelative`、女性由 `ovaries` E2/P4 驱动并叠加 `reward.wantingMm` 增强与 `reward.satietyMm` / `pituitary.prolactinNgMl` / `discomfort` / `hypoglycemiaMm` / `stressMm` 抑制（受 `nsfw` 门控），不是性激素浓度或临床性欲评估 |
+| `libidoMm` | `mm` | 性欲的 0–100 mm 代理；男性由 `testes.testosteroneRelative`、女性由 `ovaries` E2/P4 驱动并叠加 `reward.wantingMm` 增强与 `reward.satietyMm` / `pituitary.prolactinNgMl` / `discomfort` / `hypoglycemiaMm` / `stressMm` 抑制（受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`），不是性激素浓度或临床性欲评估 |
 | `bowelUrgencyMm` | `mm` | 便意的 0–100 mm 代理；优先读 `colon.bowelUrgencyMm`，缺失或非有限时回落 `clamp(100 × colon.stoolG / 200, 0, 100)`，不是直肠压力、肛门直肠测压值或临床便意评分 |
 | `dyspneaMm` | `mm` | 气促的 0–100 mm 代理；`clamp(100 × bloodOxygen.oxygenDeficit, 0, 100)`，不是呼吸困难量表、呼吸功或血气指标 |
 | `stressMm` | `mm` | 压力的 0–100 mm 代理；结合 `adrenal.cortisolNmolL / 180` 归一化皮质醇与 `autonomic.sympatheticMm`，并受 `hedonicCalmMm × 0.2` 轻度缓冲，不是应激量表、皮质醇浓度或临床压力评估 |
@@ -433,10 +434,10 @@
 | `muscleFatigueMm` | `mm` | 肌肉疲乏代理 0–100 mm；急性负担加轮初肌糖原亏空贡献，钳位后不回灌 |
 | `muscleFatigueAcuteMm` | `mm` | 持久化独立急性负担；运动加荷、按 30 min 半时恢复。仅首次初始化或迁移尚未完成时为 `null` |
 | `uterineCrampMm` | `mm` | 子宫痉挛/痛经暴露读数 0–100 mm；将轮初 `uterus.crampMm` 钳位暴露到 `interoception` 状态（同步仍进入 `discomfort` 第五路），未加载或非有限按 `0` |
-| `mammaryFullnessMm` | `mm` | 乳腺胀满暴露读数 0–100 mm；受 `nsfw` 开关门控，开启时将轮初 `mammaryGlands.fullnessMm` 钳位暴露并进入 `discomfort` 第六路，未加载或关闭 `nsfw` 按 `0` |
-| `hedonicCalmMm` | `mm` | 享乐松弛余韵代理 0–100 mm；结合 `reward.hedonicMm`（高出基线 15 mm 部分）、受 `nsfw` 门控的 `sexualResponse.afterglowMm` 与原始压力扣减得到，并作用于 `stressMm` 轻度缓冲及清醒期轻度放松困倦微调；不进 `discomfort` 也不独立触发通知 |
+| `mammaryFullnessMm` | `mm` | 乳腺胀满暴露读数 0–100 mm；受 `nsfwLactation` 开关门控（未配置时回退旧版 `nsfw`），开启时将轮初 `mammaryGlands.fullnessMm` 钳位暴露并进入 `discomfort` 第六路，未加载或关闭按 `0` |
+| `hedonicCalmMm` | `mm` | 享乐松弛余韵代理 0–100 mm；结合 `reward.hedonicMm`（高出基线 15 mm 部分）、受 `nsfwSexual` 门控（未配置时回退旧版 `nsfw`）的 `sexualResponse.afterglowMm` 与原始压力扣减得到，并作用于 `stressMm` 轻度缓冲及清醒期轻度放松困倦微调；不进 `discomfort` 也不独立触发通知 |
 
-`interoception` 的 23 个 `mm` 体感读数及同刻度的急性负担状态**不是物理长度、神经放电、激素浓度、膀胱压力或逼尿肌张力**，也不是胃容积、直肠压力、残余尿诊断值、汗液测量、肌肉乳酸或离子钙测量。`mm` 只沿用 100-mm 视觉模拟量表的刻度；把它们与胃内容量、血浆饥饿素、AVP pmol/L、膀胱 mL、粪便 g、压力、血气分压、皮质醇浓度、褪黑素浓度、血钙浓度、血糖浓度、心率/血压、汗量或口腔湿润度互换没有方法学依据。`discomfort` 是“当前最强的不适感受”代理，不是疼痛评分、情绪、疾病严重度或各感受总分；子宫痉挛只是 0–100 mm 的痛经代理，乳腺胀奶只是 0–100 mm 的胀奶代理，食管呛咳只是 0–100 mm 的风险代理，都不是痛觉、乳腺压力或临床呛咳测量。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm` 与 `discomfort` 内的乳腺胀奶贡献受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出字段，也不触发通知。
+`interoception` 的 23 个 `mm` 体感读数及同刻度的急性负担状态**不是物理长度、神经放电、激素浓度、膀胱压力或逼尿肌张力**，也不是胃容积、直肠压力、残余尿诊断值、汗液测量、肌肉乳酸或离子钙测量。`mm` 只沿用 100-mm 视觉模拟量表的刻度；把它们与胃内容量、血浆饥饿素、AVP pmol/L、膀胱 mL、粪便 g、压力、血气分压、皮质醇浓度、褪黑素浓度、血钙浓度、血糖浓度、心率/血压、汗量或口腔湿润度互换没有方法学依据。`discomfort` 是“当前最强的不适感受”代理，不是疼痛评分、情绪、疾病严重度或各感受总分；子宫痉挛只是 0–100 mm 的痛经代理，乳腺胀奶只是 0–100 mm 的胀奶代理，食管呛咳只是 0–100 mm 的风险代理，都不是痛觉、乳腺压力或临床呛咳测量。`fullness` 含过充盈胀感项（`stomachSensory.overfullnessMm`，M49），它只是大胃容量（约 1–3 L）的胀感工程代理，不是胃内压或疼痛。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm` 与 `discomfort` 内的乳腺胀奶贡献受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出字段，也不触发通知。
 
 以下方程只用轮初快照；`oralThirstReliefFraction`、`sweatDampMm` 与 `muscleFatigueAcuteMm` 从上一轮自身状态接续。`dtMin = io.dt / 60`：
 
@@ -450,17 +451,17 @@ R_next         = 2^(−dtMin / 2) × [1 − (1 − R) × 2^(−U / 20)]
 thirst         = (1 − R_next) × S
 urinaryUrgency = clamp(100 mm × bladder.volumeMl / 410 mL, 0, 100)
 uterineCrampMm = clamp(finiteOr(uterus.crampMm, 0), 0, 100) // 无子宫或缺失按 0
-mammaryFullness = nsfwEnabled ? clamp(finiteOr(mammaryGlands.fullnessMm, 0), 0, 100) : 0
+mammaryFullness = nsfwLactationEnabled ? clamp(finiteOr(mammaryGlands.fullnessMm, 0), 0, 100) : 0
 esophagealChoking = clamp(finiteOr(esophagus.chokingMm, 0), 0, 100)  // 仅入 discomfort
 bowelUrgencyMm = colon.bowelUrgencyMm 有限
   ? clamp(colon.bowelUrgencyMm, 0, 100)
   : clamp(100 × finiteOr(colon.stoolG, 0) / 200, 0, 100)    // 无结肠或均缺失按 0
-sexualArousalMm = nsfwEnabled ? clamp(finiteOr(sexualResponse.arousalMm, 0), 0, 100) : 0
-afterglowMm     = nsfwEnabled ? clamp(finiteOr(sexualResponse.afterglowMm, 0), 0, 100) : 0
+sexualArousalMm = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.arousalMm, 0), 0, 100) : 0
+afterglowMm     = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.afterglowMm, 0), 0, 100) : 0
 endocrineLibidoMm = testes 已加载 ? clamp(100 × (testes.testosteroneRelative − 0.5), 0, 100)
                   : ovaries 已加载 ? clamp(20 + 48 × (max(0, estradiolPmolL − 120) / 700)^0.75 − 1.15 × max(0, progesteroneNmolL − 4), 0, 100)
                   : 0
-libidoMm        = nsfwEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25)), 0, 100) : 0
+libidoMm        = nsfwSexualEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25)), 0, 100) : 0
 dyspneaMm       = clamp(100 × finiteOr(bloodOxygen.oxygenDeficit, 0), 0, 100)
 cortisolRel     = finiteOr(adrenal.cortisolNmolL / 180, 0)
 rawStressMm     = clamp(max(100 × (cortisolRel − 1) / 2, 0.75 × autonomic.sympatheticMm), 0, 100)
@@ -503,7 +504,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 ```
 
 说明：
-- `nsfwEnabled = getNsfwSexualSetting() !== false || getNsfwLactationSetting() !== false`：类别开关回退旧版 `nsfw`；`nsfwSexual` 为 `false` 时 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 置 `0`，`nsfwLactation` 为 `false` 时 `mammaryFullnessMm` 与 `discomfort` 内的 `mammaryFullness` 置 `0`；脱离 Worker 的独立单元测试中两者均为 `null`（`!== false`），保持可读。
+- `nsfwEnabled = getNsfwSexualSetting() !== false || getNsfwLactationSetting() !== false`：类别开关回退旧版 `nsfw`；方程块按类别拆用——`nsfwSexualEnabled = getNsfwSexualSetting() !== false`（`false` 时 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 置 `0`）、`nsfwLactationEnabled = getNsfwLactationSetting() !== false`（`false` 时 `mammaryFullnessMm` 与 `discomfort` 内的 `mammaryFullness` 置 `0`），与代码一致；脱离 Worker 的独立单元测试中两者均为 `null`（`!== false`），保持可读。
 - `sweatDampMm` 的平衡半衰期 5 min 属 `design`；`referenceEvapRateMlMin = 4.5 mL/min` 按体重缩放，机制对标 `SRC-GAGGE-1967` / `SRC-CRAMER-2019` / `SRC-FUKAZAWA-2009`，替代旧版 117 倍累积过冲。
 - **疲劳恢复（`design`）：** 急性负担 `A` 与读数 `F`（`muscleFatigueMm`）分离。活动的前 `activeMin` 分钟一边加荷一边恢复，剩余时间只恢复。满强度、未亏糖的首个活动分钟约 2.076 mm（旧版 2.1 mm）；长轮不再把整轮负荷加在末尾。糖原亏空按有效肌区的总存量与总基线计算，基线 `muscleHead` 15 g、`muscleTrunk` 135 g、`muscleLimbs` 150 g 按体重缩放；无有效肌区时 `D=0`，运动仍可产生 `A`。固定 `D`、无活动时 `F` 趋向 `clamp(0.5 × D, 0, 100)`，不逐轮累加亏空。缺 `A` 的旧档首轮用 `max(0, clamp(F_old, 0, 100) − 0.5 × D)` 有界估计；若 `F_old=100`，不能反推出唯一急性负担，也无法剥离旧规则曾重复累加的亏空。新档 `F=0` 推得 `A=0`，首次提交后继续持久化 `A`，重启不再从 `F` 估计。例：旧 `F=45`、`D=10`，估 `A=40`，休息 20 min 得 `F≈30.1984`。
 - **快速解渴（`design`）：** 入胃水提交后下一轮才产生缓解。`U` 只取实际交付量，复用原胃 `lastIntakeAt` 核对轮初仿真秒；缺失或旧读数不补剂量。相同轮内水量先合计；跨轮分片之间会衰减，不能把同剂量瞬饮与分片当成同一时间曲线。20 mL 从 `R=0` 开始，首次可见 `R≈0.35355`（已含 1 min 衰减）；供水不足时 `R` 变小，口渴可以回来。保存/重启接续已提交的 `R` 与仍待读的一轮胃观察；新档或旧档没有 `R` 时按 0 开始。若脚本缺席时仿真仍推进，重新启用只按非负有限提交戳与轮初仿真秒之差衰减已知残余，不回放缺席期间的饮水；随后只接收仍新鲜的 `U`，按本轮 `dtMin` 衰减一次。同一快照重启、暂停或失败重试不计入额外时间；无戳、未来戳也不补算，不看墙钟。快信号只影响主观口渴及其既有消费者，不写慢驱动、体液、ADH、尿请求或口干；口干仍由轮初唾液湿润度计算。`body_state` 只在 `thirstProjectionAtSimulatedSeconds` 等于已提交快照的 `simulatedSeconds` 且 `R` 有效（包括 0）时优先用有限的 `interoception.thirst`；不看墙钟。无时间戳的旧档、尚未提交或时间戳过期时照旧优先慢驱动，慢驱动缺失时才回退内感受。换清单移除生产者后，原读数只在同一快照上有效；第一轮新提交后便不会再遮住慢驱动。动作、提醒政策与阈值不变，没有新增工具或自动饮水。
@@ -636,6 +637,7 @@ lossMl = referenceFluidVolumeMl − bodyFluid.waterVolumeMl   // 按体重同步
 | 输入 | 含义 | 缺失 / 非有限默认值 |
 | --- | --- | --- |
 | `stomachSensory.mechanical` | 胃壁机械感受代理，0–1；不是张力或神经放电 | 0 |
+| `stomachSensory.overfullnessMm` | 胃过充盈胀感代理，0–100 mm（胃内容量 1000–3000 mL 线性区间，M49）；不是胃内压、疼痛或临床胃扩张测量 | 0 |
 | `stomachGhrelin.relativeConcentration` | 相对饥饿素浓度；餐间基准 1、餐后谷值 0.5，空腹时可高于 1（工程上升，目标约 1.8）；不是 `ng/mL` | 1 |
 | `duodenum.nutrientExposure` | 十二指肠近期营养暴露代理，`kcal/min`；不是吸收速率或血糖 | 0 |
 | `hypothalamusThirst.thirst` | 轮初下丘脑慢口渴驱动，0–100 mm 代理 | 0 |
@@ -643,13 +645,13 @@ lossMl = referenceFluidVolumeMl − bodyFluid.waterVolumeMl   // 按体重同步
 | `bladder.volumeMl` | 轮初膀胱体积，mL；不是压力 | 0 |
 | `uterus.crampMm` | 子宫痉挛代理，0–100 mm；不是疼痛测量、VAS 实测或临床痛经分级。仅女性清单加载 | 0 |
 | `mammaryGlands.fullnessMm` | 乳腺胀奶代理，0–100 mm；受 `nsfwLactation` 开关门控（未配置时回退旧版 `nsfw`）。仅女性清单加载 | 0 |
-| `sexualResponse.arousalMm` / `afterglowMm` | 性反应周期唤醒与余韵代理，0–100 mm；受 `nsfw` 开关门控。三份清单均可加载 | 0 |
+| `sexualResponse.arousalMm` / `afterglowMm` | 性反应周期唤醒与余韵代理，0–100 mm；受 `nsfwSexual` 开关门控（未配置时回退旧版 `nsfw`）。三份清单均可加载 | 0 |
 | `bloodOxygen.oxygenDeficit` | 血氧池未满足氧需比例，0–1；不是血气分压、血氧饱和度或组织缺氧量。根清单加载 | 0 |
 | `adrenal.cortisolNmolL` | 皮质醇浓度的物理标度代理（`nmol/L`，基线 `180 nmol/L`）；本脚本除以 180 转为相对量，仍非实测皮质醇 | 0 |
 | `pineal.melatoninRelative` | 褪黑素相对量，0–2，1 为工程基线；不是褪黑素浓度、光照剂量或睡眠测量。根清单加载 | 0 |
 | `sleep.sleepPressureMm` | Process S 睡眠压力代理，0–100 mm；加载时与 `pineal`、`sleepInertiaMm` 及清醒拮抗/松弛助眠偏置共同决定 `sleepinessMm` | 未加载时回退纯 `pineal` 公式；已加载但缺字段按 0 |
 | `salivaryGlands.mouthMoistureMm` | 口腔湿润度代理，0–100 mm；不是口腔黏膜湿度、唾液流率或口干量表。根清单加载 | 缺失时 `dryMouthMm = 0`（不按最大口干） |
-| `testes.testosteroneRelative` / `ovaries.estradiolPmolL` / `ovaries.progesteroneNmolL` | 男性睾酮相对量 / 女性卵巢 E2(`pmol/L`) 与 P4(`nmol/L`)；与 `reward`、`pituitary.prolactinNgMl` 共同决定受 `nsfw` 门控的 `libidoMm` | 未加载或关闭 `nsfw` 时对应性驱动为 0 |
+| `testes.testosteroneRelative` / `ovaries.estradiolPmolL` / `ovaries.progesteroneNmolL` | 男性睾酮相对量 / 女性卵巢 E2(`pmol/L`) 与 P4(`nmol/L`)；与 `reward`、`pituitary.prolactinNgMl` 共同决定受 `nsfwSexual` 门控的 `libidoMm`（未配置时回退旧版 `nsfw`） | 未加载或关闭时对应性驱动为 0 |
 | `reward.wantingMm` / `hedonicMm` / `satietyMm` | 中枢奖赏欲望、享乐与饱足抑制 0–100 mm 代理 | 25 / 15 / 0（无叠加偏置） |
 | `esophagus.chokingMm` | 食管呛咳风险代理，0–100 mm；只留在 `discomfort` 第七路，不单独输出或通知。根清单加载 | 0 |
 | `colon.bowelUrgencyMm` / `colon.stoolG` | 结肠便意代理 0–100 mm 与粪便量 g；优先读 `bowelUrgencyMm` | 0 |
@@ -660,7 +662,7 @@ lossMl = referenceFluidVolumeMl − bodyFluid.waterVolumeMl   // 按体重同步
 | `skin.sweatVolumeMl` | 本轮前出汗到账体积，mL；用于换算瞬时汗率并叠加到 `sweatDampMm` | 0 |
 | `muscleHead` / `muscleTrunk` / `muscleLimbs.glycogenG` | 三分区肌糖原储量，g（按 `scaleByBodyWeight` 缩放 15 / 135 / 150 g 基线）；用于计算 `muscleFatigueMm` | 未加载区域跳过（无已加载区域则亏空为 0） |
 
-先钳输入：`M = clamp(mechanical, 0, 1)`、`G = max(0, relativeConcentration)`、`N = max(0, nutrientExposure)`；其余 19 项与 `discomfort` 见 §2。然后：
+先钳输入：`M = clamp(mechanical, 0, 1)`、`F_o = clamp(finiteOr(overfullnessMm, 0), 0, 100)`、`G = max(0, relativeConcentration)`、`N = max(0, nutrientExposure)`；其余 19 项与 `discomfort` 见 §2。然后：
 
 ```text
 hunger   = clamp(hungerBaseline   + hungerGhrelinGain   × (G − 1)
@@ -668,8 +670,15 @@ hunger   = clamp(hungerBaseline   + hungerGhrelinGain   × (G − 1)
                                   + hungerNutrientGain   × N, 0, 100)
 fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
                                   + fullnessMechanicalGain × M
+                                  + fullnessOverfullnessGainMmPerMm × F_o
                                   + fullnessNutrientGain   × N, 0, 100)
 ```
+
+`F_o` 是过充盈胀感软读（M49）：`stomachSensory.overfullnessMm`（胃内容量 1000–3000 mL 区间的
+0–100 mm 线性胀感，见 [`stomach` README](../stomach/README.md)），补机械读数在 500 mL 参考量
+饱和后「5 L 与 1.2 L 相同」的过充盈盲区。它只进 `fullness`（默认增益 0.5 mm/mm，`design`、
+`source: null`），不进 `hunger`、不新增 `discomfort` 通道——过饱仍由既有 `fullness` 路进入
+`discomfort`。`stomachSensory` 未加载或字段缺失/非有限按 0；增益设 0 时与旧轨迹逐点一致。
 
 各感受输出互不串写：`thirst` 不参与饥饿/饱满方程，其余读数也不参与；`discomfort` 只读本轮已算出的七路感受及非标扩展贡献取最大值，不回写它们；独立读数（除已写入 `discomfort` 的 `uterineCrampMm` / 乳腺 / 食管外）不进入 `discomfort`。输入到输出有**一轮偏移**（这是 `interoception` 自身的偏移；`notify` 在它之上再晚一轮，见 §8）：同一轮的摄入先由胃脚本记账，下一轮的轮初快照里才出现新的 `mechanical`、`relativeConcentration` 与 `nutrientExposure`；其余上游部位本轮写出的状态同样最早下一轮才被体感读到，不会同轮。
 
@@ -685,6 +694,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | `interoception.fullness.ghrelinGain` | -20 | `mm/1` | `design` | — |
 | `interoception.hunger.mechanicalGain` | -20 | `mm/1` | `design` | — |
 | `interoception.fullness.mechanicalGain` | 43 | `mm/1` | `design` | — |
+| `interoception.fullness.overfullnessGainMmPerMm` | 0.5 | `mm/mm` | `design` | — |
 | `interoception.hunger.nutrientGain` | -5 | `mm/(kcal/min)` | `design` | — |
 | `interoception.fullness.nutrientGain` | 10 | `mm/(kcal/min)` | `design` | — |
 | `interoception.thirst.fallbackMm` | 0 | `mm` | `design` | `SRC-HUGHES-2018` |
@@ -700,7 +710,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 `interoception.thirst.oralReliefHalfTimeMin`、`interoception.thirst.oralReliefHalfDoseMl` 与 `interoception.muscleFatigue.halfTimeMin` 是方程分母，必须为正有限数。覆盖不满足时由 `interoception.ts` 在装载时报出具体参数 ID，Gateway 不会就绪；修正该覆盖后再启动，不会静默代用默认值或留到心跳反复重试。原疲劳半时范围为 `[1, 240] min`，没有约定 `0` 的特殊语义。这是这三个分母的局部校验，不改变通用参数系统。
 
-前八个参数与不适起始值 `status: "design"`、`source: null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。十项全是工程假设。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 与 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数归 [`sexual-response`](../sexual-response/README.md)，奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
+前九个参数与不适起始值 `status: "design"`、`source: null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。十一项全是工程假设。过充盈增益 `overfullnessGainMmPerMm` 只作用于 `fullness`（0.5 mm/mm 使 1.2 L 胀感贡献 5 mm、2 L 贡献 25 mm，5 L 封顶 50 mm），是 M49 为区分机械饱和后的大胃容量加的工程读数项。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 与 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数归 [`sexual-response`](../sexual-response/README.md)，奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
 
 ### `hypothalamus-adh.parameters.json`
 
@@ -836,7 +846,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
   - [`../bladder/references/notes/de-wachter-2003.md`](../bladder/references/notes/de-wachter-2003.md)（`SRC-DEWACHTER-2003`，摘要）：健康女学生 n=15；190/268/410 mL 是交接数值、原文表/图待核，410 只作尿意归一化锚点。
   - [`../bladder/references/notes/abrams-2002.md`](../bladder/references/notes/abrams-2002.md)（`SRC-ABRAMS-2002`，§3.2.4）：排前量 = 排出量 + 残余量的记账恒等式。
 - 子宫痉挛（第五路）：`uterus.crampMm` 由 [`uterus`](../uterus/README.md) 产出，本脚本不核对来源，也不把它当作疼痛测量；证据边界归 [`uterus` README](../uterus/README.md)。
-- 乳腺胀奶（第六路）：`mammaryGlands.fullnessMm` 由 [`mammaryGlands`](../mammary-glands/README.md) 按 14 项参数产出；本脚本在 `nsfw !== false` 时暴露至 `mammaryFullnessMm` 与 `discomfort`，不把它当作乳腺压力、容量或胀痛测量。证据边界归 [`mammary-glands` README](../mammary-glands/README.md)。
+- 乳腺胀奶（第六路）：`mammaryGlands.fullnessMm` 由 [`mammaryGlands`](../mammary-glands/README.md) 按 14 项参数产出；本脚本在 `nsfwLactation` 开启时（未配置回退旧版 `nsfw`）暴露至 `mammaryFullnessMm` 与 `discomfort`，不把它当作乳腺压力、容量或胀痛测量。证据边界归 [`mammary-glands` README](../mammary-glands/README.md)。
 - 性唤醒与余韵软读：`sexualResponse.arousalMm` 与 `afterglowMm` 由 [`sexual-response`](../sexual-response/README.md) 按 10 项 `design` 参数产出；本脚本只钳位/组合读出，不把它当作情绪或临床性功能测量，也不并入 `discomfort`。
 - 气促软读：`bloodOxygen.oxygenDeficit` 由 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md) 按四个 `design` 参数产出，没有登记来源；本脚本只把缺口乘 100 后钳位，不把它当作呼吸困难量表、呼吸功或血气测量，也不并入 `discomfort`。
 - 口干软读：`salivaryGlands.mouthMoistureMm` 由 [`salivary-glands`](../salivary-glands/README.md) 按四个 `design` 参数产出，没有登记来源；本脚本只做 `100 − 湿润度` 后钳位，不把它当作口干量表、口腔黏膜湿度、唾液渗透压或临床干燥症指标，也不并入 `discomfort` 或 `brainNotify`。
@@ -858,7 +868,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 ## 7. 当前限制
 
 - **体感提醒与无数字交互已接通，但仍属离线与 Gateway 测试口径**：`interoception` 只发布体感与内部恢复状态（不调用 `io.notify`）；`brainNotify` 覆盖 4 项核心 + 17 项扩展体感 + 漏尿边沿 + 高潮事件边沿 + 可扩展 `sensations` 并调用 `io.notify`，`notifications.js` 按 `mode` 投递到已绑定会话，`tools.js` (`body_state`) 转为纯定性零数值感受描述（含 `discomfort`、`wakeEvent`、`reward` 与排乳等待前兆）。M19 真实 DSH 会话早于本次更新；新的通知策略、`sleep` 闭环、休眠绑定、纯感觉交互、`logs/` 状态与通知滚动历史文件以及 `agent/inbox/inserted` 阅读回执链目前仅覆盖于离线单元与真实 Gateway / 模拟宿主集成测试，尚无新的真实 DSH 会话或独立人体验证；多会话并发绑定仍未实现。
-- **不是生理测量**：23 个 `interoception` 输出、3 个 `reward` 输出与 6 个 `sleep` 字段都是主观评分或工程代理，不能当作物理长度、神经放电、激素浓度、胃容积、膀胱压力、血气、血糖、PSG/EEG 分期或残余尿诊断。
+- **不是生理测量**：23 个 `interoception` 输出、3 个 `reward` 输出与 6 个 `sleep` 字段都是主观评分或工程代理，不能当作物理长度、神经放电、激素浓度、胃容积、膀胱压力、血气、血糖、PSG/EEG 分期或残余尿诊断。过充盈胀感（M49）与排空容量因子都是 `design` 工程代理：GLP-1/CCK 浓度不建模，胃容量硬上限截断与溢出拒绝不建模（胃体积可以超过任何参考量，只按容量因子减速排空）。
 - **通知不自动产生进食/饮水/排泄/入睡动作**：提醒只发纯定性体感文本；`drink` / `eat` / `urinate` / `defecate` / `sleep` / `wake_up` / `stop_exercise` 仍由会话通过 `body_act` 显式触发。
 - **尿意没有生理阈值**：`urinaryUrgency` 只按膀胱体积归一化，并在 410 mL 处饱和；65/85 mm 只是提醒 policy，不是排尿阈值；600 mL 非自主排空是工程兜底，发生时会发出一次漏尿 `wake` 感知文本。
 - **不适、血钙提醒与食管呛咳边界**：`discomfort` 只取各分量超出 70 mm 的最大值；`esophagus.chokingMm` 只留在 `discomfort` 第七路，不单独输出字段也不发通知；`hypocalcemiaMm` 与 `hypercalcemiaMm` 现已同步接入 `interoception`、`brainNotify`（作为第 16/17 项标准扩展体感，`>= 65 / 85 mm`，达标时 `mode: 'wake'`）、`wake-evaluation`（睡眠期超重要阈值触发 `wakeReason: 'important'`）与 `body_state`（`>= 85 mm` 均标为 `urgent`）。
@@ -874,7 +884,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 **覆盖信号与分级**：
 - 4 项核心：`hunger`、`fullness`、`urinary`、`thirst`（各自读取 `brainNotify.<kind>.marked` / `strong`，默认 65 / 85 mm）。
 - 17 项内置扩展：`dyspnea`、`palpitation`、`hypoglycemia`、`heat`、`cold`、`bowelUrgency`、`dryMouth`、`uterineCramp`、`muscleFatigue`、`sweatDamp`、`stress`、`sleepiness`、`mammaryFullness`、`sexualArousal`、`libido`、`hypocalcemia`、`hypercalcemia`（统一读取 `brainNotify.default.marked` / `strong`，默认 65 / 85 mm；`sexualArousal === 3` 且 `sexualResponse.phase === 'orgasm'` 时改用高潮余韵文案，并与 `sexualOrgasm` 边沿去重）。
-- 高潮与受阻边沿：`sexualResponse.lastOrgasmAtSimMin` 与会话记录不同且距当前仿真分钟 ≤ 5 min（未睡着、`nsfwEnabled`）时触发 `sexualOrgasm` 边沿通知；若主动提交 `orgasm` 被拒（`lastOrgasmBlockReason` 为 `'below_threshold'` 或 `'refractory'`）且 `lastAttemptedOrgasmAtSimMin` 更新，则触发 `sexualOrgasmBlocked` `context` 说明并绕开无关普通冷却；超过 5 min 视为陈旧高潮事件仅静默同步水位不再补发。
+- 高潮与受阻边沿：`sexualResponse.lastOrgasmAtSimMin` 与会话记录不同且距当前仿真分钟 ≤ 5 min（未睡着、`nsfwSexualEnabled`，未配置时回退旧版 `nsfw`）时触发 `sexualOrgasm` 边沿通知；若主动提交 `orgasm` 被拒（`lastOrgasmBlockReason` 为 `'below_threshold'` 或 `'refractory'`）且 `lastAttemptedOrgasmAtSimMin` 更新，则触发 `sexualOrgasmBlocked` `context` 说明并绕开无关普通冷却；超过 5 min 视为陈旧高潮事件仅静默同步水位不再补发。
 - 漏尿边沿：`bladder.involuntaryVoidedMl` 由 `<= 0` 跃升至 `> 0` 时产生一次 `involuntaryVoid` 紧急 `wake` 候选，待归零后复位边沿标记 `lastInvoluntaryVoidedMl`。
 - 非标扩展 `sensations`：支持 `intensityMm`、`urgent?: boolean`、`nsfw?: boolean`、`contextText?: string`、`wakeText?: string`，共用 65 / 85 / 40 mm 滞回（含 `3 -> 2` 步降）与跨 `nsfw` / 零数字清洗。
 - 高危判据（直接视作 `isUrgent` 并强制 `mode: 'wake'`）：`involuntaryVoid`、`dyspnea >= 90` mm、`heat >= 85` mm、`cold >= 85` mm、`hypoglycemia >= 85` mm、`blood.systolicMmHg < 78` mmHg（同步将 `palpitation` 提升到 3 档），以及扩展感受声明 `urgent: true` 或任意达到 `wakeAtLevel`（默认 3 档 `>= 85` mm）的信号。

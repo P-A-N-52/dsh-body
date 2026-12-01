@@ -80,6 +80,15 @@
  * 是 design、`source: null`，不是肠抑胃反射的人体测量；把 kcal/min 暴露钳到 [0, 1] 再乘增益是工程
  * 代理，CCK/GLP-1 等真实激素通路未建模。`duodenum` 已加载但缺少 `nutrientExposure`、读数非有限
  * 时抛错，本轮不写任何状态。该读取滞后一轮，符合轮初快照契约。
+ *
+ * 容量因子（design，M49；无人体测量证据，`source: null`）：排空比例再乘
+ * `volumeCapacityFactor(volumeMl) = 1 − capacityGain × clamp((volumeMl − capacityOnsetMl)
+ * / (capacityReferenceMl − capacityOnsetMl), 0, 1)`，同时缩放非固餐与固餐两组。默认
+ * `capacityGain = 0.5` 时大胃内容量（> onset 600 mL）排空减慢、到参考量 1500 mL 减半，
+ * 提供大餐小餐可分的排空轨迹；设为 0 则因子恒为 1，与无容量项的旧轨迹逐点一致（旧档兼容口径）。
+ * `capacityOnsetMl` 是工程起效点（600 mL，常见胃容量参考量级），`capacityReferenceMl` 是满减速率
+ * （1500 mL），都不是生理容量上限：因子只缩小排空比例，不截断、不拒绝摄入，胃体积仍可超过
+ * 参考量（溢出拒绝不建模）。轮初体积缺失按 0；形状（线性饱和）与两个阈值都是工程假设。
  */
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
@@ -196,6 +205,18 @@ const baselineMl = requireParameter(parameters, 'stomach.emptying.baselineMl');
 const energyDensityGain = requireParameter(parameters, 'stomach.emptying.energyDensityGainMinPerKcalPerMl');
 const solidHalfTimeMin = requireParameter(parameters, 'stomach.emptying.solidHalfTimeMin');
 const gastricInhibitionGain = requireParameter(parameters, 'stomach.gastricInhibitionGain');
+const capacityGain = requireParameter(parameters, 'stomach.emptying.capacityGain');
+const capacityOnsetMl = requireParameter(parameters, 'stomach.emptying.capacityOnsetMl');
+const capacityReferenceMl = requireParameter(parameters, 'stomach.emptying.capacityReferenceMl');
+
+// 容量软饱和因子（design）：0 ≤ 因子 ≤ 1，只缩排空比例；默认 gain=0 时恒为 1（与 main 逐点一致）。
+export function volumeCapacityFactor(volumeMl: number): number {
+  const volume = Number.isFinite(volumeMl) && volumeMl > 0 ? volumeMl : 0;
+  const span = capacityReferenceMl - capacityOnsetMl;
+  if (span <= 0) return 1;
+  const degree = Math.min(1, Math.max(0, (volume - capacityOnsetMl) / span));
+  return 1 - capacityGain * degree;
+}
 
 export function readNutrientExposure(
   duodenum: Readonly<DuodenumReading> | null | undefined,
@@ -423,16 +444,17 @@ export function advanceStomach(
   const base = readStomachBase(prev);
   const dtMin = dt / 60;
   const inhibition = 1 - gastricInhibitionGain * Math.min(1, Math.max(0, nutrientExposure));
+  const capacityFactor = volumeCapacityFactor(base.volumeMl);
   const nonSolidEnergyDensity = base.nonSolidVolumeMl > 0
     ? base.nonSolidEnergyKcal / base.nonSolidVolumeMl
     : 0;
   const halfTimeThisRound = halfTimeMin + energyDensityGain * nonSolidEnergyDensity;
   const emptiedNonSolidMl = base.nonSolidVolumeMl > 0
-    ? Math.max(0, base.nonSolidVolumeMl - baselineMl) * (1 - 2 ** (-dtMin / halfTimeThisRound)) * inhibition
+    ? Math.max(0, base.nonSolidVolumeMl - baselineMl) * (1 - 2 ** (-dtMin / halfTimeThisRound)) * inhibition * capacityFactor
     : 0;
   const emptiedNonSolidKcal = emptiedNonSolidMl * nonSolidEnergyDensity;
 
-  const solidFraction = (1 - 2 ** (-dtMin / solidHalfTimeMin)) * inhibition;
+  const solidFraction = (1 - 2 ** (-dtMin / solidHalfTimeMin)) * inhibition * capacityFactor;
   const emptiedSolidMl = base.solidVolumeMl * solidFraction;
   const emptiedSolidKcal = base.solidEnergyKcal * solidFraction;
 

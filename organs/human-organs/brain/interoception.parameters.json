@@ -57,6 +57,15 @@
       "note": "机械输入 0–1 对饱满的线性斜率；设计值。43（原 100）为 M42 诊断后的工程调参值：参考量降到 500 mL 后斜率 100 会让 ≥500 mL 餐的机械单项顶满 100 mm 并钳位饱腹感 2 h+"
     },
     {
+      "id": "interoception.fullness.overfullnessGainMmPerMm",
+      "unit": "mm/mm",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 2],
+      "source": null,
+      "note": "过充盈胀感（stomachSensory.overfullnessMm，0–100 mm）对饱满的线性斜率（M49）。0.5 使胃内容量 1.2 L 时胀感 10 mm、fullness 加 5 mm，2 L 时 50 mm、加 25 mm——补机械读数在参考量饱和后「5 L 与 1.2 L 相同」的过充盈区分（M44 P0 读数侧）。增益与胀感代理本身都是 design，不是人体拟合；不进 discomfort（饱满仍由既有 fullness 路径进入）"
+    },
+    {
       "id": "interoception.hunger.nutrientGain",
       "unit": "mm/(kcal/min)",
       "value": -5,

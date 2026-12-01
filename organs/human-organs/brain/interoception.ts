@@ -1,5 +1,5 @@
 /*
- * 部位 `interoception`：把胃壁机械感受、胃饥饿素和十二指肠营养暴露汇成
+ * 部位 `interoception`：把胃壁机械感受、胃过充盈胀感、胃饥饿素和十二指肠营养暴露汇成
  * 0–100 mm VAS 代理的饥饿（hunger）与饱满（fullness），把下丘脑慢驱动与已吞水的
  * 快速缓解合成口渴（thirst），另输出膀胱充盈的尿意代理（urinaryUrgency）、子宫痉挛的痛经代理
  * （uterineCrampMm，同步进入不适）、性反应兴奋体感（sexualArousalMm）、血氧气促代理（dyspneaMm）、
@@ -20,6 +20,13 @@
  * 未配置时回退旧版 `nsfw` 开关）；`esophagus.chokingMm` 只留在
  * `discomfort` 内，不单独输出或发通知。本脚本不发送通知；`sweatDampMm`、
  * `muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 使用自身上一轮状态，其余读数不回灌。
+ *
+ * 过充盈胀感（design，M49）：`stomachSensory.overfullnessMm` 是胃过充盈（> 1 L）的胀感软读，
+ * 机械读数在参考量处饱和后由它继续区分更大胃内容量；本脚本按
+ * `fullness.overfullnessGainMmPerMm`（默认 0.5 mm/mm，`design`、`source: null`）把它线性加进
+ * `fullness`（增益 0 时与旧轨迹逐点一致），不经 `hunger`、不进 `discomfort` 的独立通道——
+ * 过饱仍走既有 `fullness` 路。`stomachSensory` 未加载或字段缺失/非有限按 0；读的是轮初快照，
+ * 同一轮摄入下一轮才反映。GLP-1/CCK 浓度不建模（见 stomach README 未建模清单）。
  *
  * 来源（笔记路径、原文定位、支撑什么、不能推出什么）
  * - SRC-CUMMINGS-2001 / cummings-2001：`organs/human-organs/stomach/references/notes/cummings-2001.md`，
@@ -145,7 +152,7 @@
  *   `null`（未配置的单测上下文）与 `true` 保持可读；标记 `nsfw: true` 的扩展感受在
  *   两个类别均关闭时屏蔽。
  * - 只读轮初快照，同一轮摄入下一轮才反映；不建模恶心、腹胀、疼痛本身（只把
- *   `uterus.crampMm` 痉挛代理并入 `discomfort` 与 `uterineCrampMm`）、过度饱满、餐食成分与
+ *   `uterus.crampMm` 痉挛代理并入 `discomfort` 与 `uterineCrampMm`）、餐食成分与
  *   个体差异；不调用 io.notify。
  */
 import {
@@ -202,6 +209,7 @@ type InteroceptionState = {
 
 type SensoryReading = {
   mechanical?: number;
+  overfullnessMm?: number;
 };
 
 type GhrelinReading = {
@@ -438,6 +446,10 @@ const hungerGhrelinGain = requireParameter(parameters, 'interoception.hunger.ghr
 const fullnessGhrelinGain = requireParameter(parameters, 'interoception.fullness.ghrelinGain');
 const hungerMechanicalGain = requireParameter(parameters, 'interoception.hunger.mechanicalGain');
 const fullnessMechanicalGain = requireParameter(parameters, 'interoception.fullness.mechanicalGain');
+const fullnessOverfullnessGainMm = requireParameter(
+  parameters,
+  'interoception.fullness.overfullnessGainMmPerMm',
+);
 const hungerNutrientGain = requireParameter(parameters, 'interoception.hunger.nutrientGain');
 const fullnessNutrientGain = requireParameter(parameters, 'interoception.fullness.nutrientGain');
 const thirstFallbackMm = requireParameter(parameters, 'interoception.thirst.fallbackMm');
@@ -650,6 +662,7 @@ export function heartbeat(io: IO): void {
   const prevInteroception = io.read(id);
 
   const mechanical = clamp(finiteOr(io.read('stomachSensory')?.mechanical, 0), 0, 1);
+  const overfullnessMm = clamp(finiteOr(io.read('stomachSensory')?.overfullnessMm, 0), 0, 100);
   const ghrelin = Math.max(0, finiteOr(io.read('stomachGhrelin')?.relativeConcentration, 1));
   const nutrient = Math.max(0, finiteOr(io.read('duodenum')?.nutrientExposure, 0));
   const hunger = clampOrFallback(
@@ -663,6 +676,7 @@ export function heartbeat(io: IO): void {
     fullnessBaseline
       + fullnessGhrelinGain * (ghrelin - 1)
       + fullnessMechanicalGain * mechanical
+      + fullnessOverfullnessGainMm * overfullnessMm
       + fullnessNutrientGain * nutrient,
     fullnessBaseline,
   );

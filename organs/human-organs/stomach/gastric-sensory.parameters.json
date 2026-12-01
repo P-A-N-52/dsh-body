@@ -19,6 +19,24 @@
       "range": [0.2, 3],
       "source": null,
       "note": "饱和曲线形状；不是人体拟合"
+    },
+    {
+      "id": "stomachSensory.distension.onsetMl",
+      "unit": "mL",
+      "value": 1000,
+      "status": "design",
+      "range": [200, 6000],
+      "source": null,
+      "note": "过充盈胀感（overfullnessMm）起效的胃内容量：低于该值恒为 0 mm，不改变小餐读数。1000 mL 在机械参考量 500 mL 饱和之后才起效，专门补 M44 指出的「饱和后 5 L 与 1.2 L 读数相同」；工程取值，不是胃容积测量、疼痛阈值或临床扩张标准"
+    },
+    {
+      "id": "stomachSensory.distension.referenceMl",
+      "unit": "mL",
+      "value": 3000,
+      "status": "design",
+      "range": [500, 10000],
+      "source": null,
+      "note": "过充盈胀感达到 100 mm 的胃内容量；大于该值不再继续上升。工程取值（大量饮水/胃扩张实验量级），不是生理上限或胃破裂阈值；区间内线性映射是工程形状，不是人体拟合"
     }
   ]
 }
