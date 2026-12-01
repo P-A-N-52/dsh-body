@@ -69,9 +69,59 @@ export function pruneActions(current, nowMs, maxActionRecords, actionRetentionMs
   return { ...current, actions };
 }
 
-const NSFW_SEXUAL_ACTIONS = new Set(['sex', 'orgasm']);
-const NSFW_LACTATION_ACTIONS = new Set(['express_milk', 'breastfeed']);
-const NSFW_ACTIONS = new Set([...NSFW_SEXUAL_ACTIONS, ...NSFW_LACTATION_ACTIONS]);
+// 内置 NSFW 动作基线：构造队列时的初始门控集合。register() 之后门控集合 =
+// 基线 ∪ 已装载模块自带的 nsfwActionCategories 元数据；第三方模块只有显式
+// 声明的动作才追加进对应类别，未声明的动作不受门控。
+const LEGACY_SEXUAL_ACTIONS = ['sex', 'orgasm'];
+const LEGACY_LACTATION_ACTIONS = ['express_milk', 'breastfeed'];
+
+export const NSFW_ACTION_CATEGORY_KEYS = ['nsfwSexual', 'nsfwLactation'];
+export const NSFW_BASELINE_ACTIONS = { nsfwSexual: LEGACY_SEXUAL_ACTIONS, nsfwLactation: LEGACY_LACTATION_ACTIONS };
+
+export function normalizeNsfwActionCategories(value, moduleId) {
+  if (value === undefined) return {};
+  if (!isRecord(value)) {
+    throw new Error(`Body module "${moduleId}" nsfwActionCategories must be an object of category -> action types`);
+  }
+  const normalized = {};
+  for (const [category, actionTypes] of Object.entries(value)) {
+    if (!NSFW_ACTION_CATEGORY_KEYS.includes(category)) {
+      throw new Error(`Body module "${moduleId}" nsfwActionCategories has unknown category "${category}" (expected ${NSFW_ACTION_CATEGORY_KEYS.join(', ')})`);
+    }
+    if (!Array.isArray(actionTypes) || actionTypes.length === 0
+      || actionTypes.some((type) => typeof type !== 'string' || !type || type.length > maxActionTypeLength)) {
+      throw new Error(`Body module "${moduleId}" nsfwActionCategories.${category} must be a nonempty array of nonempty strings of at most ${maxActionTypeLength} characters`);
+    }
+    normalized[category] = [...actionTypes];
+  }
+  return normalized;
+}
+
+export function aggregateNsfwActions(moduleDescriptions) {
+  const byCategory = { nsfwSexual: new Set(), nsfwLactation: new Set() };
+  for (const description of moduleDescriptions) {
+    const categories = normalizeNsfwActionCategories(description.nsfwActionCategories, description.id);
+    for (const [category, actionTypes] of Object.entries(categories)) {
+      for (const type of actionTypes) byCategory[category].add(type);
+    }
+  }
+  return byCategory;
+}
+
+export function createCategoryGate({ sexualActions, lactationActions, isNsfwSexualEnabled, isNsfwLactationEnabled }) {
+  const sexual = new Set(sexualActions);
+  const lactation = new Set(lactationActions);
+  return {
+    sexualActions: sexual,
+    lactationActions: lactation,
+    categories: { nsfwSexual: sexual, nsfwLactation: lactation },
+    blocks(type, checkpoint) {
+      if (sexual.has(type) && !isNsfwSexualEnabled(checkpoint)) return 'nsfwSexual';
+      if (lactation.has(type) && !isNsfwLactationEnabled(checkpoint)) return 'nsfwLactation';
+      return null;
+    },
+  };
+}
 
 export function createActionQueue({
   store,
@@ -82,8 +132,22 @@ export function createActionQueue({
   isNsfwLactationEnabled = () => false,
 }) {
   const actionHandlers = new Map();
-
+  let gate = createCategoryGate({
+    sexualActions: LEGACY_SEXUAL_ACTIONS,
+    lactationActions: LEGACY_LACTATION_ACTIONS,
+    isNsfwSexualEnabled,
+    isNsfwLactationEnabled,
+  });
   function register(modules) {
+    const aggregated = aggregateNsfwActions(modules);
+    // 元数据与内置基线取并集：内置模块声明恰好构成基线；第三方模块只有显式
+    // 声明的动作才追加进对应类别，未声明的动作（含第三方新动作）不受门控。
+    gate = createCategoryGate({
+      sexualActions: [...gate.categories.nsfwSexual, ...aggregated.nsfwSexual],
+      lactationActions: [...gate.categories.nsfwLactation, ...aggregated.nsfwLactation],
+      isNsfwSexualEnabled,
+      isNsfwLactationEnabled,
+    });
     for (const { id, actionTypes } of modules) {
       for (const type of actionTypes) {
         if (!actionHandlers.has(type)) actionHandlers.set(type, []);
@@ -94,12 +158,8 @@ export function createActionQueue({
 
   function capabilities() {
     const checkpoint = store.current;
-    const allowSexual = Boolean(isNsfwSexualEnabled(checkpoint));
-    const allowLactation = Boolean(isNsfwLactationEnabled(checkpoint));
     return Object.fromEntries(
-      [...actionHandlers]
-        .filter(([type]) => !NSFW_SEXUAL_ACTIONS.has(type) || allowSexual)
-        .filter(([type]) => !NSFW_LACTATION_ACTIONS.has(type) || allowLactation)
+      [...actionHandlers].filter(([type]) => gate.blocks(type, checkpoint) === null)
         .map(([type, ids]) => [type, [...ids]]),
     );
   }
@@ -194,16 +254,11 @@ export function createActionQueue({
         };
       }
     }
-    if (NSFW_SEXUAL_ACTIONS.has(action.type) && !isNsfwSexualEnabled(checkpoint)) {
+    const blockedCategory = gate.blocks(action.type, checkpoint);
+    if (blockedCategory !== null) {
       return {
         statusCode: 403,
-        body: { error: `Action ${action.type} is disabled when nsfwSexual is false`, nsfwSexual: false },
-      };
-    }
-    if (NSFW_LACTATION_ACTIONS.has(action.type) && !isNsfwLactationEnabled(checkpoint)) {
-      return {
-        statusCode: 403,
-        body: { error: `Action ${action.type} is disabled when nsfwLactation is false`, nsfwLactation: false },
+        body: { error: `Action ${action.type} is disabled when ${blockedCategory} is false`, [blockedCategory]: false },
       };
     }
     if (!actionHandlers.has(action.type)) {
@@ -339,5 +394,16 @@ export function createActionQueue({
     return changed ? { ...current, pendingActionIds, actions, activeBatch } : current;
   }
 
-  return { register, capabilities, enqueue, enqueueTranslation, lookupTranslation, reconcile: reconcileActions };
+  return {
+    register,
+    getNsfwCategories: () => ({
+      nsfwSexual: [...gate.categories.nsfwSexual].sort(),
+      nsfwLactation: [...gate.categories.nsfwLactation].sort(),
+    }),
+    capabilities,
+    enqueue,
+    enqueueTranslation,
+    lookupTranslation,
+    reconcile: reconcileActions,
+  };
 }

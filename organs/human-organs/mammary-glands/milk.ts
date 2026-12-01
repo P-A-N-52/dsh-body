@@ -1,6 +1,8 @@
 /*
  * 乳腺泌乳与排乳双环路脚本（`mammaryGlands`，仅女性清单）。
- * 本部位唯一写者；动作 `express_milk` 与 `breastfeed`（均受 `nsfw` 门控）。
+ * 本部位唯一写者；动作 `express_milk` 与 `breastfeed`（均受 `nsfwLactation` 门控，
+ * 元数据 `nsfwActionCategories = { nsfwLactation: ['express_milk', 'breastfeed'] }`
+ * 由 Gateway 聚合，见 docs/gateway-and-scripts.md 第 3 节）。
  *
  * 科学框架（对照 SRC-KENT-2006 / SRC-PRIME-2012 / SRC-PAGEWILSON-2007 / SRC-UVNASMOBERG-2020）：
  * 1. **非妊娠诱导状态机**：纯高 PRL（>=45 ng/mL）数天内跨越 `galactorrheaThreshold = 0.25` 出现
@@ -24,6 +26,7 @@ import {
 
 export const id = 'mammaryGlands';
 export const actionTypes = ['express_milk', 'breastfeed'];
+export const nsfwActionCategories = { nsfwLactation: ['express_milk', 'breastfeed'] };
 
 type EjectionSession = {
   durationMin: number;

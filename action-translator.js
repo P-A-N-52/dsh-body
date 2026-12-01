@@ -15,6 +15,9 @@ export const BASE_ACTION_TYPES = [
   'sleep',
   'wake_up',
 ];
+// 宿主侧静态清单：只是「无模块元数据可用时」的缺省分类，镜像内置器官模块的
+// nsfwActionCategories 声明（一致性校验见 gateway.js 与 test/dsh.action-translator.test.mjs）。
+// 模块声明才是权威来源；不一致时以模块声明为准。
 export const NSFW_SEXUAL_ACTION_TYPES = ['sex', 'orgasm'];
 export const NSFW_LACTATION_ACTION_TYPES = ['express_milk', 'breastfeed'];
 export const NSFW_ACTION_TYPES = [...NSFW_SEXUAL_ACTION_TYPES, ...NSFW_LACTATION_ACTION_TYPES];
@@ -97,16 +100,61 @@ export function validateLactationAction(args) {
   return null;
 }
 
-function nsfwCategoryBlocks(actionType, { nsfwSexual, nsfwLactation }) {
-  if (NSFW_SEXUAL_ACTION_TYPES.includes(actionType)) return !nsfwSexual;
-  if (NSFW_LACTATION_ACTION_TYPES.includes(actionType)) return !nsfwLactation;
+function nsfwCategoryBlocks(actionType, { nsfwSexual, nsfwLactation, nsfwCategories } = {}) {
+  const categories = normalizeNsfwCategoryMap(nsfwCategories);
+  if (categories.nsfwSexual.includes(actionType)) return !nsfwSexual;
+  if (categories.nsfwLactation.includes(actionType)) return !nsfwLactation;
   return false;
 }
 
-export function validateStructuredAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false } = {}) {
+export function nsfwCategoryOf(actionType, nsfwCategories = null) {
+  const categories = normalizeNsfwCategoryMap(nsfwCategories);
+  if (categories.nsfwSexual.includes(actionType)) return 'nsfwSexual';
+  if (categories.nsfwLactation.includes(actionType)) return 'nsfwLactation';
+  return null;
+}
+
+export function normalizeNsfwCategoryMap(nsfwCategories = null) {
+  const fallback = {
+    nsfwSexual: NSFW_SEXUAL_ACTION_TYPES,
+    nsfwLactation: NSFW_LACTATION_ACTION_TYPES,
+  };
+  if (nsfwCategories === null || nsfwCategories === undefined) return fallback;
+  if (!isRecord(nsfwCategories)) {
+    throw new TypeError('nsfwCategories must be an object of category -> action types');
+  }
+  return {
+    nsfwSexual: Array.isArray(nsfwCategories.nsfwSexual)
+      ? [...nsfwCategories.nsfwSexual]
+      : fallback.nsfwSexual,
+    nsfwLactation: Array.isArray(nsfwCategories.nsfwLactation)
+      ? [...nsfwCategories.nsfwLactation]
+      : fallback.nsfwLactation,
+  };
+}
+
+// 一次性一致性校验：模块聚合元数据与宿主侧静态清单不一致时以模块声明为准并报错。
+// 供测试与宿主侧调用；translate() 运行期遵循 Gateway 聚合元数据而不硬失败。
+export function assertNsfwCategoriesAligned(nsfwCategories) {
+  const categories = normalizeNsfwCategoryMap(nsfwCategories);
+  const mismatches = [];
+  for (const category of ['nsfwSexual', 'nsfwLactation']) {
+    const declared = [...categories[category]].sort();
+    const mirrored = [...(category === 'nsfwSexual' ? NSFW_SEXUAL_ACTION_TYPES : NSFW_LACTATION_ACTION_TYPES)].sort();
+    if (declared.join(',') !== mirrored.join(',')) {
+      mismatches.push(`${category}: module metadata ${JSON.stringify(declared)} != static export ${JSON.stringify(mirrored)}`);
+    }
+  }
+  if (mismatches.length > 0) {
+    throw new Error(`Module nsfwActionCategories disagree with the static action-translator exports (module declarations win): ${mismatches.join('; ')}`);
+  }
+  return categories;
+}
+
+export function validateStructuredAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false, nsfwCategories = null } = {}) {
   if (!isRecord(args)) return 'action must be a plain object';
-  if (nsfwCategoryBlocks(args.type, { nsfwSexual, nsfwLactation })) {
-    const category = NSFW_SEXUAL_ACTION_TYPES.includes(args.type) ? 'nsfwSexual' : 'nsfwLactation';
+  if (nsfwCategoryBlocks(args.type, { nsfwSexual, nsfwLactation, nsfwCategories })) {
+    const category = nsfwCategoryOf(args.type, nsfwCategories) ?? 'nsfwSexual';
     return `NSFW actions are disabled for this body (${category} is false)`;
   }
   if (args.type === 'orgasm') {
@@ -122,10 +170,11 @@ export function validateStructuredAction(args, extraActionTypes = [], { nsfwSexu
   if (args.type === 'express_milk' || args.type === 'breastfeed') return validateLactationAction(args);
   if (extraActionTypes.includes(args.type)) return null;
   if (args.type !== 'drink' && args.type !== 'eat') {
+    const categories = normalizeNsfwCategoryMap(nsfwCategories);
     const allowed = [
       ...BASE_ACTION_TYPES,
-      ...(nsfwSexual ? NSFW_SEXUAL_ACTION_TYPES : []),
-      ...(nsfwLactation ? NSFW_LACTATION_ACTION_TYPES : []),
+      ...(nsfwSexual ? categories.nsfwSexual : []),
+      ...(nsfwLactation ? categories.nsfwLactation : []),
       ...extraActionTypes,
     ];
     return `type must be one of ${allowed.join(', ')}`;
@@ -214,7 +263,7 @@ export function extractExplicitOverrides(args) {
   return overrides;
 }
 
-export function hasCompleteDirectFields(args) {
+export function hasCompleteDirectFields(args, nsfwCategories = null) {
   if (!isRecord(args)) return false;
   if (args.type === 'drink') {
     return isFiniteNumber(args.volumeMl) && args.volumeMl > 0;
@@ -228,7 +277,7 @@ export function hasCompleteDirectFields(args) {
     return isFiniteNumber(args.intensity) && args.intensity > 0 && args.intensity <= 1
       && isFiniteNumber(args.durationMin) && args.durationMin > 0;
   }
-  if (args.type === 'express_milk' || args.type === 'breastfeed') {
+  if (normalizeNsfwCategoryMap(nsfwCategories).nsfwLactation.includes(args.type)) {
     return isFiniteNumber(args.durationMin) && args.durationMin > 0 && args.durationMin <= 120;
   }
   return true;
@@ -740,6 +789,7 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explic
     return { error: `Translated action type "${type}" must match requested type "${requestedType}"` };
   }
 
+  const categories = normalizeNsfwCategoryMap(nsfwSwitches.nsfwCategories);
   const clean = { type };
   for (const key of QUANTITATIVE_OVERRIDE_KEYS) {
     if (rawAction[key] !== undefined) clean[key] = rawAction[key];
@@ -756,7 +806,7 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explic
     delete clean.mealKind;
     delete clean.bilateral;
     if (type === 'exercise') delete clean.exertion;
-  } else if (type === 'express_milk' || type === 'breastfeed') {
+  } else if (categories.nsfwLactation.includes(type)) {
     delete clean.volumeMl;
     delete clean.energyKcal;
     delete clean.carbohydrateG;
@@ -913,6 +963,7 @@ export function createBodyActionTranslator({
     explicitConstraints = {},
     nsfwSexualEnabled = false,
     nsfwLactationEnabled = false,
+    nsfwCategories = null,
   }, exec) {
     const llm = tryGetService(ctx, 'llm');
     if (!llm || typeof llm.stream !== 'function') {
@@ -931,14 +982,23 @@ export function createBodyActionTranslator({
       };
     }
 
+    // 分类来源：已装载模块聚合的 nsfwActionCategories（经 Gateway 暴露）；
+    // 宿主拿不到元数据时回退调用方传入或静态导出。与静态导出的一致性由
+    // assertNsfwCategoriesAligned 校验（测试与宿主侧使用，模块声明为准），
+    // 不在此处硬失败：模块卸载或 DLC 追加动作都不应让翻译官拒绝服务。
+    const categories = gateway?.getNsfwActionCategories?.() ?? (nsfwCategories ?? null);
+
     const { similar, recent } = await store.getReferences(type, description, {
       maxSimilar: config?.maxSimilarReferences ?? DEFAULT_SIMILAR_REFERENCE_LIMIT,
       maxRecent: config?.maxRecentReferences ?? DEFAULT_RECENT_REFERENCE_LIMIT,
     });
 
     const allowedQuantitativeTypes = TRANSLATABLE_ACTION_TYPES.filter(
-      (t) => (nsfwSexualEnabled || !NSFW_SEXUAL_ACTION_TYPES.includes(t))
-        && (nsfwLactationEnabled || !NSFW_LACTATION_ACTION_TYPES.includes(t)),
+      (t) => !nsfwCategoryBlocks(t, {
+        nsfwSexual: nsfwSexualEnabled,
+        nsfwLactation: nsfwLactationEnabled,
+        nsfwCategories: categories,
+      }),
     );
     const system = buildTranslatorSystemPrompt({
       nsfwSexualEnabled,
@@ -1013,6 +1073,7 @@ export function createBodyActionTranslator({
         const parsed = parseTranslatedResult(collected, type, {
           nsfwSexual: nsfwSexualEnabled,
           nsfwLactation: nsfwLactationEnabled,
+          nsfwCategories: categories,
         }, explicitConstraints);
         if (parsed.actions) {
           return parsed.tasteFeedback

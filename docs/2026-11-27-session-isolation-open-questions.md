@@ -52,10 +52,11 @@
     - **方案 C**：排查目标 DSH 宿主版本是否支持按会话/按 Agent 过滤或注册工具 Schema，从宿主侧彻底隔离工具定义。
 
 ### 问题 3：新增可扩展身体部件的动作级 `nsfw` 声明能力
-- **现状**：
+- **现状（2026-12-01 已实现第一半：模块自带元数据，替掉主仓硬编码白名单）**：
   - 扩展部件在 `sensations[key]` 里已经支持 `nsfw: true` 字段，`interoception`、`brainNotify` 和 `body_state` 会自动受 `nsfw` 开关门控。
-  - 但动作层面，`NSFW_ACTION_TYPES` / `NSFW_ACTIONS` 目前是硬编码的 4 个字符串（`sex`、`orgasm`、`express_milk`、`breastfeed`，位于 `action-translator.js`、`gateway/actions.js`）。
-- **待思考**：如果后续新建的身体部件本身带有需要受 `nsfw` 门控的新动作（而不是归入上述 4 个名字），是否需要让器官模块直接声明诸如 `export const nsfwActionTypes = [...]` 或动作元数据，使 `gateway/actions.js`、`action-translator.js` 与 `tools.js` 自动按该身体 `nsfw` 开关门控，而不必每次修改核心白名单？
+  - 动作层面：器官模块现在可以导出 `nsfwActionCategories`（`{ nsfwSexual: [...] }` / `{ nsfwLactation: [...] }`，键只允许这两个类别，动作必须同时出现在本模块 `actionTypes`，违规装载报错）。`gateway/actions.js` 不再只靠硬编码白名单：以内置基线（`sex`/`orgasm`→`nsfwSexual`、`express_milk`/`breastfeed`→`nsfwLactation`）为初始集，模块装载后按类别**聚合取并集**，403、`/capabilities` 过滤与翻译官类别剔除三个消费点全部走聚合源（翻译官经 `gateway.getNsfwActionCategories()` 读取；静态 `NSFW_*_ACTION_TYPES` 导出保留兜底，`assertNsfwCategoriesAligned` 校验与模块声明一致、不一致时以模块声明为准）。
+  - **聚合语义**：模块未声明 `nsfwActionCategories` 的动作不受门控（与拆分前对第三方扩展动作的行为一致）；DLC/第三方模块要新增受门控动作，只需在自己模块里声明，不改主仓代码——这正是 2026-12-01 拍板的「本体 + DLC」拆仓模式的门控前置条件。等价性守卫：`test/gateway.nsfw-metadata.test.mjs`（内置模块声明与 M46 矩阵逐项对照、无声明动作不受门控、DLC 声明动作受门控、元数据形状校验）。
+  - 保留待思考（拆仓后半）：DLC 仓的清单如何与主仓 `body-modules.json` 组合加载（manifestPath 引用机制已具备），以及「未声明动作不受门控」在 DLC 模式下是否需要改为「DLC 清单默认全声明」。
 
 ### 问题 4：DSH 宿主内接入外部新工具时的交互边界
 - **现状**：
