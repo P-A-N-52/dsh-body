@@ -14,7 +14,7 @@ import {
 } from '../action-translator.js';
 import { startGateway } from '../gateway.js';
 import { apply } from '../index.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 import { counterSource } from '../test-support/models.mjs';
 import { registerBodyTools } from '../tools.js';
 
@@ -768,7 +768,9 @@ test('body_act returns digit-free tasteFeedback on intake without storing it, dr
   assert.equal(enumTypes.includes('breastfeed'), true);
 });
 
-test('body_act exposes sex.exertion in translator schema/prompt and supports orgasm.continueStimulation', async (t) => {
+test('body_act exposes sex.exertion in translator schema/prompt and supports orgasm.continueStimulation', {
+  skip: nsfwPackPresent() ? false : 'requires the dsh-body-nsfw pack (sexual-response organ not mounted)',
+}, async (t) => {
   const calls = [];
   const llm = {
     stream(options) {
