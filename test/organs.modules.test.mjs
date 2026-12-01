@@ -393,8 +393,8 @@ for (const { file, scriptCount, parameterCount, transferPartCount } of [
   { file: 'body-modules.json', scriptCount: 46, parameterCount: 41, transferPartCount: 15 },
   { file: 'body-modules.female.json', scriptCount: 49, parameterCount: 44, transferPartCount: 17 },
   { file: 'body-modules.male.json', scriptCount: 48, parameterCount: 43, transferPartCount: 15 },
-  { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 54, parameterCount: 48, transferPartCount: 19 },
-  { file: 'body-modules-nsfw.json', scriptCount: 1, parameterCount: 1, transferPartCount: 0 },
+  { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 54, parameterCount: 49, transferPartCount: 19 },
+  { file: 'body-modules-nsfw.json', scriptCount: 1, parameterCount: 2, transferPartCount: 0 },
 ]) {
   test(`${file} passes createFieldRegistry, parameter inventory, and transfer closure checks`, async () => {
     const manifestPath = join(root, file);

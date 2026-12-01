@@ -2,9 +2,11 @@
  * 部位 `sexualResponse`：支持两性差异、睾酮/卵巢周期调制与性后余韵的性反应周期模块。
  * 本部位唯一写者；动作 `sex` / `orgasm` 受 `nsfwSexual` 门控（元数据
  * `nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] }` 由 Gateway 聚合，
- * 见 docs/gateway-and-scripts.md 第 3 节）。导出共享纯函数 `evaluateSexualRelease`
- * 与 `resolveEffectiveRefractoryMin` 供 `brain/autonomic.ts`、`brain/reward.ts`
- * 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。
+ * 见 docs/gateway-and-scripts.md 第 3 节）。共享纯函数 `evaluateSexualRelease`
+ * 与 `resolveEffectiveRefractoryMin` 已上移主仓共享模块 `lib/sexual-release.js`
+ * （判据被奖赏/自主神经/肌肉/子宫等非 NSFW 模块消费），本部位与
+ * `brain/autonomic.ts`、`brain/reward.ts`、`skeletal-muscle/activity.ts`、
+ * `uterus/uterus.ts` 一并经该实现同轮判别高潮。
  *
  * 差异与余韵（design）：
  * - 男性（`testes` 加载）与中性身体保留 `refractoryMin`（20 min）基础不应期，高 PRL（>14 ng/mL）
@@ -13,7 +15,13 @@
  *   （`femalePostOrgasmPauseMin`），持续刺激可连续唤起与多次高潮，刺激停止后平滑进入
  *   `resolution` 与温热余韵 `afterglowMm`（高潮跃升至 80 mm，半衰期 22 min）。
  */
+import {
+  evaluateSexualRelease,
+  orgasmAllowedMm,
+} from '../../../lib/sexual-release.js';
 import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+
+export { evaluateSexualRelease, resolveEffectiveRefractoryMin } from '../../../lib/sexual-release.js';
 
 export const id = 'sexualResponse';
 export const actionTypes = ['sex', 'orgasm'];
@@ -78,14 +86,7 @@ const resolutionHalfTimeMin = requireParameter(
   parameters,
   'sexualResponse.resolutionHalfTimeMin',
 );
-const orgasmAllowedMm = requireParameter(parameters, 'sexualResponse.orgasmAllowedMm');
-const orgasmForcedMm = requireParameter(parameters, 'sexualResponse.orgasmForcedMm');
 const orgasmDurationMin = requireParameter(parameters, 'sexualResponse.orgasmDurationMin');
-const refractoryMin = requireParameter(parameters, 'sexualResponse.refractoryMin');
-const femalePostOrgasmPauseMin = requireParameter(
-  parameters,
-  'sexualResponse.femalePostOrgasmPauseMin',
-);
 const afterglowHalfTimeMin = requireParameter(parameters, 'sexualResponse.afterglowHalfTimeMin');
 const stimulusHalfSaturation = requireParameter(
   parameters,
@@ -154,69 +155,6 @@ function sexReplacement(
   }
 
   return { remainingSexMin: durationMin, sexIntensity: intensity };
-}
-
-export function resolveEffectiveRefractoryMin({
-  ovaries,
-  testes,
-  pituitary,
-}: {
-  ovaries?: unknown;
-  testes?: unknown;
-  pituitary?: Readonly<PituitaryReading> | undefined;
-}): number {
-  const isFemaleProfile = ovaries !== undefined && ovaries !== null && (testes === undefined || testes === null);
-  if (isFemaleProfile) {
-    return femalePostOrgasmPauseMin;
-  }
-  const prolactinNgMl = Math.max(0, finiteOr(pituitary?.prolactinNgMl, 8));
-  const prlProlongationMin = clamp((prolactinNgMl - 14) * 0.5, 0, 15);
-  return refractoryMin + prlProlongationMin;
-}
-
-export function evaluateSexualRelease({
-  prevSexual,
-  ovaries,
-  testes,
-  pituitary,
-  actions,
-  simulatedSeconds,
-}: {
-  prevSexual: Readonly<SavedSexualResponseState> | undefined;
-  ovaries?: unknown;
-  testes?: unknown;
-  pituitary?: Readonly<PituitaryReading> | undefined;
-  actions: readonly Action[];
-  simulatedSeconds: number;
-}): {
-  voluntaryRelease: boolean;
-  forcedRelease: boolean;
-  released: boolean;
-  refractory: boolean;
-  effectiveRefractoryMin: number;
-} {
-  const simMin = finiteOr(simulatedSeconds, 0) / 60;
-  const prevArousal = clamp(finiteOr(prevSexual?.arousalMm, 0), 0, 100);
-  const lastOrgasmAtSimMin = savedOrgasmMinute(prevSexual?.lastOrgasmAtSimMin);
-  const sincePreviousOrgasm = lastOrgasmAtSimMin === null
-    ? Number.POSITIVE_INFINITY
-    : simMin - lastOrgasmAtSimMin;
-  const effectiveRefractoryMin = resolveEffectiveRefractoryMin({ ovaries, testes, pituitary });
-  const refractory = sincePreviousOrgasm < effectiveRefractoryMin;
-  const nsfwEnabled = getNsfwSexualSetting() !== false;
-
-  const voluntaryRelease = nsfwEnabled
-    && !refractory
-    && hasOrgasmAction(actions)
-    && prevArousal >= orgasmAllowedMm;
-  const forcedRelease = nsfwEnabled && !refractory && prevArousal >= orgasmForcedMm;
-  return {
-    voluntaryRelease,
-    forcedRelease,
-    released: voluntaryRelease || forcedRelease,
-    refractory,
-    effectiveRefractoryMin,
-  };
 }
 
 export function heartbeat(io: IO): void {

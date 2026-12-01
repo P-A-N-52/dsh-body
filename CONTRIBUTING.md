@@ -12,7 +12,7 @@
 ## 建模、参数与证据
 
 1. **先问必要性。** 谁消费这个信号？有什么证据？是否破坏轮初快照、单写者或模块可替换性？没有消费者的差异不建模；省略的能力应明确写进器官 README，不用空字段冒充实现。
-2. **脚本写通用模型，参数和场景分开。** 可调值放脚本同目录的 `*.parameters.json`，保留 `unit`、`status`、`source`、`range`，用 [`lib/parameters.js`](lib/parameters.js) 只读加载，改后重启。缺失参数用 `unset` / `null`，不填 `0`；具体餐、个体和实验条件不要硬编码到方程里。
+2. **脚本写通用模型，参数和场景分开。** 可调值放脚本同目录的 `*.parameters.json`（跨器官共享、不隶属某个器官目录的判据参数放 `lib/`，现有一份 `lib/sexual-release.parameters.json` 由 `lib/sexual-release.js` 加载），保留 `unit`、`status`、`source`、`range`，用 [`lib/parameters.js`](lib/parameters.js) 只读加载，改后重启。缺失参数用 `unset` / `null`，不填 `0`；具体餐、个体和实验条件不要硬编码到方程里。
 3. **在脚本开头交代来源。** 标明 `source_id` / citekey、证据笔记路径、原文定位，以及它支撑的方程、参数和不能推出的结论。来源登记到[共享证据台账](organs/human-organs/references/source-index.csv)，记录格式见[字段字典](organs/human-organs/references/m1-data-dictionary.md)。
 4. **标清量纲和证据边界。** 写明定义、单位、时间原点和是否是代理量。区分论文直接报告的 `reported`、推算的 `derived` 和工程策略 `policy`。`design` 是工程假设，`fitted_dev` 是开发数据拟合；见过结果的数据不能称为独立验证。通知阈值和冷却时间是策略，不是生理常数。
 

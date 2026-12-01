@@ -35,26 +35,13 @@
 | `muscleGlucose.insulinSensitivity` | `1` | `1` | `design` | 无 | 读取：`glucose-uptake-core.ts`。消费入口：[`glucose-uptake.ts`](glucose-uptake.ts)、[`glucose-uptake.no-limbs.ts`](glucose-uptake.no-limbs.ts)。 |
 | `muscleGlucose.exerciseUptakeRateGPerMin` | `0.15` | `g/min` | `design` | `weightKg / 75` | 读取：`glucose-uptake-core.ts`。消费入口：[`glucose-uptake.ts`](glucose-uptake.ts)、[`glucose-uptake.no-limbs.ts`](glucose-uptake.no-limbs.ts)。 |
 
-### response.parameters.json（共享）
-
-参数文件：[`response.parameters.json`](../sexual-response/response.parameters.json)。入口及清单：[`activity.ts`](activity.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`response.ts`](../sexual-response/response.ts)。
-
-`nsfw: false` 时 Gateway 拒绝新 `sex` / `orgasm` 动作，模块不发生主动或自动释放。下游 `body_state` 的性反应文案与内感受的相关输入也受门控；这不清除存档。`response.ts` 仍推进已有活动计时、唤起与阶段，并衰减已有余韵。参数覆盖不打开门控。
-
-| 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
-| --- | ---: | --- | --- | --- | --- |
-| `sexualResponse.orgasmAllowedMm` | `70` | `mm` | `design` | 无 | 主动释放要求门控开启；该阈值也参与旧的尝试阻断标记处理。 |
-| `sexualResponse.orgasmForcedMm` | `95` | `mm` | `design` | 无 | 自动释放要求门控开启且未处于不应期。 |
-| `sexualResponse.refractoryMin` | `20` | `min` | `design` | 无 | 其余清单分支的不应期基线，另有 PRL 影响。 |
-| `sexualResponse.femalePostOrgasmPauseMin` | `2` | `min` | `design` | 无 | 有卵巢且无睾丸时的停顿分支。 |
-
 <!-- organ-parameters:end -->
 
 ## 1. 脚本与部位
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `activity.ts` | `physicalActivity` | `remainingExerciseMin`、`intensity` | 自己的轮初状态；轮初 `sexualResponse` / `ovaries` / `testes` / `pituitary`（经 `evaluateSexualRelease`）；`io.actions` 中的 `exercise` / `sex` / `stop_exercise` / `sleep` / `orgasm`；`io.dt`、`io.simulatedSeconds` | 无 |
+| `activity.ts` | `physicalActivity` | `remainingExerciseMin`、`intensity` | 自己的轮初状态；轮初 `sexualResponse` / `ovaries` / `testes` / `pituitary`（经共享 `evaluateSexualRelease`，位于 [`lib/sexual-release.js`](../../../lib/sexual-release.js)，判据参数在 `lib/sexual-release.parameters.json`）；`io.actions` 中的 `exercise` / `sex` / `stop_exercise` / `sleep` / `orgasm`；`io.dt`、`io.simulatedSeconds` | 无（共享判据参数在 `lib/sexual-release.parameters.json`） |
 | `glucose-uptake.ts` / `glucose-uptake.no-limbs.ts` | `muscleGlucose` | `uptakeRequestG`、`uptakeG` | 自己的轮初状态；轮初 `glucose.excessMassG` / `concentrationMgDl`（未加载 glucose 时按 0）、`pancreasEndocrine.insulinPmolL / 60`（未加载胰腺时归一化因子按 1）、`physicalActivity.remainingExerciseMin` / `intensity`（可选）；各区域是否存在；`io.dt` | `glucose-uptake.parameters.json` |
 | `regions/head.ts` | `muscleHead` | `uptakeG`、`glycogenG`、`glycogenConsumedG` | 自己的轮初状态；`muscleGlucose.glycogenG`（仅旧档迁移）、`physicalActivity`；`io.dt` | `glucose-uptake.parameters.json` |
 | `regions/trunk.ts` | `muscleTrunk` | 同上 | 同上 | 同上 |

@@ -40,19 +40,6 @@
 | `uterus.contractionHalfTimeMin` | `4` | `min` | `design` | 无 | 仅性反应门控开启时参与。 |
 | `uterus.congestionHalfTimeMin` | `12` | `min` | `design` | 无 | 仅性反应门控开启时参与，且仅用于回落。 |
 
-### response.parameters.json（共享）
-
-参数文件：[`response.parameters.json`](../sexual-response/response.parameters.json)。入口及清单：[`uterus.ts`](uterus.ts)（[女性](../../../body-modules.female.json)）。读取脚本：[`response.ts`](../sexual-response/response.ts)。
-
-`nsfw: false` 时 Gateway 拒绝新 `sex` / `orgasm` 动作，模块不发生主动或自动释放。下游 `body_state` 的性反应文案与内感受的相关输入也受门控；这不清除存档。`response.ts` 仍推进已有活动计时、唤起与阶段，并衰减已有余韵。参数覆盖不打开门控。
-
-| 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
-| --- | ---: | --- | --- | --- | --- |
-| `sexualResponse.orgasmAllowedMm` | `70` | `mm` | `design` | 无 | 主动释放要求门控开启；该阈值也参与旧的尝试阻断标记处理。 |
-| `sexualResponse.orgasmForcedMm` | `95` | `mm` | `design` | 无 | 自动释放要求门控开启且未处于不应期。 |
-| `sexualResponse.refractoryMin` | `20` | `min` | `design` | 无 | 其余清单分支的不应期基线，另有 PRL 影响。 |
-| `sexualResponse.femalePostOrgasmPauseMin` | `2` | `min` | `design` | 无 | 有卵巢且无睾丸时的停顿分支。 |
-
 <!-- organ-parameters:end -->
 
 ## 1. 脚本与部位
@@ -61,7 +48,7 @@
 | --- | --- | --- | --- | --- |
 | `uterus.ts` | `uterus` | `endometriumRelative`、`crampMm`、`bleedingRequestMl`、`bleedingMl`、`contractionMm`、`pelvicCongestionMm` | 自己的轮初状态；轮初 `ovaries`（`cycleDay` / `phase` / `estradiolPmolL` / `progesteroneNmolL`）、`sexualResponse`、`testes`、`pituitary`、`io.actions`、`io.dt`、`io.simulatedSeconds` | `uterus.parameters.json` |
 
-- `actionTypes = []`；不主动触发动作或通知；通过共享 `evaluateSexualRelease`（与 `sexualResponse` 同口径）与 `pituitary.oxytocinPgMl`、`sexualResponse.arousalMm` 同步响应性反应（受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`）。
+- `actionTypes = []`；不主动触发动作或通知；通过共享 `evaluateSexualRelease`（主仓共享模块 [`lib/sexual-release.js`](../../../lib/sexual-release.js)，与 `sexualResponse` 同口径）与 `pituitary.oxytocinPgMl`、`sexualResponse.arousalMm` 同步响应性反应（受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`）。
 - `bleedingMl` 只由 `transferIn` 增加；本脚本每轮先归 0。
 
 ## 2. 字段与单位

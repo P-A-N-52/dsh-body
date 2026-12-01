@@ -2,11 +2,11 @@
 
 **功能标签：** 神经、生殖（性反应周期薄切片；支持性别分化）。
 
-`sexual-response/response.ts` 维护 `sexualResponse` 部位，接收 `sex { durationMin, intensity, exertion? }` 与 `orgasm { continueStimulation?: boolean }`，按 `rest` / `excitement` / `plateau` / `orgasm` / `refractory` / `resolution` 推进，并输出 `afterglowMm`（高潮后温热余韵，峰值 `80 mm`，22 min 半衰期）及共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin` 供 `brain/autonomic.ts`、`brain/reward.ts`、`skeletal-muscle/activity.ts` 与 `uterus/uterus.ts` 在同轮基于轮初快照同步判别高潮。模块自带动作门控元数据 `nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] }`（`response.ts` 导出），Gateway 装载后据此把两个动作聚合进 `nsfwSexual` 类别（见 [`docs/gateway-and-scripts.md`](../../../docs/gateway-and-scripts.md) 第 3 节）。
+`sexual-response/response.ts` 维护 `sexualResponse` 部位，接收 `sex { durationMin, intensity, exertion? }` 与 `orgasm { continueStimulation?: boolean }`，按 `rest` / `excitement` / `plateau` / `orgasm` / `refractory` / `resolution` 推进，并输出 `afterglowMm`（高潮后温热余韵，峰值 `80 mm`，22 min 半衰期）。共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin` 位于主仓共享模块 `lib/sexual-release.js`（判据 4 项参数在 `lib/sexual-release.parameters.json`）：本部位与 `brain/autonomic.ts`、`brain/reward.ts`、`skeletal-muscle/activity.ts`、`uterus/uterus.ts` 经同一实现在同轮基于轮初快照同步判别高潮。模块自带动作门控元数据 `nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm'] }`（`response.ts` 导出），Gateway 装载后据此把两个动作聚合进 `nsfwSexual` 类别（见 [`docs/gateway-and-scripts.md`](../../../docs/gateway-and-scripts.md) 第 3 节）。
 
 - **性别分化、周期耦合与低中强度饱和（design）：** 男性（`testes` 加载）与中性身体保留 `refractoryMin = 20 min` 基础不应期，并在 `pituitary.prolactinNgMl > 14 ng/mL` 时温和延长（`+0.5 × (PRL − 14)`，最多 `+15 min`）；女性（加载 `ovaries` 且无 `testes`）取消固定 20 min 绝对不应期，仅保留 `femalePostOrgasmPauseMin = 2 min` 防连跳短停顿，持续刺激可连续唤起与多次高潮，高含 E2 / 排卵窗口对目标与上升速率给出柔和 `[0.9, 1.15]` 正向增益。唤醒稳态目标通过双曲饱和曲线（`stimulusHalfSaturation = 0.022`、`stimulusFloorWeight = 0.77`，潜伏期量级参考 `SRC-LEVIN-1985`，两项形状系数属工程 `design` 占位）使持续温和刺激（如 `intensity = 0.25–0.40`）亦可随时间越过 `70 mm` 门槛，而极微弱试探性接触（`0.05–0.10`）仍停留在门槛下。
 
-**状态口径。** 当前实现：脚本与参数在 `organs/human-organs/sexual-response/`，由独立 NSFW 清单 `body-modules-nsfw.json`（DLC 包，与主清单同目录时自动合并装载；拉取 NSFW 包前不加载）注册，脂质预设自带本条目；主清单口径为根 43 部位 / 39 份唯一参数文件，女性 46 / 42，男性 45 / 41。10 项参数均标 `design`（含 `stimulusHalfSaturation` 与 `stimulusFloorWeight` 两项工程假设/占位）；PRL 性后饱和方向参考 `SRC-KRUGER-2003`，唤醒潜伏期量级参考 `SRC-LEVIN-1985`；尚未做真实 DSH 会话或临床验证。
+**状态口径。** 当前实现：脚本与 heartbeat 专属参数在 `organs/human-organs/sexual-response/`，由独立 NSFW 清单 `body-modules-nsfw.json`（DLC 包，与主清单同目录时自动合并装载；拉取 NSFW 包前不加载）注册，脂质预设自带本条目；主清单口径为根 46 部位 / 41 份唯一参数文件（含共享 `lib/sexual-release.parameters.json`），女性 49 / 44，男性 48 / 43。本器官 6 项参数与共享判据 4 项参数均标 `design`（含 `stimulusHalfSaturation` 与 `stimulusFloorWeight` 两项工程假设/占位）；PRL 性后饱和方向参考 `SRC-KRUGER-2003`，唤醒潜伏期量级参考 `SRC-LEVIN-1985`；尚未做真实 DSH 会话或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -23,24 +23,18 @@
 
 ### response.parameters.json
 
-参数文件：[`response.parameters.json`](response.parameters.json)。入口及清单：[`autonomic.ts`](../brain/autonomic.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`reward.ts`](../brain/reward.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`activity.ts`](../skeletal-muscle/activity.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`uterus.ts`](../uterus/uterus.ts)（[女性](../../../body-modules.female.json)）；[`response.ts`](response.ts)（[可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`response.ts`](response.ts)。
+参数文件：[`response.parameters.json`](response.parameters.json)。入口及清单：[`response.ts`](response.ts)（[可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`response.ts`](response.ts)。
 
 `nsfw: false` 时 Gateway 拒绝新 `sex` / `orgasm` 动作，模块不发生主动或自动释放。下游 `body_state` 的性反应文案与内感受的相关输入也受门控；这不清除存档。`response.ts` 仍推进已有活动计时、唤起与阶段，并衰减已有余韵。参数覆盖不打开门控。
 
-共享脚本各入口消费的键不完全相同，以逐行标出的消费入口为准。
-
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `sexualResponse.arousalHalfTimeMin` | `5` | `min` | `design` | 无 | 目标高于当前唤起值时使用；旧档剩余活动仍可能驱动此路径。消费入口：[`response.ts`](response.ts)。 |
-| `sexualResponse.resolutionHalfTimeMin` | `15` | `min` | `design` | 无 | 目标不高于当前值时使用，关闭门控后仍影响已有唤起的回落。消费入口：[`response.ts`](response.ts)。 |
-| `sexualResponse.orgasmAllowedMm` | `70` | `mm` | `design` | 无 | 主动释放要求门控开启；该阈值也参与旧的尝试阻断标记处理。消费入口：[`autonomic.ts`](../brain/autonomic.ts)、[`reward.ts`](../brain/reward.ts)、[`activity.ts`](../skeletal-muscle/activity.ts)、[`uterus.ts`](../uterus/uterus.ts)、[`response.ts`](response.ts)。 |
-| `sexualResponse.orgasmForcedMm` | `95` | `mm` | `design` | 无 | 自动释放要求门控开启且未处于不应期。消费入口：[`autonomic.ts`](../brain/autonomic.ts)、[`reward.ts`](../brain/reward.ts)、[`activity.ts`](../skeletal-muscle/activity.ts)、[`uterus.ts`](../uterus/uterus.ts)、[`response.ts`](response.ts)。 |
-| `sexualResponse.orgasmDurationMin` | `1` | `min` | `design` | 无 | 按已保留的释放时点判定阶段，不会因关闭门控抹去该时点。消费入口：[`response.ts`](response.ts)。 |
-| `sexualResponse.refractoryMin` | `20` | `min` | `design` | 无 | 其余清单分支的不应期基线，另有 PRL 影响。消费入口：[`autonomic.ts`](../brain/autonomic.ts)、[`reward.ts`](../brain/reward.ts)、[`activity.ts`](../skeletal-muscle/activity.ts)、[`uterus.ts`](../uterus/uterus.ts)、[`response.ts`](response.ts)。 |
-| `sexualResponse.femalePostOrgasmPauseMin` | `2` | `min` | `design` | 无 | 有卵巢且无睾丸时的停顿分支。消费入口：[`autonomic.ts`](../brain/autonomic.ts)、[`reward.ts`](../brain/reward.ts)、[`activity.ts`](../skeletal-muscle/activity.ts)、[`uterus.ts`](../uterus/uterus.ts)、[`response.ts`](response.ts)。 |
-| `sexualResponse.afterglowHalfTimeMin` | `22` | `min` | `design` | 无 | 无新释放时衰减已存余韵，关闭门控也不停止衰减。消费入口：[`response.ts`](response.ts)。 |
-| `sexualResponse.stimulusHalfSaturation` | `0.022` | `1` | `design` | 无 | 消费入口：[`response.ts`](response.ts)。 |
-| `sexualResponse.stimulusFloorWeight` | `0.77` | `1` | `design` | 无 | 消费入口：[`response.ts`](response.ts)。 |
+| `sexualResponse.arousalHalfTimeMin` | `5` | `min` | `design` | 无 | 目标高于当前唤起值时使用；旧档剩余活动仍可能驱动此路径。 |
+| `sexualResponse.resolutionHalfTimeMin` | `15` | `min` | `design` | 无 | 目标不高于当前值时使用，关闭门控后仍影响已有唤起的回落。 |
+| `sexualResponse.orgasmDurationMin` | `1` | `min` | `design` | 无 | 按已保留的释放时点判定阶段，不会因关闭门控抹去该时点。 |
+| `sexualResponse.afterglowHalfTimeMin` | `22` | `min` | `design` | 无 | 无新释放时衰减已存余韵，关闭门控也不停止衰减。 |
+| `sexualResponse.stimulusHalfSaturation` | `0.022` | `1` | `design` | 无 | — |
+| `sexualResponse.stimulusFloorWeight` | `0.77` | `1` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -48,7 +42,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `response.ts` | `sexualResponse` | `arousalMm`、`phase`、`remainingSexMin`、`sexIntensity`、`lastOrgasmAtSimMin`、`afterglowMm`、`lastAttemptedOrgasmAtSimMin`、`lastOrgasmBlockReason` | 自己的轮初状态；轮初 `testes.testosteroneRelative`、`ovaries`（E2/P4）、`pituitary.prolactinNgMl`；`io.actions`；`io.dt`；`io.simulatedSeconds`；`getNsfwSexualSetting()` | `response.parameters.json` |
+| `response.ts` | `sexualResponse` | `arousalMm`、`phase`、`remainingSexMin`、`sexIntensity`、`lastOrgasmAtSimMin`、`afterglowMm`、`lastAttemptedOrgasmAtSimMin`、`lastOrgasmBlockReason` | 自己的轮初状态；轮初 `testes.testosteroneRelative`、`ovaries`（E2/P4）、`pituitary.prolactinNgMl`；`io.actions`；`io.dt`；`io.simulatedSeconds`；`getNsfwSexualSetting()`；共享 `lib/sexual-release.js` | `response.parameters.json`；共享判据 `lib/sexual-release.parameters.json` |
 
 ## 2. 字段与单位
 
@@ -132,9 +126,9 @@ phase = sinceOrgasm < orgasmDurationMin           ? 'orgasm'
 
 ## 5. 参数、消费者与证据
 
-同目录 `response.parameters.json`（10 项 `design`，无 `validated`）：`arousalHalfTimeMin = 5`、`resolutionHalfTimeMin = 15`、`orgasmAllowedMm = 70`、`orgasmForcedMm = 95`、`orgasmDurationMin = 1`、`refractoryMin = 20`、`femalePostOrgasmPauseMin = 2`、`afterglowHalfTimeMin = 22`、`stimulusHalfSaturation = 0.022`（工程占位）、`stimulusFloorWeight = 0.77`（工程占位）。
+同目录 `response.parameters.json`（6 项 `design`，无 `validated`）：`arousalHalfTimeMin = 5`、`resolutionHalfTimeMin = 15`、`orgasmDurationMin = 1`、`afterglowHalfTimeMin = 22`、`stimulusHalfSaturation = 0.022`（工程占位）、`stimulusFloorWeight = 0.77`（工程占位）。共享判据 4 项参数（`orgasmAllowedMm = 70`、`orgasmForcedMm = 95`、`refractoryMin = 20`、`femalePostOrgasmPauseMin = 2`，均 `design`）随共享实现在主仓 `lib/sexual-release.parameters.json`。
 
-- `brain/reward.ts`、`brain/autonomic.ts`、`skeletal-muscle/activity.ts`、`uterus/uterus.ts` 与 `sexualResponse` 同轮调用 `evaluateSexualRelease`：一次释放同时引发自主交感脉冲（而后转入副交感余韵反弹）、中枢 `hedonicMm` / `satietyMm` 跃升（高 PRL 持续抑制性冲动）、子宫高潮收缩 `contractionMm`，以及默认结束配对的性活动体力负载。
+- `lib/sexual-release.js` 导出共享纯函数 `evaluateSexualRelease` 与 `resolveEffectiveRefractoryMin`；`brain/reward.ts`、`brain/autonomic.ts`、`skeletal-muscle/activity.ts`、`uterus/uterus.ts` 与 `sexualResponse` 经同一实现同轮调用：一次释放同时引发自主交感脉冲（而后转入副交感余韵反弹）、中枢 `hedonicMm` / `satietyMm` 跃升（高 PRL 持续抑制性冲动）、子宫高潮收缩 `contractionMm`，以及默认结束配对的性活动体力负载。判据参数的个体覆盖同样走存档顶层 `parameters`。
 - `brainNotify` 以会话 `lastOrgasmAtSimMin` 与 `lastAttemptedOrgasmAtSimMin` 分别发射高潮事件通知及受阻原因（`below_threshold` / `refractory`）边沿 `context` 反馈；`body_state` 区分 5 档渐进性唤醒文本并保留 3 min 受阻原因说明。
 - 文献笔记：[`references/notes/kruger-2003.md`](references/notes/kruger-2003.md)（`SRC-KRUGER-2003`）、[`references/notes/levin-1985.md`](references/notes/levin-1985.md)（`SRC-LEVIN-1985`）、[`../ovaries/references/notes/roney-2013.md`](../ovaries/references/notes/roney-2013.md) 与 [`../brain/references/notes/oei-2012.md`](../brain/references/notes/oei-2012.md)。
 - 未建模解剖细节、伴侣关系、性病、受孕、个体临床功能障碍；离线单元与真实 Gateway 测试仅作工程模型校验，不称 `validated`。

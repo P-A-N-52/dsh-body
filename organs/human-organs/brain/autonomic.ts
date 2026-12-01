@@ -17,7 +17,7 @@ import {
   getDefaultCoreBaselineC, getNsfwLactationSetting, getNsfwSexualSetting, getThermalProfile,
   hasParameterOverride, loadParameters, requireParameter,
 } from '../../../lib/parameters.js';
-import { evaluateSexualRelease } from '../sexual-response/response.ts';
+import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 import {
   evaluateSleepTransition,
   evaluateSleepWakeSignals,

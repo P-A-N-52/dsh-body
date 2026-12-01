@@ -15,7 +15,9 @@ const parametersUrl = new URL(
   '../organs/human-organs/sexual-response/response.parameters.json',
   import.meta.url,
 );
+const releaseParametersUrl = new URL('../lib/sexual-release.parameters.json', import.meta.url);
 const parameterFile = JSON.parse(readFileSync(parametersUrl, 'utf8'));
+const releaseParameterFile = JSON.parse(readFileSync(releaseParametersUrl, 'utf8'));
 
 function round({
   state,
@@ -87,14 +89,12 @@ test('the response parameters are design defaults with no source', () => {
   assert.equal(parameterFile.schemaVersion, 1);
   assert.equal(parameterFile.owner, 'sexualResponse');
 
+  // 释放判据所需的 4 项参数已上移 lib/sexual-release.parameters.json（见下方释放判据测试）；
+  // 本文件只保留 response.ts heartbeat 专属的 6 项。
   const expected = {
     'sexualResponse.arousalHalfTimeMin': { unit: 'min', value: 5 },
     'sexualResponse.resolutionHalfTimeMin': { unit: 'min', value: 15 },
-    'sexualResponse.orgasmAllowedMm': { unit: 'mm', value: 70 },
-    'sexualResponse.orgasmForcedMm': { unit: 'mm', value: 95 },
     'sexualResponse.orgasmDurationMin': { unit: 'min', value: 1 },
-    'sexualResponse.refractoryMin': { unit: 'min', value: 20 },
-    'sexualResponse.femalePostOrgasmPauseMin': { unit: 'min', value: 2 },
     'sexualResponse.afterglowHalfTimeMin': { unit: 'min', value: 22 },
     'sexualResponse.stimulusHalfSaturation': { unit: '1', value: 0.022 },
     'sexualResponse.stimulusFloorWeight': { unit: '1', value: 0.77 },
@@ -115,14 +115,41 @@ test('the response parameters are design defaults with no source', () => {
   assert.deepEqual(loadParameters(parametersUrl), {
     'sexualResponse.arousalHalfTimeMin': 5,
     'sexualResponse.resolutionHalfTimeMin': 15,
-    'sexualResponse.orgasmAllowedMm': 70,
-    'sexualResponse.orgasmForcedMm': 95,
     'sexualResponse.orgasmDurationMin': 1,
-    'sexualResponse.refractoryMin': 20,
-    'sexualResponse.femalePostOrgasmPauseMin': 2,
     'sexualResponse.afterglowHalfTimeMin': 22,
     'sexualResponse.stimulusHalfSaturation': 0.022,
     'sexualResponse.stimulusFloorWeight': 0.77,
+  });
+});
+
+test('the shared release-criterion parameters keep their design defaults in lib', () => {
+  assert.equal(releaseParameterFile.schemaVersion, 1);
+  assert.equal(releaseParameterFile.owner, 'sexualResponse');
+
+  const expected = {
+    'sexualResponse.orgasmAllowedMm': { unit: 'mm', value: 70 },
+    'sexualResponse.orgasmForcedMm': { unit: 'mm', value: 95 },
+    'sexualResponse.refractoryMin': { unit: 'min', value: 20 },
+    'sexualResponse.femalePostOrgasmPauseMin': { unit: 'min', value: 2 },
+  };
+  const byId = Object.fromEntries(
+    releaseParameterFile.parameters.map((parameter) => [parameter.id, parameter]),
+  );
+  assert.deepEqual(Object.keys(byId).sort(), Object.keys(expected).sort());
+
+  for (const [parameterId, { unit, value }] of Object.entries(expected)) {
+    const parameter = byId[parameterId];
+    assert.equal(parameter.unit, unit, parameterId);
+    assert.equal(parameter.value, value, parameterId);
+    assert.equal(parameter.status, 'design', parameterId);
+    assert.equal(parameter.source, null, parameterId);
+  }
+
+  assert.deepEqual(loadParameters(releaseParametersUrl), {
+    'sexualResponse.orgasmAllowedMm': 70,
+    'sexualResponse.orgasmForcedMm': 95,
+    'sexualResponse.refractoryMin': 20,
+    'sexualResponse.femalePostOrgasmPauseMin': 2,
   });
 });
 

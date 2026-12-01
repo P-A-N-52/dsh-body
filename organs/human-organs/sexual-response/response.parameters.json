@@ -21,24 +21,6 @@
       "note": "目标为 0（活动结束或不应期）时唤醒下降的半时；design"
     },
     {
-      "id": "sexualResponse.orgasmAllowedMm",
-      "unit": "mm",
-      "value": 70,
-      "status": "design",
-      "range": [0, 100],
-      "source": null,
-      "note": "主动 orgasm 动作生效所需的轮初唤醒下限；design"
-    },
-    {
-      "id": "sexualResponse.orgasmForcedMm",
-      "unit": "mm",
-      "value": 95,
-      "status": "design",
-      "range": [0, 100],
-      "source": null,
-      "note": "无需动作的强制释放阈值（轮初唤醒 >= 该值）；design"
-    },
-    {
       "id": "sexualResponse.orgasmDurationMin",
       "unit": "min",
       "value": 1,
@@ -46,24 +28,6 @@
       "range": [0, 10],
       "source": null,
       "note": "记录高潮后 phase 保持 orgasm 的时长；design"
-    },
-    {
-      "id": "sexualResponse.refractoryMin",
-      "unit": "min",
-      "value": 20,
-      "status": "design",
-      "range": [0, 120],
-      "source": null,
-      "note": "男性（及中性基础）高潮后基础不应期；真实人群随年龄与高催乳素拉长；design"
-    },
-    {
-      "id": "sexualResponse.femalePostOrgasmPauseMin",
-      "unit": "min",
-      "value": 2,
-      "status": "design",
-      "range": [0, 30],
-      "source": null,
-      "note": "女性高潮后仅保留短暂 2 min 脉冲防连跳停顿，无男性固定长不应期，继续刺激可连续唤起与多次高潮；design"
     },
     {
       "id": "sexualResponse.afterglowHalfTimeMin",

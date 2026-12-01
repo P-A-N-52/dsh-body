@@ -14,7 +14,7 @@
  * - `pelvicCongestionMm`：随性唤起 `0.85 * arousalMm` 上升（4 min），停止后按 12 min 消退。
  */
 import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
-import { evaluateSexualRelease } from '../sexual-response/response.ts';
+import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 
 export const id = 'uterus';
 export const actionTypes: string[] = [];
