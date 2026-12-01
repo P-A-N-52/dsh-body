@@ -72,9 +72,9 @@ node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 
 ### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
 
-`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**同目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后，脚本路径按清单文件真实所在目录解析）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
+`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
 
-内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。拉取内容包 = clone 该仓到主仓同级目录，并在主仓根目录放符号链接（安装步骤见该仓 README；**当前本仓自带 `body-modules-nsfw.json` 与 `sexual-response/` 目录，仓内用户无需安装**——物理删除与切换分阶段进行：先解耦共享判据，再物理切换，届时本 README 同步更新）。
+内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**当前本仓（M52–M53 阶段）仍跟踪并内置 `body-modules-nsfw.json` 与 `sexual-response/` 目录并以此提供包功能，现有主仓里不要执行安装或卸载命令**（清单链接会 EEXIST，器官链接会嵌进现有目录成为悬空链接）——「clone 该仓 + 双符号链接」是隔离探针与 M55 物理切换（先在 M54 解耦共享判据，再物理删除内置文件）之后的约定，两个链接的相对目标深度不同、解析机制与命令见该仓 README。届时本 README 同步更新。
 
 装载后的行为仍受 `nsfwSexual` 门控（M46 语义不变）：**未拉包**（模块未装载）时 `sex` / `orgasm` 返回 `403`，文案为 "unavailable because its module is not loaded"（`nsfwModuleLoaded: false`）；**拉了包但开关关**时同样 `403`，文案为 "disabled when nsfwSexual is false"（`nsfwSexual: false`）。前者提示「能力不可用（未拉包）」，后者提示「能力未开启（开关关）」。
 
