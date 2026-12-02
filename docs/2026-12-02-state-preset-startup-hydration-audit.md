@@ -22,7 +22,7 @@
 
 当前参数有效值只有两级：**存档稀疏覆盖 > 模块参数文件**；温度 5 个 ID 是唯一的第三级：**存档有限数字 > 清单 `thermalDefaults` > 参数文件**（`lib/parameters.js:245-253`）。`profile` 没有“模块默认”以外的来源，也没有清单级或 `bodies.json` 级来源：缺键时逐键回落 `75 kg / 170 cm / null / null / false`（`lib/parameters.js:31-78`）。`nsfw*` 的回落链是 **存档分类开关 > 存档旧 `nsfw` > `startGateway` 默认**（`gateway.js:101-107`，Worker 侧 `gateway/body-worker.js:9-17`）。
 
-要点：`profile`、`parameters`、`nsfw*` 在 **Worker 导入任何器官之前**注入 `lib/parameters.js`（`gateway.js:239-244` → `gateway/runner.js:97-108` → `gateway/body-worker.js:9`）。器官在 import 时读参数和 profile，因此全局规则仍是“改配置要重启，无热切换”。`bodies.json` 的 `nsfw` 会被 `Boolean(...)` 强制成布尔（`multibody.js:164`、`index.js:176`），所以插件层已无法区分“未配置”和“显式 false”——这是预设若要作为 `nsfw` 默认值时必须绕开的一处语义缺口。
+要点：`profile`、`parameters`、`nsfw*` 在 **Worker 导入任何器官之前**注入 `lib/parameters.js`（`gateway.js:239-244` → `gateway/runner.js:97-108` → `gateway/body-worker.js:9`）。器官在 import 时读参数和 profile，因此全局规则仍是“改配置要重启，无热切换”。`bodies.json` 的 `nsfw` 会在 `resolveBodySpecs` 里被 `Boolean(...)` 强制成布尔（`multibody.js:164-166`），`index.js:175-177` 再原样传给 `startGateway` 的 `defaultNsfw*`；因此插件层已无法区分“未配置”和“显式 false”——这是预设若要作为 `nsfw` 默认值时必须绕开的一处语义缺口。
 
 ## 二、`withDefaults` 如何补缺失字段（当前实现）
 
@@ -48,12 +48,12 @@ function withDefaults(defaults, saved, label = 'body part') {
 - **嵌套普通对象** → 递归补缺；但存档该键是 `null`/数组/标量时不递归，原样保留。
 - **数组** → 只在整键缺失时克隆默认数组，已有数组不被合并或裁剪。
 - **部位不是对象**（`null`、数组、标量）→ 启动直接报 `Body part <id> is not an object`，不改原档。
-- **存档多余键** → 保留（`{...saved}` 起手）；未知顶层键与未加载部位也保留：`snapshot.parts` 是 `{ ...reconciled.snapshot.parts, ...loadedParts }`（`gateway/simulation.js:296-300`）。已实测“暂停启动的存档原样保留、未知顶层键保留”。
+- **存档多余键** → 保留（`{...saved}` 起手）；未知顶层键与未加载部位也保留：`snapshot.parts` 是 `{ ...reconciled.snapshot.parts, ...loadedParts }`（`gateway/simulation.js:297-300`）。已实测“暂停启动的存档原样保留、未知顶层键保留”。
 - **无法区分“旧档没有该键”和“旧档明确观测为 null”** → 这是关键限制：需要从历史推导的新字段（如分区肌糖原）**不能靠 `withDefaults` 迁移**，只能由模块自己读旧字段一次性迁移（`organs/human-organs/skeletal-muscle/regions/region-core.ts:141` 的 `readLegacyGlycogenShareG`），或由启动脚本（`initialize`）做，且必须自带幂等标记。
 
 ## 三、启动时序（当前实现，决定迁移测试的边界）
 
-1. `store.load()`（`gateway/checkpoint.js:413-424`）：读档 → `migrateCheckpoint`（`:201`）校验 `active`/`profile`/`parameters`/`nsfw*`/`boundSessionId` → v1 才走 `migrateV1`（`:31`） → `encodeCheckpoint`（`:221`）完整校验并限大小。非法档拒绝启动、不改原档。
+1. `store.load()`（`gateway/checkpoint.js:413-423`）：读档 → `migrateCheckpoint`（`:201`）校验 `active`/`profile`/`parameters`/`nsfw*`/`boundSessionId` → v1 才走 `migrateV1`（`:31`） → `encodeCheckpoint`（`:221`）完整校验并限大小。非法档拒绝启动、不改原档。
 2. `gateway.js:234-253`：`saved.active !== false` 时才 `runner.describe({ profile, parameters, nsfw* })` 装载模块；暂停档连模块都不加载。
 3. `simulation.restore`（`gateway/simulation.js:241`）：
    - `actions.reconcile`（`gateway/actions.js:393-421`）先把“已无处理者的待办动作”置 `failed`/`no-handler` 并移出批次；
@@ -63,7 +63,7 @@ function withDefaults(defaults, saved, label = 'body part') {
    - **暂停恢复**（`resumedFromPause`）或**休眠首启**（`dormantOnBoot`）→ 不补算，`wallTimeMs` 重锚（`:303-313`）；
    - 否则按 `catchUpMinutes` 补算（`:304` 分支 → `catchUp`）。
 4. **启动脚本**只在“无补算错误、无在途批次”时运行（`gateway/simulation.js:326-341`），且在补算**之后**——因此 `resetOnStart` 会覆盖补算刚提交的值（`test/organs.climate-thermal.test.mjs:339` 固定了这一语义）。
-5. 已实测：**休眠首启（`requireBinding` 且未绑定）会执行注水和启动脚本**，只是不调度心跳；暂停启动则完全不注水。`startup.hasSavedState`/`sinceCheckpointMs`/`resumedFromPause` 供启动脚本区分场景（`gateway/simulation.js:220-236`）。
+5. 已实测：**休眠首启（`requireBinding` 且未绑定）会执行注水和启动脚本**，只是不调度心跳；暂停启动则完全不注水。`startup.hasSavedState`/`sinceCheckpointMs`/`resumedFromPause` 供启动脚本区分场景（`gateway/simulation.js:222-237`）。
 
 ## 四、缺失部位 / 新字段 / 旧档迁移现状
 
@@ -113,13 +113,13 @@ function withDefaults(defaults, saved, label = 'body part') {
 
 ## 七、需要的启动迁移测试（按缺口排序）
 
-已有覆盖（不必重复）：v1→v2（`gateway.checkpoint.test.mjs:14`）、嵌套补缺/保留存档值（`:87`）、`profile`/`parameters` 往返与校验（`:206`）、`bodyFatPercent` 早校验（`:256`）、`nsfw*` 往返（`:265`）、旧气候/衣层（`organs.climate.test.mjs:128,154`）、发热归零（`organs.climate-thermal.test.mjs:339`）、`resetOnStart`（`organs.modules.test.mjs:593`）、分区肌糖原迁移（`organs.muscle-regions-gateway.test.mjs:335,387`）、暂停不注水（`gateway.activation.test.mjs:143`）、休眠不补算（`gateway.binding.test.mjs:40`）。
+已有覆盖（不必重复）：v1→v2（`test/gateway.checkpoint.test.mjs:14`）、嵌套补缺/保留存档值（`:87`）、`profile`/`parameters` 往返与校验（`:206`）、`bodyFatPercent` 早校验（`:256`）、`nsfw*` 往返（`:265`）、旧气候/衣层（`test/organs.climate.test.mjs:128,154`）、发热归零（`test/organs.climate-thermal.test.mjs:339`）、`resetOnStart`（`test/organs.modules.test.mjs:593`）、分区肌糖原迁移（`test/organs.muscle-regions-gateway.test.mjs:335,387`）、暂停不注水（`test/gateway.activation.test.mjs:143`）、休眠不补算（`test/gateway.binding.test.mjs:40`）。
 
 建议新增（写入任务所述两个测试文件即可覆盖大部分）：
 
 1. **`test/gateway.activation-recovery.test.mjs`：休眠首启执行启动脚本、绑定后首个在线轮看到已注水状态。** 现在只断言“不推进”，没有断言初始化器是否运行（本审计实测会运行）。固定这一语义，避免以后误改成“绑定后才注水”。
 2. **同文件：暂停档写入新模块后仍不注水；`active: true` 重启才按 `initialState` 补段。** 覆盖“暂停期间新增部位不产生半初始化状态”。
-3. **`test/dsh.multibody.test.mjs`：`bodies.json` 条目内联 `profile`/`parameters` 默认值（若采纳选项 A）。** 断言两具身体共用清单但各自有效 profile 不同（现有 `extensible-body.gateway.test.mjs:51` 已覆盖存档级差异，缺的是“无存档时由挂载配置提供”）；断言存档值覆盖挂载默认值；断言未知键仍被忽略、不报错。
+3. **`test/dsh.multibody.test.mjs`：`bodies.json` 条目内联 `profile`/`parameters` 默认值（若采纳选项 A）。** 断言两具身体共用清单但各自有效 profile 不同（现有 `test/extensible-body.gateway.test.mjs:51` 已覆盖存档级差异，缺的是“无存档时由挂载配置提供”）；断言存档值覆盖挂载默认值；断言未知键仍被忽略、不报错。
 4. **同文件：`nsfw*` 三级回落。** 具体断言“`bodies.json` 未写 `nsfwSexual` 时不应被 `Boolean(undefined)` 压成 false 覆盖预设/插件默认”——这需要先修 `multibody.js:164` 的强制转换，是选项 A 的前置条件。
 5. **`test/gateway.activation-recovery.test.mjs`：移除模块后的残部位与 `no-handler`。** 先启动含 `sexualResponse` 替身的清单并提交待办动作，再以无该模块的清单重启：残部位逐字段不变、动作 `failed`/`no-handler`、`/capabilities` 无对应动作、存档不被改写。这是 NSFW 拆仓后最常见的真实迁移路径，目前只有文档（`docs/gateway-and-scripts.md:26`）没有测试。
 6. **`test/gateway.checkpoint.test.mjs`（超出任务列出的两个文件，但最合适）：v1 档带顶层 `profile`/`parameters`/`nsfw*` 迁移后保留。** `migrateV1` 已展开这些键（`gateway/checkpoint.js:122-127`），但测试只覆盖无这些键的 v1。
