@@ -17,14 +17,15 @@
    一轮。硬塞进动作队列会把 2 MiB 存档很快吃满（见 §5 实测）。
 3. **对齐「轮初快照 + 整轮原子提交」的正确做法**：把 cue 的 ID 快照进 `activeBatch`，与
    `actionIds` 并列，但**只有实时轮**这样做；`applyBatch` 提交成功才删除，`failBatch` 保留
-   以便重试。补算轮（`catchUp`）从不携带 cue：恢复出的 `activeBatch` 先剥离 `cueIds` 回填
-   `pendingCueIds`，首个实时轮再投递（§3.2 决策 D2）。提交成功后另留一张**有界已提交去重表**
+   以便重试。补算轮（`catchUp`）从不携带 cue：在 `catchUp` 入口剥离恢复批次里的 `cueIds`
+   （视图级操作，pending 池不动），首个实时轮再投递（§3.2 决策 D2）。提交成功后另留一张**有界已提交去重表**
    （id + digest + 时间戳，独立上限与保留期），使「提交成功后重试」仍返回 200，而不是二次注入
-   （§3.4 决策 D1）。
+   （§3.2 决策 D1）。
 4. **NSFW 门控独立于动作类别表，但两个类别同规则。** `gateway/actions.js` 的 `gate` 以
    *动作类型* 为键；cue 不是动作，无法进入该集合。cue 自带 `category`（产生方提供的信任
    元数据，缺省 `null` 即不门控），`nsfwSexual` / `nsfwLactation` 分别判定并各自返回
-   `{ [category]: false }`；缺包时的判定复用动作侧同一信号源（§3.3）。
+   `{ [category]: false }`。**缺 NSFW 包时不 403**——cue 没有 handler 层，缺包时也没有任何
+   模块消费它，入队无害；理由与边界见 §3.3。
 5. **不建议新增模块元数据用于 cue 能力声明。** 与 `io.actions` 一样广播给所有模块、模块自行
    检查，是最小改动且与既有语义一致；元数据只能用于 `/capabilities` 广告，属于可选的后续收紧。
    **但要正视代价**：原始 cue `text` 会到达**每一个已装载模块**，这是有意的进程内信任边界
@@ -46,7 +47,7 @@
 | 原子提交 | `gateway/simulation.js:114-150` | `applyBatch` 统一写 `snapshot` / `pendingActionIds` / `actions` / `notifications` / `wallTimeMs`，`activeBatch` 置空 |
 | 失败保留 | `gateway/simulation.js:153-170` | `failBatch` 只增 `attempts`/`lastError`，批次与动作 ID 全部保留 |
 | 离线补算 | `gateway/simulation.js:172-220` | `catchUp` 逐轮 `makeBatch` + `suppressNotifications: true` |
-| 动作准入 | `gateway/actions.js:196-324` | 校验 → 幂等 → active/binding → NSFW → handler → 限流 → `effectiveAt` |
+| 动作准入 | `gateway/actions.js:196-324` | 400 校验 → 幂等 → fatal → paused → dormant → 绑定 → NSFW → handler → 限流 → `effectiveAt` → 202 |
 | 动作上限 | `gateway/actions.js:7,300-302` | `maxPendingActions = 1000`，超出 429 |
 | NSFW 门 | `gateway/actions.js:111-124,272-289` | `createCategoryGate.blocks(type, checkpoint)`，只吃动作类型 |
 | 存档 schema | `gateway/checkpoint.js:386-399` | `emptyCheckpoint` 无 cue 字段；`encodeCheckpoint:319-342` 校验 `activeBatch` |
@@ -65,16 +66,21 @@ io.cues === [ { id, type, text, category, atWallTimeMs } ]   // 永远存在，�
 ```
 
 - `id`：非空字符串，≤256（对齐 `maxActionIdLength`），用于幂等与审计。
-- `type`：`'thought' | 'output' | 'input'`，≤64。**权重不在这里**——`thought 1.0 / output 0.6 /
+- `type`：`'thought' | 'output' | 'input'` 三值枚举，**其它值 400**（§3.4 step 0）；旧文案的
+  「≤64」不再适用——枚举天然短于 `maxActionTypeLength`，长度检查留给实现兜底即可。
+  **权重不在这里**——`thought 1.0 / output 0.6 /
   input 0.3` 是生理建模参数，应放 sink 模块自己的 `*.parameters.json`（标 `design`），由模块
   按 `type` 映射。Gateway 不做语义解释，否则参数不可稀疏覆盖、不可替换。
-- `text`：非空字符串，建议上限 2000 字符（`http.js` 的 64 KiB 请求体能装下几十条）。
-- `category`：可选，`null` | `'nsfwSexual'` | `'nsfwLactation'`。缺省 `null` = 不门控。
+- `text`：非空字符串，上限 2000 字符（`http.js` 的 64 KiB 请求体能装下几十条）；超长 400。
+- `category`：可选，`null` | `'nsfwSexual'` | `'nsfwLactation'`，**白名单，其它值 400**（防止
+  `blocksCue` 对未知值返回 `null` 造成 fail-open，§3.4 step 0）。缺省与显式 `null` 等价
+  = 不门控。
   **它是产生方（关键词 matcher / 宿主）声明的信任元数据，不是内容识别结果。** Gateway 没有
   文本分类器，也不会因为 `text` 里出现敏感词就自动改类；分类错了是产生方的责任。反过来，
   标注了 `category` 的 cue 会被门控，标注 `null` 的永远放行——这是刻意的取舍：误标导致的
   泄漏由产生方修，而不是让 Gateway 猜。
-- `atWallTimeMs`：输入发生的真实墙钟毫秒。**这是窗内速率（intrusionRate）唯一可用的时间基准**：
+- `atWallTimeMs`：输入发生的真实墙钟毫秒，**若给出必须是安全整数**（缺省由 Gateway 以接收时刻
+  补齐）。**这是窗内速率（intrusionRate）唯一可用的时间基准**：
   60 秒一轮只能告诉模块「这批 cue 在哪个轮次到达」，`io.dt` 与 `io.simulatedSeconds` 都是轮粒度。
 
 契约要求：`cues` 默认 `[]` 而不是 `undefined`。原因见 §6 的 replay/裸调用风险。
@@ -90,7 +96,7 @@ io.cues === [ { id, type, text, category, atWallTimeMs } ]   // 永远存在，�
 
 ```
 POST /cues (或 gateway.submitCue)
-  → 准入/门控/幂等/限流 → 写入 pendingCueIds + cueRecords（commit，reserveForAction 同款）
+  → 400 校验/幂等/准入/门控/限流 → 写入 pendingCueIds + cueRecords（commit，reserveForAction 同款）
 实时轮次开始 makeBatch
   → cueIds = 全部 pendingCueIds（无 effectiveAt 概念，最早下一轮）
 轮次执行 runner.heartbeat({ cues: batch.cueIds.map(id => cueRecords[id].cue), ... })
@@ -131,7 +137,7 @@ Reviewer 指出原稿矛盾：提交即删与「同 id 同载荷 200 / 异载荷
 - 实测体积：一条精简回执 264 B；256 条约 68 KB，512 条约 135 KB。相对 2 MiB 上限可接受，
   且与 pending 池互不挤占。这是「有界」的依据，不是拍脑袋。
 
-#### 决策 D2：补算轮不携带 cue，剥离后回填 pending（选「保留到首个实时轮」）
+#### 决策 D2：补算轮不携带 cue，剥离只是视图级操作（选「保留到首个实时轮」）
 
 `catchUp` 先重放恢复出的 `activeBatch`（`gateway/simulation.js:180-184`），再逐轮 `makeBatch`
 （`:206`）。若照原稿字面实现——补算轮 `cues` 传空、`applyBatch` 又删除 `batch.cueIds`——这批
@@ -141,23 +147,34 @@ cue 会被静默丢弃，模块从未见过它们。
 
 1. **`makeBatch` 在补算路径永远不产生 `cueIds`。** 不是「传空数组」，而是根本不把 pending
    cue 放进批次。任一补算轮提交后 `pendingCueIds` 原样保留。
-2. **恢复出的 `activeBatch` 在进入 `catchUp` 之前剥离 `cueIds`**，把这些 id 原样回填到
-   `pendingCueIds`（保持到达顺序）。剥离发生在 `restore()` 组装 `seeded` 的位置
-   （`gateway/simulation.js:293-301`）或 `catchUp` 入口，二者等价；建议前者，这样
-   `restore` 返回的存档本身就不含「补算批次带 cue」的中间态。
-3. **`suppressCues` 不需要作为批次字段存在。** 只要补算轮根本不产生 `cueIds`，就不存在
+2. **只在 `catchUp` 入口剥离恢复出的 `activeBatch.cueIds`。** **不放在 `restore()` 组装
+   `seeded` 的位置**（`gateway/simulation.js:293-301`）：`restore()` 之后并不一定进 `catchUp`——
+   `resumedFromPause` 与 `dormantOnBoot` 两条分支直接沿用 `seeded.activeBatch`
+   （`gateway/simulation.js:303-315`），该批次仍会在首个实时轮被 `runHeartbeat` 重放。若在
+   `seeded` 处就剥离，这两条分支会**丢掉**原批次里的 cue（批次被改写、又没有补算轮接手）。
+   剥离只发生在 `catchUp` 入口，两条不走补算的分支保留 `cueIds`，按原批次重放一次，语义正确。
+3. **pending 池是权威，批次里的 `cueIds` 只是视图。** 本契约的模型：`pendingCueIds` 从入队
+   到提交一直持有该 id（`cueRecords[id].status === 'queued'`），`activeBatch.cueIds` 是它的
+   子集（不变量 3），`applyBatch` 才把 id 从池里移走、转成回执。**在这个模型下剥离批次字段
+   不改变 pending 池**，剥离就是 `activeBatch = { ...activeBatch, cueIds: [] }`，不需要回填。
+   回填写成幂等并集，仅用于兜住另一种实现选择（`makeBatch` 时就把 cue 从池里摘下）：
+   `pendingCueIds = [...new Set([...pendingCueIds, ...strippedCueIds])]`，且结果必须仍与
+   `cueRecords` 的 key 集合相等（不变量 1）。**不要用无脑 `push`/`concat`**：重复 id 会被
+   不变量 1 的「去重字符串数组」直接拒绝，且会让同一 cue 在一轮里被投递两次。**strip 与
+   backfill 都必须幂等**，重启重入不改变状态。
+4. **`suppressCues` 不需要作为批次字段存在。** 只要补算轮根本不产生 `cueIds`，就不存在
    「`failBatch` 保留了一个 suppressCues 批次、后续 live 重试继续抑制」的歧义——这正是原稿
    的风险来源。删除 `suppressCues` 这个概念：用「批次是否带 cueIds」区分，而不是用一个会
    粘在批次上的布尔。
-4. **首个实时轮投递。** 补算结束、`simulation.start()` 之后第一个 `makeBatch` 看到
+5. **首个实时轮投递。** 补算结束、`simulation.start()` 之后第一个 `makeBatch` 看到
    `pendingCueIds` 非空，正常装批。停机前的 cue 因此晚到 `catchUpMinutes` 分钟，但只注入一次。
    若认为「晚到这么久已无意义」，替代策略是补算开始时直接清空 `pendingCueIds` 并把它们
    记成 `failedReason: 'catch-up'`；**本审计推荐保留投递**，因为静默丢弃更难诊断，而 cue 的
    `atWallTimeMs` 仍保留原始时刻，sink 模块可自行判断是否过期。
-5. **`reconcile` 一并清理。** `actions.reconcile`（`gateway/actions.js:393-421`）在启动时把
+6. **`reconcile` 一并清理。** `actions.reconcile`（`gateway/actions.js:393-421`）在启动时把
    无 handler 的动作标 failed。cue 没有 handler 概念，`cueReconcile` 只做一件事：剔除
    `pendingCueIds` 中在 `cueRecords` 里不存在的孤立 id（存档损坏时的防御），并把
-   `activeBatch.cueIds` 同步剥离（同第 2 条）。
+   `activeBatch.cueIds` 与 `pendingCueIds` 求交（同 `encodeCheckpoint` 的不变量 3）。
 
 ### 3.3 NSFW 门控
 
@@ -188,19 +205,29 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
   是过度设计，且会引入「有包/无包」两个 403 文案分支，增加测试矩阵却没有生理意义。
 
 因此：**缺包不 403，`nsfwSexual: true` 且无包时 cue 照常入队（202），由 sink 模块缺席自然
-消化**。`nsfwSexual: false` 的 403 照常生效，与包在不在无关——这与动作的矩阵格一致：动作在
-包缺席时 403 unavailable 是因为「没有 handler 就 422」的既有语义必须先于 NSFW 判定；cue
-没有 handler 这一层，所以只剩开关这一层。**如果实现者坚持要 `nsfwModuleLoaded: false` 的
-403，必须给 `createCueQueue` 注入 `nsfwPackHandles`（或等价的 `hasModule('sexualResponse')`），
-这会让最小改动清单多一项输入——本审计不建议，但也不禁止。**
+消化**。`nsfwSexual: false` 的 403 照常生效，与包在不在无关。注意这里**与动作的矩阵格不同**，
+但差异只在动作侧多出的两道判定，不在开关这一层：
 
-另外两条：
+- 动作的 `sex` 由常驻模块 `physicalActivity` 声明（`organs/human-organs/skeletal-muscle/activity.ts:24`
+  的 `actionTypes = ['exercise', 'sex', 'stop_exercise']`），所以 handler 存在；
+  `nsfwPackHandles`（`gateway/actions.js:147-150`）明确排除 `physicalActivity`，因为没有
+  别的声明者、且 `sexualResponse` 未装载时它判定为「包不在」，`gateway/actions.js:272-281`
+  返回 403 `{ nsfwModuleLoaded: false }`。
+- 动作侧**不存在**「无 handler → 422 先于 NSFW」这条路径：422 在 NSFW 之后
+  （`gateway/actions.js:290-298`），不会遮蔽上面的 403。
+- cue 没有 handler 层，缺包时也没有任何模块读 `io.cues`，所以只剩开关这一层。
+
+**如果实现者坚持要 `nsfwModuleLoaded: false` 的 403，必须给 `createCueQueue` 注入
+`nsfwPackHandles`（或等价的 `hasModule('sexualResponse')`），这会让最小改动清单多一项输入——
+本审计不建议，但也不禁止。**
+
+另外三条：
 
 - **与动作门控同源、同生命周期。** `nsfwSexual` / `nsfwLactation` 只在启动时从存档读取
   （`gateway.js:102-107`、`lib/parameters.js:107-166`），运行中改存档不热切换。cue 与动作
   一致，不会出现「动作被拒但 cue 放行」的矩阵格不一致。
-- **Worker 侧要有第二道判定。** `sexual-response/response.ts:200` 已经在 heartbeat 里自查
-  `getNsfwSexualSetting() !== false`，不信任 Gateway。cue 的 sink 模块应保持同一习惯：
+- **Worker 侧要有第二道判定。** `/home/pan/桌面/dsh-body-nsfw/organs/human-organs/sexual-response/response.ts:200`
+  已经在 heartbeat 里自查 `getNsfwSexualSetting() !== false`，不信任 Gateway。cue 的 sink 模块应保持同一习惯：
   `nsfwSexual` 关时忽略 `category === 'nsfwSexual'` 的 cue，`nsfwLactation` 关时忽略
   `category === 'nsfwLactation'` 的 cue，而不是依赖提交侧一定拦住。
 - **不建议给 cue 建第二套类别表。** `nsfwActionCategories` 是动作类型集合
@@ -220,6 +247,22 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
 - **裁剪**：`cueRecords` **不进入** `pruneActions`（`gateway/actions.js:49-70`）。它只活到所属
   批次提交，成功后转成精简回执（D1），不留原文。`committedCueReceipts` 由自己的
   `maxCommittedCueReceipts` + `cueRetentionMs` 裁剪，与动作的 2000 条/30 天互不影响。
+  **裁剪落点必须写清**：`createCheckpointStore` 的 `prune()`（`gateway/checkpoint.js:423-425`）
+  目前只有一个分支 `next.active ? pruneActions(...) : next`，只碰 `actions`；**它不会碰 cue
+  字段**。改动只需落在 `prune()` 一处，因为它覆盖全部提交路径：
+
+  - 补算路径在每轮 `applyBatch` 之后**显式**调 `store.prune(...)`
+    （`gateway/simulation.js:184,209`，都在 `catchUp` 内），不走 `commit`。
+  - 实时轮 `heartbeatOnce()` 走 `store.commit(applyBatch(...))`（`gateway/simulation.js:413`），
+    由 `commit` 内部调 `prune`（`gateway/checkpoint.js:428`）。
+
+  具体做法：在 `prune()` 里 `pruneActions` 旁边加上
+  `pruneCueReceipts(next, now(), maxCommittedCueReceipts, cueRetentionMs)`，返回
+  `{ ...next, actions, committedCueReceipts }`。写入方（`applyBatch`）只负责把回执插进
+  `committedCueReceipts`，裁剪统一在 `prune` 一处，和动作一致。淘汰规则与 `pruneActions`
+  同构：按 `committedAtWallTimeMs` 降序排，`index >= maxCommittedCueReceipts` 或
+  `now - stamp > cueRetentionMs` 的删除。**只裁 `committedCueReceipts`，不裁 `cueRecords`**
+  （后者只由 `applyBatch` 迁移走）。
 - **日志**：`recordStateCommit` 目前记 `actionIds`（`gateway/logs.js:145-176`）。建议同位置加
   `cueIds`，理由：cue 若改变了生理状态，`changedParts` 会变，但「谁在何时灌了什么」只有 cue
   记录知道。**不记录 `text`** 到 `state-history.jsonl`——日志是滚动 diff、可按
@@ -229,24 +272,50 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
   `&& !hasCues`。语义决策：**有 cue 但无状态变化的轮次也记一条**（`changedParts: {}`、
   `actionIds: []`、`cueIds: [...]`），因为「cue 到达了但没引起变化」正是诊断「权重/门控/模块
   消费」问题最需要的信号；代价是每轮最多一条空 diff 行，受 `maxStateEntries` 滚动约束。
-- **准入生命周期（P2-b）**：与动作同源判定，顺序照抄 `gateway/actions.js:250-270`：
-  1. `fatal` → 503 `{ error: 'Body Gateway is halted after a fatal error' }`
-  2. `!checkpoint.active` → 409 `{ error: 'Body Gateway is paused', active: false }`
-  3. `requireBinding && !checkpoint.boundSessionId` → 409
+- **准入生命周期（P2-b，本轮修正顺序）**：与动作同源判定，顺序照抄 `gateway/actions.js:196-324`
+  （校验 + 幂等到限流的核心段是 `:196-302`，之后 `:304-324` 是 `effectiveAt` 与记录）。
+  动作的真实顺序是 **400 校验 → 幂等 → fatal → paused → dormant → 绑定 → NSFW → handler →
+  限流 → effectiveAt**（`prepareAction` 内 `:196-227` 校验、`:229-248` 幂等、`:250` fatal、
+  `:254` paused、`:257` dormant、`:263-271` 绑定、`:272-289` NSFW、`:290-298` handler、
+  `:300-302` 限流、`:304-323` effectiveAt 与记录），**不是** `:250-270` 那一段（那只是
+  fatal/paused/dormant/绑定四步）。cue 侧去掉 handler 一层与 effectiveAt：
+
+  0. **payload 校验 → 400。** 对齐 `gateway/actions.js:196-227`，逐项断言并按第一处失败返回：
+     `structuredClone` 失败或 `assertJsonValue` 抛错 → 400 `{ error: 'Cue must be JSON-safe' }`；
+     非对象 → 400 `{ error: 'Expected a JSON object' }`；`id` 缺失或不是非空字符串 → 400
+     `{ error: 'Expected a nonempty id' }`，长度 > 256 → 400；`type` 必须是
+     `'thought' | 'output' | 'input'` 之一 → 否则 400（**不允许未知 type 通过**）；`text`
+     必须是非空字符串，长度 > 2000 → 400；`category` 必须是 `null` / `undefined` /
+     `'nsfwSexual'` / `'nsfwLactation'`，**未知 category 一律 400**（理由紧随其后）；
+     `atWallTimeMs` 若给出必须是安全整数。最后算 `canonicalJson` digest（失败同样 400）。
+  1. **幂等 → 200/409。** 先查 `cueRecords`，再查 `committedCueReceipts`（D1）。**必须是第一步
+     准入判断**：已提交的 cue 在后来 `fatal` / `paused` / NSFW 开关关闭时重试，仍应返回 200 与
+     原回执，而不是被新状态改写为 503/409/403。动作侧正是这个顺序（`gateway/actions.js:229-248`
+     在 `:250` 之前）。
+  2. `fatal` → 503 `{ error: 'Body Gateway is halted after a fatal error' }`
+  3. `!checkpoint.active` → 409 `{ error: 'Body Gateway is paused', active: false }`
+  4. `requireBinding && !checkpoint.boundSessionId` → 409
      `{ error: 'Body Gateway is dormant until bound to a session', dormant: true, boundSessionId: null }`
-  4. `checkpoint.boundSessionId` 已存在时校验 `cue.sessionId` 严格等于绑定会话，否则 403
+  5. `checkpoint.boundSessionId` 已存在时校验 `cue.sessionId` 严格等于绑定会话，否则 403
      `{ error: 'Cue sessionId does not match the bound session' }`
-  5. NSFW 类别门控（§3.3）→ 403
-  6. 幂等 → 200/409
+  6. NSFW 类别门控（§3.3）→ 403
   7. 限流 → 429
 
+  **未知 category 与未知 type 一律拒绝，不做「归一到 null」的宽容处理。** `blocksCue`
+  （§3.3）对除两个已知类目外的任何值都返回 `null` = 放行，于是 `'nsfwsexual'`、
+  `'nsfwSexual '`（尾空格）、`'NSFW_SEXUAL'` 这类拼写错误会 silent fail-open——产生方以为
+  标注了敏感类目，实际完全绕过门控。因此在 step 0 的 schema 校验里**白名单**：`category`
+  只接受 `null` / `undefined` / 两个已知值，其余 400 `{ error: 'Unknown cue category' }`。
+  `undefined` 按 `null` 归一（缺省不门控，语义见 §3.1），但**显式 `null` 与缺省以外的任何
+  其它值都不静默容忍**。这比「归一 + 记 warn」更安全：warn 在只有 JSONL 日志的实现里不会
+  被任何人看到，而 400 会在产生方第一次集成时就暴露。
+
   **cue 需要 `sessionId`，判定规则与动作完全相同。** 理由：若允许无 `sessionId` 的 cue 绕过
-  第 4 步，就能在别人绑定的身体上注入输入——这比动作更隐蔽（动作至少留下回执）。`sessionId`
+  第 5 步，就能在别人绑定的身体上注入输入——这比动作更隐蔽（动作至少留下回执）。`sessionId`
   与动作一样只是准入校验字段，不进入 `io.cues`，sink 模块看不到它。未绑定时 `requireBinding`
-  的 dormant 判定优先，`sessionId` 可为任意非空串。`category` 门控放在幂等之后还是之前不影响
-  结果，建议**幂等在前**：已被受理的 cue 在被关闭开关后重试，应返回原回执而不是 403，避免
-  「开关切换导致同 id 重试语义漂移」。动作侧幂等也在 NSFW 之前（`gateway/actions.js:229-248`
-  先于 `:272`），保持同序。
+  的 dormant 判定优先，`sessionId` 可为任意非空串。**幂等排在 NSFW 之前**：已被受理的 cue 在
+  开关被关掉后重试，应返回原回执而不是 403，避免「开关切换导致同 id 重试语义漂移」；动作侧
+  也是同一顺序（`gateway/actions.js:229-248` 先于 `:272`）。
 
   **`sessionId` 从哪来（实现注意）**：`gateway/actions.js` 的绑定校验在 `prepareAction` 内部
   读 `action.sessionId`。cue 若走 HTTP `POST /cues`，`http.js` 需要像 `/actions` 一样把
@@ -262,7 +331,7 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
 | 能力声明 | `actionTypes` 必填，未声明 422 | 不声明；广播给所有模块 |
 | NSFW | `nsfwActionCategories` → 类别表 | cue 自身 `category`（信任元数据），两类别同规则，缺包不 403 |
 | 幂等 | id + payload digest；记录留 2000 条/30 天 | id + digest；排队期间查 `cueRecords`，提交后查有界 `committedCueReceipts`（256 条/30 天，只存 digest） |
-| 准入 | fatal 503 / paused 409 / dormant 409 / 绑定 403 | 同款五项，`sessionId` 规则完全相同 |
+| 准入 | 400 校验 / fatal 503 / paused 409 / dormant 409 / 绑定 403 / 422 无 handler | 同款 400 校验与四项准入（step 0、2–5），`sessionId` 规则完全相同；无 422 一层 |
 | 裁剪 | `pruneActions` 保留池 | 不进保留池；回执表独立上限 |
 | 谁能产生 | 宿主 `body_act` / HTTP | 宿主事件（见 §6）；当前只有 HTTP/JS handle 确定可用 |
 | 生理用途 | 建立状态机（如 `sex` 建立 `remainingSexMin`） | 只调制目标/张力，不建立行为状态机 |
@@ -285,11 +354,11 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
 
 | 文件 | 改动 | 性质 |
 | --- | --- | --- |
-| `gateway/checkpoint.js` | `emptyCheckpoint` 加 `pendingCueIds: []`、`cueRecords: {}`、`committedCueReceipts: {}`；`encodeCheckpoint` 校验（见下「校验不变量」）；`migrateCheckpoint` 对旧档补三个默认值 | 必需 |
-| `gateway/cues.js`（新文件，在 `gateway/` scope 内） | `createCueQueue({ store, now, maxPendingCues, maxCommittedCueReceipts, cueRetentionMs, isNsfwSexualEnabled, isNsfwLactationEnabled })`：`enqueue`（含 §3.4 七步准入）/ `reconcile` / `stripBatchCues` | 必需 |
+| `gateway/checkpoint.js` | `emptyCheckpoint` 加 `pendingCueIds: []`、`cueRecords: {}`、`committedCueReceipts: {}`；`encodeCheckpoint` 校验（见下「校验不变量」）；`migrateCheckpoint` 对旧档补三个默认值；**`prune()`（`:423-425`）在 `pruneActions` 旁增加 `pruneCueReceipts`**（`createCheckpointStore` 需新增 `maxCommittedCueReceipts` / `cueRetentionMs` 入参） | 必需 |
+| `gateway/cues.js`（新文件，在 `gateway/` scope 内） | `createCueQueue({ store, now, requireBinding = false, maxPendingCues, maxCommittedCueReceipts, cueRetentionMs, isNsfwSexualEnabled, isNsfwLactationEnabled })`：`enqueue`（含 §3.4 的 step 0–7 准入）/ `reconcile` / `stripBatchCues`。**`requireBinding` 不可省**：step 4 的 dormant 判定要用（同 `createActionQueue` 的 `gateway/actions.js:130`） | 必需 |
 | `gateway/simulation.js:59-71,74-96,114-150,153-170` | `makeBatch` 在**实时路径**加 `cueIds`（补算路径不产生）；`runHeartbeat` 传 `cues`；`applyBatch` 把 cue 转回执；`failBatch` 保留 | 必需 |
-| `gateway/simulation.js:293-301,172-220` | **D2**：`restore` 组装 `seeded` 时剥离 `activeBatch.cueIds` 回填 `pendingCueIds`；`catchUp` 的 `makeBatch` 显式不带 cue | 必需（P1-b） |
-| `gateway/simulation.js:415` | `recordStateCommit` 调用处加 `cueIds: batch.cueIds` | 必需 |
+| `gateway/simulation.js:172-220,293-315` | **D2**：仅在 `catchUp` 入口剥离恢复出的 `activeBatch.cueIds`（视图级；若实现装批即摘池则做幂等并集回填）；`catchUp` 的 `makeBatch` 显式不带 cue；`resumedFromPause` / `dormantOnBoot` 分支保留原批次 | 必需（P1-b） |
+| `gateway/simulation.js:415` | `recordStateCommit` 调用处加 `cueIds: batch.cueIds ?? []` | 必需 |
 | `gateway/logs.js:145-176` | `recordStateCommit` 加 `cueIds` 参数，提前返回条件改 `&& !hasCues`（P3） | 必需 |
 | `gateway/body-worker.js:132-145,153-165` | heartbeat 入参加 `cues = []`；`freezeJson(cues)`；`common` 加 `cues` | 必需 |
 | `gateway/body-worker.js:225` | legacy `step(snapshot, dt, actions)` 拿不到 cue——建议明确「cue 只对 `heartbeat(io)` 可见」 | 决策 |
@@ -304,15 +373,17 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
 校验 `activeBatch.actionIds ⊆ pendingActionIds`；`:277-317` 校验每条记录的 `id === key`、状态、
 digest 类型）。cue 侧补齐：
 
-1. `pendingCueIds` 是去重后的字符串数组，且每个 id 存在于 `cueRecords`；反向允许 `cueRecords`
-   里存在非 pending 的条目**仅在**它是 `status: 'queued'` 时不允许——本契约要求 `cueRecords`
-   与 `pendingCueIds` 严格一一对应（提交即迁移走），因此**双向相等**。
+1. **`cueRecords` 与 `pendingCueIds` 的 key 集合严格相等**，且每条记录 `status === 'queued'`。
+   即 `pendingCueIds` 是去重后的字符串数组、每个 id 都存在于 `cueRecords`，同时 `cueRecords`
+   里不存在未列在 `pendingCueIds` 中的条目（提交即迁移出两者）。不存在「非 pending 但仍
+   queued」的中间态。
 2. `cueRecords[id].id === id`，`payloadDigest` 匹配 `^sha256:[a-f0-9]{64}$`，`status === 'queued'`。
 3. `activeBatch.cueIds` 为去重字符串数组，且**必须是 `pendingCueIds` 的子集**；补算批次
    （`suppressNotifications: true`）的 `cueIds` 必须为空——否则 D2 被违反，直接在启动时就报错，
    而不是等静默丢 cue 之后才发现。
 4. `committedCueReceipts[id].id === id`、`status === 'committed'`、`payloadDigest` 同格式、
-   两个时间戳为安全整数；`committedCueReceipts` 与 `cueRecords` 的 key 集合**不相交**。
+   **三个时间戳**（`receivedAtWallTimeMs` / `committedAtSimulatedSeconds` / `committedAtWallTimeMs`）
+   均为安全整数；`committedCueReceipts` 与 `cueRecords` 的 key 集合**不相交**。
 5. 三个新键都允许缺省（旧档），缺失时按空对象/空数组处理；**不升 `schemaVersion`**（R5）。
 
 ## 6. 风险与不确定
@@ -321,9 +392,11 @@ digest 类型）。cue 侧补齐：
 逐轮 replay，最多 720 轮。原稿只写了「`suppressCues` + 传空数组」，但 `catchUp` 先重放恢复出的
 `activeBatch`（`gateway/simulation.js:180-184`）再逐轮 `makeBatch`（`:206`）；若 `applyBatch` 仍
 删除 `batch.cueIds`，补算轮会删掉模块从未收到的 cue。**已由 §3.2 决策 D2 兜底**：补算路径根本
-不产生 `cueIds`，恢复的批次先剥离回填。剩余风险降为「cue 晚到最多 `catchUpMinutes` 分钟」，
-`atWallTimeMs` 保留原时刻供 sink 判断过期。`suppressCues` 作为批次字段**不引入**——用一个会粘在
-批次上的布尔正是歧义来源。
+不产生 `cueIds`，`catchUp` 入口先剥离 `cueIds`（pending 池仍持有它们，剥离是视图级操作）。
+剩余风险降为「cue 晚到最多 `catchUpMinutes` 分钟」，`atWallTimeMs` 保留原时刻供 sink 判断过期。
+`suppressCues` 作为批次字段**不引入**——用一个会粘在批次上的布尔正是歧义来源。
+注意剥离**不能**放在 `restore()`：`resumedFromPause` / `dormantOnBoot` 两条分支（`:303-315`）
+不经 `catchUp`，会直接重放该批次，提前剥离等于丢 cue。
 
 **R2（高，未变）宿主事件源未核实。** `index.js:342-348` 只处理 `assistant/message`。要拿到
 `thought / output / input` 三档，需要 DSH 的 `user/message` 与推理流事件——本仓库没有引用，
@@ -346,16 +419,18 @@ digest 类型）。cue 侧补齐：
 
 **R6（低）HTTP 可见性。** `POST /cues` 若开放，`checkRequest()`（`gateway/http.js:84-108`）的
 Host/Origin 校验与 64 KiB 体上限自动适用；不需要额外鉴权，但请求体里 `text` 会进内存存档。
-绑定校验要求请求体带 `sessionId`（§3.4 第 4 步），这一点与 `/actions` 一致。
+绑定校验要求请求体带 `sessionId`（§3.4 第 5 步），这一点与 `/actions` 一致。
 
 **R7（低）多身体路由。** `createBodyFacade` 当前没有 `submitCue`（`multibody.js:348-363`）。若宿主
 按 `sessionId` 注入 cue，必须补门面方法，否则只会落在默认身体或抛错。
 
 **R8（中）已提交回执表的 id 复用窗口。** D1 的 256 条上限意味着：超过 256 条 cue 之后，最早的
-id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 并再次注入。这与动作侧的
-「2000 条/30 天之后裁剪，记录被裁剪后同 ID 可能被视为新动作」是同一类已知边界
-（`docs/gateway-and-scripts.md:43`）。**契约要求文档如实写明该窗口**，不要承诺无限期幂等。
-若产生方需要强去重，应使用全局唯一 id 而不是依赖 Gateway 的保留表。
+id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 并再次注入。**30 天保留期是第二个
+淘汰条件，同样是 id 复用窗口**：同一 id 在 `cueRetentionMs` 之后重试，即使未超 256 条也会被
+当作新 cue——被时间淘汰的那些回执不再提供幂等。二者取先到者（`index >= max` 或
+`now - stamp > retention`）。这与动作侧的「2000 条/30 天之后裁剪，记录被裁剪后同 ID 可能被
+视为新动作」是同一类已知边界（`docs/gateway-and-scripts.md:43`）。**契约要求文档如实写明该
+窗口**，不要承诺无限期幂等。若产生方需要强去重，应使用全局唯一 id 而不是依赖 Gateway 的保留表。
 
 ## 7. 需要改的测试
 
@@ -365,12 +440,14 @@ id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 
 | 同上 | 批次进行中到达的 cue 进下一轮 | 与 `gateway.actions.test.mjs:89-125`（动作进后续批次）同构 |
 | 同上 | 失败重试时 cue 恰好重放一次 | 对齐 `gateway.actions.test.mjs:127-177` 的 flaky 模式，断言 cue 不丢不重 |
 | 同上 | **提交成功后重试返回 200**（P1-a） | 排队 → `tick()` 提交 → 同 id 同载荷再提交，断言 200 且 `status: 'committed'`；再 `tick()` 断言 sink 的 cue 计数仍为 1。对齐 `test/gateway.actions.test.mjs:78-81` 的 applied 重放断言 |
+| 同上 | **提交成功后在 fatal / paused / NSFW 关闭时重试仍返回 200**（P2-1） | 排队 → `tick()` 提交 → 置 `fatal`、置 `active: false`、关 `nsfwSexual` 三种情况下各重试同 id 同载荷，均断言 200 且 `status: 'committed'`；锁定「幂等先于 fatal/paused/NSFW」的顺序 |
+| 同上 | **payload 负向用例**（P2-2） | 未知 `category`（`'nsfwsexual'` 等拼写错误）、超长 `text`（> 2000）、缺 `id`、未知 `type`、非 JSON-safe payload 各返回 400，且 `pendingCueIds` 保持不变 |
 | 同上 | 同 id 异载荷 409（排队期与提交后各一次） | 覆盖 D1 两个阶段的查表顺序 |
 | 同上 | 超限 429 与回执表上限 | `maxPendingCues` 边界；第 257 条提交后最早的 id 退役（R8 的显式断言） |
 | 同上 | **重启 + catch-up 恰好一次**（P1-b） | 停机前入队 cue → 带 `catchUpMinutes > 0` 重启 → 断言补算轮 sink 收到的 `io.cues` 全为空、`pendingCueIds` 仍含该 cue、`snapshot.simulatedSeconds` 已推进；随后 `tick()` 一轮，断言 sink 只收到一次 |
-| 同上 | **恢复的 activeBatch 剥离 cueIds** | 构造带 `activeBatch.cueIds` 的存档，重启后断言 `activeBatch.cueIds` 为空/缺失、id 回到 `pendingCueIds` |
+| 同上 | **恢复的 activeBatch 剥离 cueIds** | 构造带 `activeBatch.cueIds` 的存档，**走 `catchUp` 路径**重启后断言 `activeBatch.cueIds` 为空、id 仍在 `pendingCueIds`；**另一例走 `resumedFromPause` / `dormantOnBoot` 分支**，断言 `activeBatch.cueIds` 保留，且首个实时轮 sink 恰好收到一次 |
 | 同上 | cue-only 轮次产生日志行（P3） | 模块不写状态、只触发 cue，断言 `getStateHistory()` 新增一条 `changedParts: {}` 且 `cueIds` 非空 |
-| 同上 | 准入矩阵（P2-b） | fatal 503 / paused 409 / dormant 409 / 绑定不匹配 403，逐格断言 body 形状 |
+| 同上 | 准入矩阵（P2-b / P2-1） | 400 校验（各负向 payload）/ fatal 503 / paused 409 / dormant 409 / 绑定不匹配 403，逐格断言 body 形状与判定先后 |
 | `test/organs.nsfw-dlc-gateway.test.mjs` | `nsfwSexual=false` 时 `category: 'nsfwSexual'` 的 cue 返回 403 且带 `nsfwSexual: false`；`=true` 时放行；`category: null` 不受门控 | 与 `:231-273` 的动作矩阵并列，矩阵格一致 |
 | `test/organs.nsfw-dlc-gateway.test.mjs` | **`nsfwLactation=false` 矩阵**（P2-a） | `category: 'nsfwLactation'` → 403 且 `{ nsfwLactation: false }`；`nsfwSexual: true, nsfwLactation: false` 时 sexual cue 放行、lactation cue 拒绝；反向同理 |
 | `test/organs.nsfw-dlc-gateway.test.mjs` | 未标注 cue 的负向用例 | `category: null` 在两个开关都关时仍 202，锁定「不是内容识别」 |
@@ -378,9 +455,9 @@ id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 
 | `test/dsh.action-translator.test.mjs` | 负向断言：cue 不进入翻译官、不产生 `action-translations.json` 条目 | 锁定 §4 的边界 |
 
 需扩 scope 但本轮未覆盖：`test/gateway.checkpoint.test.mjs`（三个新键的迁移与 §5 五条校验不变量，
-含「补算批次的 `cueIds` 必须为空」）、`test/gateway.logs.test.mjs`（`cueIds` 字段与 `hasCues`
-提前返回分支）、`test/gateway.http.test.mjs`（`POST /cues` 路由与 `sessionId` 校验）。建议在实现
-任务里一并扩。
+含「补算批次的 `cueIds` 必须为空」与 `pruneCueReceipts` 的 256 条 / 30 天两条淘汰路径）、
+`test/gateway.logs.test.mjs`（`cueIds` 字段与 `hasCues` 提前返回分支）、
+`test/gateway.http.test.mjs`（`POST /cues` 路由与 `sessionId` 校验）。建议在实现任务里一并扩。
 
 ## 8. 建议的落地顺序
 
@@ -388,8 +465,8 @@ id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 
 2. 实现 §5 的 Gateway 最小改动 + §7 的测试；`action-translator.js` 保持不动。**顺序上先做
    checkpoint schema 与校验不变量，再做 `makeBatch` 的实时/补算分叉**——D2 的剥离逻辑若晚于
    `applyBatch` 的删除逻辑落地，中间态会真的丢 cue。
-3. 再让 `sexual-response/response.ts`（M56 / M59）消费 `io.cues`，权重与倍率进
-   `response.parameters.json`。
+3. 再让 `/home/pan/桌面/dsh-body-nsfw/organs/human-organs/sexual-response/response.ts`
+   （M56 / M59）消费 `io.cues`，权重与倍率进 `response.parameters.json`。
 4. 最后更新 `docs/gateway-and-scripts.md` 与 `organs/**/README.md` 的 `io` 契约段落；文档必须
    同时写明 R8 的 id 复用窗口与 §3.1 的信任边界，否则使用方会高估幂等强度与隐私隔离。
 
@@ -401,7 +478,27 @@ id 会被淘汰；此时用同 id 同载荷重试会被当成新 cue 返回 202 
 | 编号 | 缺口 | 落点 |
 | --- | --- | --- |
 | P1-a | 提交即删与 200/409 幂等冲突 | §3.2 决策 D1（有界 `committedCueReceipts`），§3.4 幂等段，§5 回执表体积实测，§7「提交成功后重试」用例，R8 |
-| P1-b | `suppressCues` 与 `applyBatch` 删除语义冲突 | §3.2 决策 D2（补算不产生 `cueIds`、恢复批次剥离回填），§5 两行改动，§7「重启 + catch-up 恰好一次」「恢复批次剥离」用例，R1 改写 |
+| P1-b | `suppressCues` 与 `applyBatch` 删除语义冲突 | §3.2 决策 D2（补算不产生 `cueIds`、`catchUp` 入口剥离），§5 两行改动，§7「重启 + catch-up 恰好一次」「恢复批次剥离」用例，R1 改写 |
 | P2-a | `nsfwLactation` 未覆盖、缺包行为不可实现、`category` 语义不清 | §3.3 全部重写（两类别同函数、缺包不 403 及理由），§1 第 4 条，§4 NSFW 行，§7 lactation 矩阵与未标注负向用例 |
-| P2-b | cue 准入生命周期缺失 | §3.4 七步矩阵（含 `sessionId` 决策），§5 `createCueQueue` 参数，§7 准入矩阵用例 |
+| P2-b | cue 准入生命周期缺失 | §3.4 准入矩阵（r2 已扩为 step 0–7，含 `sessionId` 决策），§5 `createCueQueue` 参数，§7 准入矩阵用例 |
 | P3 | `recordStateCommit` 提前返回、校验不变量、信任边界 | §3.4 日志段（`hasCues` 与 cue-only 轮次决策），§5「校验不变量」五条，§3.1 信任边界段，§1 第 5 条 |
+
+## 10. 本轮修订记录（r2）
+
+针对 review r2 的 p2-2items 与 9 条 P3。**只改本文档，无产品代码改动**；已确认结论（cue 不复用
+`io.actions` 队列、不新增模块元数据、`action-translator.js` 不改、宿主事件源 R2 未核实）以及
+r1 的两个 P1 均未 reopen。
+
+| 编号 | 问题 | 落点 |
+| --- | --- | --- |
+| P2-1 | 准入顺序自相矛盾：列表把 NSFW 放第 5、幂等第 6，正文却说幂等在前；引用的 `gateway/actions.js:250-270` 只覆盖 fatal/paused/dormant/绑定四步 | §3.4 准入段整段重写为 step 0–7：**step 0 payload 校验 → step 1 幂等 → step 2 fatal → step 3 paused → step 4 dormant → step 5 绑定 → step 6 NSFW → step 7 限流**，引用改为 `gateway/actions.js:196-324` 并逐段标行号；§2 动作准入行、§4 准入行同步；§7 新增「committed 后在 fatal / paused / NSFW-off 重试仍 200」用例 |
+| P2-2 | `blocksCue` 对未知 category 返回 `null` = 放行（fail-open），拼写错误可绕过门控；缺 400 校验 | §3.4 step 0 增加与 `gateway/actions.js:196-227` 对齐的 JSON-safe / id / type / text / category / atWallTimeMs 校验，**未知 category 与未知 type 一律 400**（附 fail-open 论证与「不做归一 + warn」的理由）；§5 `createCueQueue` 补 `requireBinding`；§7 新增 4 个 payload 负向用例 |
+| P3-1 | D2 的「回填 pendingCueIds」与不变量 1 及生命周期不一致（字面 append 会造重复 id） | §3.2 D2 第 3 条重写：pending 池是权威、`activeBatch.cueIds` 只是视图，剥离是视图级操作；若实现选择「装批即摘池」，回填必须是幂等并集且结果仍与 `cueRecords` 相等；strip 与 backfill 都必须幂等 |
+| P3-2 | 「`restore()` 或 `catchUp` 入口二者等价」对 `resumedFromPause` / `dormantOnBoot` 不成立 | §3.2 D2 第 2 条改写：**只在 `catchUp` 入口剥离**，两条不走补算的分支保留 `cueIds`；R1 补同一条 |
+| P3-3 | §1 第 4 条「复用动作侧同一信号源」与 §3.3 缺包不 403 矛盾 | §1 第 4 条已改为「缺包不 403 + 理由见 §3.3」 |
+| P3-4 | 原 192 行把动作 403 归因为「无 handler → 422 先于 NSFW」，与代码不符 | §3.3 改写：`physicalActivity` 自声明 `sex`（`organs/human-organs/skeletal-muscle/activity.ts:24`），403 来自 `nsfwPackHandles` 排除它（`gateway/actions.js:147-150,272-281`）；422 在 NSFW 之后（`gateway/actions.js:290-298`） |
+| P3-5 | 不变量 1 语义打结 | §5 不变量 1 改为「`cueRecords` 与 `pendingCueIds` 的 key 集合严格相等，且每条记录 `status === 'queued'`」 |
+| P3-6 | 不变量 4 写「两个时间戳」，实际三个 | §5 不变量 4 列出 `receivedAtWallTimeMs` / `committedAtSimulatedSeconds` / `committedAtWallTimeMs` |
+| P3-7 | §3.3 的 `sexual-response/response.ts` 引用在兄弟仓库，路径不全 | §3.3 改为绝对路径 `/home/pan/桌面/dsh-body-nsfw/organs/human-organs/sexual-response/response.ts`（行 200）；§9 本行不再写半截 `path:line` 形式 |
+| P3-8 | `committedCueReceipts` 的裁剪没有落点（`prune()` 只调 `pruneActions`） | §3.4 裁剪段写明落在 `createCheckpointStore.prune()`（`gateway/checkpoint.js:423-425`）并补 `pruneCueReceipts`，说明补算路径显式调 `store.prune`（`gateway/simulation.js:184,209`）、实时轮走 `store.commit`→`prune`（`gateway/checkpoint.js:428`）；§5 改动清单同步补 `prune()` 与 `createCheckpointStore` 入参 |
+| P3-9 | R8 只提 256 条上限 | R8 补「30 天 `cueRetentionMs` 同样是 id 复用窗口，二者取先到者」 |
