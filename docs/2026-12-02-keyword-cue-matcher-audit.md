@@ -36,14 +36,14 @@
 
 ### 1.2 现有唯一能进入生理模型的文本通道
 
-`body_act`（`tools.js:1240` 起）支持 `description` 自然语言字段，交给后台翻译官 `action-translator.js` 经 `ctx.llm.stream()` 转成结构化动作。这条通道的**文本生命周期**必须看清：
+`body_act`（`tools.js:1236` 起）支持 `description` 自然语言字段，交给后台翻译官 `action-translator.js` 经 `ctx.llm.stream()` 转成结构化动作。这条通道的**文本生命周期**必须看清：
 
 | 阶段 | 文本是否还在 | 证据 |
 | --- | --- | --- |
-| 工具入参 `description` | 是 | `tools.js:1339` `rawDescription` |
-| 直通分支提交前 | **被剥掉** | `action-translator.js:286-290` `stripTranslatorInputFields` 删 `description`；调用在 `tools.js:1481-1482` |
-| 翻译分支提交前 | **被剥掉** | `sanitizeTranslatedAction` 只保留 `type` + `QUANTITATIVE_OVERRIDE_KEYS`（`action-translator.js:793-799`）；payload 由 `translation.actions` 构造（`tools.js:1404-1409`） |
-| 翻译官历史文件 | 是（**有界、有损**） | `tools.js:1457-1463`（翻译分支）/ `1496-1502`（直通分支）写 `recordHistory`；`action-translator.js:40` `DEFAULT_MAX_HISTORY_PER_TYPE = 100`，落盘在 `<bodyDir>/logs/by-state/<存档文件名>/action-translations.json`（`action-translator.js:292-303`） |
+| 工具入参 `description` | 是 | `tools.js:1335` `rawDescription` |
+| 直通分支提交前 | **被剥掉** | `action-translator.js:286-290` `stripTranslatorInputFields` 删 `description`；调用在 `tools.js:1477-1478` |
+| 翻译分支提交前 | **被剥掉** | `sanitizeTranslatedAction` 只保留 `type` + `QUANTITATIVE_OVERRIDE_KEYS`（`action-translator.js:793-799`）；payload 由 `translation.actions` 构造（`tools.js:1400-1405`） |
+| 翻译官历史文件 | 是（**有界、有损**） | `tools.js:1453-1459`（翻译分支）/ `1492-1498`（直通分支）写 `recordHistory`；`action-translator.js:40` `DEFAULT_MAX_HISTORY_PER_TYPE = 100`，落盘在 `<bodyDir>/logs/by-state/<存档文件名>/action-translations.json`（`action-translator.js:292-303`） |
 
 **关键结论：现有工具（`body_act`）与翻译官路径都没有把文本送进 `io.actions`。** 已核实 `gateway/simulation.js:78`：
 
@@ -309,9 +309,9 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 `body_act` 的 `description` 在提交前被工具层/翻译官剥掉（`action-translator.js:286-290`、`:793-799`）、`io.actions` 不含时间戳（`gateway/simulation.js:78`），所以**现有工具与翻译官路径没有合法的文本来源**。但 Gateway 本身接受任意 JSON-safe 字段（`gateway/actions.js:196-220`、`gateway.js:312`、`gateway/http.js:308`），所以入口不是"造"而是"显式声明并放行"。按落地先后分三级（`io.cues` 落地后自动升级到 ①）：
 
 - **①（长期首选，待 M57 落地）`io.cues` 直供**：按 `docs/2026-12-02-cue-input-gateway-contract-audit.md`（M57，merge `9b06270`）的契约，匹配器作为 cue 产生方提交 `{ id, type, text, category, atWallTimeMs }`，`response.ts` 消费 `io.cues`。60 秒窗内速率直接用 `atWallTimeMs`，不需要本文 3.2 的降级语义。**前置条件**：M57 只是已合并的审计建议、不是已批准设计，`io.cues` 当前未实现（`gateway/body-worker.js:153-165` 无 `cues`、`gateway/cues.js` 不存在、存档无 cue 字段）；要先按 M57 §5 立 Gateway 工单。**这条路不动 `action-translator.js`**（M57 §1 第 6 条）。
-- **②（当前契约，过渡期推荐）纯 JS 匹配器在插件/tools 层算出命中，随 payload 提交**：匹配器直接在 `rawDescription` 还在的地方（`tools.js:1339`，或插件层 `tools/pre-execute`）做纯 JS 匹配，得到 `cueHits` 后附加到要提交的 payload 上。`gateway/actions.js:196-220` 的 `prepareAction` 与 `simulation.js:78` 对未知字段**完全透传**，所以这是 `io.cues` 未落地前改动面最小的入口，并且**保持"纯关键词、不调用 LLM"**。
-  - **直通分支**：`stripTranslatorInputFields` 只删 `description`（`action-translator.js:286-290`），`cueHits` 会原样留下；但必须由 **tools.js 服务端**计算，不能从 LLM 入参透传——`body_act` 的 input schema 是 `additionalProperties: true`（`tools.js:1288`），LLM 可以自行塞任意字段，直接信任等于开一个提示注入面。
-  - **翻译分支（P2-2，必须写清真实拒绝点）**：payload 由 `translation.actions` 构造（`tools.js:1404-1409`），提交走 `submitTranslatedActions`（`tools.js:1410-1411` → `gateway.js:316` → `gateway/actions.js:365-391` 的 `enqueueTranslation`），**不是 `submitAction`**；要在提交前把 `cueHits` 合并进 payload。**但字段合并只是第一步，`cue` 类型本身会在翻译分支被拒**：`sanitizeTranslatedAction`（`action-translator.js:773-836`）先在 `:778-783` 用 `TRANSLATABLE_ACTION_TYPES` 过滤（`cue` 不在该表里，直接返回 "not allowed"）；即便把它加进该表，`:793-799` 构造的 `clean` 只复制 `type` + `QUANTITATIVE_OVERRIDE_KEYS` + 显式覆盖，`hits` / `weight` 会丢；最后 `:828` 调 `validateStructuredAction(clean, [], nsfwSwitches)`，`extraActionTypes=[]`，`:171` 的 `extraActionTypes.includes` 不命中、`:172-180` 落到 `type must be one of …` 返回错误（实测传 `['cue']` 才返回 null）。所以走翻译分支必须**同时改三处**：`TRANSLATABLE_ACTION_TYPES`（`:32-39`，并连带翻译器工具 enum `:535`）、`clean` 的允许列表（`:793-799`）、`validateStructuredAction` 的 `extraActionTypes` 实参（`:828`，或加专门分支）。**这与 M57 §1 第 6 条/§7 的"cue 不进入翻译官、不产生 `action-translations.json` 条目"直接冲突**，所以更一致的选择是：**`cue` 只走 direct submit（`submitAction` / `POST /actions`）或 `io.cues`，不进入 `body_act` 的翻译分支**。若让翻译官 LLM 产出 `cueHits`，还等于"LLM 确认"，与 5.2 的"纯关键词"结论冲突。
+- **②（当前契约，过渡期推荐）纯 JS 匹配器在插件/tools 层算出命中，随 payload 提交**：匹配器直接在 `rawDescription` 还在的地方（`tools.js:1335`，或插件层 `tools/pre-execute`）做纯 JS 匹配，得到 `cueHits` 后附加到要提交的 payload 上。`gateway/actions.js:196-220` 的 `prepareAction` 与 `simulation.js:78` 对未知字段**完全透传**，所以这是 `io.cues` 未落地前改动面最小的入口，并且**保持"纯关键词、不调用 LLM"**。
+  - **直通分支**：`stripTranslatorInputFields` 只删 `description`（`action-translator.js:286-290`），`cueHits` 会原样留下；但必须由 **tools.js 服务端**计算，不能从 LLM 入参透传——`body_act` 的 input schema 是 `additionalProperties: true`（`tools.js:1284`），LLM 可以自行塞任意字段，直接信任等于开一个提示注入面。
+  - **翻译分支（P2-2，必须写清真实拒绝点）**：payload 由 `translation.actions` 构造（`tools.js:1400-1405`），提交走 `submitTranslatedActions`（`tools.js:1406-1407` → `gateway.js:316` → `gateway/actions.js:365-391` 的 `enqueueTranslation`），**不是 `submitAction`**；要在提交前把 `cueHits` 合并进 payload。**但字段合并只是第一步，`cue` 类型本身会在翻译分支被拒**：`sanitizeTranslatedAction`（`action-translator.js:773-836`）先在 `:778-783` 用 `TRANSLATABLE_ACTION_TYPES` 过滤（`cue` 不在该表里，直接返回 "not allowed"）；即便把它加进该表，`:793-799` 构造的 `clean` 只复制 `type` + `QUANTITATIVE_OVERRIDE_KEYS` + 显式覆盖，`hits` / `weight` 会丢；最后 `:828` 调 `validateStructuredAction(clean, [], nsfwSwitches)`，`extraActionTypes=[]`，`:171` 的 `extraActionTypes.includes` 不命中、`:172-180` 落到 `type must be one of …` 返回错误（实测传 `['cue']` 才返回 null）。所以走翻译分支必须**同时改三处**：`TRANSLATABLE_ACTION_TYPES`（`:32-39`，并连带翻译器工具 enum `:535`）、`clean` 的允许列表（`:793-799`）、`validateStructuredAction` 的 `extraActionTypes` 实参（`:828`，或加专门分支）。**这与 M57 §1 第 6 条/§7 的"cue 不进入翻译官、不产生 `action-translations.json` 条目"直接冲突**，所以更一致的选择是：**`cue` 只走 direct submit（`submitAction` / `POST /actions`）或 `io.cues`，不进入 `body_act` 的翻译分支**。若让翻译官 LLM 产出 `cueHits`，还等于"LLM 确认"，与 5.2 的"纯关键词"结论冲突。
   - 无论走哪条，**入口本身不新增状态字段、不新增动作类型**；"零新字段"不成立——`cueHits`（或 `cueWeight`）就是一个新的**载荷**字段。累加器若落地仍需一个跨轮状态（第 3.3 节的 `load`），按第 6.1 节单独决定归属（那里目前给的是"暂缓"），不能算作入口零成本。
 - **③（备选）新增 `cue` 动作类型，只走 direct submit**：`actionTypes = ['sex', 'orgasm', 'cue']`，载荷 `{ hits: string[], weight: number }`。改动点是：`dsh-body-nsfw/organs/human-organs/sexual-response/response.ts:27` 的 `actionTypes`（`gateway/actions.js:152-169` 的 `register()` 只消费模块导出，**不需要改主仓注册表**）；`tools.js` 的 `type.enum` 由 `getAllowedActionTypes`（`tools.js:313-322`）从 `getCapabilities()` 自动取，也**不需要手改**。**不要把它加进 `action-translator.js:32-39` 的 `TRANSLATABLE_ACTION_TYPES`**——那会让它进入翻译官，与 M57 的边界冲突，而且如 D1 层级 ② 所述还得额外改 `:793-799` 的 `clean` 与 `:828` 的 `extraActionTypes` 才能真的通过。**若 `cue` 归入性类门控**，还必须在 `response.ts:28` 的 `nsfwActionCategories` 与 `action-translator.js:21` 的 `NSFW_SEXUAL_ACTION_TYPES` **同步声明**（`assertNsfwCategoriesAligned`，`:138-152`；运行期 `translate()` 以 Gateway 聚合元数据为准、不硬失败，但测试与宿主侧调用该断言时不一致会抛错）——按 `docs/gateway-and-scripts.md:76` "未声明不受门控"的语义，漏声明会让 `cue` 在 `nsfwSexual: false` 时照常通过，D5 的门控测试会失败。工作量比 ② 大，且与 M57 §1 第 2 条（cue 不能复用 `io.actions` 的队列语义）与 §4（cue 只调制目标/张力，不建立行为状态机）的取向不一致；只有在 ① 迟迟不落地、又必须让 `cue` 有独立语义时才选它。
 
@@ -379,8 +379,8 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 | 释放判据（70 / 95 / 20 / 2） | `lib/sexual-release.parameters.json`；消费者 `response.ts:173-180` |
 | `libidoMm` 公式 | `organs/human-organs/brain/interoception.ts:829-848` |
 | `sexualArousalMm` 软读 | `organs/human-organs/brain/interoception.ts:722-726` |
-| 扩展感受通道 `sensations` | `organs/human-organs/brain/interoception.ts:354-396`（汇聚）、`notify.ts:716-750`（消费） |
-| `description` 被剥离 | `action-translator.js:286-290`（直通，调用在 `tools.js:1481-1482`）、`sanitizeTranslatedAction` `:773-799`（翻译分支，唯一复制点 `:793-799`） |
+| 扩展感受通道 `sensations` | `organs/human-organs/brain/interoception.ts:354-396`（汇聚）、`notify.ts:735-769`（消费） |
+| `description` 被剥离 | `action-translator.js:286-290`（直通，调用在 `tools.js:1477-1478`）、`sanitizeTranslatedAction` `:773-799`（翻译分支，唯一复制点 `:793-799`） |
 | Gateway 接受任意 JSON-safe 载荷字段 | `gateway/actions.js:196-220`（`prepareAction`）、`gateway.js:312`（`submitAction`）、`gateway/http.js:308`（`POST /actions`） |
 | `io.actions` 无时间戳 | `gateway/simulation.js:78`、`gateway/actions.js:30-31` |
 | `dt = 60` | `gateway/config.js:7`、`gateway/simulation.js:79` |
@@ -388,9 +388,9 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 | 参数文件校验规则 | `lib/parameters.js:222-243` |
 | 参数文档静态扫描 | `tools/sync-organ-parameters.mjs:122-173` |
 | 现有 `session/event` 用法 | `index.js:342-348`；`tools/pre-execute` 在 `:331-340` |
-| 工具 `type.enum` 动态来源 | `tools.js:313-322`、`:1201-1208` |
+| 工具 `type.enum` 动态来源 | `tools.js:313-322`、`:1197-1204` |
 | M57 `io.cues` 审计（已合并建议，未实现） | `docs/2026-12-02-cue-input-gateway-contract-audit.md`（merge `9b06270`）；契约 §3.1、门控 §3.3、最小改动清单 §5、边界 §4、落地顺序 §8 |
-| 翻译分支提交方法与拒绝点（P2-2） | `tools.js:1404-1411`（`submitTranslatedActions`）→ `gateway.js:316` → `gateway/actions.js:365-391`；拒绝点 `action-translator.js:778-783`（`TRANSLATABLE_ACTION_TYPES` 过滤）、`:793-799`（`clean` 只复制 `QUANTITATIVE_OVERRIDE_KEYS`）、`:828`（`validateStructuredAction(clean, [], …)`）、`:171-180`（`extraActionTypes` 与 `type must be one of`） |
+| 翻译分支提交方法与拒绝点（P2-2） | `tools.js:1400-1407`（`submitTranslatedActions`）→ `gateway.js:316` → `gateway/actions.js:365-391`；拒绝点 `action-translator.js:778-783`（`TRANSLATABLE_ACTION_TYPES` 过滤）、`:793-799`（`clean` 只复制 `QUANTITATIVE_OVERRIDE_KEYS`）、`:828`（`validateStructuredAction(clean, [], …)`）、`:171-180`（`extraActionTypes` 与 `type must be one of`） |
 | body 目录解析（词表加载者，P2-3） | `gateway.js:367` `getStatePath()`；`multibody.js:345-347` 按 `sessionId` 路由；既有用法 `action-translator.js:296-300` |
 | Worker 拿不到 bodyDir（P2-3） | `gateway/body-worker.js:9-16`（`workerData` 只取 profile/parameters/thermalDefaults/nsfw*）、`gateway/runner.js:45-55`（`workerData` 字段清单） |
 | 日志裁剪范围（Minor：`action-translations.json` 不受轮转影响） | `gateway/logs.js:136-143`（`state-history.jsonl` 按条数）、`:203-213`（`notification-history.json` 按条数）；`action-translator.js:378-393`（每类型 100 条自限） |
