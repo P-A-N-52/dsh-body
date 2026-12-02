@@ -13,7 +13,7 @@
 
 **未核实项（先声明，避免被当作结论）：**
 
-1. **宿主 `session/event` 的事件类型表没有证据。** 主仓唯一使用处是 `index.js:342-346`，只判 `event.type === 'assistant/message'`。别名 `session/event` 是由 DSH `0.2.1-rc.2` 契约推断；本机**没有安装 DSH 宿主**（`~/.dsh` 不存在，全局 `node_modules` 无 `@dsh/*`），无法读取宿主的事件类型定义。**是否存在 user 输入事件、reasoning/thought 事件、它们的 `data` 形状——全部未验证。**
+1. **宿主 `session/event` 的事件类型表没有证据。** 主仓唯一使用处是 `index.js:342-348`，只判 `event.type === 'assistant/message'`。别名 `session/event` 是由 DSH `0.2.1-rc.2` 契约推断；本机**没有安装 DSH 宿主**（`~/.dsh` 不存在，全局 `node_modules` 无 `@dsh/*`），无法读取宿主的事件类型定义。**是否存在 user 输入事件、reasoning/thought 事件、它们的 `data` 形状——全部未验证。**
 2. **`io.actions` 不含到达时间戳。** 已核实 `gateway/simulation.js:78` 只把 `record.action`（原始载荷）放进取批的 `actions` 数组；`receivedAtWallTimeMs` / `effectiveAt` / `queuedAtSimulatedSeconds` 都留在动作记录里（`gateway/actions.js:30-31`），模块读不到。这一点**已核实**，下面第 3 节据此设计窗口。
 3. 本审计没有跑 `npm test`：纯文档改动按 `AGENTS.md` 第 48 行不必跑；引用的测试行为是逐个读源码核对的，不是执行结果。
 4. 没有做人体验证、没有真实 DSH 会话验证、没有独立标定；`SRC-LEVIN-1985` / `SRC-KRUGER-2003` 只能支撑量级和方向（见第 6 节）。
@@ -39,33 +39,33 @@
 | 阶段 | 文本是否还在 | 证据 |
 | --- | --- | --- |
 | 工具入参 `description` | 是 | `tools.js:1339` `rawDescription` |
-| 直通分支提交前 | **被剥掉** | `action-translator.js:286-290` `stripTranslatorInputFields` 删 `description`；`tools.js:1477-1478` |
-| 翻译分支提交前 | **被剥掉** | `sanitizeTranslatedAction` 只保留 `type` + `QUANTITATIVE_OVERRIDE_KEYS`（`action-translator.js:793-799`） |
-| 翻译官历史文件 | 是（**有界、有损**） | `tools.js:1497-1509` / `1455-1478` 写 `recordHistory`；`action-translator.js:40` `DEFAULT_MAX_HISTORY_PER_TYPE = 100`，落盘在 `<bodyDir>/logs/by-state/<存档文件名>/action-translations.json`（`action-translator.js:292-303`） |
+| 直通分支提交前 | **被剥掉** | `action-translator.js:286-290` `stripTranslatorInputFields` 删 `description`；调用在 `tools.js:1481-1482` |
+| 翻译分支提交前 | **被剥掉** | `sanitizeTranslatedAction` 只保留 `type` + `QUANTITATIVE_OVERRIDE_KEYS`（`action-translator.js:793-799`）；payload 由 `translation.actions` 构造（`tools.js:1404-1409`） |
+| 翻译官历史文件 | 是（**有界、有损**） | `tools.js:1457-1463`（翻译分支）/ `1496-1502`（直通分支）写 `recordHistory`；`action-translator.js:40` `DEFAULT_MAX_HISTORY_PER_TYPE = 100`，落盘在 `<bodyDir>/logs/by-state/<存档文件名>/action-translations.json`（`action-translator.js:292-303`） |
 
-**关键结论：`io.actions` 永远看不到任何文本。** 已核实 `gateway/simulation.js:78`：
+**关键结论：现有工具（`body_act`）与翻译官路径都没有把文本送进 `io.actions`。** 已核实 `gateway/simulation.js:78`：
 
 ```js
 actions: batch.actionIds.map((id) => current.actions[id].action),
 ```
 
-`record.action` 是入队时 clone 的原始载荷；`description` 在其到达这里之前就被工具层删掉了。所以**如果关键词匹配要读文本，就必须在 `io.actions` 之外另开一条输入通道**——这是本审计最重要的一个结构性发现。
+`record.action` 是入队时 clone 的原始载荷；`description` 在它到达这里之前就被工具层（`stripTranslatorInputFields`，`action-translator.js:286-290`）或翻译官（`sanitizeTranslatedAction`，`:793-799`）删掉了。但 **Gateway 本身不限制载荷字段**：`gateway/actions.js:196-220` 的 `prepareAction` 只校验 JSON-safe 对象与非空 `id` / `type`（门控在 `:283-288`，handler 检查在 `:290-298`），**不限制额外字段**，`gateway.js:312` 的 `submitAction(payload)` 与 `gateway/http.js:308` 的 `POST /actions` 可以把任意字段（包括文本 / `cueHits`）原样送进 `io.actions`。所以缺的不是"文本通道"本身，而是**现有工具与翻译官没有暴露它**；关键词匹配要落地，必须新增一个显式的 payload 字段（或新动作类型）并让对应入口放行——这是本审计最重要的一个结构性发现。
 
 补充两条已核实的细节：
 
-- 历史文件是**按动作类型分桶、每桶只留最近 100 条**（`action-translator.js:378-393` `normalizeHistoryDocument` 对 `byType[type]` 做 `slice(-maxEntriesPerType)`）。所以它**不能**当作完整文本日志用；跨进程读文件还可能读到写入中途的状态（`saveDoc` 用临时文件 + `rename` 保证原子性，见 `action-translator.js:464-481`，但读侧没有锁）。
+- 历史文件是**按动作类型分桶、每桶只留最近 100 条**（`action-translator.js:378-393` `normalizeHistoryDocument` 对 `byType[type]` 做 `slice(-maxEntriesPerType)`）。所以它**不能**当作完整文本日志用；跨进程读文件还可能读到**过期快照**（stale read）——`saveDoc` 用临时文件 + `rename` 保证单次写入原子（`action-translator.js:464-481`），读侧不会看到半写文件，但也没有锁，可能读到某次完整写入的旧版本。
 - 历史文件名是 `action-translations.json`，位于 `<bodyDir>/logs/by-state/<存档文件名>/`（`action-translator.js:292-303`）。它是**日志目录**，会随日志轮转策略清理，不适合放"关键词命中审计"这类需要长期保留的数据。
 
 ### 1.3 现有四个可挂载点
 
 | 挂载点 | 位置 | 能拿到什么 | 主要问题 |
 | --- | --- | --- | --- |
-| **A. `session/event` 监听** | `index.js:342-347`（现有 `assistant/message` 分支） | 宿主事件里的文本（形状未验证） | 只能拿到宿主给的事件类型；无 user 输入事件的证据；**插件层，不是 Gateway** |
-| **B. `tools/pre-execute`** | `index.js:333-339` | 工具名 + 参数（`body_act` 的 `description` 在 `arguments` 里） | 只覆盖"LLM 主动调工具"的时刻；描述里没提就不会命中 |
+| **A. `session/event` 监听** | `index.js:342-348`（现有 `assistant/message` 分支） | 宿主事件里的文本（形状未验证） | 只能拿到宿主给的事件类型；无 user 输入事件的证据；**插件层，不是 Gateway** |
+| **B. `tools/pre-execute`** | `index.js:331-340` | 工具名 + 参数（`body_act` 的 `description` 在 `arguments` 里） | 只覆盖"LLM 主动调工具"的时刻；描述里没提就不会命中 |
 | **C. 翻译官历史文件** | `action-translator.js:292-303` 的内存 + 落盘 | `description` 原文、`type`、`actions`、`simulatedSeconds`、`wallTimeMs` | 只有 `eat/drink/exercise/sex/express_milk/breastfeed` 六类；100 条/类型上限；跨进程靠读文件（有竞态） |
-| **D. 新 action 类型 + 载荷文本** | 需新增 `actionTypes` + 工具 enum + 校验 | 由调用方显式提交文本 | 要新建"提交念头"的动作语义，等于把"读心"变成"显式上报"，改动面最大 |
+| **D. 新 action 类型 + 载荷文本** | 需新增 `actionTypes`（模块导出）+ 门控声明 + 校验 | 由调用方显式提交文本 | 要新建"提交念头"的动作语义，等于把"读心"变成"显式上报"，改动面最大 |
 
-**A 与 B 都不经过 Gateway**，因此它们无法写身体状态；必须转成动作提交（`gateway.submitAction`）才可能进入模型。C 是唯一已有持久化文本的地方。D 是唯一的"纯 Gateway"方案。
+**A 与 B 都不经过 Gateway**，因此它们无法写身体状态；必须转成动作提交（`gateway.submitAction`）才可能进入模型。C 是唯一已有持久化文本的地方。D 是唯一的"纯 Gateway"方案。**注意**：`submitAction` / `POST /actions` 本身能携带任意 JSON-safe 字段（见 1.2），但仓内**没有任何现成生产者**会往 payload 里放文本——所以"能带"不等于"已经有入口"。
 
 ---
 
@@ -111,7 +111,12 @@ load = prev.load * 2 ** (-dtMin / halfLifeMin) + hitIncrementThisRound
 - `dtMin = io.dt / 60 = 1`，所以每轮乘 `2 ** (-1 / halfLife)`；
 - `hitIncrementThisRound` 就是第 4.3 节方案 (d) 里的 `inc`：本轮若命中则加一个**小**增量（建议 0.05–0.10），不命中加 0。**不要把 1.0 / 0.6 / 0.3 直接当作增量**——那样单次命中就饱和（第 4.2 节）；
 - `halfLifeMin` 建议 2–3 min（"余韵/余念"量级，纯 `design`），2 min 时一轮后剩 0.71、5 分钟后剩 0.18（本文测算）；1 min 半时衰减太快（一轮掉一半），感觉不到累积；
-- 稳态负荷 `load_ss = inc / (1 − 2^(−1/hl))`：`inc = 0.05, hl = 2 min` → 0.171（永远到不了 70 mm），`inc = 0.10, hl = 3 min` → 0.485（缓慢接近 70 mm 但不到），`inc = 0.20, hl = 3 min` → 0.969（稳定越阈）。**这三个数就是"念头强度"旋钮的候选范围。**
+- 稳态负荷 `load_ss = inc / (1 − 2^(−1/hl))`。把它代回 4.1 的目标曲线，**连续每轮命中**的稳态与越阈轮次是：
+  - `inc = 0.05, hl = 2 min` → `load_ss ≈ 0.171` → 目标 73.3 mm → 约 **24 轮**越 70 mm；
+  - `inc = 0.10, hl = 3 min` → `load_ss ≈ 0.485` → 目标 86.2 mm → 约 **13 轮**越 70 mm；
+  - `inc = 0.20, hl = 3 min` → `load_ss ≈ 0.969` → 目标 99.2 mm → 9 轮越 70、23 轮越 95。
+
+  也就是说**连续每轮命中会越 70 mm**（这正是"命中频率"真正分级的落点：偶发不越、连续越）；若希望"连续命中也不越 70 mm"，必须让 `load_ss < 0.130845`（即 `intensity` 的 70 mm 阈值），例如 `inc = 0.03, hl = 2 min` → `load_ss ≈ 0.102` → 目标 66.8 mm（永不越 70），否则就应明确接受"连续命中会越阈"这个语义。**这三个数就是"念头强度"旋钮的候选范围。**
 - **不要**用 `Date.now()` 或 `io.wallTimeMs` 猜经过了多少轮——`AGENTS.md` 第 29 行明令。
 
 ---
@@ -131,17 +136,17 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 
 | `intensity` | 0.05 | 0.10 | 0.15 | 0.20 | 0.25 | 0.30 | 0.35 | 0.40 | 0.50 | 0.60 | 1.00 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 稳态目标 mm | 55.4 | 66.4 | 71.7 | 75.1 | 77.7 | 79.9 | 81.8 | 83.5 | 86.6 | 89.5 | 100 |
+| 稳态目标 mm | 55.5 | 66.4 | 71.7 | 75.1 | 77.7 | 79.9 | 81.8 | 83.5 | 86.6 | 89.5 | 100 |
 | 第几轮越 70 mm | 不越阈 | 不越阈 | 29 | 21 | 18 | 16 | 15 | 14 | 13 | 12 | 9 |
 
-（上表的"轮"是**按真实公式从 0 起逐轮递推**得到的离散结果，不是连续时间近似：`arousal = target + (prev − target) × 2^(−1/halfTime)`，每轮 60 秒，上升半时为 `arousalHalfTimeMin / (0.95 + 0.05 × intensity)`。`README.md:124` 自称 `0.35 → 81.8 mm / 15–17 min 越阈`，与本文测算的 81.78 mm / 第 15 轮一致；同一行写 `0.05 → ~55.7 mm`，本文算得 55.4 mm，属 README 四舍五入，不影响结论。）
+（上表的"轮"是**按真实公式从 0 起逐轮递推**得到的离散结果，不是连续时间近似：`arousal = target + (prev − target) × 2^(−1/halfTime)`，每轮 60 秒，上升半时为 `arousalHalfTimeMin / (0.95 + 0.05 × intensity)`。DLC 仓 `sexual-response/README.md:124` 自称 `0.35 → 81.8 mm / 15–17 min 越阈`，与本文测算的 81.78 mm / 第 15 轮一致；同一行写 `0.05 → ~55.7 mm`，本文按同一公式算得 **55.46 mm**——55.46 应四舍五入为 **55.5**，不是 55.7，0.24 mm 的差**不是舍入误差**，应视为 README 数值偏高（或引用了不同参数值），不影响"微弱试探不越阈"的结论。）
 
 **两个决定一切的阈值（本文二分法求解）：**
 
-- 稳态到 **70 mm（`orgasmAllowedMm`，主动 `orgasm` 的门票）** 需要 `intensity ≈ 0.131`；
-- 稳态目标**恰为 95 mm** 需要 `intensity ≈ 0.80425`，但 95 是渐近线，**永远到不了**（500 轮后仍 < 95）；要真正越 95 mm 需要 `intensity > 0.80425`，例如 `0.805` 第 62 轮、`0.85` 第 32 轮、`1.0` 第 22 轮。
+- 稳态到 **70 mm（`orgasmAllowedMm`，主动 `orgasm` 的门票）** 需要 `intensity ≈ 0.130845`（二分法求得的精确值；`intensity = 0.1308` 时目标 69.9956 mm，仍不越阈）；
+- 稳态目标**恰为 95 mm** 需要 `intensity ≈ 0.804250`（精确值约 `0.80424977`）；95 是渐近线，`0.8042` 的目标是 94.9987 mm，**永不越阈**，而 `0.80425` 已略高于阈值（目标 95.000006 mm），约 **121 轮**才越 95。要更快越 95 需要更大强度，例如 `0.805` 第 62 轮、`0.85` 第 32 轮、`1.0` 第 22 轮。
 
-也就是说 `intensity ≤ 0.1308` 时**永远不可能**靠持续刺激越过 70 mm；`intensity > 0.80425` 时**必然**会在有限轮内走到强制释放（但可能几十轮）。这条曲线在 0.13 以下有真实分级空间，0.13 以上迅速贴顶：`0.30` 已是 79.9 mm，`0.60` 是 89.5 mm，`1.0` 才到 100 mm。**任务书给的三个权重（1.0 / 0.6 / 0.3）全部落在 0.13 以上**——这正是下面所有问题的根。
+也就是说 `intensity < 0.130845` 时**永远不可能**靠持续刺激越过 70 mm；`intensity > 0.804250` 时**必然**会在有限轮内走到强制释放，但刚过阈时极慢（`0.80425` 约 121 轮、`0.805` 第 62 轮），只有 `1.0` 才在 22 轮内到达。这条曲线在 0.13 以下有真实分级空间，0.13 以上迅速贴顶：`0.30` 已是 79.9 mm，`0.60` 是 89.5 mm，`1.0` 才到 100 mm。**任务书给的三个权重（1.0 / 0.6 / 0.3）全部落在 0.13 以上**——这正是下面所有问题的根。
 
 ### 4.2 直接套用权重会把任何单源命中变成"必然越阈"
 
@@ -177,7 +182,13 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 | 0.20 | 0.683 | 0.969 | 1.545（饱和） |
 | 0.30 | 1.024（饱和） | 1.454（饱和） | 2.318（饱和） |
 
-**方案 (d) 才是唯一能让"命中频率"真正分级的写法：** 偶发命中负荷低、连续命中才累积到越阈，而且 `inc` 与 `hl` 都能被标定。建议（审计意见，未实现）：**`inc` 取 0.05–0.10、`hl` 取 2–3 min**，这样单次命中稳态 0.17–0.49（低于 70 mm 阈值或缓慢接近），连续每轮命中才升到 0.7–1.0。**注意：这仍然只是 `design`，没有任何文献支撑 `inc` / `hl` 的数值。**
+**方案 (d) 才是唯一能让"命中频率"真正分级的写法：** 偶发命中负荷低、连续命中才累积到越阈，而且 `inc` 与 `hl` 都能被标定。建议（审计意见，未实现）：**`inc` 取 0.05–0.10、`hl` 取 2–3 min**：
+- **单次命中**：峰值就是 `inc` 本身（0.05–0.10），对应的目标只有 **55.5–66.4 mm**，随后按半时衰减、**不越 70 mm**（不存在"单次命中稳态"——单次之后再无增量，负荷只会衰减）；
+- **每轮连续命中**：稳态负荷 `load_ss` 为 **0.17–0.49**，对应目标 **73.3–86.2 mm**，约 **24 / 13 轮**越 70 mm（0.05/hl 2 与 0.10/hl 3）——**连续命中会越阈**，这正是"频率分级"的体现，不是缺陷；
+- **若要求连续命中也不越 70 mm**，必须把 `load_ss` 压到 `0.130845` 以下，例如 `inc = 0.03, hl = 2 min`（`load_ss ≈ 0.102`，目标 66.8 mm）；这等于接受"关键词永远不能单独驱动高潮"的语义，需要用户明确拍板；
+- 上表 `inc = 0.20 / 0.30` 两行（`load_ss` 0.68–2.32，目标 91.8–100 mm，后者按 `clamp(0..100)` 截顶）**不在推荐范围内**，不要把它当成推荐参数的效果：`0.683` → 11 轮越 70、不越 95；`0.969` → 9 / 23；`1.024` → 9 / 22；更大的饱和值仍 9 轮越 70、约 21–22 轮越 95。可见再往上加 `inc` 只缩短 70 mm 前的等待，并不能让"偶发命中"变得温和。
+
+**注意：这仍然只是 `design`，没有任何文献支撑 `inc` / `hl` 的数值。**
 
 **另一条更保守的路（未在表中）：把 `intensity` 乘一个 `arousabilityMultiplier` 之前先压到 `[0, 0.13)` 区间**，即把关键词命中当作"低于持续接触的微弱试探"。这是唯一能保证"念头不越 70 mm"的写法，但等于承认关键词本身不驱动高潮——用户需要明确接受这个语义。
 
@@ -203,7 +214,7 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 ### 5.2 纯关键词、无 LLM 确认的可行性
 
 - 翻译官已经是 LLM 调用（`action-translator.js:969-975` 检查 `ctx.llm.stream`，`:1053` 实际调用），**关键词匹配器不调用 LLM 是可行的**：JS 的 `String.prototype.includes` / 正则足够。
-- 但"无 LLM 确认"意味着**误命中直接进模型**。仓内现有的所有文本通道都有 LLM 或宿主参与（翻译官、`assistant/message` 唤醒、`body_act` 的 description→结构化），**没有先例是纯规则文本直接驱动生理量的**。这是本审计认为需要用户明确拍板的一点。
+- 但"无 LLM 确认"意味着**误命中直接进模型**。仓内现有的所有把自然语言转成生理输入的通道都有 LLM 或宿主参与（翻译官、`assistant/message` 唤醒、`body_act` 的 description→结构化），**没有先例是纯规则文本直接驱动生理量的**。这是本审计认为需要用户明确拍板的一点。
 
 ### 5.3 词表加载与合并
 
@@ -220,7 +231,7 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 
 1. **位置**：`organs/human-organs/sexual-response/sexual-keywords.default.json`（随 DLC 包发布）+ `<bodyDir>/sexual-keywords.local.json`（用户覆盖，**不随仓提交**）。这与 `action-translations.json` 放在 `<bodyDir>/logs/by-state/...` 不同——词表是配置不是日志，应放在 body 目录根。
 2. **合并语义**：建议"按 key 覆盖 + 数组追加去重"，而不是整体替换；否则用户加一个词就得复制整份默认表。**必须在参数/README 里写清是合并还是替换**，这是最容易出歧义的地方。
-3. **加载时机**：模块 import 时加载（与 `loadParameters` 一致）。**文件不存在时静默降级为空本地表**，不能报错——否则未装 DLC 或新用户首次启动就炸。这一点可参照 `gateway/config.js:111` `dropMissingScripts` 的静默降级与 `tools/sync-organ-parameters.mjs:203-209` 对 M55 双模式的兼容注释。
+3. **加载时机**：模块 import 时加载（与 `loadParameters` 一致）。**文件不存在时静默降级为空本地表**，不能报错——否则未装 DLC 或新用户首次启动就炸。这一点可参照 `gateway/config.js:111` `dropMissingScripts` 的静默降级与 `tools/sync-organ-parameters.mjs:203-209` 对 M55 双模式的兼容注释。**文件存在但 JSON 非法时**不要静默：声明一次警告（`console.warn` 或通知）并降级为空本地表，否则用户改错词表后行为悄悄变化、无从排查；默认词表非法则应在装载时报错（那是随包发布的文件，属发布缺陷）。
 4. **JSON-safe**：词表是只读输入，不进状态、不进存档，所以 `json-safe.js` 只管写入侧的 `intensityMm` 等数值即可。
 
 ---
@@ -250,13 +261,13 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 - 参数 ID 必须以 `owner.` 开头（`lib/parameters.js:230-232`）；
 - **`status` 与 `value` 必须一一对应 `unset` ↔ `null`**（`lib/parameters.js:237-239`）；
 - 覆盖只接受数值或 `null`（`lib/parameters.js:80-93`）；
-- **`body-state.parameters` 的稀疏覆盖是唯一认可的个体差异通道**（`gateway-and-scripts.md` 第 2 节、`README.md:14`）。任务书写"`body-state.parameters` 稀疏覆盖"是**准确的**，但要提醒：覆盖值是**数值**，所以 `arousabilityMultiplier` 只能是数字（如 1.2），不能是"高/中/低"这种枚举。
+- **`body-state.parameters` 的稀疏覆盖是唯一认可的个体差异通道**（`gateway-and-scripts.md` 第 2 节、DLC 仓 `sexual-response/README.md:14`）。任务书写"`body-state.parameters` 稀疏覆盖"是**准确的**，但要提醒：覆盖值是**数值**，所以 `arousabilityMultiplier` 只能是数字（如 1.2），不能是"高/中/低"这种枚举。
 
 **新增倍率参数时的三条硬约束：**
 
-1. **必须写消费者**：`README.md` 的参数表里"使用条件或限制"列要写清它乘在哪个量上；`tools/sync-organ-parameters.mjs` 的 `--check` 会静态扫描 `requireParameter(p, '...')`，**新增读取写法（如动态拼 ID）会让 `--check` 报错**（`sync-organ-parameters.mjs:123-183` 的静态扫描只认 `requireParameter`、`p['id']`、字面量数组模板、`getParameterOverride` 四种写法）。
+1. **必须写消费者**：`README.md` 的参数表里"使用条件或限制"列要写清它乘在哪个量上；`tools/sync-organ-parameters.mjs` 的 `--check` 会静态扫描 `requireParameter(p, '...')`，**新增读取写法（如动态拼 ID）会让 `--check` 报错**（`tools/sync-organ-parameters.mjs:122-173` 的静态扫描只认 `requireParameter`、`p['id']`、字面量数组模板、`getParameterOverride` 四种写法）。
 2. **不能改 `owner`**：`sexualResponse.*` 的 ID 前缀被 DLC 仓 README 当作版本兼容契约（`dsh-body-nsfw/README.md` "与主仓的版本兼容口径"写明依赖 `sexualResponse.*` 共 10 个参数）。
-3. **`range` 是元数据、不强制校验**（`README.md:16`）。倍率参数必须在脚本里自己 `clamp`，不要指望参数文件的 `range` 拦住非法覆盖。
+3. **`range` 是元数据、不强制校验**（DLC 仓 `sexual-response/README.md:16`）。倍率参数必须在脚本里自己 `clamp`，不要指望参数文件的 `range` 拦住非法覆盖。
 
 ### 6.3 证据现状
 
@@ -274,10 +285,13 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 ### 做（Do）
 
 **D1. 先补一个"文本进 Gateway"的入口，再谈匹配。**
-当前 `description` 在提交前被剥掉（`action-translator.js:286-290`）、`io.actions` 不含时间戳（`gateway/simulation.js:78`），所以任何匹配器都**没有合法的文本来源**。最小可行入口是二选一：
+`body_act` 的 `description` 在提交前被工具层/翻译官剥掉（`action-translator.js:286-290`、`:793-799`）、`io.actions` 不含时间戳（`gateway/simulation.js:78`），所以**现有工具与翻译官路径没有合法的文本来源**。但 Gateway 本身接受任意 JSON-safe 字段（`gateway/actions.js:196-220`、`gateway.js:312`、`gateway/http.js:308`），所以入口不是"造"而是"显式声明并放行"。最小可行入口是二选一：
 
-- **（推荐）翻译官把命中摘要写进翻译后的动作载荷**：在 `sanitizeTranslatedAction` 的 `clean` 对象里允许一个 `cueHits?: string[]`（或 `cueWeight?: number`），`sex` 动作才带；这样零新动作类型、零新字段，且天然只在 `sex` 场景生效。
-- **（备选）新增 `cue` 动作类型**：`actionTypes = ['sex', 'orgasm', 'cue']`，载荷 `{ hits: string[], weight: number }`；需要同时改 `gateway/actions.js` 的 `actionTypes` 注册、`tools.js` 的 `type.enum`（`getAllowedActionTypes`，`tools.js:313-322` 自动从 `getCapabilities()` 取，**不需要手改**）、`action-translator.js` 的校验分支（`validateStructuredAction` `:154` 起）。工作量明显更大。
+- **（推荐）纯 JS 匹配器在插件/tools 层算出命中，随 payload 提交**：匹配器直接在 `rawDescription` 还在的地方（`tools.js:1339`，或插件层 `tools/pre-execute`）做纯 JS 匹配，得到 `cueHits` 后附加到要提交的 payload 上。`gateway/actions.js:196-220` 的 `prepareAction` 与 `simulation.js:78` 对未知字段**完全透传**，所以这是改动面最小的入口，并且**保持"纯关键词、不调用 LLM"**。
+  - **直通分支**：`stripTranslatorInputFields` 只删 `description`（`action-translator.js:286-290`），`cueHits` 会原样留下；但必须由 **tools.js 服务端**计算，不能从 LLM 入参透传——`body_act` 的 input schema 是 `additionalProperties: true`（`tools.js:1288`），LLM 可以自行塞任意字段，直接信任等于开一个提示注入面。
+  - **翻译分支**：payload 由 `translation.actions` 构造（`tools.js:1404-1409`），要在 `submitAction` 前把 `cueHits` 合并进去；**如果你选择让翻译官 LLM 产出 `cueHits`**，则必须同时改 `sanitizeTranslatedAction` 的 `clean` 允许列表（现在只复制 `QUANTITATIVE_OVERRIDE_KEYS` 与显式覆盖，`action-translator.js:793-799`——它是真正的丢弃点，不是 schema）与翻译器工具 schema（`:519-580`，只是给模型的声明），否则字段会在翻译分支消失；但那条路等于"LLM 确认"，与 5.2 的"纯关键词"结论冲突。
+  - 无论走哪条，**入口本身不新增状态字段、不新增动作类型**；"零新字段"不成立——`cueHits`（或 `cueWeight`）就是一个新的**载荷**字段。累加器若落地仍需一个跨轮状态（第 3.3 节的 `load`），按第 6.1 节单独决定归属（那里目前给的是"暂缓"），不能算作入口零成本。
+- **（备选）新增 `cue` 动作类型**：`actionTypes = ['sex', 'orgasm', 'cue']`，载荷 `{ hits: string[], weight: number }`。改动点是：`dsh-body-nsfw/organs/human-organs/sexual-response/response.ts:27` 的 `actionTypes`（`gateway/actions.js:152-169` 的 `register()` 只消费模块导出，**不需要改主仓注册表**）；`tools.js` 的 `type.enum` 由 `getAllowedActionTypes`（`tools.js:313-322`）从 `getCapabilities()` 自动取，也**不需要手改**；若要经 `body_act` 的自然语言描述提交，还得把它加进 `action-translator.js:32-39` 的 `TRANSLATABLE_ACTION_TYPES`（同时决定翻译器工具 enum `:535` 与 `sanitizeTranslatedAction` 的放行 `:776-783`）；直接 `submitAction` / `POST /actions` 则不需要。**若 `cue` 归入性类门控**，还必须在 `response.ts:28` 的 `nsfwActionCategories` 与 `action-translator.js:21` 的 `NSFW_SEXUAL_ACTION_TYPES` **同步声明**（`assertNsfwCategoriesAligned`，`:138-152`；运行期 `translate()` 以 Gateway 聚合元数据为准、不硬失败，但测试与宿主侧调用该断言时不一致会抛错）——按 `docs/gateway-and-scripts.md:76` "未声明不受门控"的语义，漏声明会让 `cue` 在 `nsfwSexual: false` 时照常通过，D5 的门控测试会失败。工作量明显更大。
 
 **D2. 60 秒窗口按"本轮是否命中"实现，跨轮用指数衰减。**
 见第 3 节。`dt` 恒 60、`io.actions` 无时间戳是硬约束；不要假装能做亚轮窗口。
@@ -289,11 +303,14 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 见 5.1。接受"不 xxx 与 xxx 同效"，但显式声明，别让读者以为它懂句法。
 
 **D5. 测试清单（若落地）：**
-- 单元测试：匹配器对中英文、大小写、标点、否定词、本地表覆盖/合并的行为；
-- 窗口测试：同一轮多次命中只计一次、跨轮指数衰减、`remainingSexMin` 用尽后目标归零；
-- 网关测试：命中经 `sex` 动作进 `sexualResponse` 后 `arousalMm` 与 `phase` 的轨迹；
-- 参数测试：新增倍率参数出现在 `response.parameters.json`、`sync-organ-parameters.mjs --check` 通过（`test/tools.organ-parameter-docs.test.mjs` 已有 `sexual-response` fixture，**新增参数必须同步更新该 fixture 的期望表**，见该文件 `:287-309`）；
-- 门控测试：`nsfwSexual: false` 时关键词链路完全不产生状态变化（`gateway/actions.js:283-296` 的 403 不改状态；`response.ts:200` 的 `nsfwEnabled` 分支）。
+- **单元测试**（`dsh-body-nsfw/test/` 下新增匹配器测试）：中英文、大小写、标点、否定词、本地表覆盖/合并的行为；**本地词表缺失时静默降级为空表**（不抛错、不阻塞启动）；**本地词表是非法 JSON 时降级并上报一次警告**（不能只 catch 后静默，否则用户改错词表永远不知道）。
+- **窗口测试**：同一轮多次命中只计一次、跨轮指数衰减、`remainingSexMin` 用尽后目标归零。
+- **网关测试**：命中经 `sex` 动作进 `sexualResponse` 后 `arousalMm` 与 `phase` 的轨迹。
+- **参数测试（会真实变红的三个点）**：
+  1. **NSFW 包仓 `dsh-body-nsfw/test/organs.sexual-response.test.mjs:88-123`**——该用例断言 `response.parameters.json` **恰好** 6 个参数 ID（`:105` `assert.deepEqual(Object.keys(byId).sort(), Object.keys(expected).sort())`）并 `deepEqual` 整份 `loadParameters` 结果（`:115`）；新增 `sexualResponse.arousabilityMultiplier` 会**立即失败**，必须同步更新 `expected` 表与加载结果断言；
+  2. **DLC 仓 `organs/human-organs/sexual-response/README.md`** 的生成参数表（`<!-- organ-parameters:start -->` 块，`:11-39`）与"6 项 `design`"的手写描述（`:129`）——参数表须重跑 `sync-organ-parameters.mjs --write` 同步，手写清单须改；
+  3. **主仓 `test/tools.organ-parameter-docs.test.mjs:443`** 的 `--check`（"仓库中每个清单部位和本地 JSON 已同步到 README"）——装包布局下会扫描到真实 `response.parameters.json`，README 未同步即失败。注意 `:285-317` 那个 `sexual-response` 用例是**合成 fixture**（自带假 `response.ts` 与两个假参数），**不读真实参数文件**，新增真实参数不会让它失败，不要照它改。
+- **门控测试**：`nsfwSexual: false` 时关键词链路完全不产生状态变化（`gateway/actions.js:283-288` 的 403 不改状态；`response.ts:200` 的 `nsfwEnabled` 分支）。若走新增 `cue` 动作类型，必须额外断言 `cue` 在 `nsfwSexual: false` 时被 403（见 D1 备选的声明要求）。
 
 ### 暂缓（Defer）
 
@@ -301,7 +318,7 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 
 **H2. 概率式并集权重（第 4.3 节方案 c）。** **实测否决了"它更稳"这个直觉**：thought 原始权重 1.0 时 `1 − (1 − 1.0) = 1.0`，与方案 (a) 完全等价。只有所有权重都远小于 1 才有区分度。真正能做分级的是方案 (d) 累加器 + 衰减，但那需要先定 `inc` / `hl` 且无证据支撑，建议等入口（D1）落地、观察真实命中分布后再定。
 
-**H2′. `sexualResponse` 内部落"关键词强度"（不论哪种权重方案）。** 与 H1 同因：把心理侧量塞进性反应器官会让 NSFW 卸载后的残部位更难解释；且 `response.ts` 的 `sexIntensity` 语义是"局部/感官性刺激相对强度"（`README.md:56`），关键词命中不是感官刺激。若一定要进 `sexualResponse`，应新增独立输入字段并在 README 字段表里写清它不是 `sexIntensity`。
+**H2′. `sexualResponse` 内部落"关键词强度"（不论哪种权重方案）。** 与 H1 同因：把心理侧量塞进性反应器官会让 NSFW 卸载后的残部位更难解释；且 `response.ts` 的 `sexIntensity` 语义是"局部/感官性刺激相对强度"（DLC 仓 `sexual-response/README.md:56`），关键词命中不是感官刺激。若一定要进 `sexualResponse`，应新增独立输入字段并在 README 字段表里写清它不是 `sexIntensity`。
 
 **H3. 否定词过滤（可选开关）。** 见 5.1；只有用户确认需要"不要停"这类双重否定处理时才做。
 
@@ -336,18 +353,19 @@ target = 100 × stimulusTargetFraction × hormoneFactor     // clamp 0..100
 | --- | --- |
 | `sexualResponse` 目标唤醒公式 | `dsh-body-nsfw/organs/human-organs/sexual-response/response.ts:232-246` |
 | 6 项参数默认值 | `.../response.parameters.json`（`stimulusHalfSaturation = 0.022`、`stimulusFloorWeight = 0.77`） |
-| 10 项参数口径（6 本地 + 4 共享） | `.../README.md:129`、`dsh-body-nsfw/README.md`"版本兼容口径" |
+| 10 项参数口径（6 本地 + 4 共享） | DLC 仓 `.../README.md:129`、`dsh-body-nsfw/README.md`"版本兼容口径" |
 | 释放判据（70 / 95 / 20 / 2） | `lib/sexual-release.parameters.json`；消费者 `response.ts:173-180` |
 | `libidoMm` 公式 | `organs/human-organs/brain/interoception.ts:829-848` |
 | `sexualArousalMm` 软读 | `organs/human-organs/brain/interoception.ts:722-726` |
 | 扩展感受通道 `sensations` | `organs/human-organs/brain/interoception.ts:354-396`（汇聚）、`notify.ts:716-750`（消费） |
-| `description` 被剥离 | `action-translator.js:286-290`、`tools.js:1477-1478`、`sanitizeTranslatedAction` `:773-799` |
+| `description` 被剥离 | `action-translator.js:286-290`（直通，调用在 `tools.js:1481-1482`）、`sanitizeTranslatedAction` `:773-799`（翻译分支，唯一复制点 `:793-799`） |
+| Gateway 接受任意 JSON-safe 载荷字段 | `gateway/actions.js:196-220`（`prepareAction`）、`gateway.js:312`（`submitAction`）、`gateway/http.js:308`（`POST /actions`） |
 | `io.actions` 无时间戳 | `gateway/simulation.js:78`、`gateway/actions.js:30-31` |
 | `dt = 60` | `gateway/config.js:7`、`gateway/simulation.js:79` |
 | 参数覆盖只接受数值 | `lib/parameters.js:80-93` |
 | 参数文件校验规则 | `lib/parameters.js:222-243` |
-| 参数文档静态扫描 | `tools/sync-organ-parameters.mjs:123-183` |
-| 现有 `session/event` 用法 | `index.js:342-347` |
+| 参数文档静态扫描 | `tools/sync-organ-parameters.mjs:122-173` |
+| 现有 `session/event` 用法 | `index.js:342-348`；`tools/pre-execute` 在 `:331-340` |
 | 工具 `type.enum` 动态来源 | `tools.js:313-322`、`:1201-1208` |
 | DLC 装载/卸载语义 | `docs/gateway-and-scripts.md` 第 2 节（`body-modules-nsfw.json` 行） |
 | 证据笔记 | `dsh-body-nsfw/organs/human-organs/sexual-response/references/notes/{kruger-2003,levin-1985}.md`；`organs/human-organs/references/source-index.csv` 第 49、63 行 |
