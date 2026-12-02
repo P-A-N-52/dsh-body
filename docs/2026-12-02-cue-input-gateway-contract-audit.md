@@ -491,7 +491,7 @@ r1 的两个 P1 均未 reopen。
 
 | 编号 | 问题 | 落点 |
 | --- | --- | --- |
-| P2-1 | 准入顺序自相矛盾：列表把 NSFW 放第 5、幂等第 6，正文却说幂等在前；引用的 `gateway/actions.js:250-270` 只覆盖 fatal/paused/dormant/绑定四步 | §3.4 准入段整段重写为 step 0–7：**step 0 payload 校验 → step 1 幂等 → step 2 fatal → step 3 paused → step 4 dormant → step 5 绑定 → step 6 NSFW → step 7 限流**，引用改为 `gateway/actions.js:196-324` 并逐段标行号；§2 动作准入行、§4 准入行同步；§7 新增「committed 后在 fatal / paused / NSFW-off 重试仍 200」用例 |
+| P2-1 | 准入顺序自相矛盾：列表把 NSFW 放第 5、幂等第 6，正文却说幂等在前；引用的 `gateway/actions.js:250-270` 只覆盖 fatal/paused/dormant/绑定四步 | §3.4 准入段整段重写为 step 0–7：**step 0 payload 校验 → step 1 幂等 → step 2 fatal → step 3 paused → step 4 dormant → step 5 绑定 → step 6 NSFW → step 7 限流**；主体引用改为 `gateway/actions.js:229-302`（幂等到限流），step 0 另引 `:196-227`（payload 校验），并逐段标行号；§2 动作准入行、§4 准入行同步；§7 新增「committed 后在 fatal / paused / NSFW-off 重试仍 200」用例 |
 | P2-2 | `blocksCue` 对未知 category 返回 `null` = 放行（fail-open），拼写错误可绕过门控；缺 400 校验 | §3.4 step 0 增加与 `gateway/actions.js:196-227` 对齐的 JSON-safe / id / type / text / category / atWallTimeMs 校验，**未知 category 与未知 type 一律 400**（附 fail-open 论证与「不做归一 + warn」的理由）；§5 `createCueQueue` 补 `requireBinding`；§7 新增 4 个 payload 负向用例 |
 | P3-1 | D2 的「回填 pendingCueIds」与不变量 1 及生命周期不一致（字面 append 会造重复 id） | §3.2 D2 第 3 条重写：pending 池是权威、`activeBatch.cueIds` 只是视图，剥离是视图级操作；若实现选择「装批即摘池」，回填必须是幂等并集且结果仍与 `cueRecords` 相等；strip 与 backfill 都必须幂等 |
 | P3-2 | 「`restore()` 或 `catchUp` 入口二者等价」对 `resumedFromPause` / `dormantOnBoot` 不成立 | §3.2 D2 第 2 条改写：**只在 `catchUp` 入口剥离**，两条不走补算的分支保留 `cueIds`；R1 补同一条 |
