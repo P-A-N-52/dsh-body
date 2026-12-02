@@ -1,0 +1,172 @@
+# 性刺激唤醒曲线与前戏低强度审计
+
+日期：2026-12-02
+类型：只读审计（M59）。不改产品代码；本文只记录现状、数值证据与取舍建议。
+审计对象：`dsh-body-nsfw/organs/human-organs/sexual-response/response.ts`、`response.parameters.json`、`lib/sexual-release.js`、`lib/sexual-release.parameters.json` 与相关测试。
+
+**证据等级：** 全部为 `design`（无人体数据、无独立验证）。下列数字来自当前 HEAD 的脚本本身，不是生理测量。曲线复刻脚本与真实 `heartbeat` 对拍逐轮差值为 0；候选参数在 `/tmp` 的宿主+包副本上跑真实测试，仓库文件未改动。
+
+## 1. 当前实现的曲线
+
+`response.ts:232-246`：
+
+```text
+stimulusTargetFraction = (floorWeight + (1 − floorWeight) × intensity)
+                       × ((1 + halfSat) × intensity / (intensity + halfSat))
+target = clamp(100 × stimulusTargetFraction × hormoneFactor, 0, 100)   // 仅 active && !refractory && !released
+riseHalfTime = arousalHalfTimeMin / max(0.5, riseSpeedFactor × (0.95 + 0.05 × intensity))
+arousal = target + (prev − target) × 2^(−dtMin/halfTime)
+```
+
+默认 `stimulusFloorWeight = 0.77`、`stimulusHalfSaturation = 0.022`、`arousalHalfTimeMin = 5`、`resolutionHalfTimeMin = 15`；`hormoneFactor` 男性 `0.5 + 0.5 × testosteroneRelative`、女性 `clamp(1 + 0.12(E2−140)/800 − 0.08·P4/42, 0.9, 1.15)`、中性 `1`。
+
+**关键结构：两个乘子并联，低强度时饱和项只削掉尾部，平台高度几乎由 `floorWeight` 单独决定。** `intensity 0.35` 时饱和项已是 `0.962`，`0.2` 以上它都 `> 0.92`；只有 `0.13` 以下平台才由饱和项线性拉低。换言之 `halfSaturation` 只塑造 `intensity ≲ 0.1` 的脚尖，`floorWeight` 决定整条曲线高度。
+
+### 中性个体（`hormoneFactor = 1`，60 s/轮，从 0 起）
+
+| intensity | 稳态目标 mm | 第 1 轮 mm | 到 70 mm | 到 75 mm | 到 95 mm |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.02 | 37.7 | 4.66 | — | — | — |
+| 0.05 | 55.5 | 6.86 | — | — | — |
+| 0.10 | 66.4 | 8.24 | — | — | — |
+| 0.13 | 70.0 | ~8.7 | 渐近 | — | — |
+| 0.15 | 71.7 | 8.91 | 29 min | — | — |
+| 0.20 | 75.1 | 9.36 | 21 min | 48 min | — |
+| 0.25 | 77.7 | 9.71 | 18 min | 26 min | — |
+| 0.35 | 81.8 | 10.26 | 15 min | 19 min | — |
+| 0.50 | 86.6 | 10.95 | 13 min | 15 min | — |
+| 0.65 | 90.9 | 11.57 | 11 min | 13 min | — |
+| 0.80 | 94.9 | 12.17 | 10 min | 12 min | 从不（差 0.11 mm） |
+| 1.00 | 100.0 | 12.94 | 9 min | 10 min | 22 min |
+
+结论：
+
+1. **`intensity ≥ 0.13` 的稳态目标已 ≥ 70 mm；`≥ 0.198` 就 ≥ 75 mm。** README / `gateway-and-scripts.md` 写的「0.25–0.40 可越 70、0.05–0.10 不越阈」字面成立，但漏掉了 0.15–0.25 已经越阈，而 0.2 的平台正好是 75.1 mm。
+2. **动态范围被压扁。** 0.35→0.4→0.5→0.8 的平台只差 2 / 5 / 13 mm；整个 (0,1] 只有 66→100 共 34 mm 可用跨度，0.25–0.40 只差 4 mm。用 `intensity` 表达「温和/中等/剧烈」几乎没有区分度。
+3. **`intensity` 对上升速度几乎无影响。** `stimulusSpeedFactor = 0.95 + 0.05i` 只把半时从 5.00 拉到 5.25 min；「轻柔」与「剧烈」的差别几乎全落在平台高度上，而平台高度又近乎恒定。
+4. 「一上来 75 mm」不是第 1 轮就跳到 75：第 1 轮 0.2 / 0.35 分别只有 9.4 / 10.3 mm。真正的问题是**稳态平台 75–82 mm，20 分钟量级的前戏会停在 75 mm 上下**，这刚好跨过 `body_state` 的 75 mm「临近顶点」文案档（`tools.js:784-788`）与 `interoception` / `uterus` 的下游读数带。
+
+### 激素调制把门槛继续往下推
+
+用真实 `ovaries` 周期跑 30 天（默认 `startCycleDay = 5`）：`factor` 实际范围 `0.981–1.109`（E2 128.5–935 pmol/L，P4 0.32–42.3 nmol/L，排卵日附近最高）；参数 `range` 允许的绝对值下限是 `0.9`。男性 `testosteroneRelative` 振荡 `0.906–1.094` → `factor 0.953–1.047`。由此得到**能到达阈值的 `intensity`**：
+
+| 目标 | 中性 | 男性均值 1.047 | 女性峰值 1.109 | 女性低谷 0.981 | `range` 下限 0.9 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 70 mm | 0.131 | 0.103 | 0.080 | 0.146 | 0.251 |
+| 75 mm | 0.198 | 0.149 | 0.109 | 0.224 | 0.395 |
+| 95 mm | 0.804 | 0.644 | 0.468 | 0.875 | 不可达 |
+
+即排卵窗口下 `intensity 0.08–0.11` 就能在 20 min 量级越过 70 / 75，黄体期则要 `0.15–0.22`。同一个「温和」动作在周期两端差约 2 倍，这本身是设计意图（周期增益），但与已经很低的低端门槛叠加，使得「低强度前戏」在排卵周几乎不存在。
+
+## 2. 与 70 / 95、不应期、reward.satiety 的交互
+
+**70 mm（主动 `orgasm` 的轮初门槛）**：`lib/sexual-release.js:89-93` 要求轮初 `arousalMm ≥ 70` 且不处于不应期。按上表，任何持续 `≥ 0.13`（排卵周 `≥ 0.08`）的刺激都能在 10–30 min 内合法释放。`0.05–0.10` 永远到不了 70（平台 55.5–66.4），符合「微弱试探不越阈」的原意。
+
+**95 mm（无动作强制释放）**：`0.80` 的平台是 `94.89`，**差 0.11 mm**。中性身体永不自动释放，但任何 `hormoneFactor > 1.0012`（男性晨峰、女性排卵周、或 `testosteroneRelative` 略高）都会把它翻过 95。实测：女性排卵周 `intensity 0.8` 持续 90 min，强制释放于 `21,30,39,48,57,66,75,84`，约每 9 min 一次；`intensity 0.5` 为 `27,41,54,68,81`。这是一条很脆的边界：参数、激素或种子值的极小变化都会把「0.8 持续刺激」从「永不自动高潮」变成「按不应期节律自动高潮」。
+
+**不应期的反馈：**
+- 男/中性：基础 20 min，`prolactin > 14 ng/mL` 时 `+0.5 × (PRL−14)`，最多 +15 min（`lib/sexual-release.js:54-62`）。
+- 女性：仅 2 min 防连跳停顿；`continueStimulation` 或持续 `sex` 可连续高潮（设计如此）。
+- 释放当轮 `target = 0`（`!released` 条件），唤醒按 15 min 半时回落；**只有存在 `orgasm` 动作时才会把 `remainingSexMin / sexIntensity` 清零**（`response.ts:185-198`）。强制释放没有动作，所以持续刺激仍在，女性 2 min 停顿后目标重新回来的个体，会按「回落—再升—再强制释放」节律反复释放。
+
+**reward.satiety**：每次释放（不论主动/强制）令 `satietyMm = max(prev, 78)`、`hedonicMm = max(prev, 83)`，satiety 半时 40 min（`brain/reward.ts:191-199`）。下游：
+- `interoception.libidoMm` 扣 `0.45 × satiety`（`interoception.ts:841-846`）；
+- `reward.wantingMm` 扣 `0.55 × satiety`（`reward.ts:201-212`）。
+
+所以「温和前戏 20 min 就来一次高潮」会把饱足压在 78 左右约 1–2 h，期间性欲与趋近动机同时被压。若前戏的产品意图是「慢慢积累」，当前曲线是反向的：越早越容易释放，释放又把后续欲望压掉。
+
+**PRL / 睾酮自限环**：每次释放 `pituitary` 目标 `+14 ng/mL`（半时 34.6 min）；`>14` 延长男性不应期；`>25` 经 `testes.prolactinSuppressionGain = 0.006/(ng/mL)` 压低睾酮。实测男性 `intensity 0.85` 首次释放 39 min、第二次 98 min（间隔远大于 20 min，是 PRL 在拉长）。方向合理，但也意味着短窗口内的高频释放只在前一两次成立。
+
+**其他消费者（只读，不改）：** `interoception.sexualArousalMm` 直通 `arousalMm`；`uterus.pelvicCongestionMm = 0.85 × arousalMm`（4 min 半时），75 mm 唤醒对应 63.75 mm，跨过 `body_state` 的 55 mm 盆腔充盈文案；`interoception.sleepiness` 扣 `0.25 × sexualArousalMm`。曲线一改，体感、盆腔与困倦读数会同步移动。
+
+## 3. 调曲线 vs 给 `sex` 加 `mode` 字段
+
+### 3.1 纯参数回拉的空间很小（有数学下界）
+
+主仓 `test/organs.physiology-calibration.test.mjs` 实际钉住了曲线的两端：
+
+- Calibration 1：`intensity 0.35` 从 0 起第 16 轮必须 `> 70` → 稳态目标 `t(0.35) ≥ 70 / (1 − 2^(−16/5.17)) = 79.3`。
+- Calibration 3：`intensity 0.8` 第 10 轮必须 `> 70` → `t(0.8) ≥ 93.8`。
+
+在这两条约束下遍历 `(floorWeight, halfSaturation)`（步长 0.001），`t(0.2)` 的**全局最小值为 64.1**（`floorWeight ≈ 0.998`、`halfSaturation ≈ 0.162`）。放宽到 Cal1 24 轮 + Cal3 12 轮，`t(0.2)` 最低也只到 55.6——那时 `floorWeight ≈ 1.0`，曲线退化成「平台只由饱和项决定」，`intensity` 低端几乎全被压死，`0.25–0.40 温和`这个语义带也随之消失。
+
+也就是说：**「温和 0.35 十几分钟能到高潮」与「0.2 停在 70 以下」这两个要求，在两参数曲线族里近乎互斥。** 0.8 平台「差 0.11 mm」也说明当前参数是贴着测试边界拟合的。
+
+候选参数（`floorWeight / halfSaturation`）实测（在 `/tmp` 宿主+包副本上跑 `organs.physiology-calibration`、`organs.steady-state-24h`、`organs.male-reproductive-gateway`、`organs.nsfw-dlc-gateway`）：
+
+| 方案 | 参数 | `t(0.2)` | `t(0.35)` | `t(0.8)` | Cal1 | Cal3 |
+| --- | --- | ---: | ---: | ---: | :--: | :--: |
+| 现状 | 0.77 / 0.022 | 75.1 | 81.8 | 94.9 | ✔ | ✔ |
+| A | 0.5 / 0.15 | 39.4 | 54.3 | 87.2 | ✖ | ✖ |
+| B | 0.45 / 0.20 | 33.6 | 49.1 | 85.4 | ✖ | ✖ |
+| C | 0.6 / 0.10 | 49.9 | 63.3 | 90.0 | ✖ | ✖ |
+| D | 0.92 / 0.10 | 68.6 | 81.1 | 96.2 | ✔ | ✔ |
+| E | 0.998 / 0.162 | 64.1 | 79.3 | 96.6 | ✖（贴边失败） | ✔ |
+
+A–C 因为 0.35 上不到 79.3、0.8 上不到 93.8 而失败。D 能过，但低端只从 75 降到 69（0.1 从 66 降到 51，0.15 从 72 降到 62），且 `t(0.8) = 96.2` 反而更靠近 95，强制释放边界更脆——实测 D 下 `intensity 0.8` 持续刺激于第 33、82 分钟两次自动释放，现状则从不释放。E 在 Cal1 上只差约 0.1 mm 就红，说明下界附近没有余量。
+
+### 3.2 给 `sex` 加 `mode` 字段（不新增动作）
+
+把「阶段」从 `intensity` 里拿出来，例如 `{ type: "sex", mode: "foreplay" | "intercourse", intensity, durationMin }`，两种模式各走一张曲线（前戏上限 60–65、上升更慢；插入用现有曲线）。
+
+- **优点：** 语义正确——`intensity` 继续是「局部/感官刺激强度」，`mode` 才是阶段；前戏可以「轻柔且慢」，插入可以「同样强度但快」；能把强制释放的 95 上限按模式分别设定。这是唯一能同时满足 Cal1（插入 0.35 仍可越阈）与「前戏不越过 75」的方案。
+- **代价（跨文件）：** `action-translator.js`（校验、`buildTranslatorToolSchema`、`buildTranslatorSystemPrompt`、`QUANTITATIVE_OVERRIDE_KEYS`）、`tools.js`（`body_act` schema/描述）、`response.ts`（新状态字段 + 分支 + 文档）、`body-modules-nsfw` 与主仓的 `initialState` / `fields` 固定断言、`test/dsh.action-translator.test.mjs`、包里两份 response 测试、`test/organs.nsfw-dlc-gateway.test.mjs` 的最小 fixture（8 → 9 字段）、README 与 `docs/gateway-and-scripts.md`。
+- **与 M59 scope 的冲突：** `action-translator.js` 属 M57、`tools.js` 属 M58，均不在本 mission 文件范围内。要在本 mission 落地 mode 字段会越界改别人的文件；应另起 mission（并在 M57 / M58 合流后做，否则冲突）。
+
+### 3.3 不改 schema 的折中：让 `floorWeight` 随强度「爬坡」
+
+保持两个参数与动作契约不变，只改一行：
+
+```text
+effectiveFloorWeight = floorWeight × min(1, intensity / knee)      // knee 例如 0.35
+```
+
+`knee = 0.35` 时（其余参数不动）：`0.05→11.0`、`0.1→25.0`、`0.15→38.4`、`0.2→50.8`、`0.25→62.2`、`0.3→72.6`、`0.35→81.8`（与现状一致）、`0.4→83.5`、`0.5→86.6`、`0.8→94.9`、`1→100`。
+
+- 低端第一次有了真正的动态范围（0.1 与 0.35 差 57 mm，现状只差 15 mm）；
+- `0.35` 及以上**逐值不变**，Calibration 1/3、`steady-state-24h` 的男性连续 `sex`、`organs.male-reproductive-gateway`、`organs.nsfw-dlc-gateway` 全绿（在 `/tmp` 副本上实测 23/23）；
+- 代价：曲线在 `intensity = 0.35` 处有一个斜率折点（C0 连续、C1 不连续）；「0.35 以下算前戏」是一个**隐式阶段开关**，只是没有写成字段。语义上并不比 mode 更干净，只是改动小。
+- 同样受 `tools.js` / prompt 锚点影响：若 LLM 仍把「轻柔抚摸」翻译成 0.35，低端改善不会被触发（见 §6）。
+
+## 4. 哪些测试会变
+
+**本 mission 范围内：**
+
+- `test/organs.male-reproductive-gateway.test.mjs:131-132`：`baselineTarget = arousalMm / (1 − 2^(−1/5))`，断言 `intensity 1` 的目标恒为 100。任何 (floor, half) 都满足 `t(1) = 100`，纯参数回拉与 §3.3 的爬坡都不变；只有改变 `t(1)`（封顶、knee < 1、改半时）才会红。
+- `test/organs.nsfw-dlc-gateway.test.mjs`：用最小 fixture，不读真实曲线，纯曲线回拉不受影响。**若加 `mode` 状态字段**，fixture 的 `initialState` / `fields` 与 `sexualInitial`（第 65-74 行）必须同步，否则 `installing the pack …` 的 deepEqual 会红；部位计数与 403 断言不变。
+
+**包仓（`dsh-body-nsfw/test`，不在本 mission scope，但改包必须同步）：**
+
+- `organs.sexual-response.test.mjs`
+  - `a valid sex action …`（第 163 行）与 `round-start testosterone …`（第 181 行）**逐字符写死公式** `100 × (0.77 + 0.23 × 0.8) × ((1.022 × 0.8) / 0.822)`，任何曲线改动都会红；`negative testosterone` 还断言 `0.5 × target`。
+  - `the response parameters are design defaults`（第 99-121 行）钉死 `0.022 / 0.77` 与 6 个参数 ID。
+  - `sustained high intensity …`（第 244 行）断言第 17 轮 `arousal ≥ 90`（`intensity 1`，半时 5 min），`t(1)` 不变则安全。
+  - `an active plateau …`（第 446-460 行）用 `intensity 1`、种子 65，`t(1)` 不变则安全。
+  - 其余用例种子显式 `arousalMm`（80 / 60 / 95 / 92 / 70 / 69.9），与曲线无关。
+- `organs.sexual-response-gateway.test.mjs`（第 143-147、184 行）只用 `intensity 1`，`t(1)` 不变则安全。
+
+**主仓其他文件（不在本 mission scope，但改曲线会红）：**
+
+- `test/organs.physiology-calibration.test.mjs`
+  - Calibration 1（`0.35`、16 轮 > 70）、Calibration 3（`0.8`、10 轮 > 70，再 `0.85`、8 轮 > 70、`continueStimulation` 女性二次高潮）——**实测 A/B/C 三种纯参数回拉全部失败，§3.3 的 knee 方案全绿**。
+  - Calibration 2 用种子 85 / 60，Calibration 7 用种子 arousal，与曲线无关。
+- `test/organs.steady-state-24h.test.mjs`「male continuous sex（intensity 1）」：期望 40 轮内 ≥1 次高潮且出现 orgasm / refractory 相位；`t(1) = 100` 时安全（实测全绿）。
+- `test/dsh.action-translator.test.mjs`：只在**加 `mode` 字段**时才需要扩 schema / prompt 断言（`items.additionalProperties: false`，不扩会拒绝 `mode`）；纯曲线回拉不改。
+- 文档：`docs/gateway-and-scripts.md:469` 与包仓 `README.md` §1 / §4 / §5 描述「0.25–0.40 可越阈」，改曲线后需同步；`tools/sync-organ-parameters.mjs` 的 `rowNotes` 没有 `stimulus*` 条目（回退「—」），不会因参数增减而红。
+
+## 5. 做 / 暂缓 / 不做
+
+- **做（若立刻止血且不动 schema）：** §3.3 的 `floorWeight` 爬坡，`knee` 作为新 `design` 参数（例如 `sexualResponse.stimulusFloorRampIntensity = 0.35`），或作为 `response.ts` 内的常量。它把 0.1–0.25 从「已经临近顶点」拉回 25–62 mm，`0.35` 及以上行为不变，主仓校准与包测试零改动（已验证）。前提是产品接受「`0.35` 以下算前戏」这一隐式分段。
+- **更便宜但不在本 mission scope：** 改 `action-translator.js` 的 prompt 锚点（现为「温和 0.25–0.40」）。把「温和」改成 `0.10–0.20` 即可让翻译结果落回 66–75 mm 以下，不动曲线、不动测试（`dsh.action-translator.test.mjs` 不钉锚点数值）。这是**首选**，但 `action-translator.js` 属 M57，需 tower 协调或另起 mission。
+- **暂缓：** 给 `sex` 加 `mode` 字段。语义最干净，但要动 `action-translator.js`（M57）与 `tools.js`（M58），并改 8 字段的 `initialState` / `fields` 固定断言与 DLC fixture；应在 M57 / M58 合流后单独起 mission。
+- **不做：** 纯 `(floorWeight, halfSaturation)` 回拉。§3.1 已证明可行域很窄；能过测试的解（D）也只把 `t(0.2)` 降到 69，且同时把 `t(0.8)` 推到 96.2，使强制释放边界更脆（实测 D 下 `intensity 0.8` 会周期性自动释放）。整体收益不抵测试与语义成本。
+- **不做：** 改 `orgasmAllowedMm = 70` 或 `orgasmForcedMm = 95`。70 是策略阈值，抬到 80 不会改变 75 mm 的体感文案（那是 `tools.js` 的显示档），却会让包里 `voluntary release … arousalMm = 70` 等用例红；95 的边界问题应通过曲线或模式解决，而不是改阈值。改 95 还会影响 `autonomic` / `reward` / `activity` / `uterus` 的同轮判据。
+
+## 6. 风险与不确定
+
+- 所有数值都是 `design`，曲线是对着 Calibration 1/3 两个合成用例校准的，不是人体数据；`stimulusFloorWeight` / `stimulusHalfSaturation` 的 `range` 只是元数据，模块不校验。
+- §3.3 的 knee 在 0.35 处有斜率折点；若 LLM 仍把「轻柔抚摸」翻译成 0.35（`dsh.action-translator.test.mjs` 的 mock 正是 0.35），问题会原样保留。**曲线方案必须与 prompt 锚点一起改，否则止血无效。**
+- `0.8 → 94.89` 与 95 只差 0.11 mm：任何激素、种子或参数微调都会把「不自动释放」翻成「按不应期自动释放」，女性排卵周还会形成约 9 min 一次的强制释放节律。当前没有测试覆盖这条边界。
+- 女性峰值 `factor 1.109` 由默认种子（`startCycleDay = 5`）推出；真实存档 `cycleDay` 不同，低端门槛随周期移动（低谷 0.981：0.15 / 0.22 才到 70 / 75；参数下限 0.9：0.25 / 0.40）。任何依赖「某个固定 intensity」的前戏语义都必须按周期打宽区间。
+- `response.ts` 不读 `exertion`：`body_act` 文档里的「前戏 exertion 0–0.08」只影响 `physicalActivity` 的汗 / 糖原，完全不影响唤醒曲线。用 `exertion` 当「前戏」代理是量纲混用，不建议。
+- 未验证：真实 DSH 会话、LLM 翻译在中文前戏描述上的实际 `intensity` 分布、宿主侧 `body_state` 文案的用户感受。本审计只覆盖脚本层。
