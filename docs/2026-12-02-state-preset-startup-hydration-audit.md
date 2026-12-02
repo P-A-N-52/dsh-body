@@ -20,7 +20,7 @@
 | `bodies.json` | 用户维护；`multibody.js:34-79` 校验 | 挂载拓扑：`id`、`statePath`、`port`、`manifestPath`、`nsfw*` 默认、`sessions` | 插件启动时（`index.js:151`） |
 | 清单 `manifestPath` | 开发者维护；`gateway/config.js:16-118` | 脚本集合、`startupScripts`、`catchUpMinutes`、`scriptTimeoutMs`、`thermalDefaults` | Gateway 启动时 |
 
-当前参数有效值只有两级：**存档稀疏覆盖 > 模块参数文件**；温度 5 个 ID 是唯一的第三级：**存档有限数字 > 清单 `thermalDefaults` > 参数文件**（`lib/parameters.js:245-253`）。`profile` 没有“模块默认”以外的来源，也没有清单级或 `bodies.json` 级来源：缺键时逐键回落 `75 kg / 170 cm / null / null / false`（`lib/parameters.js:31-78`）。`nsfw*` 的回落链是 **存档分类开关 > 存档旧 `nsfw` > `startGateway` 默认**（`gateway.js:101-107`，Worker 侧 `gateway/body-worker.js:9-17`）。
+当前参数有效值只有两级：**存档稀疏覆盖 > 模块参数文件**。温度参考 ID 是唯一的第三级，但存档 `null` 的语义分两类：4 个可空边界 `thermoregulation.normalCoreMinC` / `normalCoreMaxC` / `ambientComfortMinC` / `ambientComfortMaxC`（`lib/thermal-profile.js:11-15`）把 `null` 当作“未覆盖”，回落清单 `thermalDefaults`、再回落参数文件（`lib/parameters.js:249`）；`thermoregulation.setpointC` 也接受清单 `thermalDefaults`（缺键时走 `lib/parameters.js:251`；`lib/thermal-profile.js:20-24` 明确允许该 ID），但存档写成 `null` 是显式 null，按 null 返回、不回落（`lib/parameters.js:250`），`getThermalProfile` 随后会因基线未设而报错（`lib/thermal-profile.js:36-38`；已用 `loadParameters` 实测：setpoint 覆盖为 `null` 时返回 `null`，range 覆盖为 `null` 时取 `thermalDefaults`）。`profile` 没有“模块默认”以外的来源，也没有清单级或 `bodies.json` 级来源：缺键时逐键回落 `75 kg / 170 cm / null / false`（`weightKg`/`heightCm`/`timezoneOffsetMin`/`lactating` 见 `lib/parameters.js:31-78`），`bodyFatPercent` 的 `null` 回落单独在 `lib/parameters.js:120`。`nsfw*` 的回落链是 **存档分类开关 > 存档旧 `nsfw` > `startGateway` 默认**（`gateway.js:101-107`，Worker 侧 `gateway/body-worker.js:9-17`）。
 
 要点：`profile`、`parameters`、`nsfw*` 在 **Worker 导入任何器官之前**注入 `lib/parameters.js`（`gateway.js:239-244` → `gateway/runner.js:97-108` → `gateway/body-worker.js:9`）。器官在 import 时读参数和 profile，因此全局规则仍是“改配置要重启，无热切换”。`bodies.json` 的 `nsfw` 会在 `resolveBodySpecs` 里被 `Boolean(...)` 强制成布尔（`multibody.js:164-166`），`index.js:175-177` 再原样传给 `startGateway` 的 `defaultNsfw*`；因此插件层已无法区分“未配置”和“显式 false”——这是预设若要作为 `nsfw` 默认值时必须绕开的一处语义缺口。
 
@@ -62,18 +62,18 @@ function withDefaults(defaults, saved, label = 'body part') {
    - `thermoregulation` 每次启用启动都把 `feverSetpointOffsetC` 归 0、`effectiveSetpointC` 重算为基线（`:284-289`），因为发热偏移是上一进程的当轮发布值，不应跨进程继承；
    - **暂停恢复**（`resumedFromPause`）或**休眠首启**（`dormantOnBoot`）→ 不补算，`wallTimeMs` 重锚（`:303-313`）；
    - 否则按 `catchUpMinutes` 补算（`:304` 分支 → `catchUp`）。
-4. **启动脚本**只在“无补算错误、无在途批次”时运行（`gateway/simulation.js:326-341`），且在补算**之后**——因此 `resetOnStart` 会覆盖补算刚提交的值（`test/organs.climate-thermal.test.mjs:339` 固定了这一语义）。
+4. **启动脚本**只在“无补算错误、无在途批次”时运行（`gateway/simulation.js:326-341`），且在补算**之后**——因此 `resetOnStart` 会按 `initialState` 覆盖存储快照里的对应字段（`startup/reset-parts.js:1-8`）。但它只改存储值，不产生新的发布值：`publishedParts` 只在心跳/补算轮更新（`gateway/simulation.js:185,210,414`），启动脚本的重置不写入。`test/organs.climate-thermal.test.mjs:339` 固定了这一语义：`:348` 存储字段被重置为 `initialState` 的 2，`:352` 下一轮下游 offset 仍按发布值取 0，而不是重置值 2。
 5. 已实测：**休眠首启（`requireBinding` 且未绑定）会执行注水和启动脚本**，只是不调度心跳；暂停启动则完全不注水。`startup.hasSavedState`/`sinceCheckpointMs`/`resumedFromPause` 供启动脚本区分场景（`gateway/simulation.js:222-237`）。
 
 ## 四、缺失部位 / 新字段 / 旧档迁移现状
 
-| 场景 | 现在的行为 | 已有测试 |
+| 场景 | 现在的行为 | 已有测试 / 依据 |
 | --- | --- | --- |
 | 新增部位 | 整段按 `initialState` 补 | `test/gateway.checkpoint.test.mjs:87`（嵌套补缺）；各器官“旧档补值”测试 |
 | 新增字段（同部位） | 缺键补 `initialState`；存档已有值保留 | 同上 |
 | 需要历史推导的新字段 | 只能模块自迁移（分区肌糖原） | `test/organs.muscle-regions-gateway.test.mjs:335,387` |
-| 部位从清单移除 | 残部位留在快照、不再推进；待办动作置 `no-handler`；`/capabilities` 消失 | 文档 `docs/gateway-and-scripts.md:26`；无专门测试 |
-| v1 旧档 | 迁移到 v2，保留 `profile`/`parameters`/`nsfw*`/`boundSessionId` | `test/gateway.checkpoint.test.mjs:14`；未覆盖“v1 带顶层 profile/parameters” |
+| 部位从清单移除 | 残部位留在快照、不再推进；待办动作置 `no-handler`；`/capabilities` 消失 | 依据：`docs/gateway-and-scripts.md:26`（残部位/冻结）、`docs/virtual-body.md:737`（`failed(no-handler)`）、`docs/gateway-and-scripts.md:22,632`（`/capabilities` 隐藏与 `403`）；无专门测试 |
+| v1 旧档 | 迁移到 v2，保留 `profile`/`parameters`/`nsfw*`/`boundSessionId` | `test/gateway.checkpoint.test.mjs:14`（无这些键的 v1）；`test/organs.thermal-profile-gateway.test.mjs:139`（seed helper `:85-95` 写出带顶层 `profile`/`boundSessionId` 的 v1 并成功启动，但未断言迁移后保留；`parameters`/`nsfw*` 不在该 seed 中） |
 | 旧气候/衣层 | 三段例外迁移 | `test/organs.climate.test.mjs:128,154` |
 | 发热偏移 | 每次启用启动归零重算 | `test/organs.climate-thermal.test.mjs:339` |
 | `resetOnStart` | 干净启用启动按 `initialState` 重建 | `test/organs.modules.test.mjs:593` |
@@ -92,7 +92,7 @@ function withDefaults(defaults, saved, label = 'body part') {
 
 若以后做 B，建议的硬边界（作为设计前提，未实现）：
 
-1. **预设只允许 `profile`、`parameters`、`nsfwSexual`/`nsfwLactation`（可选 `nsfw`）四个键**；`manifestPath`、`statePath`、`port`、`sessions` 仍归 `bodies.json`，`scripts`/`startupScripts`/`thermalDefaults` 仍归清单。理由是：`manifestPath` 决定加载哪些模块和哪些 `initialState`，必须在读档之后、注水之前确定；把它搬进预设会制造“同一事实两处来源”，并与“一具身体一份存档、一个清单”的现有约束冲突。
+1. **预设只允许 `profile`、`parameters`、`nsfwSexual`/`nsfwLactation`（可选 `nsfw`）四个键**；`manifestPath`、`statePath`、`port`、`sessions` 仍归 `bodies.json`，`scripts`/`startupScripts`/`thermalDefaults` 仍归清单。理由是：`manifestPath` 决定加载哪些模块和哪些 `initialState`，必须在注水前确定，且它属于挂载拓扑而非个体默认；`startGateway` 本就在 `boot()` 读档之前读清单（`gateway.js:82-83` 先 `readManifest`，`:235` 才 `store.load()`）。把它搬进预设会制造“同一事实两处来源”，并与“一具身体一份存档、一个清单”的现有约束冲突。
 2. **合并顺序：现有存档 > 预设 > 模块默认**（与现有温度三级顺序同构，`lib/parameters.js:245-253` 已有先例）。逐键合并：`parameters` 取并集后存档覆盖；`profile` 按子键合并，存档的 `null`（`bodyFatPercent`）视为显式未知、不回落预设；`nsfw*` 顺序为存档 > `bodies.json` 条目 > 预设 > 插件配置 > `false`。
 3. **预设值必须是有限数字或 `null` 仅限 `bodyFatPercent`**；预设里的 `parameters` 禁止 `null`（存档 `null` 现在表示“unset/按 ID 特例继承”，预设不应复制这个歧义）。
 4. **预设不写回存档、不改 `initialState`**：预设是启动期只读默认值，`initialState` 仍是模块种子，`resetOnStart` 仍是模块声明的重建清单。这样可以保持 `withDefaults` 的唯一职责。
@@ -105,15 +105,15 @@ function withDefaults(defaults, saved, label = 'body part') {
 理由：
 
 - 现有机制已经支持：`loadParameters` 对任意声明的参数 ID 自动套用存档覆盖（`lib/parameters.js:245-255`），无需新代码；S01/S02/S03 的审计口径也是“模块默认 + 存档稀疏覆盖”。
-- 若只写进 `body-state.parameters` 而不在模块参数文件里声明，则缺单位、缺 `status`、缺范围、缺默认值，`hasParameterOverride` 虽能读到任意键（`lib/parameters.js:80-93`），但违反“可调参数放 `*.parameters.json`”的仓库约定。
-- 不能放 `initialState`：`fields` 必须覆盖 `initialState` 的每个键并声明 `unit`/`mode`（`gateway/operations.js:46-66`），乘数是模型系数而非状态；写进状态还会让 `resetOnStart`、快照日志和 `body_state` 把它当生理读数。
+- 若只写进 `body-state.parameters` 而不在模块参数文件里声明，则缺单位、缺 `status`、缺范围、缺默认值，`hasParameterOverride` 虽能读到任意键（`lib/parameters.js:195-198`；任意键的归一化在 `:80-93`），但违反“可调参数放 `*.parameters.json`”的仓库约定。
+- 不能放 `initialState`：`fields` 的键必须是 `initialState` 的子集，`initialState` 中未被 `fields` 声明的键不进入字段注册表，也不要求声明 `unit`/`mode`（`gateway/operations.js:46-58`；`docs/gateway-operations.md:29`）。但乘数是模型系数而非状态：① 写进 `initialState` 就是把它定义成部位状态；② 模块用 `io.write(nextPart)` 交回完整下一状态，若脚本只展开自己关心的键，未展开的乘数键可能丢失（`docs/gateway-operations.md:46,62`；`docs/gateway-and-scripts.md:83`）；③ `resetOnStart`、快照日志（`state-history.jsonl`）和 `GET /state` 会把它当状态字段处理。
 - 若乘数需要随周期/激素变化，则它不该是常量参数，而应由 `response.ts` 内部计算；只有“个体恒定倍率”才适合参数。
 - 生效时机：`lib/parameters.js` 在 import 时读取（模块顶层 `const`），修改后必须重启 Gateway——与现有“参数不热切换”一致。
 - 该文件不在本仓（M55 拆仓后归 `dsh-body-nsfw`），本审计只给归属结论，不在本仓实现。
 
 ## 七、需要的启动迁移测试（按缺口排序）
 
-已有覆盖（不必重复）：v1→v2（`test/gateway.checkpoint.test.mjs:14`）、嵌套补缺/保留存档值（`:87`）、`profile`/`parameters` 往返与校验（`:206`）、`bodyFatPercent` 早校验（`:256`）、`nsfw*` 往返（`:265`）、旧气候/衣层（`test/organs.climate.test.mjs:128,154`）、发热归零（`test/organs.climate-thermal.test.mjs:339`）、`resetOnStart`（`test/organs.modules.test.mjs:593`）、分区肌糖原迁移（`test/organs.muscle-regions-gateway.test.mjs:335,387`）、暂停不注水（`test/gateway.activation.test.mjs:143`）、休眠不补算（`test/gateway.binding.test.mjs:40`）。
+已有覆盖（不必重复）：v1→v2（`test/gateway.checkpoint.test.mjs:14`；另有 `test/organs.thermal-profile-gateway.test.mjs:139` 实际跑过带顶层 `profile` 的 v1，但未断言保留）、嵌套补缺/保留存档值（`:87`）、`profile`/`parameters` 往返与校验（`:206`）、`bodyFatPercent` 早校验（`:256`）、`nsfw*` 往返（`:265`）、旧气候/衣层（`test/organs.climate.test.mjs:128,154`）、发热归零（`test/organs.climate-thermal.test.mjs:339`）、`resetOnStart`（`test/organs.modules.test.mjs:593`）、分区肌糖原迁移（`test/organs.muscle-regions-gateway.test.mjs:335,387`）、暂停不注水（`test/gateway.activation.test.mjs:143`）、休眠不补算（`test/gateway.binding.test.mjs:40`）。
 
 建议新增（写入任务所述两个测试文件即可覆盖大部分）：
 
@@ -121,8 +121,8 @@ function withDefaults(defaults, saved, label = 'body part') {
 2. **同文件：暂停档写入新模块后仍不注水；`active: true` 重启才按 `initialState` 补段。** 覆盖“暂停期间新增部位不产生半初始化状态”。
 3. **`test/dsh.multibody.test.mjs`：`bodies.json` 条目内联 `profile`/`parameters` 默认值（若采纳选项 A）。** 断言两具身体共用清单但各自有效 profile 不同（现有 `test/extensible-body.gateway.test.mjs:51` 已覆盖存档级差异，缺的是“无存档时由挂载配置提供”）；断言存档值覆盖挂载默认值；断言未知键仍被忽略、不报错。
 4. **同文件：`nsfw*` 三级回落。** 具体断言“`bodies.json` 未写 `nsfwSexual` 时不应被 `Boolean(undefined)` 压成 false 覆盖预设/插件默认”——这需要先修 `multibody.js:164` 的强制转换，是选项 A 的前置条件。
-5. **`test/gateway.activation-recovery.test.mjs`：移除模块后的残部位与 `no-handler`。** 先启动含 `sexualResponse` 替身的清单并提交待办动作，再以无该模块的清单重启：残部位逐字段不变、动作 `failed`/`no-handler`、`/capabilities` 无对应动作、存档不被改写。这是 NSFW 拆仓后最常见的真实迁移路径，目前只有文档（`docs/gateway-and-scripts.md:26`）没有测试。
-6. **`test/gateway.checkpoint.test.mjs`（超出任务列出的两个文件，但最合适）：v1 档带顶层 `profile`/`parameters`/`nsfw*` 迁移后保留。** `migrateV1` 已展开这些键（`gateway/checkpoint.js:122-127`），但测试只覆盖无这些键的 v1。
+5. **`test/gateway.activation-recovery.test.mjs`：移除模块后的残部位与 `no-handler`。** 先启动含 `sexualResponse` 替身的清单并提交待办动作，再以无该模块的清单重启：残部位逐字段不变、动作 `failed`/`no-handler`、`/capabilities` 无对应动作、存档不被改写。这是 NSFW 拆仓后最常见的真实迁移路径，目前只有文档（残部位 `docs/gateway-and-scripts.md:26`、`no-handler` `docs/virtual-body.md:737`、`/capabilities` 与 `403` `docs/gateway-and-scripts.md:22,632`）没有测试。
+6. **`test/gateway.checkpoint.test.mjs`（超出任务列出的两个文件，但最合适）：v1 档带顶层 `profile`/`parameters`/`nsfw*` 迁移后显式断言保留。** `migrateV1` 已展开这些键（`gateway/checkpoint.js:122-127`），`test/organs.thermal-profile-gateway.test.mjs:139` 也只“跑过”带 `profile`/`boundSessionId` 的 v1 而未断言其迁移后保留；`parameters`/`nsfw*` 的 v1 路径没有覆盖。补测时只需断言迁移后的存档字段与迁移前逐键相等即可。
 7. **同文件：部位为非对象（`null`/数组）时拒绝启动且不改原档。** 现在只测了 `notifications` 非数组。
 8. **同文件：存档字段显式为 `null` 时不被 `initialState` 覆盖。** 固定“`null` 是观测/未知，不是缺失”的语义；这条最容易在以后重构 `withDefaults` 时被破坏。
 9. **若采纳预设文件（选项 B）：** 预设与存档逐键合并、预设 `parameters` 含 `null` 被拒绝、预设 `profile` 只给体重时身高仍回落内置默认、预设不得含 `manifestPath`/`statePath`、存档 `null` 不被预设覆盖。合并逻辑单测放 `test/dsh.multibody.test.mjs`，网关级放 `test/gateway.activation-recovery.test.mjs`。
