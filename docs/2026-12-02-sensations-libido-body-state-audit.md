@@ -5,7 +5,7 @@
 
 **只读审计，不改产品代码。** 本文判断“这件事在当前 HEAD 上是什么样、能插在哪、值不值得做”，不是批准实现。事实来源按 `AGENTS.md`：代码（必要时对照测试）> `docs/gateway-and-scripts.md` > 已批准设计 > 计划文档。
 
-**结论先说：** `nsfw` 分类门控在 sensations 链路上是**并集语义**，是一个已在四个消费端实测到的泄漏，**建议做**（源头按类别置 0 + 消费端共用一条判据）；`desireTension` 加权进 `libidoMm` **暂缓**（无实现、无下游消费者、无证据）；把 `sexualHeat` / `nippleTension` / `sexualIntrusion` 内置进 `brainNotify` 的 17 项**不做**（应由产出部位通过 `sensations` 声明）。
+**结论先说：** `nsfw` 分类门控在 sensations 链路上是**并集语义**，是一个已在五个消费端实测到的泄漏，**建议做**（源头按类别置 0 + 五个调用点共用同一纯函数判据）；`desireTension` 加权进 `libidoMm` **暂缓**（无实现、无下游消费者、无证据）；把 `sexualHeat` / `nippleTension` / `sexualIntrusion` 内置进 `brainNotify` 的 17 项**不做**（应由产出部位通过 `sensations` 声明）。
 
 ---
 
@@ -15,7 +15,7 @@
 
 **先声明的未核实项：**
 
-1. **`sexualHeat` / `nippleTension` / `sexualIntrusion` 在当前代码中不存在。** 对主仓（排除 `.git`）与 `dsh-body-nsfw` 分别全文搜索这三个词、`desireTension`、`thoughtLoad`、`intrusionRate`，**两侧均零命中**；`sexual-response/response.ts` 也不写 `sensations`（只写 `arousalMm` / `phase` 等 8 个字段）。所以本文关于这三个感受的 schema、阈值、文案都是**设计提案**，不是“改造现有实现”。M56 审计（`docs/2026-12-02-keyword-cue-matcher-audit.md`）也已确认 `desireTension` 是 greenfield。
+1. **`sexualHeat` / `nippleTension` / `sexualIntrusion` 在当前代码中不存在。** 对主仓（排除 `.git`）与 `dsh-body-nsfw` 分别全文搜索这三个词、`desireTension`、`thoughtLoad`、`intrusionRate`，**两侧均零命中**；`sexual-response/response.ts` 也不写 `sensations`（只写 `arousalMm` / `phase` 等 8 个字段）。所以本文关于这三个感受的 schema、阈值、文案都是**设计提案**，不是“改造现有实现”。关键词审计（`docs/2026-12-02-keyword-cue-matcher-audit.md`，仅在**未合并的 M56 分支**上；合并前是死链）也已确认 `desireTension` 是 greenfield。
 2. **没有真实 DSH 会话证据。** 本文所有数字来自模块级 heartbeat 复现（`io.read` 注入 + 直接调 `heartbeat`），不是 Gateway 端到端，也不是人体或宿主验证。
 3. **没有跑 `npm test`。** 纯文档改动按 `AGENTS.md` 不必跑；基线测试是 mission 早期轮次在 `73601a5` 上跑的 `node --test test/organs.interoception.test.mjs test/organs.brain-notify.test.mjs test/dsh.tools.test.mjs test/extensible-body.gateway.test.mjs`，**143 / 143 通过**。本次提交前未重跑。
 4. 三个感受的**类别归属**（尤其 `nippleTension` 算 `lactation` 还是 `sexual`）是产品决定，本文给建议值并标注。
@@ -26,7 +26,7 @@
 
 | 方向 | 判断 | 一句话理由 |
 | --- | --- | --- |
-| sensations 的 nsfw 分类门控（`interoception` 源头按 `category` 置 0） | **做（Do）** | 当前并集语义已在 `interoception` / `notify` / `wake-evaluation` / `heart` / `body_state` 五处产生可复现实泄漏；改一处判据、四个消费端共用。 |
+| sensations 的 nsfw 分类门控（`interoception` 源头按 `category` 置 0） | **做（Do）** | 当前并集语义已在 `interoception` / `notify` / `wake-evaluation` / `heart` / `body_state` 五处产生可复现实泄漏；抽一条纯函数判据，五个调用点共用（`heart` 因残部位冻结必须自己再判，见 §6.1）。 |
 | `sleepBacklog` 回放前按当前门控过滤 | **做（Do）** | 已实测：both-on 睡下的条目在两类开关全关后自然醒仍原样播报。 |
 | `body_state` / `formatBodyFeelingsContext` 按类别过滤、`focus` 泛化 | **做（Do）** | 已实测：lactation-only 下 `focus:'nsfw'` 说“平静”，系统提示却注入“乳头胀、性侵入念头”；自定义部位 `focus` 退化成全身。 |
 | `desireTension` 新字段/新局面，并加权进 `libidoMm` | **暂缓（Defer）** | 无实现、无证据；DLC 不读 `libidoMm`，加权只改三处读数文案，不驱动 `arousalMm`。给出参数化候选与权重表供下一 mission 决策。 |
@@ -53,13 +53,13 @@ part.sensations[key] = {
 }
 ```
 
-`interoception` 把它重写为 `sensations[`${partId}.${key}`]`，保留 `intensityMm` / `urgent` / `nsfw` / `contextText` / `wakeText`，**丢掉 `discomfort`**（已并入 `discomfortMm`）。`sensations` **不在** `interoception` 的 `fields` 声明里（`interoception.ts:605-632`），只在有条目时条件写入（`:995`）；`unit` 为 `1` 的对象值字段有先例（`mammary-glands/milk.ts:133` 的 `pendingEjections`）。
+`interoception` 把它重写为 `sensations[`${partId}.${key}`]`，保留 `intensityMm` / `urgent` / `nsfw` / `contextText` / `wakeText`，**丢掉 `discomfort`**（已并入 `discomfortMm`）。`sensations` **不在** `interoception` 的 `fields` 声明里（`interoception.ts:605-632`），只在有条目时条件写入（`:995`）；`unit` 为 `1` 的对象值字段有先例（`mammary-glands/milk.ts:140` 的 `pendingEjections`）。
 
 **关键缺口：条目只有 `nsfw: true|false`，没有“属于 sexual 还是 lactation”。** 因此所有消费端只能做并集判断。
 
 ### 2.2 门控矩阵（实测，`73601a5`）
 
-构造：三个部位各写一条 `nsfw: true` sensation（`sexualResponse.sexualHeat` 95 mm、`sexualResponse.sexualIntrusion` 70 mm、`mammaryGlands.nippleTension` 90 mm + `urgent: true`），跑 `interoception.heartbeat`：
+构造：两个部位共写三条 `nsfw: true` sensation（`sexualResponse.sexualHeat` 95 mm、`sexualResponse.sexualIntrusion` 70 mm、`mammaryGlands.nippleTension` 90 mm + `urgent: true`），跑 `interoception.heartbeat`：
 
 | 配置 | `libidoMm`（男性 `testosteroneRelative=1.0`） | `interoception.sensations` |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ if (rec.nsfw === true && !(nsfwSexualEnabled || nsfwLactationEnabled)) continue;
 
 ### L6（附带）`body_state` 的聚焦与上下文矛盾
 
-`tools.js:328-378` 的 `collectCustomSensations(parts, nsfwEnabled)` 在 `:342` / `:359` 用同一个并集布尔；`:847` 传入 `nsfwSexualEnabled || nsfwLactationEnabled`。聚合后又按 `partId` 作为 `area` 直接 `push`（`tools.js:849-859`），所以 `sexualResponse` / `mammaryGlands` 下的自定义感受只能靠“部位名”被聚焦命中，而 `focus` 走的是固定别名表 `FOCUS_AREA_ALIASES`（`tools.js:62-153`）。
+`tools.js:328-378` 的 `collectCustomSensations(parts, nsfwEnabled)` 在 `:342` / `:359` 用同一个并集布尔；`:847` 传入 `nsfwSexualEnabled || nsfwLactationEnabled`。聚合后又按 `partId` 作为 `area` 直接 `push`（`tools.js:849-859`），所以 `sexualResponse` / `mammaryGlands` 下的自定义感受只能靠“部位名”被聚焦命中，而 `focus` 走的是固定别名表 `FOCUS_AREA_ALIASES`（`tools.js:62-169`）。
 
 实测（`nsfwSexual:true, nsfwLactation:true`）：
 
@@ -254,12 +254,18 @@ lactation-only 下矛盾最明显：`focus:'nsfw'` 返回“当前处于平静�
 在现有 `sensations` 条目上加一个可选字段：
 
 ```text
-category?: 'sexual' | 'lactation'   // 新增；缺省视为 legacy（并集语义）
+category?: 'sexual' | 'lactation'   // 新增；仅 undefined 视为 legacy（并集语义）
 ```
 
 - `interoception` 只透传 `category`，不解释；
-- 门控判据改为：`nsfw !== true` → 可见；`category === 'sexual'` → 看 `nsfwSexual`；`category === 'lactation'` → 看 `nsfwLactation`；**无 `category` 的旧条目保留并集语义**（避免破坏第三方模块与现有 `test/dsh.tools.test.mjs:709` 的 `customOrgan.secret` 用例），并在 README 的“未建模/兼容”里写明这是遗留行为；
-- 两侧对未知 `category` 的处理：**忽略该条**（比抛错安全，模块不该因第三方拼写错误让整轮作废），但 `interoception` 可在 `sensations` 外记录一个计数？——**不建**，没有消费者；只写 README。
+- 门控判据**唯一**定义为（`§6.1` 的 `isSensationVisible`，五个调用点共用）：
+  - `nsfw !== true` → 可见；
+  - `category === 'sexual'` → 看 `nsfwSexual`；
+  - `category === 'lactation'` → 看 `nsfwLactation`；
+  - `category === undefined` → legacy 并集（任一类别开启即可见）。这是唯一的兼容分支，避免破坏第三方模块与现有 `test/dsh.tools.test.mjs:715` 的 `customOrgan.secret` 用例；
+  - **`category` 为任何其他值（未知字符串、`null`、非字符串）→ `return false`（丢弃该条）**。理由：拼写错误的模块不该让整轮作废，也不该因“猜不到类别”就被并集放行；丢弃是唯一同时满足这两点的行为。
+- 未知 `category` **不记录计数、不抛错、不发通知**：没有消费者，只写进 README 的“未建模/兼容”段。
+- **语义分叉是不允许的**：`§6.1` 的纯函数是唯一实现，五个调用点都必须调用它，不得再内联判断。
 
 ### 5.2 三个感受的建议定义
 
@@ -279,7 +285,7 @@ category?: 'sexual' | 'lactation'   // 新增；缺省视为 legacy（并集语�
 
 ## 6. 源头置 0 与消费端分层的具体改法（建议，不是本次实现）
 
-### 6.1 一条判据，四个调用点
+### 6.1 一条判据，五个调用点
 
 新增一个纯函数（建议 `lib/nsfw-gating.js`，或并入 `lib/parameters.js` 的既有 NSFW 段）：
 
@@ -289,11 +295,21 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
   if (entry?.nsfw !== true) return true;
   if (entry.category === 'sexual') return nsfwSexual === true;
   if (entry.category === 'lactation') return nsfwLactation === true;
-  return nsfwSexual === true || nsfwLactation === true; // legacy 并集
+  if (entry.category === undefined) return nsfwSexual === true || nsfwLactation === true; // legacy 并集
+  return false; // 未知 category：丢弃，不猜类别
 }
 ```
 
-四个调用点全部换成它：
+判据的完整语义（与 §5.1 一致，不允许分叉）：
+
+| `category` | 行为 |
+| --- | --- |
+| `undefined`（字段缺失） | legacy 并集：`nsfwSexual || nsfwLactation` |
+| `'sexual'` | 仅 `nsfwSexual` |
+| `'lactation'` | 仅 `nsfwLactation` |
+| `null` / 其他字符串 / 非字符串 | **`false`（丢弃）** |
+
+五个调用点全部换成它：
 
 | 文件 | 现在 | 改为 |
 | --- | --- | --- |
@@ -301,8 +317,24 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
 | `notify.ts:735/752/1315` | 传并集布尔 | 传两个布尔；`observeExtensibleSensations` 内用同一函数 |
 | `wake-evaluation.ts:252` | 内联并集 | 用同一函数 |
 | `tools.js:328/342/359/847/941` | 传并集布尔 | 传两个布尔；`collectCustomSensations` 内用同一函数 |
+| `heart.ts:70-78` | 不看 `nsfw`、不看类别 | 用同一函数（覆盖“残部位冻结”组合，见下） |
 
-**`heart.ts` 怎么办？** 它读的是 `interoception` 已提交的产物。源头置 0 后，`interoception.sensations` 里**根本不会出现**被关闭类别的条目，`heart` 的 `urgent` 判断自然干净。**推荐不给 `heart` 加第二道门**：两处判据必然漂移（本次审计已经看到三处内联并集各自演化）。文档里要写清依赖关系：“`heart` 信任 `interoception` 的输出，门控只在上游做一次”。唯一残余风险：`interoception` 未加载的 DI 变体里 `heart` 读到旧存档的 `sensations`——这种情况本来就拿不到新鲜快照，按现有“缺失即 0”处理，不额外加门。
+**最后一个调用点是 review r1 的修正**：早期版本认为 `heart` 可以只依赖上游过滤，但残部位仍留在快照里（见下），所以 `heart` 也必须判一次。
+
+**`heart.ts` 怎么办？** 它读的是 `interoception` 已提交的产物。
+
+先看“上游过滤就够”的假设是否成立：源头置 0 后，**仍在运行的 `interoception`** 产出的 `sensations` 里不会出现被关闭类别的条目，`heart` 的 `urgent` 判断自然干净。但这个假设只覆盖 `interoception` 在跑的情况：
+
+- `gateway/simulation.js:299` 恢复存档时是 `parts: { ...reconciled.snapshot.parts, ...loadedParts }` —— **未在清单里的残部位仍留在快照中**；
+- `gateway/body-worker.js:147-149` 的 `read(id)` 按 `Object.hasOwn(snapshot.parts, id)` 取值 —— 只要快照里有该部位就能读到；
+- 因此“清单移除 `interoception` 但保留 `heart`”时，`heart` 仍能读到**冻结的** `interoception.sensations`（值停在最后一次提交），`heart.ts:70-78` 仍可据此触发危机（实测同一路径可把睡眠心率推到 141.4）。
+
+所以两条可选路径：
+
+1. **（推荐）给 `heart` 加第二道门**：`hasEmergencyCrisis` 在遍历 `sensations` 时调用同一个 `isSensationVisible`。这样“残部位冻结”组合也安全；代价是多一个调用点，但**不是多一套判据**，因为用的是同一个纯函数。
+2. **保持单点门控 + 写清依赖**：在 `brain/README.md` 明确“`heart` 的 sensations 危机判定依赖 `interoception` 与 `heart` 同清单加载；移除 `interoception` 后 `heart` 会按冻结感受继续判定”。当前三份主清单都含 `interoception`（`body-modules.json` 第 36 条），所以**不是即时 bug**，但必须显式记录，否则未来做 DI 变体会踩。
+
+本文选 **1**：既然已经抽了纯函数，多一个调用点的成本远低于“依赖组合正确”这种口头契约；`§6.1` 的表格因此把 `heart.ts:70-78` 也列为调用点。若产品不接受在 `heart` 再判一次，则必须同时落地路径 2 的 README 依赖说明，二者不能都不做。
 
 ### 6.2 `sleepBacklog`
 
@@ -322,17 +354,18 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
 
 ## 7. 测试与文档需要改什么
 
-### 7.1 必加测试（会真实变红）
+### 7.1 必加/必改测试
 
-| 测试文件 | 现状缺口 | 应加用例 |
+| 测试文件 | 现状（已核对） | 应加/应改用例 |
 | --- | --- | --- |
-| `test/organs.interoception.test.mjs` | `:1279` 只测 `setWorkerParameterConfig({ nsfw: false })` 全关 | 四门控矩阵：sexual-only 只保留 sexual 类、lactation-only 只保留 lactation 类、both-on 全保留、both-off 全丢；带 `discomfort:true` 的 cross-category 条目在关闭类别下**不进** `discomfort` |
-| `test/organs.brain-notify.test.mjs` | `:1300-1352` 只测 `nsfw:false` / `nsfw:true`（legacy 总开关） | 同上矩阵，断言 `notifications.length` 与文本；`nippleTension` 在 sexual-only 下**不发** wake、在 lactation-only 下发 |
+| `test/organs.interoception.test.mjs` | `:1314` 已有 `libidoMm follows nsfwSexual while mammaryFullnessMm follows nsfwLactation independently`（分类独立，覆盖 `sexualArousalMm` / `libidoMm` / `mammaryFullnessMm`，但**不含 `sensations`**）；`:1279` 是 legacy 全关用例 | 扩展 `:1314` 或新增：四门控矩阵下 `sensations` 的保留/丢弃；带 `discomfort:true` 的 cross-category 条目在关闭类别下**不进** `discomfort`；**unknown-category 单测**（`category: 'bogus'` → 不出现；`category: null` → 不出现；`category` 缺失 → legacy 并集可见） |
+| `test/organs.brain-notify.test.mjs` | `:1300-1352` 只测 `nsfw:false` / `nsfw:true`（legacy 总开关），用的是 `custom.arousal` 单条 | 同上矩阵，断言 `notifications.length` 与文本；`nippleTension` 在 sexual-only 下**不发** wake、在 lactation-only 下发；unknown-category 不发通知 |
 | `test/organs.brain-notify.test.mjs` | 无 sleepBacklog 跨开关用例 | both-on 睡下积累 2 档条目 → 全关 → 自然醒，断言文本**不含**该条目 |
-| `test/organs.interoception` 或新增 `wake-evaluation` 单测 | 无 | lactation 类 `urgent` 在 sexual-only 下不产生 `emergencyIds` |
-| 新增 `test/organs.heart.test.mjs`（若无） | 无 sensations 危机用例 | 睡眠深睡 + cross-category `urgent` 条目 → 心率不被抬高（对比有/无该条目） |
-| `test/dsh.tools.test.mjs` | `:699-760` 只有 defaultNsfw 全关/全开 | `focus:'sexual'` 含 `sexualResponse` 自定义感受、`focus:'mammary'` 含 `nippleTension`；自定义部位 `focus` 只返回该部位；`formatBodyFeelingsContext` 在 lactation-only 下**不含** sexual 条目 |
+| `test/organs.heart.test.mjs` | **已存在（274 行）**，10 个用例，均无 sensations 危机用例 | **扩展现有文件**：深睡 + cross-category `urgent` 条目 → 心率不被抬高；再覆盖“残部位冻结”形态（`interoception` 只作为快照里的旧 `sensations` 提供） |
+| `test/dsh.tools.test.mjs` | `:1339` 已有 `body_state focus redaction and feelings follow the per-category switches`，覆盖按类别的 focus **屏蔽**；`:715` 的 `customOrgan.secret` 是 legacy 并集用例 | 扩展 `:1339`：`focus:'sexual'` 要包含 `sexualResponse` 下的**自定义 sensation**（现在只测内置 `arousalMm`/`libidoMm`）；`focus:'mammary'` 含 `nippleTension`；自定义部位 `focus` 只返回该部位（现在是全身）；`formatBodyFeelingsContext` 在 lactation-only 下**不含** sexual 条目 |
 | `test/extensible-body.gateway.test.mjs` | 291 行、无 `focus` / `body_state` 断言 | 至少一条端到端：自定义部位写带 `category` 的 sensation → `body_state` 按类别可见 |
+
+**注意**：`test/organs.interoception.test.mjs:1314` 与 `test/dsh.tools.test.mjs:1339` 已经证明“分类独立”在**内置读数**与 **focus 屏蔽**两层是对的；本文不是要求重写它们，而是把 `sensations` 与自定义感受这两层补上。**不要把已有用例当成缺口重复添加。**
 
 ### 7.2 文档同步清单
 
@@ -342,6 +375,8 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
   - `:705` “`libidoMm` 均不往 `interoception.parameters.json` 新增参数”——若采纳 §4.3 参数则改写
   - `:881` `sensations` schema：加 `category?`
   - `:896` “NSFW 门控”段：把“并集门控”改成分类语义 + legacy 兼容说明
+  - **新增依赖说明（review r1 要求）**：`heart` 的 sensations 危机判定依赖 `interoception` 同清单加载。若 `interoception` 被移出清单但 `heart` 保留，快照里仍有冻结的 `interoception.sensations`（`simulation.js:299` + `body-worker.js:147-149`），`heart` 会照旧判定。实现选择“给 `heart` 加同一纯函数门”则说明该风险已消解；选择“单点门控”则必须写明这一行为。
+  - **未知 `category` 语义**：`category === undefined` 才是 legacy 并集；`null` / 未知字符串 / 非字符串一律丢弃（`isSensationVisible` 返回 `false`）。写进 README，避免第三方模块调试时找不到原因。
   - `:808` / `:878` 概述里的“非标扩展 `sensations`”措辞
 - `docs/gateway-and-scripts.md:26`（`body-state.json` 行）：残部位段落说“`interoception` 等软读会继续按种子值报出唤起读数”。分类门控后，**被关闭类别的 sensations 不再透传**，需补一句区分“冻结的 `arousalMm` 读数”与“扩展感受”。
 - DLC 仓 `organs/human-organs/sexual-response/README.md`：若 `response.ts` 开始写 `sensations`，字段表与“未建模”段要同步；`response.parameters.json` 若新增参数，`dsh-body-nsfw/test/organs.sexual-response.test.mjs:88-123` 的“恰好 6 个参数 ID”断言必须同步。
@@ -352,9 +387,10 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
 ## 8. 风险与不确定
 
 1. **行为变化对用户可见**：分类门控后，只开一个类别的用户会少看到一批感受（含紧急唤醒）。这是修正而非回归，但需在 README 的版本说明里点明，避免被当成“感受消失”报障。
-2. **无 `category` 的第三方条目仍走并集**：残留泄漏面存在，但只影响未声明类别的新模块；内置与 DLC 必须显式声明。是否强制（缺省按 `sexual` 处理）是产品决定，本文建议保守兼容。
+2. **`category === undefined` 的第三方条目仍走并集**：残留泄漏面存在，但只影响未声明类别的新模块；内置与 DLC 必须显式声明。未知字符串按 §5.1 直接丢弃，不再并集放行。
 3. **旧存档 `sleepBacklog` 无法追溯过滤**：条目没有类别，只能按 legacy 并集回放；一次醒来后清空，窗口有界。
-4. **`heart` 依赖上游过滤**：若未来出现“`interoception` 不加载但 `heart` 加载”的清单组合，门控不会生效。当前三份主清单都含 `interoception`（`body-modules.json` 第 36 条），不构成立即风险，但要写进 README 的依赖说明。
+4. **`heart` 与残部位冻结**：“`interoception` 不在清单、`heart` 在”时，快照里仍保留冻结的 `interoception.sensations`（`simulation.js:299` + `body-worker.js:147-149`），`heart` 会照旧判定危机。这正是 §6.1 给 `heart` 加第二道门的理由；若不加门，必须在 README 写明该依赖组合的行为。当前三份主清单都含 `interoception`（`body-modules.json` 第 36 条），不构成立即 bug。
+5. **未知 `category` 直接丢弃**：拼错的模块会静默看不到自己的感受（无日志、无计数）。这是刻意的取舍（不因第三方错误让整轮作废，也不并集放行），但需在 README 写清，避免调试时找不到原因。
 5. **`desireTension` 的语义重叠**：与 `reward.wantingMm` 的关系未定义；在没有产出部位之前加权重参数，等于给一个永远读 0 的旋钮。
 6. **`nippleTension` 的类别归属**：算 `lactation` 会让它在只开 `nsfwSexual` 时消失，但乳头感受在性场景里也合理。**这是唯一需要产品拍板的分类项。**
 7. **未验证**：真实 Gateway 端到端、真实 DSH 会话、任何人体证据。本文所有阈值都是 `policy` / `design`，不能写成生理常数。
@@ -379,4 +415,4 @@ export function isSensationVisible(entry, { nsfwSexual, nsfwLactation }) {
 | `libidoMm` 消费档位 | `brain/README.md:407`；`notify.ts:714`；`wake-evaluation.ts:232`；`tools.js:754`、`:800-804` |
 | 参数文件计数断言 | `test/parameters.test.mjs:250` |
 | DLC 不读 `libidoMm`、不写 `sensations` | `dsh-body-nsfw/organs/human-organs/sexual-response/response.ts`（全文 grep 无命中） |
-| 相关测试现状 | `test/organs.interoception.test.mjs:1279`；`test/organs.brain-notify.test.mjs:1300-1352`；`test/dsh.tools.test.mjs:699-760`；`test/extensible-body.gateway.test.mjs`（291 行） |
+| 相关测试现状 | `test/organs.interoception.test.mjs:1279`（legacy 全关）、`:1314`（分类独立，内置读数）；`test/organs.brain-notify.test.mjs:1300-1352`（legacy 总开关）；`test/dsh.tools.test.mjs:699-760`（全关/全开）、`:715`（`customOrgan.secret` legacy 并集）、`:1339`（per-category focus 屏蔽）；`test/organs.heart.test.mjs`（274 行，10 个用例）；`test/extensible-body.gateway.test.mjs`（291 行） |
