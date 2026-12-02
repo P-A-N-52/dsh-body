@@ -272,8 +272,8 @@ return { statusCode: 403, body: { error: `Cue is disabled when ${blocked} is fal
   `&& !hasCues`。语义决策：**有 cue 但无状态变化的轮次也记一条**（`changedParts: {}`、
   `actionIds: []`、`cueIds: [...]`），因为「cue 到达了但没引起变化」正是诊断「权重/门控/模块
   消费」问题最需要的信号；代价是每轮最多一条空 diff 行，受 `maxStateEntries` 滚动约束。
-- **准入生命周期（P2-b，本轮修正顺序）**：与动作同源判定，顺序照抄 `gateway/actions.js:196-324`
-  （校验 + 幂等到限流的核心段是 `:196-302`，之后 `:304-324` 是 `effectiveAt` 与记录）。
+- **准入生命周期（P2-b，本轮修正顺序）**：与动作同源判定，顺序照抄 `gateway/actions.js:229-302`
+  （幂等到限流的完整顺序；`:196-227` 是它前面的 payload 校验，对应本节的 step 0）。
   动作的真实顺序是 **400 校验 → 幂等 → fatal → paused → dormant → 绑定 → NSFW → handler →
   限流 → effectiveAt**（`prepareAction` 内 `:196-227` 校验、`:229-248` 幂等、`:250` fatal、
   `:254` paused、`:257` dormant、`:263-271` 绑定、`:272-289` NSFW、`:290-298` handler、
