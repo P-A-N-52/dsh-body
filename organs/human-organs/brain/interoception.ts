@@ -411,6 +411,7 @@ type IO = PublishedThermalInput & {
   read(id: 'uterus'): Readonly<UterusReading> | undefined;
   read(id: 'mammaryGlands'): Readonly<MammaryGlandsReading> | undefined;
   read(id: 'sexualResponse'): Readonly<SexualResponseReading> | undefined;
+  readPublished?(id: 'sexualDesire'): Readonly<{ cueDesireMm?: number }> | undefined;
   read(id: 'bloodOxygen'): Readonly<BloodOxygenReading> | undefined;
   read(id: 'adrenal'): Readonly<AdrenalReading> | undefined;
   read(id: 'ovaries'): Readonly<OvariesReading> | null | undefined;
@@ -841,9 +842,10 @@ export function heartbeat(io: IO): void {
   const satietyPenaltyMm = hasReward ? 0.45 * satietyMm : 0;
   const prolactinPenaltyMm = 0.7 * Math.max(0, prolactinNgMl - 15);
   const physioLibidoPenaltyMm = 0.5 * discomfort + 0.5 * hypoglycemiaMm + 0.35 * Math.max(0, stressMm - 25);
+  const cueDesireMm = finiteOr(io.readPublished?.('sexualDesire')?.cueDesireMm, 0);
   const libidoMm = nsfwSexualEnabled
     ? clamp(
-      endocrineLibidoMm + wantingBoostMm - satietyPenaltyMm - prolactinPenaltyMm - physioLibidoPenaltyMm,
+      endocrineLibidoMm + wantingBoostMm + cueDesireMm - satietyPenaltyMm - prolactinPenaltyMm - physioLibidoPenaltyMm,
       0,
       100,
     )

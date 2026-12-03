@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from 'node:path';
 import { resolveBodyLogDir } from './gateway/logs.js';
 import { isPlainObject as isRecord } from './json-safe.js';
+import { readIntakePayload } from './lib/intake.ts';
 
 export const mealKinds = ['liquid', 'solid', 'mixed'];
 export const BASE_ACTION_TYPES = [
@@ -179,31 +180,8 @@ export function validateStructuredAction(args, extraActionTypes = [], { nsfwSexu
     ];
     return `type must be one of ${allowed.join(', ')}`;
   }
-  if (!isFiniteNumber(args.volumeMl) || args.volumeMl <= 0) {
-    return 'volumeMl must be a finite number greater than 0';
-  }
-  if (args.durationMin !== undefined && (!isFiniteNumber(args.durationMin) || args.durationMin < 0)) {
-    return 'durationMin must be a finite number greater than or equal to 0';
-  }
-  if (args.carbohydrateG !== undefined && (!isFiniteNumber(args.carbohydrateG) || args.carbohydrateG < 0)) {
-    return 'carbohydrateG must be a finite number greater than or equal to 0';
-  }
-  if (args.fatG !== undefined && (!isFiniteNumber(args.fatG) || args.fatG < 0)) {
-    return 'fatG must be a finite number greater than or equal to 0';
-  }
-  if (args.type === 'drink') {
-    if (args.energyKcal !== undefined && (!isFiniteNumber(args.energyKcal) || args.energyKcal < 0)) {
-      return 'energyKcal must be a finite number greater than or equal to 0';
-    }
-    return null;
-  }
-  if (!isFiniteNumber(args.energyKcal) || args.energyKcal < 0) {
-    return 'eat requires a finite energyKcal greater than or equal to 0';
-  }
-  if (!mealKinds.includes(args.mealKind)) {
-    return 'eat requires mealKind liquid, solid, or mixed';
-  }
-  return null;
+  const intake = readIntakePayload(args);
+  return typeof intake === 'string' ? intake : null;
 }
 
 export function validateOptionalNumericOverrides(args) {

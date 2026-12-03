@@ -111,6 +111,21 @@ test('eat and drink raise saliva threefold for five rounds and then return to ba
   }
 });
 
+test('an invalid fat payload is ignored consistently by all intake consumers', async (t) => {
+  const { gateway } = await startBody(t);
+  assert.equal(gateway.submitAction({
+    id: 'invalid-intake', type: 'eat', volumeMl: 300, energyKcal: 200, mealKind: 'solid', fatG: -1,
+  }).statusCode, 202);
+
+  assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+  assert.equal(gateway.getReceipt('invalid-intake').status, 'applied');
+  const { esophagus, stomach, salivaryGlands, stomachGhrelin } = gateway.getState().parts;
+  assert.equal(esophagus.bolusVolumeMl, 0);
+  assert.equal(stomach.lastIntakeAt, null);
+  assert.equal(salivaryGlands.mealStimulusMin, 0);
+  assert.equal(stomachGhrelin.minutesSinceEnergyIntake, 1);
+});
+
 test('a carbohydrate meal raises nutrient exposure by the stimulated salivary amylase gain', async (t) => {
   const { gateway } = await startBody(t);
   assert.equal(gateway.submitAction({

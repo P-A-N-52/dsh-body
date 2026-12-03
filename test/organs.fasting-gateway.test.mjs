@@ -50,7 +50,7 @@ async function startBody(t, { parts = {} } = {}) {
 }
 
 function hungerNotifications(notifications) {
-  return notifications.filter((notification) => notification.text.includes('饥饿'));
+  return notifications.filter((notification) => notification.text.includes('饿'));
 }
 
 test('1200 rounds without energy intake raises hunger and an energy drink suppresses it by dose', async (t) => {

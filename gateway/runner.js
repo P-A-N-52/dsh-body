@@ -12,7 +12,7 @@ export function formatError(error) {
   return parts.length ? parts.join(': ') : String(error);
 }
 
-export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) {
+export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, captureParameterFiles = false, parameterFiles = null }) {
   let workerConfig = { profile: null, parameters: null, nsfw: false, nsfwSexual: false, nsfwLactation: false };
   let worker;
   let pending;
@@ -47,6 +47,8 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) 
       workerData: {
         scripts,
         thermalDefaults,
+        captureParameterFiles,
+        parameterFiles,
         profile: workerConfig.profile,
         parameters: workerConfig.parameters,
         nsfw: workerConfig.nsfw,
@@ -106,6 +108,8 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults }) 
       }
       return request('describe');
     },
+    createInitialParts: () => request('createInitialParts'),
+    captureParameters: () => request('captureParameters'),
     initialize: (url, snapshot, context) => request('initialize', { url, snapshot, context }),
     heartbeat: (input) => request('heartbeat', input),
     close,

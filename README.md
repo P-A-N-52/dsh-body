@@ -59,20 +59,30 @@ node tools/replay.mjs scenarios/p1-cola-330.json
 node tools/replay.mjs --manifest body-modules.json scenarios/m1-water-240.json
 ```
 
+### 用创建 JSON 建一具新身体
+
+```sh
+node tools/create-body.mjs body-modules.json /path/to/new/body-state.json
+```
+
+这条命令创建默认成人身体，返回实际挂载的 `moduleIds` 和跳过的 `missingScripts`。也可选择女性、男性、脂质预设，或使用 [最小建档示例](docs/examples/body-create.example.json)。在插件里把 `statePath` 指向生成的存档，`manifestPath: null` 要求该路径已有建好的 v3 存档。详见[创建与恢复说明](docs/gateway-and-scripts.md#创建后按单一存档启动)。
+
 ## 内置身体预设与功能范围
 
-仓库提供 **4 份开箱即用的身体清单**（不同清单建议各自使用独立存档）：
+仓库提供 **4 份可直接用于 v3 建档的预设**。下表按未安装 DLC 统计，各预设使用独立存档。
 
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
-| [`body-modules.json`](body-modules.json)（默认） | 46 部位（装 NSFW 包 47）/ 41 份参数文件 | 通用成人身体，包含完整的日常代谢、体液、心肺、节律、温控与体感闭环；`sexual-response` 由 NSFW 内容仓提供（可选拉包，见下）。 |
-| [`body-modules.female.json`](body-modules.female.json) | 49 部位（装 NSFW 包 50）/ 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫（经期与痛经）和乳腺（泌乳支路受 `nsfwLactation` 门控，未配置时回退 `nsfw`，默认关闭；支持预设或诱导泌乳）。 |
-| [`body-modules.male.json`](body-modules.male.json) | 48 部位（装 NSFW 包 49）/ 43 份参数文件 | 在默认基础上增加睾丸（睾酮节律、睡眠债与应激抑制）和附睾（储精与排空）。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位（装 NSFW 包 54）/ 48 份参数文件（含共享 `lib/sexual-release.parameters.json`） | 选配膳食长链脂质链：在默认基础上增加胆囊、胰外分泌、小肠脂质吸收、肠淋巴、循环脂质与短程脂肪库（详见[启用说明](organs/presets/human-lipid/README.md)）；该清单自带 `sexual-response` 可选条目（`optionalScripts`），未装 NSFW 包时静默降级，装包后自动装载（见下）。 |
+| [`body-modules.json`](body-modules.json)（默认） | 46 部位 / 41 份参数文件 | 通用成人身体，覆盖日常代谢、体液、心肺、节律、温控与体感。 |
+| [`body-modules.female.json`](body-modules.female.json) | 49 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫和乳腺。泌乳支路由 `nsfwLactation` 控制，默认关闭。 |
+| [`body-modules.male.json`](body-modules.male.json) | 48 部位 / 43 份参数文件 | 在默认基础上增加睾丸和附睾，覆盖睾酮调节与储精、排空。 |
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位 / 48 份参数文件 | 在默认基础上加入膳食长链脂质链。建档时若 NSFW DLC 已安装，会额外装配性反应和文本性欲两个部位。详见[脂质预设启用说明](organs/presets/human-lipid/README.md)。 |
 
 ### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
 
-`sexual-response` 模块不随主清单分发：Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
+用 v3 建档时，在创建 JSON 的 `scripts` 里选入 DLC 的 `response.ts` 和 `desire.ts`，内容开关用 `nsfwSexual`。前者处理性反应动作，后者用中英词表识别已绑定会话中的可见用户消息，短暂影响性欲读数。两者可独立选装。详见 [v3 创建与恢复说明](docs/gateway-and-scripts.md#创建后按单一存档启动)。
+
+`sexual-response` 模块由内容仓单独提供。旧清单模式在 Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
 
 内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记 + 测试）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**M55 起主仓不再内置包文件**（已从仓库删除并加入 `.gitignore`）：拉包 = clone 内容仓到本仓同级后放两个符号链接；卸载 = 删除这两个链接（裸仓不报错，`optionalScripts` 静默降级）。两个链接的相对目标深度不同（清单一层向上、器官目录三层向上）：
 
@@ -111,7 +121,7 @@ rm body-modules-nsfw.json organs/human-organs/sexual-response
 
 `dsh-body` 按“数据配置 + 独立器官模块”组织，大多数个性化调整不需要改引擎代码：
 
-- **调整个体体格与参数**：停机后在 `body-state.json` 顶层修改 `profile`（身高、体重、可选体脂、时区、女性静息泌乳预设）、`nsfw` / `nsfwSexual` / `nsfwLactation` 开关，或在顶层 `parameters` 里按 ID 覆盖任意默认参数（改法示例见 [`CONTRIBUTING.md`](CONTRIBUTING.md#个体参数覆盖示例)）。
+- **调整个体体格与参数**。v3 在创建 JSON 里修改 `profile` 或 `parameters` 后建到新存档路径。内容类别开关可在停机时改存档顶层的 `nsfwSexual` 或 `nsfwLactation`。旧档的参数编辑口径见[个体参数覆盖示例](CONTRIBUTING.md#个体参数覆盖示例)。
 - **自由增删或自建器官**：通过 `manifestPath` 指向自定义清单，即可增删、替换任意部位的 `.ts` 脚本。新增一个器官（哪怕是翅膀、尾巴等非标器官）只需编写单个模块并导出 `id`、`fields`、`initialState`、`heartbeat(io)`；模块还可导出自定义动作，并向 `interoception.sensations` 上报自定义体感，自动接入 `body_state` 与主动提醒链路。
 - **调整体温基准与多身体部署**：可在清单中通过 `thermalDefaults` 定制参考体温区间；在默认存档同目录放置 `bodies.json` 即可同时运行多具身体并按会话路由。详见 [Gateway 使用与开发指南](docs/gateway-and-scripts.md)。
 
@@ -156,6 +166,8 @@ flowchart TD
 | 入口 | 看这里了解什么 |
 | --- | --- |
 | [`docs/gateway-and-scripts.md`](docs/gateway-and-scripts.md) | **最推荐先读**：完整配置、HTTP 接口、存档字段、参数定制、气候衣层、多身体以及手写第一个器官脚本的教程。 |
+| [项目结构与文件职责](docs/gateway-and-scripts.md#项目结构与文件职责) | 查运行入口、Gateway 内部文件、器官目录、测试工具和文档归属。 |
+| [JSON 文件分工](docs/gateway-and-scripts.md#2-有哪些-json分别由谁管理) | 查清单、单体存档、部署配置、参数、历史和离线输入由谁读写及何时生效。 |
 | [`docs/gateway-operations.md`](docs/gateway-operations.md) | 跨器官操作层（`write` / `add` / `transfer`）规则与结算边界。 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 参与开发、个体参数覆盖示例、非标器官接入与证据登记规范。 |
 | [`organs/human-organs/`](organs/human-organs/)、[`organs/human-compartments/`](organs/human-compartments/) | 27 个器官与 9 个生理隔室的实现代码、默认参数、证据笔记与各自 `README.md`。 |

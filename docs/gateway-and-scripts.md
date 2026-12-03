@@ -6,7 +6,7 @@
 
 以“喝了 200 mL 水”为例。调用方把动作交给 Gateway，而不是直接把存档里的数值加 200。中间分三步：
 
-1. **启动时决定跑什么。** DSH 加载插件后，Gateway 读取脚本清单和身体存档，只在这时采样 `active`。启用时，它加载清单里的模块，检查 `id`，登记各模块接受的动作类型，恢复状态。若以 `requireBinding: true` 启动（DSH 插件默认开启）且存档无 `boundSessionId`，身体进入 `dormant` 休眠状态（跳过 `catchUp`、不调度心跳，动作返回 `409`，直到通过 `body_bind` 或 `POST /bind` 绑定会话后重锚 `wallTimeMs` 启动，且不补算休眠时间）。已绑定启用时，普通停机按 `catchUpMinutes` 限额补算；没有遗留在途批次时，按清单顺序运行启动脚本。暂停（`active: false`）最高优先级：不加载生理脚本、不调度心跳、拒绝绑定激活，但本机查询仍可用。
+1. **启动时决定跑什么。** DSH 加载插件后，Gateway 从 v3 存档解析器官挂载与参数。旧流程读取外部清单和旧存档。`active` 在启动时采样。启用时，它加载清单里的模块，检查 `id`，登记各模块接受的动作类型，恢复状态。若以 `requireBinding: true` 启动（DSH 插件默认开启）且存档无 `boundSessionId`，身体进入 `dormant` 休眠状态（跳过 `catchUp`、不调度心跳，动作返回 `409`，直到通过 `body_bind` 或 `POST /bind` 绑定会话后重锚 `wallTimeMs` 启动，且不补算休眠时间）。已绑定启用时，普通停机按 `catchUpMinutes` 限额补算；没有遗留在途批次时，按清单顺序运行启动脚本。暂停（`active: false`）最高优先级：不加载生理脚本、不调度心跳、拒绝绑定激活，但本机查询仍可用。
 2. **收到动作时先排队。** 调用方 `POST /actions`，给出唯一 `id`、`type` 和业务参数，例如 `volumeMl: 200`。Gateway 依次检查 `active`、`requireBinding` 休眠状态、`nsfw` 门控（按类别：`nsfwSexual: false` 时类别 `nsfwSexual` 下的动作（内置为 `sex` / `orgasm`）、`nsfwLactation: false` 时类别 `nsfwLactation` 下的动作（内置为 `express_milk` / `breastfeed`）返回 `403`；未配置时回退旧版 `nsfw` 开关。受门控动作集合来自已装载模块的 `nsfwActionCategories` 元数据聚合加内置基线，见第 3 节）以及是否有模块声明该动作，然后返回 `202 queued` 和预定生效的仿真时刻 `effectiveAt`。这表示“记下来了”，**不是“已经喝了”**。只要这条动作记录仍在，同一 `id`、同一载荷重试会返回 `200` 和**当前**回执（可能已经是 `applied`），不会再排一次。
 3. **到点才结算。** 默认每 60 个现实秒推进 60 个仿真秒。Gateway 锁定本轮动作，由常驻 BodyWorker 依次给各模块注入**同一份轮初快照**。全部成功才提交部位新值、动作状态和通知。模块报错或超时会丢弃本轮暂存结果，下次用保留的批次重试。动作取在途轮次目标与墙钟对应仿真时刻中较晚的一项，在其后一轮或更晚生效，并保留入队顺序。
 
@@ -14,44 +14,161 @@
 
 要求绑定的 Gateway 解绑后完成在途批次并进入休眠。启用自动心跳的独立 Gateway 解绑后继续走表。 空正文或 JSON `{}` 表示无条件解绑。非空正文必须是 JSON，媒体类型不符时返回 `415`。进入 `fatal` 后，新动作返回 `503`，已受理动作仍可查询或幂等重试。
 
+### 当前职责
+
+| 部分 | 职责 |
+| --- | --- |
+| DSH 插件与会话路由（`index.js`、`multibody.js`） | 解析插件配置和 `bodies.json`，启动每个身体的 Gateway，将会话和宿主事件交给相应实例，并协调跨身体的单会话独占绑定。 |
+| 单体 Gateway（`gateway.js`、`gateway/`） | 负责这具身体的时钟、绑定、动作身份与排期、字段操作校验和检查点提交。`applied` 确认批次成功，具体领域结果从部位状态读取。 |
+| BodyWorker（`gateway/body-worker.js`） | 加载已选模块，把同一轮初快照与原始动作交给脚本，收集部位下一状态、转移和通知意图，交回 Gateway 结算。 |
+| 共享输入契约与器官脚本（`lib/`、`organs/`） | 公共契约解释字段、单位和缺省值。每个器官脚本维护自己部位的状态与通量，通过 `io.transfer` 声明与其他部位的转移。胃、食管、唾液腺和饥饿素共用完整摄入载荷规则。 |
+| 内感受（`interoception`） | 从轮初器官状态汇聚体感，发布本部位读数。扩展信号的可见性和显式紧急标记由共享规则解释。 |
+| 睡眠（`sleep` 和 `wake-evaluation.ts`） | 读取轮初信号与本轮动作，判定睡眠、分期和唤醒，写出睡眠状态。 |
+| 提醒策略（`brainNotify`） | 决定提醒的信号、方式和时机，维护会话的去重、冷却与睡眠堆积。通知意图随轮次提交进入待投递队列。 |
+| 宿主工具与通知投递（`tools.js`、`action-translator.js`、`notifications.js`） | `body_state` 把最近提交的状态转成定性描述，`body_act` 校验或翻译动作并提交，通知泵投递已提交的通知并向 Gateway 确认。 |
+| 观测历史（`gateway/logs.js`） | 记录已提交的状态变更、通知排队、投递确认和收件箱插入回执。历史写入错误由 `/health` 的 `history` 字段报告。 |
+
+各部位的写入字段、单位、上游和消费者见对应的 `organs/**/README.md`。动作能力提供者声明、扩展动作字段描述和剩余唤醒阈值归属见[职责调整计划](./responsibility-plan.md)。
+
+### 项目结构与文件职责
+
+#### 运行入口与 Gateway
+
+| 路径 | 负责什么 |
+| --- | --- |
+| [`index.js`](../index.js) | DSH 插件入口，负责启动和停止实例、注册工具、接收宿主事件并注入身体上下文。 |
+| [`multibody.js`](../multibody.js) | 读取多身体部署，生成每具身体的清单、存档和端口配置，解析会话路由并协调独占绑定。 |
+| [`tools.js`](../tools.js) | 定义宿主工具及参数，处理会话权限，把提交快照转成可查询的定性体感。 |
+| [`action-translator.js`](../action-translator.js) | 校验完整动作，调用宿主模型翻译自然语言，维护每具身体的翻译参考历史。 |
+| [`notifications.js`](../notifications.js) | 向已绑定会话投递待发通知，将送达确认和宿主收件箱事件反馈给 Gateway。 |
+| [`gateway.js`](../gateway.js) | 组装并对外提供一具身体的 JavaScript API 和 HTTP 服务，协调启动、绑定、关停和各组件。 |
+| [`gateway/config.js`](../gateway/config.js) | 读取创建 JSON 和旧清单，解析脚本引用，也能从 v3 存档恢复挂载。 |
+| [`gateway/http.js`](../gateway/http.js) | 提供回环 HTTP 路由，解析请求并返回状态码，调用 Gateway 的动作、状态、绑定和通知接口。 |
+| [`gateway/actions.js`](../gateway/actions.js) | 注册动作能力、处理可用性和幂等、分配生效时刻、入队和裁剪旧回执。 |
+| [`gateway/sexual-cues.js`](../gateway/sexual-cues.js) | 匹配 DLC 声明的短语，按绑定会话和消息 ID 去重，准备不含聊天原文的轮次信号。 |
+| [`gateway/simulation.js`](../gateway/simulation.js) | 推进仿真时钟、启动补算和失败重试，锁定动作批次并提交轮次结果。 |
+| [`gateway/runner.js`](../gateway/runner.js) | 管理常驻 Worker、进程内消息往返和脚本执行期限。 |
+| [`gateway/body-worker.js`](../gateway/body-worker.js) | 导入脚本，构造 `io`，按清单执行并回传暂存的写入、增量、转移和通知。 |
+| [`gateway/operations.js`](../gateway/operations.js) | 建立字段注册表，校验所有者、增量与转移配对，再结算轮末部位状态。 |
+| [`gateway/creation.js`](../gateway/creation.js) · [`tools/create-body.mjs`](../tools/create-body.mjs) | 创建入口，选定器官并解析参数，生成完整 v3 存档。 |
+| [`gateway/checkpoint.js`](../gateway/checkpoint.js) | 加载、迁移、校验和原子替换单体存档，维护最近提交的检查点。 |
+| [`gateway/logs.js`](../gateway/logs.js) | 管理状态变更历史、通知历史、保留上限和历史写入诊断。 |
+| [`json-safe.js`](../json-safe.js) · [`startup/reset-parts.js`](../startup/reset-parts.js) | 前者校验 JSON-safe 数据；后者在启动时按脚本声明生成字段重置补丁。 |
+
+#### 模型、校验工具与文档
+
+| 路径 | 负责什么 |
+| --- | --- |
+| [`lib/`](../lib/) | `intake.ts` 定义摄入载荷；`extensible-sensation.ts` 读取可见的扩展体感。`parameters.js` 加载默认值和个体覆盖，`thermal-profile.js` 解析温度参考，`circadian.js` 计算生物节律时刻，`sexual-release.js` 提供共享释放判据。 |
+| [`organs/body-inputs/`](../organs/body-inputs/) | 环境温湿度与衣层等外部输入模块。 |
+| [`organs/human-organs/`](../organs/human-organs/) | 器官与调节模块。脚本定义状态、单位和消费者需要的输出，同目录 README 说明口径，`references/` 保留研究证据。 |
+| [`organs/human-compartments/`](../organs/human-compartments/) | 水、血糖、血液、脂质等隔室和体成分读数。隔室脚本维护库存并通过声明的账本转移记账。 |
+| [`organs/presets/`](../organs/presets/) | 内置选配身体清单及其启用说明。默认和男女成人清单位于仓库根目录。 |
+| [`test/`](../test/) · [`test-support/`](../test-support/) | `test/` 放 Gateway、宿主、器官和工具的测试。`harness.mjs` 提供临时存档和 Gateway，`models.mjs` 提供测试模块，`integrated-body-schedule.mjs` 提供整合回放时间线。 |
+| [`tools/`](../tools/) · [`scenarios/`](../scenarios/) | `replay.mjs` 重放场景 JSON，`verify-integrated-body.mjs` 跑整合回放，`sync-organ-parameters.mjs` 核对或生成器官参数表。`scenarios/` 存离线输入。 |
+| [`experiments/`](../experiments/) · [`systems/`](../systems/) | 前者放独立实验，后者保留早期系统设计和研究笔记。运行脚本按身体清单选择。 |
+| [`docs/`](./) | 开发指南记录当前行为，`gateway-operations.md` 说明字段操作，`models/` 汇总模型依据，`superpowers/specs/` 放已批准设计，`superpowers/plans/` 放实施计划。 |
+| [`package.json`](../package.json) · [`cordis.patch.yml`](../cordis.patch.yml) | 前者声明 Node 入口、版本、测试和打包范围；后者描述 DSH 插件装载。 |
+| [`README.md`](../README.md) · [`CONTRIBUTING.md`](../CONTRIBUTING.md) · [`AGENTS.md`](../AGENTS.md) | 分别提供安装与使用入口、贡献和校验流程、协作规则及事实来源约束。 |
+
 ## 2. 有哪些 JSON，分别由谁管理？
 
 | 文件 | 谁写、何时读 | 用来做什么 |
 | --- | --- | --- |
-| [`body-modules.json`](../body-modules.json)（`manifestPath`） | 开发者改，Gateway 启动时读 | 根清单：声明要加载的脚本、每个脚本读取的状态字段、补算上限和脚本超时（当前 46 部位、41 份唯一参数文件；拉包后 47 部位——`sexual-response` 由 NSFW 内容仓提供，见下行；含派生只读的 `bodyComposition` 与 `breastComposition` 两个组成读数部位）。 |
-| [`body-modules-nsfw.json`](../body-modules-nsfw.json)（NSFW DLC 包） | 用户「拉取 NSFW 包」时放置，Gateway 启动时按存在与否自动合并 | 可选 NSFW 清单：目前只含 `sexual-response/response.ts`（1 部位）。Gateway 读取任一主清单时，若**主清单文件所在目录**存在本文件则把其脚本追加到主清单之后合并装载；不存在则静默降级为纯主清单模式，不报错。脚本相对路径按**传入清单路径的所在目录**解析（`gateway/config.js` 的 `readManifest` 用传入清单路径的 `dirname` 解析条目，**不解析符号链接目标**）——若清单本身是指向内容仓的符号链接，条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓。装载后 `sex` / `orgasm` 仍受 `nsfwSexual` 门控：未拉包时 `403` 文案为 `unavailable because its module is not loaded`（`nsfwModuleLoaded: false`），且 `sex` / `orgasm` 同时从 `/capabilities` 隐藏（`physicalActivity` 的 `sex` 声明不构成误广告）；拉包但开关关时 `403` 文案为 `disabled when nsfwSexual is false`（`nsfwSexual: false`）。脂质预设自带该条目，不依赖本文件。**包文件物理归宿**：独立内容仓 `dsh-body-nsfw`（与本仓同级，含完整器官目录 + 本清单 + 指向主仓 `lib`/`json-safe.js` 的符号链接）。**M55 起主仓不再内置包文件**：拉包 = clone 该仓到主仓同级后放两个符号链接（清单在主仓根、器官目录在 `organs/human-organs/` 下——两者相对目标深度不同：清单一层向上、器官目录三层向上），卸载 = 删除这两个链接，命令见主仓 README「NSFW DLC 包」一节。脂质预设清单以 `optionalScripts` 声明该条目（未装包静默降级并记录 `missingScripts`，装包自动恢复），根/女/男清单不含本条目。 |
-| [`body-modules.female.json`](../body-modules.female.json) | 开发者改，作为另一份 `manifestPath` 在启动时读 | 女性独立清单：根清单 + `ovaries` + `uterus` + `mammary-glands/milk.ts`，`body-water/water.ts` 换成 `water.female.ts`，`glucose.ts` 换成 `glucose.female.ts`，共 49 部位（加 NSFW 包为 50）、44 份唯一参数文件（硬 transfer 闭包 17 部位）；必须配独立 `statePath`。 |
-| [`body-modules.male.json`](../body-modules.male.json) | 开发者改，作为另一份 `manifestPath` 在启动时读 | 男性独立清单：根清单 + `testes` + `epididymis`，共 48 部位（加 NSFW 包为 49）、43 份唯一参数文件；必须配独立 `statePath`。 |
-| [`organs/presets/human-lipid/body-modules.json`](../organs/presets/human-lipid/body-modules.json) | 调用方选配，由 `manifestPath` 指定 | 根清单的胃入口换为 `hydration-lipid.ts`，其余部位（含气候、衣层与两个组成读数）保持，再加七个脂质部位。共 54 部位、49 份唯一参数文件（硬 transfer 闭包 19 部位）；必须配独立 `statePath`。 |
-| `body-state.json`（`statePath`） | Gateway 创建、恢复和更新；用户只在停机时改顶层 `active`、`profile`、`parameters` 或 `nsfw` | **一具身体一份存档**：所有部位的值、时钟、动作、通知，以及可选个体 `profile`（支持 `weightKg`、`heightCm`、`bodyFatPercent`（0–100，缺失或 `null` 为未知）、`timezoneOffsetMin` 与女性静息泌乳预设 `lactating?: boolean`）、稀疏参数差异 `parameters`、`nsfw` 旧版总开关与可选 `nsfwSexual` / `nsfwLactation` 分类开关及 `boundSessionId` 都在一起。每份清单配独立存档，不要为每个器官或每个脚本再建存档，也不要在同一份存档上切换清单。**带旧存档移除 NSFW 包同理属不支持操作**：存档里已有的 `sexualResponse` 残部位会留在存档中不再被任何脚本推进（冻结在最后一次提交值），`interoception` 等软读会继续按种子值报出唤起读数；恢复方式是把包重新装回（清单 + 器官目录两个符号链接，见主仓 README「NSFW DLC 包」；包恢复后残部位照常续跑），或换用新存档。M55 物理拆仓后行为： Gateway 不改写存档、不静默剪除残部位；卸包重启后残部位冻结在最后一次提交值（`interoception` 等软读继续按冻结值报读数），重新拉包后照常续跑。 |
-| [`package.json`](../package.json) | 项目维护者改，由 Node/npm 使用 | 声明 ESM、Node 版本、测试命令和发布文件，不登记心跳脚本，也不存身体数据。`files` 收录三份主清单与 NSFW DLC 包清单，选配脂质清单随 `organs/` 一起打包；[`cordis.patch.yml`](../cordis.patch.yml) 是 DSH 插件装载描述，不是身体 JSON。 |
+| [`body-modules.json`](../body-modules.json)（`manifestPath`） | 开发者改，Gateway 启动时读 | 根清单：选择心跳和启动脚本，配置可选的状态字段注入、补算上限和脚本超时（当前 46 部位、41 份唯一参数文件；旧清单装包后 48 部位，见下行；含派生只读的 `bodyComposition` 与 `breastComposition` 两个组成读数部位）。 |
+| `body-modules-nsfw.json`（[安装说明](../README.md)） | 旧清单入口启动时按存在与否自动合并 | 内容仓的脚本清单，含 `response.ts` 和 `desire.ts`。相对路径以清单链接所在目录解析，器官目录链接指向内容仓。v3 建档通过创建 JSON 显式选择这两个脚本；脂质预设已声明为可选。两项均受 `nsfwSexual` 门控。 |
+| [`body-modules.female.json`](../body-modules.female.json) | 开发者改，作为另一份 `manifestPath` 在启动时读 | 女性独立清单：根清单 + `ovaries` + `uterus` + `mammary-glands/milk.ts`，`body-water/water.ts` 换成 `water.female.ts`，`glucose.ts` 换成 `glucose.female.ts`，共 49 部位（旧清单装包后为 51）、44 份唯一参数文件（硬 transfer 闭包 17 部位）；必须配独立 `statePath`。 |
+| [`body-modules.male.json`](../body-modules.male.json) | 开发者改，作为另一份 `manifestPath` 在启动时读 | 男性独立清单：根清单 + `testes` + `epididymis`，共 48 部位（旧清单装包后为 50）、43 份唯一参数文件；必须配独立 `statePath`。 |
+| [`organs/presets/human-lipid/body-modules.json`](../organs/presets/human-lipid/body-modules.json) | 调用方选配，由 `manifestPath` 指定 | 根清单的胃入口换为 `hydration-lipid.ts`，其余部位（含气候、衣层与两个组成读数）保持，再加七个脂质部位。裸仓 53 部位、48 份唯一参数文件。装包后 55 部位、50 份唯一参数文件（硬 transfer 闭包 19 部位）；必须配独立 `statePath`。 |
+| [`body-create.json` 示例](./examples/body-create.example.json) | 使用者维护，由创建入口读取一次 | 选择脚本，提供体型和个体参数覆盖，用于生成 v3 身体存档。 |
+| `bodies.json` | 部署者维护。DSH 插件启动时从插件配置入口的 `statePath` 同目录读取一次。文件缺省时沿用单身体模式 | 配置要启动的身体、各自的清单、存档路径、端口与开关默认值。`sessions` 将会话分配到目标身体，`default` 选择继承插件存档路径和端口的身体。 |
+| `body-state.json`（`statePath`） | Gateway 创建、恢复和更新。用户在停机时编辑受支持的顶层设置 | **一具身体一份存档**。v3 的挂载与基础参数在 `bodyDefinition`，下述存档顶层的 `profile` 和 `parameters` 用于旧流程。存档包含各部位的值、时钟、动作、通知，以及可选个体 `profile`（支持 `weightKg`、`heightCm`、`bodyFatPercent`（0–100，缺失或 `null` 为未知）、`timezoneOffsetMin` 与女性静息泌乳预设 `lactating?: boolean`）、稀疏参数差异 `parameters`、`nsfw` 旧版总开关与可选 `nsfwSexual` / `nsfwLactation` 分类开关及 `boundSessionId` 都在一起。每份清单配独立存档，不要为每个器官或每个脚本再建存档，也不要在同一份存档上切换清单。**带旧存档移除 NSFW 包同理属不支持操作**：存档里已有的 `sexualResponse` 残部位会留在存档中不再被任何脚本推进（冻结在最后一次提交值），`interoception` 等软读会继续按种子值报出唤起读数；恢复方式是把包重新装回（清单 + 器官目录两个符号链接，见主仓 README「NSFW DLC 包」；包恢复后残部位照常续跑），或换用新存档。M55 物理拆仓后行为： Gateway 不改写存档、不静默剪除残部位；卸包重启后残部位冻结在最后一次提交值（`interoception` 等软读继续按冻结值报读数），重新拉包后照常续跑。 |
+| [`package.json`](../package.json) | 项目维护者改，由 Node/npm 使用 | 声明 ESM、Node 版本、测试命令和发布文件，不登记心跳脚本，也不存身体数据。`files` 收录三份主清单，选配脂质清单随 `organs/` 打包，NSFW DLC 清单随独立内容仓部署；[`cordis.patch.yml`](../cordis.patch.yml) 是 DSH 插件装载描述，不是身体 JSON。 |
 | `organs/**/*.parameters.json` 与 `lib/sexual-release.parameters.json` | 模块在 import 时读；标定者改，Gateway 不写 | 器官、隔室、衣层与主仓共享释放判据的默认值、单位、证据状态、范围及来源。`organs/` 下共 55 份（`sexual-response` 自己的 6 项参数随 M55 拆仓归内容仓），另有 1 份 `lib/sexual-release.parameters.json`（`sexualResponse` 释放判据 4 项，由 `lib/sexual-release.js` 与五个消费器官脚本——四个在主仓、`response.ts` 在内容仓——经 `lib/parameters.js` 只读加载）；主仓全库共 56 份，`organs/` 下含 3 份仅供 DI 变体使用的参数。各清单的参数文件数见上表；共享参数只计一次，`climate` 无参数文件，`clothing` 有 1 份；`bodyComposition` 只读存档 `profile`，无参数文件，`breastComposition` 使用 mammary-glands 目录 1 份共用参数文件（两个输入缺省 `unset`，值为 `null`）。 |
+| `action-translations.json` | `action-translator.js` 按身体读写，默认放在该存档的日志目录 | 保存近期动作翻译样例，为后续自然语言翻译提供参考。动作回执查 `body-state.json` 的 `actions`。 |
+| `notification-history.json` | Gateway 日志层在排队、ACK 和收件箱插入时写入 | 查询通知生命周期。待投递通知以 `body-state.json` 的 `notifications` 为准。 |
+| `state-history.jsonl` | Gateway 日志层在状态提交后追加，每行一条 JSON | 保存有界的状态变更记录，当前快照与恢复以 `body-state.json` 为准。 |
+| `scenarios/*.json` | 场景作者维护，由 `tools/replay.mjs` 离线读取 | 提供回放的动作、时间线或观测条件。 |
+| `experiments/nonhuman-traits/presets.json` | 实验作者维护，由同目录 `demo.mjs` 读取 | 为非人形特征实验选择脚本和预设。 |
+| `experiments/nonhuman-traits/traits.parameters.json` | 实验作者维护，由同目录 `design.mjs` 读取 | 为非人形特征实验提供工程参数。 |
 
 **清单字段。** 可选的 [`thermalDefaults`](#按身体配置温度参考) 声明温度参考预设。`scripts` 是心跳脚本数组，支持 `{ "path": "...", "inject": { ... } }` 和旧版字符串路径。`startupScripts`、`catchUpMinutes`（720）与 `scriptTimeoutMs`（10000）含义不变。三份主清单的硬 transfer 闭包仍为根/男性 15 部位、女性 17 部位。
 
 **女性与男性清单。** [`body-modules.female.json`](../body-modules.female.json) 与 [`body-modules.male.json`](../body-modules.male.json) 各自使用独立 `statePath`；部位和参数数量见上表。`bodyComposition` 与 `breastComposition` 在三份成人清单都可用；泌乳模块 `mammaryGlands` 仍仅在女性清单加载；`sexual-response` 由 NSFW DLC 包按需合并（见上表），不在任何主清单内。女性生殖链已升级为：`ovaries` 采用 `SRC-STRICKER-2006` 每日血清中位数插值物理浓度（`estradiolPmolL`、`progesteroneNmolL`、`lhIuL`、`fshIuL`）与慢性高催乳素/泌乳抑制度 `cycleSuppression`；`uterus` 经量参考调整为 `30 mL/周期`（对齐 `SRC-HALLBERG-1966` 总体中位数，保留单口径水账）、支持黄体平台 `0.9`（`SRC-BAKOS-1994`）以及高潮/催产素相关 `contractionMm` 与 `pelvicCongestionMm`；`mammaryGlands` 实现非妊娠高 PRL + 机械排空刺激诱导状态机（区分 `galactorrhea` 溢乳与 `lactating` 规整产奶，支持 `profile.lactating: true`）、局部充盈自抑制 `1 − DF²` 与催产素门控 `express_milk` / `breastfeed` 喷乳反射（保持合成入池一次记水账、绝不双扣体液）；详见 [`ovaries`](../organs/human-organs/ovaries/README.md)、[`uterus`](../organs/human-organs/uterus/README.md) 与 [`mammary-glands`](../organs/human-organs/mammary-glands/README.md)。
 
-清单与存档在启动时解析。状态查询、动作排队和心跳使用主进程内存中的存档对象。BodyWorker 只加载一次模块和它们登记的函数。
+启动时从 v3 存档读取挂载与参数。旧流程独立解析外部清单。状态查询、动作排队和心跳使用主进程内存中的存档对象。BodyWorker 只加载一次模块和它们登记的函数。
 
 **存档里值得认识的字段（不是手写模板）：**
 
 | 字段 | 含义 |
 | --- | --- |
-| `schemaVersion`、顶层 `active` | 现在写 v2。`active` 必须是布尔值，旧档缺字段默认 `true`；非法值拒绝启动，不改原档。 |
+| `schemaVersion`、顶层 `active` | 旧流程写 v2，创建入口写 v3。`active` 必须是布尔值，旧档缺字段默认 `true`；非法值拒绝启动，不改原档。 |
 | 顶层 `profile`、顶层 `parameters`、顶层 `nsfw`、顶层 `boundSessionId`（均可选） | `profile` 含可选 `weightKg`、`heightCm`（缺省 `75 kg / 170 cm`）、`bodyFatPercent`（数值百分数或 `null`）、`timezoneOffsetMin`（缺省用宿主时区）、`lactating`（缺省 `false`；`true` 在女性清单开启 `nsfw` 时提供已建立泌乳预设）。`parameters` 是参数 ID 到有限数值或 `null` 的稀疏字典。`nsfw` 是旧版总开关（缺省 `false`，可由 `startGateway({ defaultNsfw })` 设置默认）；可选的 `nsfwSexual` / `nsfwLactation` 分类开关分别控制性与泌乳的动作、感受及通知，未配置时回退 `nsfw`，再回退 `startGateway({ defaultNsfwSexual, defaultNsfwLactation })` 的默认值。`boundSessionId` 是绑定会话 ID 或 `null`，通过绑定/解绑入口维护。Gateway 启动先 `store.load()`，再在 BodyWorker 导入器官前把 `{ profile, parameters, nsfw, nsfwSexual, nsfwLactation }` 注入 [`lib/parameters.js`](../lib/parameters.js)。 |
 | `snapshot.simulatedSeconds`、`snapshot.parts`、`wallTimeMs` | 最近一次提交的仿真秒数、按模块 `id` 存放的部位值，以及计算下一轮用的现实时间锚点（毫秒）。从 `active: false` 恢复或从休眠绑定激活时，Gateway 会把 `wallTimeMs`（及在途批次 `targetWallTimeMs`）重锚到当前 `now()`，不补算暂停/休眠时长。 |
 | `actions`、`pendingActionIds`、`activeBatch`、`lastEffectiveAt` | 按 ID 查的动作记录、排队顺序、已锁定待完成的批次和最近分配的生效时刻。自然语言动作的首条记录还保存原请求摘要和对应动作 ID。`activeBatch` **不是**启停开关。补算轮失败后保留的批次还会带 `suppressNotifications: true`，在线重试继续按补算语义抑制通知；旧档没有这个键时按 `false`。排队和在途动作不裁剪；启用时，已结束的记录默认最多留最近 2000 条，且不超过 30 天。记录被裁剪后，再用相同 ID 可能被视为新动作。 |
 | `notifications`、`startup` | 尚未确认的通知和上次启动记录。`startup.active`、`startup.resumedFromPause` 由 Gateway 写，供恢复与诊断，不要手改。 |
 
-**我该改哪一份？** 换脚本：改 `manifestPath` 指向的清单，重启。暂停身体：停 Gateway → 把实际 `statePath` 存档顶层的 `active` 改成 `false` → 再启动；恢复用 `true`。不要用只有 `active` 的片段覆盖存档。暂停仍能查状态和确认旧通知，新动作返回 `409`；恢复从原仿真时刻继续，**不补算暂停的时间**。如果只在停机时把 `false` 改回 `true`、从未以 `false` 启动，Gateway 并没有记录一次暂停，仍按普通停机处理。运行中改存档不会热切换，反而可能被下次保存覆盖。
+**我该改哪一份？** 调整多身体部署或会话分配时改 `bodies.json`。修改 v3 身体的器官组合或基础参数时，改创建 JSON 后为该身体建一份新档。旧清单入口的脚本来自 `manifestPath` 指向的清单，个体参数仍由旧存档顶层的 `profile` 或 `parameters` 提供。
 
-DSH 插件的默认存档是 `$DSH_HOME/dsh-body/body-state.json`（通常是 `~/.dsh/dsh-body/body-state.json`），可在插件配置里指定 `statePath`、`manifestPath`、`port` 与 `nsfw` / `nsfwSexual` / `nsfwLactation`（若存档已有对应顶层开关，以存档为准）。若默认存档同目录下存在 `bodies.json`（由 `multibody.js` 解析），`index.js` 会按其中声明的多个身体规格对等挂载各自独立的 Gateway（各自拥有独立的 `statePath`、`port`、`manifestPath`、`nsfw`（`bodies.json` 每具身体还可写 `nsfwSexual` / `nsfwLactation`，未配置时回退该身体或顶层的 `nsfw`）、日志目录与通知泵），并通过 `sessions` 精确或通配符前缀映射会话到目标身体（未在 `sessions` 映射的会话默认不绑定任何身体，`default` 仅作主档存储/端口继承，且 `bodies.json` 格式非法时拒绝回退单身体；DSH 插件启动传入 `legacyStatePath: null`，不会克隆清单同目录的 `body-state.json`）。独立 CLI 启动 `startGateway` 且目标存档不存在时，默认仍会尝试接续**清单同目录**的 `body-state.json`；下面的示例把清单和存档都放进新目录，避免接续已有身体。
+### 创建后按单一存档启动
+
+使用[创建 JSON 示例](./examples/body-create.example.json)选定器官和个体设置，将下方目标路径改成一份新的身体存档路径：
+
+```sh
+node tools/create-body.mjs docs/examples/body-create.example.json /path/to/new/body-state.json
+```
+
+创建文件使用 `schemaVersion: 1`，必填 `scripts`，可选 `profile`、`parameters` 和分类内容开关。脚本路径按创建文件所在目录解析。也可声明 `startupScripts`、`thermalDefaults`、`catchUpMinutes`、`scriptTimeoutMs` 和 `optionalScripts`；器官装配以显式列表和建档时可用的选配条目为准。
+
+创建完整身体可直接使用 `body-modules.json`、`body-modules.female.json`、`body-modules.male.json` 或 `organs/presets/human-lipid/body-modules.json`。要修改个体设置，可以在原清单同目录复制一份，填入 `profile` 或 `parameters` 后建档。需要额外 DLC 时，在 `scripts` 中明确选入它的器官。
+
+命令结果用 `moduleIds` 列出实际挂载的部位，用 `missingScripts` 列出因缺失而跳过的可选脚本。建档时会核对参数 ID，不同参数源声明同名 ID 时会报告两份文件并终止创建。多个器官可共用同一份参数文件。
+
+创建器先装配脚本，再使用选择到的参数文件和个体覆盖初始化状态。器官默认用 `initialState`。需要读取其他部位初态时，可在原器官模块内额外导出同步 `createInitialState(snapshot)`，为自己的部位返回字段补丁。所有此类钩子读取同一份只读初态，只在创建时执行。原有 `startupScripts` 也可用于已配置的开机补丁，在建档和正常启动时各按对应上下文执行。
+
+成功生成的存档为 **v3**，`bodyDefinition` 保存挂载、有效体型、参数默认值快照和显式覆盖，与运行态一起落在同一份 `body-state.json`。Gateway 优先从 v3 存档恢复；原来用于创建的 JSON、独立运行清单和参数文件都可以离开运行环境。仍需安装相同的器官代码，仓内脚本引用随包定位，外置模块沿用创建时的绝对路径。新代码需要旧档未保存的参数时会报错并提示重建或迁移。
+
+**NSFW DLC 同样按这套流程建档。** 按 [DLC 安装说明](../README.md#nsfw-dlc-包body-modules-nsfwjson-与-dsh-body-nsfw-内容仓) 建好器官目录链接。创建文件在主仓根目录时，在 `scripts` 中选入 `./organs/human-organs/sexual-response/response.ts`（性反应）和 `./organs/human-organs/sexual-response/desire.ts`（关键词性欲）。`nsfwSexual: true` 打开对应门控。既有 v3 存档若只装了性反应，加入关键词性欲需要用更新后的创建 JSON 建新档。v3 按主仓内挂载路径保存模块及其参数快照，主仓与 DLC 一起搬动时保持链接可解析即可恢复。
+
+**多个 DLC。** 同一份创建 JSON 的 `scripts` 可明确列出来自多个内容包的器官，所有模块的 `id` 必须唯一。旧清单模式的自动追加仅识别同目录的 `body-modules-nsfw.json`。
+
+| 何时缺 DLC 脚本 | 结果 |
+| --- | --- |
+| 建档时，脚本是必选项 | 创建报缺失路径，目标存档不会生成。 |
+| 建档时，脚本列入 `optionalScripts` | 跳过缺失脚本，在命令结果的 `missingScripts` 中列出路径。今后装好该包需要用更新后的装配另行建档。 |
+| 启动一个已挂载该脚本的 v3 身体 | 启用该身体时会因缺少模块代码而启动失败，原存档保留。恢复包代码后可以从原档续跑，或用省略该模块的创建 JSON 建新档。 `nsfwSexual` 只控制类别门控，已挂载模块仍由启动流程加载。 |
+
+在插件配置或 `bodies.json` 的对应身体条目中指定新 `statePath`。可再设 `manifestPath: null` 要求该路径已经有 v3 存档，缺档时提示显式创建。既有 v1/v2 流程仍可指定外部清单运行。调整 v3 基础参数时改创建 JSON，再用新路径创建；原存档可以切回。多身体部署仍按原设置路由和绑定。
+
+状态、通知和翻译历史继续分别按事件和上限保存。恢复器官、参数及运行进度所需的数据都在主存档里。
+
+#### 选配仿真注射
+
+从[注射建档示例](./examples/body-create.injection.example.json)创建独立的 v3 存档。要给使用普通 `water.ts` / `glucose.ts` 的自定义身体加注射能力，在创建清单中成对换成 `water.injection.ts` / `glucose.injection.ts`，保留原有上下游脚本。建档和启动都会校验水、糖两个动作处理者。单边装配会报错。女性清单的水糖入口还承担子宫和乳腺结算，女性注射入口待扩展。
+
+```sh
+node tools/create-body.mjs docs/examples/body-create.injection.example.json /path/to/new/body-state.json
+```
+
+启动并从 `GET /capabilities` 确认 `inject_fluid` 后，用 `POST /actions` 或进程内 `submitAction` 提交结构化载荷。已绑定身体需要传当前 `sessionId`。以下数值为合成仿真示例。
+
+```json
+{"id":"simulation-injection-001","type":"inject_fluid","volumeMl":50,"glucoseG":2}
+```
+
+`volumeMl` 是正的载液量（`mL`）。`glucoseG` 是非负的葡萄糖质量（`g`），可省略。两项均为数值，上限为 `Number.MAX_SAFE_INTEGER`，是工程输入边界。无处理者时返回 `422`，非法载荷返回 `400`。同一 `id` 与同一载荷在回执有效期内复用原回执。
+
+提交后，`bodyFluid.waterVolumeMl` 和 `glucose.glucoseMassG` 在动作所属轮次计入外源输入。该轮的原有出流仍按轮初余额分配，血容量和葡萄糖浓度代理随后按原有读取链更新。用 `GET /actions/<id>` 查结算回执，通过 `GET /state` 查看隔室存量。此动作的内容物白名单为合成水载液及葡萄糖。
+
+**暂停身体。** 停 Gateway → 把实际 `statePath` 存档顶层的 `active` 改成 `false` → 再启动。恢复时改为 `true`。不要用只有 `active` 的片段覆盖存档。暂停仍能查状态和确认旧通知，新动作返回 `409`；恢复从原仿真时刻继续，**不补算暂停的时间**。如果只在停机时把 `false` 改回 `true`、从未以 `false` 启动，Gateway 并没有记录一次暂停，仍按普通停机处理。运行中改存档不会热切换，反而可能被下次保存覆盖。
+
+DSH 插件的默认存档是 `$DSH_HOME/dsh-body/body-state.json`（通常是 `~/.dsh/dsh-body/body-state.json`），可在插件配置里指定 `statePath`、`manifestPath`、`port` 与 `nsfw` / `nsfwSexual` / `nsfwLactation`（若存档已有对应顶层开关，以存档为准）。若插件 `statePath` 同目录下存在 `bodies.json`（由 `multibody.js` 解析），`index.js` 会按其中声明的多个身体规格对等挂载各自独立的 Gateway（各自拥有独立的 `statePath`、`port`、`manifestPath`、`nsfw`（`bodies.json` 每具身体还可写 `nsfwSexual` / `nsfwLactation`，未配置时回退该身体或顶层的 `nsfw`）、日志目录与通知泵），并通过 `sessions` 精确或通配符前缀映射会话到目标身体（未在 `sessions` 映射的会话默认不绑定任何身体，`default` 仅作主档存储/端口继承，且 `bodies.json` 格式非法时拒绝回退单身体；DSH 插件启动传入 `legacyStatePath: null`，不会克隆清单同目录的 `body-state.json`）。独立 CLI 启动 `startGateway` 且目标存档不存在时，默认仍会尝试接续**清单同目录**的 `body-state.json`；下面的示例把清单和存档都放进新目录，避免接续已有身体。
 
 `POST /actions` 的请求体、`GET /state` 的返回值也是 JSON，但不是要维护的文件。当 `startGateway({ requireBinding: true })` 开启时（DSH 插件默认开启），通过存档 `boundSessionId` 与 `POST /bind` / `POST /unbind` / `body_bind` 实现单会话独占绑定与未绑定休眠：身体已绑定时，其他会话的 `body_bind`、`body_state`、`body_act` 与不同 `sessionId` 的 `/bind` / `/actions` 均会被拒绝（回执不泄漏持有者 ID），解绑时会清理该会话尚未投递的通知队列；`<bodyDir>/logs/by-state/<存档文件名>/state-history.jsonl` 与 `<bodyDir>/logs/by-state/<存档文件名>/notification-history.json` 分别记录有界状态变更滚动历史与通知投递/ACK/`agent/inbox/inserted` 阅读回执历史（独立落盘于各存档的日志目录）；目前仍无多会话并发绑定。插件层（`index.js`）启动时**保留**存档里的 `boundSessionId`（重启保活）：绑定会话在宿主 `agents` 服务中暂不存活（如 QQ 会话要等收到消息才重建）不再触发启动解绑，身体继续按已绑定运行；只有与 `bodies.json` 显式映射冲突或跨身体重复占用的绑定才在启动时解绑。为守住冷启动期间的独占性，无论原持有者是否已加载进 `agents`，其他会话调用 `body_bind` 或回环 `POST /bind` 均维持拒绝，不自动接管；真正废弃的陈旧绑定由用户显式解除：通过当前持有者或回环 `POST /unbind`（不带 `sessionId` 即解绑当前持有者）解绑后再重新绑定，或停机直接修改存档顶层 `boundSessionId`。
 
 ### 单具身体的组成设置
 
-停 Gateway 后，把需要的字段合并到实际 `statePath` 的**完整存档**；保留 `profile`、`parameters` 中的其他键和原 `snapshot`，再重启。以下是合成示例，不是人群默认或推荐值：
+以下是体成分的合成输入。用创建入口时，将这些键填进创建 JSON。沿用旧清单流程时，停 Gateway 后把这些键合并到实际 `statePath` 的完整存档顶层，保留其他个体设置和快照，再重启。
 
 ```json
 {
@@ -88,11 +205,11 @@ DSH 插件的默认存档是 `$DSH_HOME/dsh-body/body-state.json`（通常是 `~
 
 ### 参数文件是只读输入
 
-可调参数不放脚本常量，放组件自己的 `*.parameters.json`；脚本只写通用模型。参数文件跟随器官脚本放在同一目录，例如 `organs/human-organs/stomach/motility.parameters.json`；跨器官共享且不隶属某个器官目录的判据参数放 `lib/`（现有一份 `lib/sexual-release.parameters.json`，由 `lib/sexual-release.js` 加载）。模块通常在 **import 时**自己读参数。共享的五个温度参考由 Gateway 在导入模块前解析；两条路径都不热切换。只读通道在 [`lib/parameters.js`](../lib/parameters.js)，包括：
+可调参数不放脚本常量，放组件自己的 `*.parameters.json`；脚本只写通用模型。参数文件跟随器官脚本放在同一目录，例如 `organs/human-organs/stomach/motility.parameters.json`；跨器官共享且不隶属某个器官目录的判据参数放 `lib/`（现有一份 `lib/sexual-release.parameters.json`，由 `lib/sexual-release.js` 加载）。模块在 **import 时**通过同一份 [`lib/parameters.js`](../lib/parameters.js) 获取参数，建档和旧流程从参数文件取默认值，v3 恢复从存档取快照。共享的五个温度参考在导入器官模块前解析。参数在 Worker 生命周期内固定。
 
 | 函数 | 行为 |
 | --- | --- |
-| `loadParameters(parametersUrl)` | 读 JSON，返回 `{ [参数 ID]: 值 }`。校验 `schemaVersion === 1`、`owner` 非空、每个参数 `id` 以 `owner.` 开头且不重复、`status: "unset"` 与 `value: null` 一一对应；若当前 Worker 所属身体存档顶层 `parameters` 存在同名 key，返回稀疏覆盖后的值；五个温度参考 ID 额外支持下述清单预设及可选边界规则。 |
+| `loadParameters(parametersUrl)` | 返回 `{ [参数 ID]: 值 }`，并应用该身体的稀疏覆盖。读取参数文件时校验 `schemaVersion === 1`、`owner`、参数 ID 和 `status: "unset"` 与 `value: null` 的对应。v3 运行用存档中与该参数文件对应的值。五个温度参考 ID 额外支持下述清单预设及可选边界规则。 |
 | `requireParameter(values, id)` | 返回值；若值为 `null` 或缺失，抛出带参数 ID 的错误。脚本需要的参数还没标定时，应当在这里失败，而不是拿 `0` 继续跑。 |
 | `getBodyProfile()` / `hasParameterOverride(id)` / `getNumericParameterOverride(id)` / `scaleByBodyWeight(value, parameterId)` | 返回当前身体 `{ weightKg, heightCm }`、查询是否显式覆盖，并按 `weightKg / 75` 自动缩放体格相关参数（`75 kg` 原值逐位不变；`parameters` 显式覆盖优先于自动缩放）。核心隔室、血液、心脏、血氧、肺通气、体温调节、肝糖原、肾糖异生、肌糖原、下丘脑 ADH 与产尿基线已同步接入，保证不同体重下静息 `37.0 °C` 与空腹 `90.0 mg/dL` 平衡不被拆散。 |
 | `getProfileBodyFatPercent()` | 返回 `profile.bodyFatPercent`（0–100 的质量百分数）或 `null`；`getBodyProfile()` 的返回形状不变。 |
@@ -226,6 +343,8 @@ bodyFluid.waterVolumeMl      → bladder.volumeMl
 - 这些水链脚本已加入根清单；水链完成时为 12 个部位，血氧池与肺通气切片加入后为 22 个（两者都不新增 transfer，闭包仍为 9 个），肝糖原切片加入后为 23 个，内分泌轴与松果体接入后为 28 个，唾液腺切片接入后为 29 个；分区骨骼肌、循环、体温、肾糖异生与食管/结肠切片接入后为 38 个，新增 `brain/sleep.ts` 时根/女/男分别达到 39 / 42 / 41 个；现行计数见 §2。Task 10 真实 DSH 会话验收已完成（30 轮 A/B 与排尿重试/409，证据在 `/tmp/dsh-body/task10-dsh.5SgAh8/`，仓库外未入库）；参数与证据边界见各器官 README。Task 10 与 M19（33/33 核对通过，证据在 `/tmp/dsh-body/m19-real-dsh.syuWHR/`，仓库外未入库）均早于 `sleep`、5 项新增体感、双轨退避、休眠绑定与纯感觉工具改造，不覆盖这些后续行为。非自主排尿、不适、DI 变体、生殖链、分区肌肉与 P0 三清单 24 h 回归等离线与 Gateway 测试位于 `test/organs.*.test.mjs`。
 
 ### 食管与结肠薄切片（当前模块）
+
+**共用摄入契约。** `eat` / `drink` 均要求有限且大于 0 的 `volumeMl`。`durationMin`、`carbohydrateG`、`fatG` 给出时均须有限非负。`eat` 要求有限非负的 `energyKcal` 和 `liquid` / `solid` / `mixed` 餐型。`drink` 的 `energyKcal` 缺省为 0，提供时须有限非负；`fatG` 缺省表示未知。原始动作入队后，四个摄入消费者会整条忽略非法载荷，回执仍按轮次提交结果结算。完整 `body_act` 载荷在入队前按共用规则校验。
 
 `esophagus`（`esophagus/esophagus.ts`）只处理 `eat` / `drink`：本轮合法动作的体积累加成食团，`transitMin` 从 0.2 min 递减，食团在转运到 0 后清零；`chokingMm = clamp(50 × max(0, bolusVolumeMl / 250 − 1), 0, 100)`。它不声明 `transfer`，不改变胃的摄入时刻，也不写其他部位。`interoception.discomfort` 以第七路软读 `esophagus.chokingMm`；未加载时按 0。
 
@@ -417,8 +536,8 @@ alveolarO2CapacityMlMin = 60000 × 0.058333 / 1.4   （约 2500 mL/min）
 
 - **负反馈与基线稳态。** `pituitary` 基线稳态为 `tshRelative = 1`、`acthPgMl = 12 pg/mL`、`prolactinNgMl = 8 ng/mL`（叠加 24h 节律、`6 ng/mL` 睡眠抬升、`82 ng/mL` 吸吮刺激与高潮冲击；半衰期 `34.6 min`）与 `oxytocinPgMl = 2 pg/mL`（叠加吸吮/性唤醒/高潮脉冲；半衰期 `3.8 min`）。`adrenal` 以 Michaelis–Menten Hill 曲线（`Ec50 = 26 pg/mL`、`maxSecretion = 10 nmol/(L·min)`、`hill = 1.85`、`eliminationHalfTimeMin = 49 min`）围绕 `180 nmol/L` 参考稳态响应。`thyroid` 半衰期调整为 `1440 min`（`SRC-NICOLOFF-1972`，`prior`）。下游读者通过 `cortisolNmolL / 180` 得到归一化驱动，不把这些物理浓度当成临床化验。
 - **可选部位回退与异常。** 未加载上游部位时按基线回退；已加载但必需激素/刺激字段缺失、非有限或为负（含已加载 `mammaryGlands` 时检查 `stimulationMin`）则抛错，本轮不写。
-- **甲状旁腺与血钙：** `parathyroid`（PTH）与 `bloodCalcium` 隔室及单元闭环测试已入库，但当前仍未挂载进三份 `body-modules*.json` 清单，运行时不生效。详见 [`thyroid`](../organs/human-organs/thyroid/README.md)、[`adrenal`](../organs/human-organs/adrenal/README.md)、[`pineal`](../organs/human-organs/pineal/README.md) 与 [`brain`](../organs/human-organs/brain/README.md)。
-- **未建模。** T3、反 T3、甲状腺结合球蛋白、碘摄入、甲状腺疾病；肾上腺素/去甲肾上腺素、醛固酮与 RAAS；T4、胰高血糖素、褪黑素等其余激素的绝对浓度，完整分泌脉冲机制、受体、结合蛋白、疾病与个体差异；真实环境光输入、光史、时差、自由运行周期与睡眠行为决策。**甲状旁腺与血钙：** `parathyroid`（PTH）与 `bloodCalcium` 隔室（含骨钙库、`* 1000` 单位修正与骨容量上限质量守恒）及单元闭环测试已入库，但尚未挂载进三份 `body-modules*.json` 清单，运行时不生效。
+- **甲状旁腺与血钙。** 三份成人清单均加载 `parathyroid`（PTH）与 `bloodCalcium`。骨钙库、容量与守恒口径见[血钙隔室](../organs/human-compartments/calcium/README.md)。
+- **未建模。** T3、反 T3、甲状腺结合球蛋白、碘摄入、甲状腺疾病；肾上腺素/去甲肾上腺素、醛固酮与 RAAS；T4、胰高血糖素、褪黑素等其余激素的绝对浓度，完整分泌脉冲机制、受体、结合蛋白、疾病与个体差异；真实环境光输入、光史、时差、自由运行周期与睡眠行为决策。
 - **未验证。** 没有本模型的激素实测、剂量反应、独立人体数据、临床验证、真实 DSH 会话或性能基线实测。部分清除/半衰期参数以已登记人体文献为先验（`prior`），但分泌与反馈增益、曲线形状、耦合系数及多种基线仍为 `design`；这些文献锚点不等于本模型经过拟合、实测或 `validated`。`stressMm` / `sleepinessMm` 也不能当作压力、困倦量表、激素浓度或睡眠分期。详见 [`thyroid`](../organs/human-organs/thyroid/README.md)、[`adrenal`](../organs/human-organs/adrenal/README.md)、[`pineal`](../organs/human-organs/pineal/README.md) 与 [`brain`](../organs/human-organs/brain/README.md)。
 
 ### 唾液腺与口干（当前模块）
@@ -470,6 +589,14 @@ mouthMoistureMm    = clamp(100 × salivaRateMlPerMin / basalRateMlPerMin, 0, 100
 
 - **男女不应期与性周期差异：** 女性（加载 `ovaries` 且无 `testes`）取消固定 20 min 绝对不应期，仅保留 `femalePostOrgasmPauseMin = 2 min` 防连跳窗口，期间允许再次激发唤醒与多次高潮，性欲与唤醒幅值受 `ovaries` E2/P4（温和 `[0.9, 1.15]` 区间）、`reward` 与 `pituitary.prolactinNgMl` 共同调节（`SRC-RONEY-2013`）；男性保留 `refractoryMin = 20 min` 基础不应期并受高 PRL 延长（`testes` 9 项参数另纳入睡眠债务与应激/PRL 抑制）。高潮释放当轮默认停止 `remainingSexMin` 与配对体力活动（除非 `orgasm.continueStimulation === true`）；未达阈值或处于不应期提交 `orgasm` 会记录 `lastAttemptedOrgasmAtSimMin` / `lastOrgasmBlockReason`，并经 `brainNotify` 发一次跳过常规冷却的 `context` 反馈及 `body_state` 3 min 窗口解释。
 - **高潮余韵与奖赏联动：** 释放时推高 `afterglowMm`（半衰期 `22 min`），在 `autonomic.ts` 与 `reward.hedonicMm` / `pituitary.oxytocinPgMl` 共同形成 `[0, 20] mm` 副交感余韵回升；`interoception` 暴露 `hedonicCalmMm` 并适度缓冲非低血糖 `stressMm`；`brainNotify` 追踪 `lastOrgasmAtSimMin` 以 5 min 防陈旧窗口触发高潮事件通知，并与性兴奋通知去重、同步给予受阻/出汗/交感退避复位。详见 `sexual-response`（README 随 M55 迁至内容仓 `dsh-body-nsfw` 的 `organs/human-organs/sexual-response/`；来源 ID 不变）与 [`brain`](../organs/human-organs/brain/README.md)。
+
+### 关键词与性欲（当前模块）
+
+DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。Gateway 使用 `sexualDesire` 随 DLC 导出的 `sexualCuePhrases`，按整句短语匹配，经 `nsfwSexual` 门控后入队。匹配采用全角半角和大小写归一化，过滤常见否定、引用、问句和假设。词库修改跟随 DLC 代码更新。
+
+检查点在 `pendingSexualCue`、`activeBatch.sexualCue` 和 `recentSexualCueIds` 中保存待结算标记及最多 64 个去重摘要。每个实时轮最多结算一次，失败保留，重启补算不消费，解绑丢弃待结算信号。器官读取的只读 `io.cues` 默认为空，有命中时为 `[{ category: 'nsfwSexual' }]`。这条链没有动作回执，原始文本不进入存档或信号。
+
+`sexualDesire` 只维护 `cueDesireMm`，每个命中轮默认增加 4 个量表点，最多 8 个点，仿真半衰期 2 分钟。数值是 `design`，由 `interoception` 在下一轮合入 `libidoMm`。性反应动作及 `arousalMm` 沿用原有结算。
 
 ### 身体气候与衣层（当前模块）
 
@@ -593,13 +720,14 @@ try {
 - **只在启动时执行：** 模块放进 `startupScripts`，具名导出**同步**的 `initialize(snapshot, context)`，返回按部位 ID 分组的**字段补丁**（与 `io.write` 的整部位对象不同）。`snapshot`、`context` 都是只读；`context.hasSavedState` 表示有无旧档，`context.sinceCheckpointMs` 是距快照的毫秒数（首次无存档为 `null`，从暂停恢复为 `0`）；`context.resumedFromPause` 标明此次恢复。内置 [reset-parts.js](../startup/reset-parts.js) 展示了如何用 `context.initialParts` 重置模块 `resetOnStart` 列出的字段。如果启动后仍有在途批次，本次跳过初始化，先保留旧快照给重试。
 - **发通知与阅读回执：** `io.notify({ mode: 'context', sessionId, text })`（也支持 `'wake'`）暂存通知，只有在线轮次成功才入队；启动补算产生的通知由 Gateway 直接丢弃，不会稍后补发。补算轮 IO 带只读 `io.suppressNotifications = true`：`brainNotify` 在该标记下不调用 `io.notify`，也不抬高水位、不更新 `lastSentAt` / `lastUrgentSentAt` 或退避步数，因此恢复后首个在线轮仍保有发送机会；其他模块若在补算轮产生通知，Gateway 仍兜底丢弃。`GET /notifications` 可查，`POST /notifications/ack` 用 `{ "id": "通知ID", "messageId"?: "消息ID", "insertedAtWallTimeMs"?: 毫秒 }` 确认，并支持 `POST /notifications/receipt`（`{ "messageId" | "notificationId", "insertedAtWallTimeMs"? }`）补写收件箱插入回执。`sessionId` 指定通知目标（`brainNotify` 优先使用 `io.boundSessionId`，仅在无绑定会话时依次回退 `io.actions` 最后一条 `sessionId` → `prev.lastSessionId`）；`index.js` 的 `notifications.js` 仅在身体非休眠且 `notification.sessionId === gateway.getBoundSessionId()` 时把 `context` 用 `agent.inject`、`wake` 用 `agent.followup` 投递到对应会话，投递成功后带 `messageId` ACK，同时 `index.js` 监听宿主 `agent/inbox/inserted`（同步于投递期间或异步到达均可匹配）写入受试/阅读回执；宿主未发射该事件时安全降解为仅保持 `acked`，不阻塞后续投递。
 - **滚动日志。** 每份存档的默认日志目录是 `<bodyDir>/logs/by-state/<存档文件名>/`，同目录下的两份存档有各自的三类历史。Gateway 与 `action-translations.json` 并列维护两个有界历史文件（默认均保留最近 500 条）。`state-history.jsonl` 仅在状态发生变化或初始/补算提交时追加变更字段，`notification-history.json` 记录 `queued` → `acked` → `inserted` 状态转换；回环 HTTP 提供只读 `GET /logs/state?limit=N` 与 `GET /logs/notifications?limit=N`。旧 `logs/` 根目录的共享记录原样保留，升级后各身体从新目录读写。升级前只记录在旧目录的通知 ACK 无法匹配升级后收到的阅读回执。多身体配置在启动前检查 `statePath` 是否重复，Windows 上判重不区分大小写。插件配置的 `translator.historyPath` 仅供单身体使用。跨器官参数直接导入已完成解耦：`blood.ts` 消费 `heart.maxCardiacOutputMlMin`（缺省回退自身 `blood.referenceMaxCardiacOutputMlMin`），`duodenum` 消费本目录 `duodenum.referenceSalivaRateMlPerMin`，`calcium.ts` 消费本目录 `calcium.referencePthPgMl`。
+- **历史写入故障。** `GET /health` 的 `history.state` 与 `history.notifications` 各自暴露最近一次历史写入错误（`atWallTimeMs`、`message`），对应历史成功写入后清空。轮次成功与 ACK 由检查点提交决定。阅读回执直接写入通知历史，写入失败可以重试。历史可能留下缺口。
 - **读旧脚本。** 旧版字符串路径继续支持调用模块导出的 `functions` 和 `io.call(partId, name, ...args)`。旧的 `step(snapshot, dt, actions)` 可以返回本部位完整状态。同一模块有两个轮次入口时使用 `heartbeat`。
 - **接入非标/可扩展器官（如翅膀、尾巴）的规范与即插即用接口：**
   - **动作扩展：** 模块导出 `export const actionTypes = ['fold_wings', ...]` 并在清单中排在 `brain/interoception.ts` 与 `brain/notify.ts` 之前。`GET /capabilities` 自动登记对应动作，`tools.js` 的 `body_act` 会动态读取 `gateway.getCapabilities()` 并把这些扩展动作并入 `type` 枚举、放行对应载荷；未声明的动作名仍返回 `400`，内置结构化动作继续执行严格字段校验。
   - **向 `interoception` 与 `brainNotify` 上报通用体感（免改脑部代码）：**
     - 模块在 `io.write(...)` 中可写可选数字段 `discomfortMm`（`0–100 mm`），`interoception` 会通过轮初 `io.read()?.parts` 自动扫描其他部位（跳过自身）并按 `discomfort.onsetMm = 70` 并入 `interoception.discomfort`。
     - 模块还可写可选 `sensations: { [key]: { intensityMm, discomfort?, urgent?, nsfw?, contextText?, wakeText? } }`（JSON-safe）；`interoception` 自动汇聚到可选字段 `sensations['<partId>.<key>']`（无扩展感受时不写出该键），若 `discomfort: true` 同时参与 `discomfort` 计算。
-    - `brainNotify` 在保留原有核心 `levels` 与内置扩展 `sensations` 之外，维护可选 `session.sensationLevels`（无激活扩展感受时省略）按统一 65/85/40 mm 滞回（含 `3 -> 2` 步降）与双轨指数退避门控投递：默认 `2` 档用 `mode: 'context'`（`agent.inject`，添加进上下文不唤醒）、`3` 档或标记 `urgent: true` 用 `mode: 'wake'`（`agent.followup`，系统消息唤醒），标记 `nsfw: true` 时随 NSFW 开关门控（任一类别开启即显示，两类均关闭时屏蔽）。
+    - `brainNotify` 为扩展感受维护会话水位。普通强度按默认 65/85/40 mm 滞回，明显档用 `context`，强档按睡眠与冷却策略走 `wake`。可见感受的 `urgent: true` 直接表示紧急，任意有限强度均有效；`body_state` 显示紧急，睡眠判据可直接惊醒，通知走紧急 `wake` 通道并按独立退避和持续标记去重。`nsfw: true` 先按分类开关过滤。器官输出在提交后即可供即时查询，供 `brainNotify` 和睡眠使用的汇聚信号还需经过 `interoception` 的下一轮计算。
     - **纯感觉、零数值硬规则**：`contextText` / `wakeText` 必须是不含阿拉伯数字和数值单位的定性感受描述；若包含数字或未提供文本，`brainNotify` 与 `tools.js` 会强制回退为无数字的通用定性提示，不把 mm 读数、比例或分数发给大脑。
   - **体型缩放：** 若新器官带有与体重成比例的容量/消耗常数，建议接入 `scaleByBodyWeight(value, paramId)`（见上节 `lib/parameters.js`）。
 

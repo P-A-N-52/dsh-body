@@ -17,7 +17,7 @@ const drinkMl = 2000;
 const thirstMarkedMm = 65;
 const thirstStrongMm = 85;
 const resetBelowMm = 40;
-const thirstWakeText = '身体感受：很口渴。';
+const thirstWakeText = '身体感受：嘴里和喉咙干得发紧，口渴得厉害。';
 
 function makeTaskTempDir() {
   const parent = join(tmpdir(), 'dsh-body');

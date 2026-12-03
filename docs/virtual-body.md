@@ -758,7 +758,7 @@ M1 的真实 DSH 会话验收已完成；通知历史文件、模型已读确认
 | --- | --- |
 | 已知进食体积和能量后，哪些人体实验给出了相近餐型的胃内容量或排空曲线？ | [胃](../organs/human-organs/stomach/README.md) |
 | 餐前、餐后测的是哪种饥饿素？采样时刻、基线和恢复过程能约束模型中的哪些量？ | [胃（ghrelin 节）](../organs/human-organs/stomach/README.md) |
-| 研究怎样测胃充盈、饱胀和主观饥饿？同一批受试者有没有可对齐的测量时刻？ | [胃（机械感受节）](../organs/human-organs/stomach/README.md) · [体感读出](../organs/human-organs/brain/README.md) · [神经（legacy 证据）](../systems/nervous/README.md) |
+| 研究怎样测胃充盈、饱胀和主观饥饿？同一批受试者有没有可对齐的测量时刻？ | [胃（机械感受节）](../organs/human-organs/stomach/README.md) · [体感读出](../organs/human-organs/brain/README.md) · [共享来源登记簿](../organs/human-organs/references/source-index.csv) |
 
 后续按第 6 节的里程碑查餐后血糖、饮水与睡眠、局部活动与恢复。跨器官使用同一篇文献时，在负责该指标的器官目录记原始数据，其他器官从自己的笔记链接过去。
 

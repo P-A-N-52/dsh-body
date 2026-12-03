@@ -20,7 +20,7 @@
  *   chokingMm = clamp(chokeGain × max(0, bolusVolumeMl / referenceBolusMl − 1), 0, 100)
  *
  * 工程假设（design）：
- * - “合法 eat/drink”沿用胃 `motility-core.parseIntake` 的输入契约：type 为 eat/drink、volumeMl
+ * - “合法 eat/drink”使用 `lib/intake.ts` 的共用输入契约：type 为 eat/drink、volumeMl
  *   为有限正数；durationMin / carbohydrateG 若提供必须有限且非负；drink 的 energyKcal 可缺省、
  *   提供时必须有限非负；eat 的 energyKcal 必须有限非负且 mealKind 为 liquid/solid/mixed。
  *   非法动作或因极小 `dt` 无法有限分片的动作整条忽略，不报错。`durationMin > 0` 时与胃按相同
@@ -41,6 +41,7 @@
  * 软读呛咳风险；`esophagus` 未加载时该路按 0，既有清单行为不变。本脚本不读
  * `interoception`，因此没有反馈环。
  */
+import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'esophagus';
@@ -73,18 +74,9 @@ export const fields = {
   intakeQueue: { unit: '1', mode: 'absolute' },
 };
 
-type Action = {
-  readonly type?: unknown;
-  readonly volumeMl?: unknown;
-  readonly energyKcal?: unknown;
-  readonly mealKind?: unknown;
-  readonly durationMin?: unknown;
-  readonly carbohydrateG?: unknown;
-};
-
 type IO = {
   read(id: 'esophagus'): Readonly<EsophagusState> | undefined;
-  readonly actions: readonly (Action | null | undefined)[];
+  readonly actions: readonly (IntakeAction | null | undefined)[];
   readonly dt: number;
   write(next: EsophagusState): void;
 };
@@ -103,10 +95,6 @@ function clamp(value: number, min: number, max: number): number {
 
 function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
-
-function isMealKind(value: unknown): value is 'liquid' | 'solid' | 'mixed' {
-  return value === 'liquid' || value === 'solid' || value === 'mixed';
 }
 
 function parseQueue(raw: unknown): EsophagusIntakeEntry[] {
@@ -129,50 +117,6 @@ function parseQueue(raw: unknown): EsophagusIntakeEntry[] {
     });
   }
   return entries;
-}
-
-function parseIntakeSpec(
-  action: Action | null | undefined,
-  dt: number,
-): { volumeMl: number; rounds: number } | null {
-  if (action === null || action === undefined || typeof action !== 'object') return null;
-  if (action.type !== 'eat' && action.type !== 'drink') return null;
-  if (typeof action.volumeMl !== 'number' || !Number.isFinite(action.volumeMl) || action.volumeMl <= 0) {
-    return null;
-  }
-  let durationMin = 0;
-  if (action.durationMin !== undefined) {
-    if (typeof action.durationMin !== 'number' || !Number.isFinite(action.durationMin) || action.durationMin < 0) {
-      return null;
-    }
-    durationMin = action.durationMin;
-  }
-  if (durationMin > 0 && !(Number.isFinite(dt) && dt > 0)) {
-    return null;
-  }
-  const rounds = durationMin > 0 ? Math.ceil((durationMin * 60) / dt) : 1;
-  if (!Number.isFinite(rounds) || rounds < 1) return null;
-
-  if (action.carbohydrateG !== undefined
-    && (typeof action.carbohydrateG !== 'number'
-      || !Number.isFinite(action.carbohydrateG)
-      || action.carbohydrateG < 0)) {
-    return null;
-  }
-  if (action.type === 'drink') {
-    if (action.energyKcal !== undefined
-      && (typeof action.energyKcal !== 'number'
-        || !Number.isFinite(action.energyKcal)
-        || action.energyKcal < 0)) {
-      return null;
-    }
-    return { volumeMl: action.volumeMl, rounds };
-  }
-  if (typeof action.energyKcal !== 'number' || !Number.isFinite(action.energyKcal) || action.energyKcal < 0) {
-    return null;
-  }
-  if (!isMealKind(action.mealKind)) return null;
-  return { volumeMl: action.volumeMl, rounds };
 }
 
 export function heartbeat(io: IO): void {
@@ -202,7 +146,7 @@ export function heartbeat(io: IO): void {
   }
 
   for (const action of io.actions) {
-    const intake = parseIntakeSpec(action, io.dt);
+    const intake = parseIntake(action, io.dt);
     if (intake === null) continue;
     if (intake.rounds <= 1) {
       swallowedMl = Math.min(Number.MAX_VALUE, swallowedMl + intake.volumeMl);

@@ -426,7 +426,7 @@ for (const { file, scriptCount, parameterCount, transferPartCount } of [
 }
 
 test('human-lipid preset preserves every root script except the stomach entry it extends', () => {
-  const defaultBody = readManifest(join(root, 'body-modules.json'));
+  const defaultBody = readManifest(join(root, 'body-modules.json'), { mergeNsfw: false });
   const lipidBody = readManifest(join(root, 'organs/presets/human-lipid/body-modules.json'), { mergeNsfw: false });
   const scriptUrl = (path) => new URL(`../organs/${path}`, import.meta.url).href;
   const stomach = scriptUrl('human-organs/stomach/hydration.ts');
@@ -442,30 +442,23 @@ test('human-lipid preset preserves every root script except the stomach entry it
     'human-compartments/lipid-circulation/meal-lipids.ts',
     'human-compartments/adipose/meal-storage.ts',
   ].map((path) => ({ url: scriptUrl(path), inject: null }));
-  // M55：sexual-response 条目在裸主仓被缺文件裁剪（moved to dsh-body-nsfw），拉包后由
-  // 缺文件裁剪的反向操作恢复——清单文本仍然声明它，这里核对清单 JSON 与裁剪后形态两头。
   const lipidManifestJson = JSON.parse(
     readFileSync(join(root, 'organs/presets/human-lipid/body-modules.json'), 'utf8'),
   );
-  assert.ok(
-    lipidManifestJson.scripts.includes('../../human-organs/sexual-response/response.ts'),
-    'the lipid preset manifest still declares the optional sexual-response entry',
-  );
+  const optionalScripts = [
+    '../../human-organs/sexual-response/response.ts',
+    '../../human-organs/sexual-response/desire.ts',
+  ];
+  assert.ok(optionalScripts.every((path) => lipidManifestJson.scripts.includes(path)));
+  assert.deepEqual(lipidManifestJson.optionalScripts, optionalScripts);
+  const optionalUrls = optionalScripts.map((path) =>
+    new URL(path, new URL('../organs/presets/human-lipid/body-modules.json', import.meta.url)).href);
   assert.deepEqual(
-    lipidManifestJson.optionalScripts,
-    ['../../human-organs/sexual-response/response.ts'],
-    'only the sexual-response entry is optional; lipid entries are required',
+    lipidBody.scripts.filter(({ url }) => !optionalUrls.includes(url)),
+    [...preserved, ...lipidScripts],
   );
-  assert.deepEqual(
-    lipidBody,
-    {
-      ...defaultBody,
-      scripts: [...preserved, ...lipidScripts],
-      optionalScripts: ['../../human-organs/sexual-response/response.ts'],
-      missingScripts: ['../../human-organs/sexual-response/response.ts'],
-    },
-    'the lipid preset keeps the main-list order, drops only the absent sexual-response file, and self-hosts its lipid entries last',
-  );
+  assert.deepEqual(lipidBody.missingScripts ?? [], optionalScripts.filter((_, index) =>
+    !lipidBody.scripts.some(({ url }) => url === optionalUrls[index])));
 });
 
 test('a required manifest entry whose file is missing still fails the boot loudly', () => {

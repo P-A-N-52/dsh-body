@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -77,8 +78,13 @@ function writeAtomic(filePath, contents) {
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const tmpPath = join(dir, `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  writeFileSync(tmpPath, contents, 'utf8');
-  renameSync(tmpPath, filePath);
+  try {
+    writeFileSync(tmpPath, contents, 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try { rmSync(tmpPath, { force: true }); } catch { /* Keep the original write error. */ }
+    throw error;
+  }
 }
 
 function emptyNotificationHistory() {
@@ -112,12 +118,23 @@ export function createBodyLogStore({
   const logDir = resolveBodyLogDir(statePath);
   const stateHistoryPath = join(logDir, 'state-history.jsonl');
   const notificationHistoryPath = join(logDir, 'notification-history.json');
+  const historyErrors = { state: null, notifications: null };
 
   let baselineSnapshot = null;
   let stateLineCount = null;
   let notificationHistory = null;
   const notificationById = new Map();
   const notificationIdByMessageId = new Map();
+
+  function recordHistory(stream, record, required = false) {
+    try {
+      return record();
+    } catch (error) {
+      historyErrors[stream] = { atWallTimeMs: now(), message: error.message };
+      console.error(`Body history write failed (${stream})`, error);
+      if (required) throw error;
+    }
+  }
 
   function seedBaseline(snapshot) {
     baselineSnapshot = isRecord(snapshot) ? structuredClone(snapshot) : null;
@@ -171,8 +188,9 @@ export function createBodyLogStore({
     mkdirSync(dirname(stateHistoryPath), { recursive: true });
     appendFileSync(stateHistoryPath, `${JSON.stringify(entry)}\n`, 'utf8');
     stateLineCount += 1;
-    trimStateHistoryIfNeeded();
     baselineSnapshot = structuredClone(snapshot);
+    trimStateHistoryIfNeeded();
+    historyErrors.state = null;
     return true;
   }
 
@@ -189,10 +207,6 @@ export function createBodyLogStore({
 
   function ensureNotificationHistoryLoaded() {
     if (notificationHistory !== null) return;
-    if (!existsSync(notificationHistoryPath)) {
-      notificationHistory = emptyNotificationHistory();
-      return;
-    }
     try {
       const parsed = JSON.parse(readFileSync(notificationHistoryPath, 'utf8'));
       const entries = Array.isArray(parsed?.entries)
@@ -202,7 +216,8 @@ export function createBodyLogStore({
         schemaVersion: 1,
         entries: entries.slice(-maxNotificationEntries),
       };
-    } catch {
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
       notificationHistory = emptyNotificationHistory();
     }
     rebuildNotificationIndices();
@@ -213,7 +228,14 @@ export function createBodyLogStore({
       notificationHistory.entries = notificationHistory.entries.slice(-maxNotificationEntries);
       rebuildNotificationIndices();
     }
-    writeAtomic(notificationHistoryPath, `${JSON.stringify(notificationHistory, null, 2)}\n`);
+    try {
+      writeAtomic(notificationHistoryPath, `${JSON.stringify(notificationHistory, null, 2)}\n`);
+      historyErrors.notifications = null;
+    } catch (error) {
+      // Reload the last committed history and indices before serving reads or retries.
+      notificationHistory = null;
+      throw error;
+    }
   }
 
   function upsertNotificationEntry(source) {
@@ -358,11 +380,12 @@ export function createBodyLogStore({
     stateHistoryPath,
     notificationHistoryPath,
     seedBaseline,
-    recordStateCommit,
-    recordNotificationsQueued,
-    recordNotificationAck,
-    recordNotificationInserted,
+    recordStateCommit: (...args) => recordHistory('state', () => recordStateCommit(...args)),
+    recordNotificationsQueued: (notifications) => recordHistory('notifications', () => recordNotificationsQueued(notifications)),
+    recordNotificationAck: (...args) => recordHistory('notifications', () => recordNotificationAck(...args)),
+    recordNotificationInserted: (receipt) => recordHistory('notifications', () => recordNotificationInserted(receipt), true),
     getStateHistory,
     getNotificationHistory,
+    getErrors: () => structuredClone(historyErrors),
   };
 }

@@ -15,10 +15,10 @@ function buildBodyCognitionPrompt() {
   const lines = [
     '【身体认知与纯感觉交互准则】',
     '虚拟身体默认不绑定任何会话，也不要主动调用 body_bind 绑定身体；仅当用户明确要求将当前对话绑定到身体时才调用 body_bind。',
-    '只有当上下文中存在 [身体背景感受] 或当前会话已明确绑定到虚拟身体时，你才以纯主观定性感受体会自身状态（如饥饿、饱腹、口渴、口干、尿意、便意、呼吸顺畅或发闷、心跳与循环感受、冷暖出汗、肌肉疲乏、低血糖发虚、钙稳态异样如手脚发麻抽紧或倦怠、困倦与精力起伏、紧张焦虑或舒畅惬意，以及下腹不适与经期感受）。',
+    '只有当上下文中存在 [身体背景感受] 或当前会话已明确绑定到虚拟身体时，你才以纯主观定性感受体会自身状态（如饥饿、饱腹、口渴、口干、尿意、便意、呼吸顺畅或发闷、心跳起伏、冷暖出汗、肌肉疲乏、发虚头晕、手脚嘴边发麻抽紧或沉重倦怠、困倦与精力起伏、心绪紧绷或舒畅惬意，以及下腹不适与经期感受）。',
     '严禁在任何回复中凭空编造、扮演或输出具体生理数值、百分比、体积或计量单位（例如体温、心率、血压、毫升、千卡、毫克或分钟数）。',
     '在已绑定状态下，需要细致体会某处或全身状态时调用 body_state；要通过进食、喝水、运动、排尿、排便、中止运动（stop_exercise）、入睡（sleep）或醒来（wake_up）等行为回应身体需求时调用 body_act，并对吃喝/运动用 description 如实描述自然行为（如“吃了一口米饭”“慢跑一会”），无需自己估算或填入热量、毫升数与强度数字；进食或喝水后若返回定性味道与口感反馈（tasteFeedback），请直接以当下的感官体验自然回应。',
-    '收到来源为身体通知（body-notify）的消息时，那是你自身发出的内部体感信号，而不是外界用户在说话，请以第一人称的真实体验自然回应。',
+    '收到来源为身体通知（body-notify）的消息时，那是你自身身体传来的真实体感信号，而不是外界用户在说话，请直接当作自己的切身感受，以第一人称自然回应。',
   ];
   return lines.join('\n');
 }
@@ -80,6 +80,17 @@ function hasAssistantText(data) {
     ));
   }
   return false;
+}
+
+function readUserMessage(data) {
+  // DSH also emits user/message for runtime context and injected messages.
+  if (data?.role !== 'user' || data.source?.kind !== 'user' || typeof data.id !== 'string') return null;
+  const { content } = data;
+  const text = Array.isArray(content) ? content
+    .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('\n') : content;
+  return text ? { messageId: data.id, text } : null;
 }
 
 function isSleepExemptTool(exec) {
@@ -340,8 +351,20 @@ export async function apply(ctx, config = {}) {
     }));
 
     disposers.push(ctx.on('session/event', (session, event) => {
-      if (event?.type !== 'assistant/message') return;
       const sessionId = extractSessionId(session);
+      if (event?.type === 'user/message') {
+        const scoped = findBoundGateway(sessionId);
+        const message = scoped && readUserMessage(event.data);
+        if (message) {
+          try {
+            scoped.recordSexualCue({ sessionId, ...message });
+          } catch (error) {
+            console.error('Failed to record body keyword cue', error);
+          }
+        }
+        return;
+      }
+      if (event?.type !== 'assistant/message') return;
       if (!isBoundSleepingSession(sessionId)) return;
       if (!hasAssistantText(event?.data)) return;
       wakeBoundSession(sessionId, 'speech').catch(reportWakeError);

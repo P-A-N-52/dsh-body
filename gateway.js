@@ -1,16 +1,16 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createActionQueue } from './gateway/actions.js';
-import { createCheckpointStore } from './gateway/checkpoint.js';
-import { readManifest } from './gateway/config.js';
+import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVersion } from './gateway/checkpoint.js';
+import { readManifest, restoreBodyManifest } from './gateway/config.js';
 import { createBodyHttpServer, host } from './gateway/http.js';
 import { createBodyLogStore, jsonValuesEqual } from './gateway/logs.js';
 import { createBodyRunner, formatError } from './gateway/runner.js';
+import { createSexualCueMatcher, recordSexualCue } from './gateway/sexual-cues.js';
 import { createBodySimulation } from './gateway/simulation.js';
 
 const defaultHeartbeatIntervalMs = 60_000;
 const defaultPort = 3210;
-const defaultMaxCheckpointBytes = 2 * 1024 * 1024;
 const defaultMaxActionRecords = 2000;
 const defaultActionRetentionMs = 30 * 24 * 60 * 60 * 1000;
 const defaultMaxNotifications = 200;
@@ -79,8 +79,7 @@ export function startGateway({
   if (!Number.isInteger(maxCheckpointBytes) || maxCheckpointBytes < 1024) {
     throw new TypeError('maxCheckpointBytes must be an integer of at least 1024');
   }
-  const absoluteManifestPath = resolve(manifestPath);
-  const manifest = readManifest(absoluteManifestPath);
+  const absoluteManifestPath = manifestPath === null ? null : resolve(manifestPath);
   const destination = resolve(statePath);
   const logStore = createBodyLogStore({
     statePath: destination,
@@ -90,14 +89,32 @@ export function startGateway({
   });
   const store = createCheckpointStore({
     statePath: destination,
-    legacyStatePath: legacyStatePath === undefined
-      ? join(dirname(absoluteManifestPath), 'body-state.json')
-      : legacyStatePath,
+    legacyStatePath: absoluteManifestPath === null ? null
+      : legacyStatePath === undefined ? join(dirname(absoluteManifestPath), 'body-state.json') : legacyStatePath,
     maxCheckpointBytes,
     maxActionRecords,
     actionRetentionMs,
     now,
   });
+  let saved;
+  let bodyDefinition;
+  let manifest;
+  let loadError;
+  try {
+    saved = store.load();
+    if (saved?.schemaVersion === preparedCheckpointVersion) {
+      bodyDefinition = saved.bodyDefinition;
+      manifest = restoreBodyManifest(bodyDefinition);
+    } else if (absoluteManifestPath === null) {
+      if (saved === null) {
+        throw new Error(`No prepared body checkpoint at ${destination}. Create one with tools/create-body.mjs.`);
+      }
+      throw new Error(`The checkpoint at ${destination} uses the legacy format. Set manifestPath to its manifest or create a v3 checkpoint at a new path.`);
+    }
+  } catch (error) {
+    loadError = error;
+  }
+  if (!loadError && !manifest) manifest = readManifest(absoluteManifestPath);
   const activeNsfw = (checkpoint) => activeNsfwSexual(checkpoint) || activeNsfwLactation(checkpoint);
   const activeNsfwSexual = (checkpoint) => Boolean(
     checkpoint?.nsfwSexual ?? checkpoint?.nsfw ?? defaultNsfwSexualFallback,
@@ -113,9 +130,10 @@ export function startGateway({
     isNsfwSexualEnabled: activeNsfwSexual,
     isNsfwLactationEnabled: activeNsfwLactation,
   });
-  const runner = createBodyRunner(manifest);
+  const runner = manifest && createBodyRunner({ ...manifest, parameterFiles: bodyDefinition?.parameterFiles });
   let stopping = false;
   let shutdown;
+  let matchSexualCue;
   const simulation = createBodySimulation({
     store,
     actions,
@@ -124,7 +142,7 @@ export function startGateway({
     now,
     autoTick,
     heartbeatIntervalMs,
-    catchUpMinutes: manifest.catchUpMinutes,
+    catchUpMinutes: manifest?.catchUpMinutes,
     maxNotifications,
     isStopping: () => stopping,
     requireBinding,
@@ -232,21 +250,28 @@ export function startGateway({
   }
 
   async function boot() {
-    const saved = store.load();
+    if (loadError) throw loadError;
     let modules = [];
     if (saved?.active !== false) {
       try {
+        const bodySettings = bodyDefinition ?? saved;
         modules = await runner.describe({
-          profile: saved?.profile ?? null,
-          parameters: saved?.parameters ?? null,
+          profile: bodySettings?.profile ?? null,
+          parameters: bodySettings?.parameters ?? null,
           nsfw: activeNsfw(saved),
           nsfwSexual: activeNsfwSexual(saved),
           nsfwLactation: activeNsfwLactation(saved),
         });
+        if (bodyDefinition && (modules.length !== bodyDefinition.moduleIds.length
+          || modules.some(({ id }, index) => id !== bodyDefinition.moduleIds[index]))) {
+          throw new Error('Installed module IDs differ from the saved body definition. Rebuild the body or reinstall its modules.');
+        }
       } catch (error) {
         throw new Error(`Failed to load body modules: ${formatError(error)}`, { cause: error });
       }
       actions.register(modules);
+      const phrases = modules.flatMap(({ sexualCuePhrases = [] }) => sexualCuePhrases);
+      if (phrases.length) matchSexualCue = createSexualCueMatcher(phrases);
     }
 
     if (stopping) return null;
@@ -259,7 +284,7 @@ export function startGateway({
       return null;
     }
     store.commit(initial);
-    if (saved === null) {
+    if (saved === null || (bodyDefinition && saved.startup === null)) {
       logStore.recordStateCommit(store.current, { reason: 'boot' });
     } else if (
       initial.startup.caughtUpSeconds > 0
@@ -293,14 +318,14 @@ export function startGateway({
   }
 
   const ready = boot().catch(async (error) => {
-    await Promise.allSettled([http.close(), runner.close()]);
+    await Promise.allSettled([http.close(), runner?.close()]);
     if (!stopping) throw error;
     return null;
   });
 
   function stop() {
     stopping = true;
-    shutdown ??= Promise.allSettled([ready, simulation.stop(), http.close(), runner.close()])
+    shutdown ??= Promise.allSettled([ready, simulation.stop(), http.close(), runner?.close()])
       .then(() => undefined);
     return shutdown;
   }
@@ -309,6 +334,14 @@ export function startGateway({
     ready,
     stop,
     tick: simulation.tick,
+    recordSexualCue(input) {
+      const current = requireReady();
+      if (stopping || !matchSexualCue || !activeNsfwSexual(current) || simulation.isFatal()) return false;
+      const next = recordSexualCue(current, input, matchSexualCue);
+      if (!next) return false;
+      store.commit(next);
+      return true;
+    },
     submitAction(payload) {
       requireReady();
       return enqueue(payload);

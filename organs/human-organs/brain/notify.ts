@@ -19,6 +19,7 @@
  *     被压住的 `sleepBacklog` 顺延至随后非紧急轮次补发。
  * - 严格无数字输出与滞回指数退避（普通 20→240 min、紧急/重要 5→60 min）。
  */
+import { readExtensibleSensation } from '../../../lib/extensible-sensation.ts';
 import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 import {
   DYSPNEA_CRISIS_MM,
@@ -55,6 +56,8 @@ type ExpandedKey =
 
 type Level = 0 | 1 | 2 | 3;
 type WaterLevel = 0 | 2 | 3;
+const EMERGENCY_WATERMARK = 4;
+type ExtensibleWatermark = WaterLevel | typeof EMERGENCY_WATERMARK;
 type Mode = 'context' | 'wake';
 type Tier = 'normal' | 'important' | 'emergency';
 
@@ -86,7 +89,7 @@ type SessionState = {
   lastSeenAt: number;
   levels: Levels;
   sensations: Record<string, WaterLevel>;
-  sensationLevels?: Record<string, WaterLevel>;
+  sensationLevels?: Record<string, ExtensibleWatermark>;
   wasSleeping?: boolean;
   sleepBacklog?: Record<string, SleepBacklogEntry>;
 };
@@ -249,144 +252,125 @@ const EXPANDED_KEYS: readonly ExpandedKey[] = [
   'libido',
 ];
 
-const TEXTS: Record<CoreKind, Record<2 | 3, string>> = {
-  hunger: {
-    2: '身体感受：胃里有些空，饥饿感开始明显。',
-    3: '身体感受：胃里很空，饥饿感很明显。',
-  },
-  fullness: {
-    2: '身体感受：胃里有些满，饱足感开始明显。',
-    3: '身体感受：胃里很满，饱足感很明显，可能不太想再吃。',
-  },
-  urinary: {
-    2: '身体感受：膀胱有些满，尿意开始明显。',
-    3: '身体感受：膀胱很满，尿意很明显。',
-  },
-  thirst: {
-    2: '身体感受：有些口渴。',
-    3: '身体感受：很口渴。',
-  },
-};
-
 const CORE_CLAUSES: Record<CoreKind, Record<2 | 3, string>> = {
   hunger: {
-    2: '胃里有些空，开始觉得有点饿',
-    3: '胃里空得难受，饥饿感很强烈',
+    2: '胃里有些发空，泛起明显的饿意',
+    3: '胃里空得发慌，饿得难受',
   },
   fullness: {
-    2: '胃里有些满，饱足感比较明显',
-    3: '胃里很胀，撑得有点难受',
+    2: '胃里沉甸甸的，饱胀感上来了',
+    3: '胃里塞得发胀，撑得难受',
   },
   urinary: {
-    2: '隐约有尿意了',
-    3: '膀胱胀满，尿意非常迫切',
+    2: '小腹微胀，尿意慢慢上来了',
+    3: '小腹胀满发紧，尿意迫切得快憋不住了',
   },
   thirst: {
-    2: '有些口渴了',
-    3: '非常口渴，急需喝水',
+    2: '喉咙微微发干，有些口渴',
+    3: '嘴里和喉咙干得发紧，口渴得厉害',
   },
 };
 
 const EXPANDED_CLAUSES: Record<ExpandedKey, Record<2 | 3, string>> = {
   dyspnea: {
-    2: '呼吸变得有点急，胸口微微发闷',
-    3: '呼吸困难、喘不上气，胸口发闷',
+    2: '呼吸有些发急，胸口微微发闷',
+    3: '喘不上气，胸口闷得发紧',
   },
   palpitation: {
-    2: '觉得心跳有些乱或发快，头略微发沉',
-    3: '心跳剧烈发慌、阵阵眩晕站不稳',
+    2: '心跳有些发快发乱，头略微发沉',
+    3: '心跳猛烈发慌，一阵阵头晕站不稳',
   },
   hypoglycemia: {
-    2: '觉得有点发虚乏力，精神微微发晃',
-    3: '脑子发昏、手脚发软发慌，整个人很虚脱',
+    2: '心里有些发虚乏力，头微微发晕',
+    3: '脑子发昏、手脚发软发抖，浑身虚脱冒虚汗',
   },
   hypocalcemia: {
-    2: '指尖和口周有些隐隐发麻、肌肉略微抽紧',
-    3: '四肢和口周明显麻木刺痛，肌肉阵阵抽搐发紧',
+    2: '指尖和嘴边隐隐发麻，肌肉微微抽紧',
+    3: '四肢和嘴边麻木刺痛，肌肉一阵阵抽搐发紧',
   },
   hypercalcemia: {
-    2: '浑身有些倦怠发沉，隐隐觉得乏力口渴',
-    3: '浑身极度沉重倦怠，精神混浊、反胃无力',
+    2: '浑身发沉倦怠，隐隐乏力口干',
+    3: '浑身沉重无力，脑子昏沉发懵、阵阵反胃',
   },
   heat: {
-    2: '身上有些燥热冒温',
-    3: '浑身滚烫发昏，热得很难受',
+    2: '身上有些燥热发烫',
+    3: '浑身滚烫发昏，热得难受',
   },
   cold: {
-    2: '身上觉得有点发凉',
+    2: '身上泛起凉意，有点发冷',
     3: '浑身冰冷打颤，手脚发僵',
   },
   bowelUrgency: {
-    2: '肚子有些发沉，隐约有便意',
-    3: '下腹坠胀明显，急需排便',
+    2: '肚子有些发沉发胀，便意上来了',
+    3: '下腹坠胀发紧，便意迫切得快忍不住了',
   },
   dryMouth: {
     2: '嘴里和舌头有些发干',
-    3: '口腔干涩发紧，咽口水都不顺畅',
+    3: '嘴里干涩发紧，咽口水都不顺畅',
   },
   uterineCramp: {
-    2: '下腹有些隐隐发坠发紧',
-    3: '小腹一阵阵绞痛得厉害，整个人直不起腰',
+    2: '下腹隐隐发坠发紧',
+    3: '小腹一阵阵绞痛得厉害，痛得快直不起腰',
   },
   muscleFatigue: {
-    2: '四肢肌肉有点发酸发沉',
-    3: '肌肉酸痛发软，已经很疲乏使不上力',
+    2: '四肢肌肉有些发酸发沉',
+    3: '肌肉酸痛发软，沉得使不上力',
   },
   sweatDamp: {
-    2: '后背和皮肤有些出汗潮湿',
-    3: '浑身湿透粘腻，汗水流个不停',
+    2: '后背和脖颈渗出不少汗，皮肤潮湿黏腻',
+    3: '浑身被汗浸得湿透黏腻，汗水流个不停',
   },
   stress: {
-    2: '心神有些紧绷发焦',
+    2: '心头紧绷发闷，静不太下来',
     3: '心头焦躁紧绷得很，难以平静下来',
   },
   sleepiness: {
-    2: '眼皮有些发沉，脑子开始犯困',
+    2: '眼皮发沉，阵阵困意涌了上来',
     3: '困意极重，上下眼皮直打架，几乎撑不住',
   },
   mammaryFullness: {
-    2: '胸口觉得有些发胀',
-    3: '胸部胀痛沉重得十分明显',
+    2: '胸部有些发胀发沉',
+    3: '胸部胀痛沉重得厉害',
   },
   sexualArousal: {
-    2: '体内泛起明显的燥热与悸动',
-    3: '强烈的冲动与反应翻涌上来',
+    2: '身体深处泛起阵阵燥热与悸动',
+    3: '炽热的冲动与酥麻感阵阵翻涌上来',
   },
   libido: {
-    2: '心底有些隐隐的悸动与渴望',
-    3: '渴望与冲动变得十分强烈',
+    2: '心底泛起隐约的悸动与渴望',
+    3: '心底的渴望与冲动涌得很强烈',
   },
 };
 
 const RESOLVED_EPISODE_LABELS: Readonly<Record<string, string>> = {
-  hunger: '一度觉得饿',
-  fullness: '一度有些撑胀',
-  urinary: '一度憋过尿',
-  thirst: '一度有些口渴',
-  bowelUrgency: '一度有过便意',
-  dryMouth: '一度嘴干',
-  dyspnea: '呼吸一度发闷',
-  palpitation: '心跳一度发快发慌',
-  hypoglycemia: '一度发虚乏力',
-  hypocalcemia: '手脚口周一度发麻发紧',
-  hypercalcemia: '浑身一度沉重倦怠',
-  heat: '一度燥热出过温',
-  cold: '一度觉得发凉',
-  uterineCramp: '下腹一度隐隐发紧发痛',
-  muscleFatigue: '肌肉一度酸沉',
-  sweatDamp: '出过汗有点潮湿',
-  stress: '心神一度紧绷',
-  mammaryFullness: '胸口一度发胀',
-  sexualArousal: '一度泛起燥热悸动',
-  libido: '一度有些悸动',
+  hunger: '胃里一阵发空',
+  fullness: '胃里一阵饱胀',
+  urinary: '小腹一阵轻微憋胀',
+  thirst: '一阵口渴发干',
+  bowelUrgency: '肚子里一阵翻腾沉胀',
+  dryMouth: '嘴里发干发涩',
+  dyspnea: '胸口一阵发闷气短',
+  palpitation: '一阵心慌心跳加快',
+  hypoglycemia: '一阵发虚乏力',
+  hypocalcemia: '手脚嘴边一阵发麻发紧',
+  hypercalcemia: '浑身一阵沉重发倦',
+  heat: '一阵燥热发烫',
+  cold: '一阵发凉打冷战',
+  uterineCramp: '小腹一阵隐隐坠痛',
+  muscleFatigue: '四肢一阵酸沉',
+  sweatDamp: '一阵出汗发潮',
+  stress: '心头一阵紧绷发慌',
+  mammaryFullness: '胸部一阵发胀',
+  sexualArousal: '一阵燥热悸动',
+  libido: '心底一阵隐约悸动',
 };
 
-const INVOLUNTARY_VOID_CLAUSE = '身体一阵失控热流，刚才意外漏尿了';
-const SEXUAL_ORGASM_CLAUSE = '强烈的冲动翻涌着，刚经历过一阵释放余韵';
+const INVOLUNTARY_VOID_CLAUSE = '下身一阵失控的热流，刚才意外漏尿了';
+const SEXUAL_ORGASM_CLAUSE = '一阵强烈的释放快感席卷全身后渐渐退潮，余韵仍在阵阵轻颤';
 
 const FALLBACK_SENSATION_TEXTS: Readonly<Record<2 | 3, string>> = {
-  2: '身体感受：出现明显的异样感受。',
-  3: '身体感受：出现强烈的异样感受。',
+  2: '身体感受：身上泛起一阵异样感。',
+  3: '身体感受：身上涌起强烈的异样不适。',
 };
 
 const SIGNAL_PRIORITY: Readonly<Record<string, number>> = {
@@ -535,12 +519,15 @@ function normalizeLevels(
   return levels;
 }
 
-function normalizeWatermarkMap(raw: Record<string, unknown> | undefined): Record<string, WaterLevel> {
-  const levels: Record<string, WaterLevel> = {};
+function normalizeWatermarkMap<T extends ExtensibleWatermark>(
+  raw: Record<string, unknown> | undefined,
+  readLevel: (value: unknown) => T,
+): Record<string, T> {
+  const levels: Record<string, T> = {};
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [key, value] of Object.entries(raw)) {
       if (!isSafeKey(key)) continue;
-      const level = waterLevelOrZero(value);
+      const level = readLevel(value);
       if (level > 0) levels[key] = level;
     }
   }
@@ -596,7 +583,9 @@ function normalizeSession(raw: Readonly<StoredSessionState> | undefined, now: nu
   const lastLevel = raw?.lastLevel;
   const normalizedLevel: Level = lastLevel === 1 || lastLevel === 2 || lastLevel === 3 ? lastLevel : 0;
   const lastKind = isCoreKind(raw?.lastKind) ? raw.lastKind : null;
-  const sensationLevels = normalizeWatermarkMap(raw?.sensationLevels);
+  const sensationLevels = normalizeWatermarkMap(raw?.sensationLevels, (value) => (
+    value === EMERGENCY_WATERMARK ? EMERGENCY_WATERMARK : waterLevelOrZero(value)
+  ));
   const sleepBacklog = normalizeSleepBacklog(raw?.sleepBacklog);
   const lastOrgasmAtSimMin = finiteOrNull(raw?.lastOrgasmAtSimMin);
   const lastAttemptedOrgasmAtSimMin = finiteOrNull(raw?.lastAttemptedOrgasmAtSimMin);
@@ -612,7 +601,7 @@ function normalizeSession(raw: Readonly<StoredSessionState> | undefined, now: nu
     lastKind,
     lastSeenAt: finiteOr(raw?.lastSeenAt, now),
     levels: normalizeLevels(raw, lastKind, normalizedLevel),
-    sensations: normalizeWatermarkMap(raw?.sensations),
+    sensations: normalizeWatermarkMap(raw?.sensations, waterLevelOrZero),
     ...(Object.keys(sensationLevels).length > 0 ? { sensationLevels } : {}),
     ...(raw?.wasSleeping === true ? { wasSleeping: true } : {}),
     ...(Object.keys(sleepBacklog).length > 0 ? { sleepBacklog } : {}),
@@ -740,20 +729,11 @@ function observeExtensibleSensations(io: IO, nsfwEnabled: boolean): ObservedExte
   const observed: ObservedExtensible[] = [];
   for (const key of Object.keys(rawSensations).sort()) {
     if (!isSafeKey(key)) continue;
-    const entry = rawSensations[key];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const record = entry as Readonly<{
-      intensityMm?: unknown;
-      urgent?: unknown;
-      nsfw?: unknown;
-      contextText?: unknown;
-      wakeText?: unknown;
-    }>;
-    if (record.nsfw === true && !nsfwEnabled) continue;
-    if (typeof record.intensityMm !== 'number' || !Number.isFinite(record.intensityMm)) continue;
-    const level = levelOf(record.intensityMm, defaultMarked, defaultStrong);
-    const urgent = record.urgent === true;
-    const rawText = level >= 3 || (level === 2 && urgent)
+    const record = readExtensibleSensation(rawSensations[key], nsfwEnabled);
+    if (!record) continue;
+    const { intensityMm, urgent } = record;
+    const level = urgent ? 3 : levelOf(intensityMm, defaultMarked, defaultStrong);
+    const rawText = level >= 3
       ? (record.wakeText ?? record.contextText)
       : level === 2
         ? record.contextText
@@ -761,7 +741,7 @@ function observeExtensibleSensations(io: IO, nsfwEnabled: boolean): ObservedExte
     observed.push({
       key,
       level,
-      raw: record.intensityMm,
+      raw: intensityMm,
       urgent,
       text: level === 2 || level === 3 ? qualitativeTextOf(rawText, level) : '',
     });
@@ -903,7 +883,7 @@ function applyActionRelief(
 
 function buildCandidates(
   session: Readonly<SessionState>,
-  nextSensationLevels: Readonly<Record<string, WaterLevel>>,
+  nextSensationLevels: Readonly<Record<string, ExtensibleWatermark>>,
   observedCore: Readonly<ObservedCore>,
   observedExpanded: Readonly<ObservedExpanded>,
   observedExtensible: readonly ObservedExtensible[],
@@ -924,7 +904,7 @@ function buildCandidates(
       tier: 'emergency',
       order: SIGNAL_PRIORITY.involuntaryVoid,
       clause: INVOLUNTARY_VOID_CLAUSE,
-      resolvedClause: '睡着时曾意外漏尿',
+      resolvedClause: '半梦半醒间意外漏尿',
     });
   }
 
@@ -939,7 +919,7 @@ function buildCandidates(
       tier: 'important',
       order: SIGNAL_PRIORITY.sexualOrgasm,
       clause: SEXUAL_ORGASM_CLAUSE,
-      resolvedClause: '曾经历过一阵释放余韵',
+      resolvedClause: '一阵释放后的温热余韵',
     });
   }
 
@@ -958,7 +938,6 @@ function buildCandidates(
       isUrgent,
       tier: isUrgent ? 'important' : 'normal',
       order: SIGNAL_PRIORITY[kind],
-      singleText: TEXTS[kind][level],
       clause: CORE_CLAUSES[kind][level],
       resolvedClause: RESOLVED_EPISODE_LABELS[kind] ?? CORE_CLAUSES[kind][level],
     });
@@ -991,7 +970,8 @@ function buildCandidates(
 
   for (const entry of observedExtensible) {
     if (entry.level !== 2 && entry.level !== 3) continue;
-    if (entry.level <= (nextSensationLevels[entry.key] ?? 0)) continue;
+    const watermark = entry.urgent ? EMERGENCY_WATERMARK : entry.level;
+    if (watermark <= (nextSensationLevels[entry.key] ?? 0)) continue;
     const isUrgent = entry.urgent || entry.level >= wakeAtLevel;
     const tier: Tier = entry.urgent ? 'emergency' : isUrgent ? 'important' : 'normal';
     const stripped = stripClauseAffixes(entry.text);
@@ -1007,7 +987,7 @@ function buildCandidates(
       order: 100,
       singleText: entry.text,
       clause: stripped,
-      resolvedClause: `曾${stripped}`,
+      resolvedClause: stripped,
     });
   }
 
@@ -1063,10 +1043,10 @@ function formatNotificationText(
       clauses.push(clause);
     }
     return formatBoundedText(
-      '身体感受：睡梦中被突发危机惊醒，心跳骤然加快——',
+      '身体感受：睡梦中被猛地惊醒，心跳骤然加快——',
       clauses,
       MAX_AGGREGATED_TEXT_LENGTH,
-      '身体感受：睡梦中被突发危机惊醒，心跳骤然加快。',
+      '身体感受：睡梦中被猛地惊醒，心跳骤然加快。',
     );
   }
 
@@ -1099,15 +1079,15 @@ function formatNotificationText(
 function wakeHeaderFor(reason: Exclude<WakeEvent, 'none'>): string {
   switch (reason) {
     case 'natural':
-      return '已经自然睡醒，脱离了睡眠状态';
+      return '自然睡醒，意识慢慢浮了上来';
     case 'important':
-      return '睡梦中被强烈的不适感唤醒，脱离了睡眠状态';
+      return '睡梦中被一阵强烈的不适感弄醒了';
     case 'speech':
-      return '因开口说话已经醒来，脱离了睡眠状态';
+      return '开口说话时醒了过来';
     case 'action':
-      return '因起身活动已经醒来，脱离了睡眠状态';
+      return '起身活动时醒了过来';
     case 'startle':
-      return '睡梦中被突发危机惊醒，脱离了睡眠状态';
+      return '睡梦中被猛地惊醒，心跳还没平复';
   }
 }
 
@@ -1119,7 +1099,7 @@ function formatWakeSummaryText(
 ): string {
   const parts: string[] = [wakeHeaderFor(wakeReason)];
   if (sleepInertiaMm >= 35 && wakeReason !== 'startle') {
-    parts.push('刚醒来脑子还有点昏沉犯迷糊');
+    parts.push('刚醒来脑子还有点发懵犯迷糊');
   }
   const seen = new Set<string>();
   for (const clause of activeClauses) {
@@ -1137,7 +1117,7 @@ function formatWakeSummaryText(
     uniqueResolved.push(cleaned);
   }
   if (uniqueResolved.length > 0) {
-    parts.push(`睡着期间曾出现过${uniqueResolved.join('、')}，后来已经平复`);
+    parts.push(`睡着时隐约有过${uniqueResolved.join('、')}，这会儿已经退下去了`);
   }
   return formatBoundedText(
     '身体感受：',
@@ -1183,13 +1163,14 @@ function pruneSessions(
 
 function applyCandidateWatermark(
   session: SessionState,
-  nextSensationLevels: Record<string, WaterLevel>,
+  nextSensationLevels: Record<string, ExtensibleWatermark>,
   candidate: {
     id: string;
     level: WaterLevel;
     coreKind?: CoreKind;
     expandedKey?: ExpandedKey;
     extensibleKey?: string;
+    isCrisis?: boolean;
   },
   involuntaryVoidedMl: number,
   curLastOrgasmAtSimMin: number | null,
@@ -1210,7 +1191,7 @@ function applyCandidateWatermark(
   } else if (candidate.expandedKey !== undefined) {
     session.sensations[candidate.expandedKey] = candidate.level;
   } else if (candidate.extensibleKey !== undefined) {
-    nextSensationLevels[candidate.extensibleKey] = candidate.level;
+    nextSensationLevels[candidate.extensibleKey] = candidate.isCrisis ? EMERGENCY_WATERMARK : candidate.level;
   }
 }
 
@@ -1335,13 +1316,17 @@ export function heartbeat(io: IO): void {
   }
   session.sensations = nextExpanded;
 
-  const nextSensationLevels: Record<string, WaterLevel> = {};
+  const nextSensationLevels: Record<string, ExtensibleWatermark> = {};
   for (const entry of observedExtensible) {
-    const prevWater = waterLevelOrZero(session.sensationLevels?.[entry.key]);
-    const res = reconcileWatermark(prevWater, entry.level);
+    const prevWater = session.sensationLevels?.[entry.key] ?? 0;
+    if (prevWater === EMERGENCY_WATERMARK && entry.urgent) {
+      nextSensationLevels[entry.key] = EMERGENCY_WATERMARK;
+      continue;
+    }
+    const res = reconcileWatermark(prevWater === EMERGENCY_WATERMARK ? 3 : prevWater, entry.level);
     if (res.next > 0) nextSensationLevels[entry.key] = res.next;
     if (res.normalRelieved) normalRelieved = true;
-    if (res.urgentRelieved) urgentRelieved = true;
+    if (res.urgentRelieved || prevWater === EMERGENCY_WATERMARK) urgentRelieved = true;
   }
 
   if (involuntaryVoidedMl <= 0) {
@@ -1435,9 +1420,9 @@ export function heartbeat(io: IO): void {
       tier: 'normal',
       order: SIGNAL_PRIORITY.sexualOrgasmBlocked,
       clause: blockedOrgasmReason === 'refractory'
-        ? '刚才尝试再次推进高潮，但身体仍处在不应余缓期，没能跨过去'
-        : '刚才试着推向高潮，但当前唤起蓄积还不够深，没能跨过释放门槛',
-      resolvedClause: '刚才试图高潮未果，情绪与唤起已渐平复',
+        ? '刚才试着再往顶点推，但高潮后的余缓倦意还没退去，一时蓄不起劲'
+        : '刚才试着往顶点推，但体内的燥热与敏锐还不够深，没能跨过去',
+      resolvedClause: '一阵未尽的燥热悸动',
     });
   }
 
@@ -1646,7 +1631,7 @@ export function heartbeat(io: IO): void {
           .map((e) => e.resolvedClause);
         const allClauses = [...activeList, ...normalClauses];
         if (resolved.length > 0) {
-          allClauses.push(`此前睡着期间曾出现过${resolved.join('、')}，后来已经平复`);
+          allClauses.push(`刚才睡着时隐约有过${resolved.join('、')}，这会儿已经退下去了`);
         }
         const text = formatBoundedText(
           '身体感受：',

@@ -51,6 +51,8 @@
 
 ## 2. 字段与单位
 
+选配入口 `glucose.injection.ts` 复用普通三汇，与水隔室的注射入口成对挂载。葡萄糖账在 `glucoseMassG` 写回时加入本轮已结算的 `glucoseG` 合计。当轮浓度仍用轮初质量计算。 [选配仿真注射](../../../docs/gateway-and-scripts.md#选配仿真注射)
+
 所有字段均为 `absolute`。
 
 | 字段 | 单位 | 含义 |

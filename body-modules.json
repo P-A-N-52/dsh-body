@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "startupScripts": ["./startup/reset-parts.js"],
   "scripts": [
     "./organs/human-organs/esophagus/esophagus.ts",

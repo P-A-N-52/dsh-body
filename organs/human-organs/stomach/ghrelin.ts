@@ -48,7 +48,7 @@
  * Cummings 2001 与 Leone 2022 的含能餐证据外推的 design 假设，不能称为 validated，也不能推出
  * 饮料成分、能量剂量与抑制幅度的关系。
  *
- * 摄入合法性（复用胃的解析）：本脚本直接调用 `motility-core.ts` 的同一个 `parseIntake`，不再只看
+ * 摄入合法性：本脚本与胃共用 `lib/intake.ts` 的 `parseIntake`，不再只看
  * `energyKcal > 0`。`volumeMl` 必须是有限正数；`eat` 还要求有限非负 `energyKcal` 与
  * `mealKind ∈ {liquid, solid, mixed}`；`drink.energyKcal` 缺省为 0，给出时必须是有限非负数；
  * 可选的 `durationMin` 与 `carbohydrateG` 给出时必须是有限非负数。胃会忽略的畸形动作同样不计入
@@ -58,8 +58,8 @@
  * 上游契约：`stomachSensory` / `duodenum` 未加载按 0；部位已加载但字段缺失、非有限或为负时抛错，
  * 本轮不写任何状态。读数来自轮初快照，滞后一轮。
  */
+import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
-import { parseIntake } from './motility-core.ts';
 
 export const id = 'stomachGhrelin';
 export const actionTypes = ['eat', 'drink'];
@@ -67,11 +67,6 @@ export const actionTypes = ['eat', 'drink'];
 type GhrelinState = {
   relativeConcentration: number;
   minutesSinceEnergyIntake: number;
-};
-
-type Action = {
-  readonly type?: unknown;
-  readonly energyKcal?: unknown;
 };
 
 type StomachSensoryReading = {
@@ -86,7 +81,7 @@ type IO = {
   read(id: 'stomachGhrelin'): Readonly<GhrelinState> | undefined;
   read(id: 'stomachSensory'): Readonly<StomachSensoryReading> | undefined;
   read(id: 'duodenum'): Readonly<DuodenumReading> | undefined;
-  readonly actions: readonly Action[];
+  readonly actions: readonly IntakeAction[];
   readonly dt: number;
   write(next: GhrelinState): void;
 };
@@ -113,7 +108,7 @@ export const fields = {
   minutesSinceEnergyIntake: { unit: 'min', mode: 'absolute' },
 };
 
-function intakeEnergyKcal(actions: readonly Action[], dt: number): number {
+function intakeEnergyKcal(actions: readonly IntakeAction[], dt: number): number {
   let total = 0;
   for (const action of actions) {
     const intake = parseIntake(action, dt);

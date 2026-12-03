@@ -71,7 +71,7 @@ function prepareLowCapacityManifest(dir) {
   mkdirSync(targetDir, { recursive: true });
   copyFileSync(join(sourceDir, 'ventilation.ts'), join(targetDir, 'ventilation.ts'));
   mkdirSync(join(dir, 'lib'), { recursive: true });
-  for (const path of ['lib/parameters.js', 'lib/thermal-profile.js', 'json-safe.js']) {
+  for (const path of ['lib/parameters.js', 'lib/body-files.js', 'lib/thermal-profile.js', 'json-safe.js']) {
     copyFileSync(join(root, path), join(dir, path));
   }
 

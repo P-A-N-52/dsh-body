@@ -79,7 +79,7 @@ function prepareLowOutputManifest(dir) {
     join(root, 'organs/human-compartments/blood/blood.parameters.json'),
     join(bloodDir, 'blood.parameters.json'),
   );
-  for (const path of ['lib/parameters.js', 'lib/thermal-profile.js', 'json-safe.js']) {
+  for (const path of ['lib/parameters.js', 'lib/body-files.js', 'lib/thermal-profile.js', 'json-safe.js']) {
     copyFileSync(join(root, path), join(dir, path));
   }
 

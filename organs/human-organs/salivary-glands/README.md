@@ -41,7 +41,7 @@
 | `saliva.ts` | `salivaryGlands` | `eat`、`drink` | `salivaRateMlPerMin`、`mealStimulusMin`、`mouthMoistureMm` | 自己的轮初状态；轮初 `bodyFluid.waterDeficit`（未加载时按 0）；本轮动作里的 `eat` / `drink`；`io.dt` | `saliva.parameters.json` |
 
 - 只读轮初快照与本轮原始动作；同轮多条合法 `eat` / `drink` 只把刺激窗口重置一次，不叠加、不延长。
-- 饮食刺激校验与 `stomach` / `esophagus` 的摄入输入契约对齐：`drink` 需正有限 `volumeMl` 与可选非负有限 `durationMin` / `carbohydrateG` / `energyKcal`；`eat` 除了上述体积/可选字段外，还必须具备合法 `mealKind`（`liquid` / `solid` / `mixed`）与非负有限 `energyKcal`，避免畸形 `eat` 触发唾液刺激。
+- 饮食刺激使用 [`lib/intake.ts`](../../../lib/intake.ts) 的共用摄入契约：`drink` 需正有限 `volumeMl` 与可选非负有限 `durationMin` / `carbohydrateG` / `fatG` / `energyKcal`；`eat` 除了上述体积/可选字段外，还必须具备合法 `mealKind`（`liquid` / `solid` / `mixed`）与非负有限 `energyKcal`，避免畸形 `eat` 触发唾液刺激。
 - `bodyFluid` 是可选部位：未加载时缺乏量按 0。已加载但 `waterDeficit` 缺失、非数值或非有限时抛错，本轮不写状态，由 Gateway 整轮作废。缺乏量超出 `[0, 1]` 时由公式钳位，不报错。
 - 不调用 `transfer` / `notify`，`actionTypes = ['eat', 'drink']`。`GET /capabilities` 会把 `salivaryGlands` 追加到 `eat` / `drink` 的模块列表。
 

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { resolveBodyLogDir } from '../gateway/logs.js';
+import { checkpoint, launch } from '../test-support/harness.mjs';
 
 function makeTempDir() {
   return mkdtempSync(join(tmpdir(), 'dsh-body-logs-'));
@@ -42,6 +43,55 @@ export function heartbeat(io) {
 }
 `;
 }
+
+test('history failures preserve committed rounds and ACKs, and recovered receipts are retryable', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'body-state.json');
+  const logDir = resolveBodyLogDir(statePath);
+  const stateLog = join(logDir, 'state-history.jsonl');
+  const notificationLog = join(logDir, 'notification-history.json');
+  mkdirSync(stateLog, { recursive: true });
+  mkdirSync(notificationLog);
+  let clock = 0;
+  const { gateway, state } = await launch(t, {
+    dir, statePath, modules: { 'ticker.mjs': tickerModuleSource() },
+    gatewayOptions: { now: () => clock, heartbeatIntervalMs: 60_000 },
+  });
+  const tick = () => { clock += 60_000; return gateway.tick(); };
+  assert.equal(gateway.getHealth().status, 'ok');
+  assert.match(gateway.getHealth().history.state.message, /EISDIR/u);
+
+  assert.equal(gateway.submitAction({ id: 'p1', type: 'poke' }).statusCode, 202);
+  assert.deepEqual(await tick(), { ran: true, failed: false });
+  assert.equal(state().snapshot.simulatedSeconds, 60);
+  assert.equal(state().actions.p1.status, 'applied');
+  assert.equal(gateway.getHealth().heartbeat.consecutiveFailures, 0);
+  assert.deepEqual(await tick(), { ran: true, failed: false });
+  const [first] = gateway.getNotifications();
+  assert.match(gateway.getHealth().history.notifications.message, /EISDIR/u);
+  assert.deepEqual(gateway.ackNotification(first.id), { id: first.id, acked: true });
+  assert.deepEqual(state().notifications, []);
+
+  rmSync(stateLog, { recursive: true });
+  rmSync(notificationLog, { recursive: true });
+  await tick();
+  await tick();
+  assert.deepEqual(gateway.getHealth().history, { state: null, notifications: null });
+  const [second] = gateway.getNotifications();
+  gateway.ackNotification(second.id, { messageId: 'm2' });
+
+  const savedHistory = join(logDir, 'notification-history.backup');
+  renameSync(notificationLog, savedHistory);
+  mkdirSync(notificationLog);
+  assert.throws(() => gateway.confirmNotificationInserted({ messageId: 'm2' }), /EISDIR/u);
+  rmSync(notificationLog, { recursive: true });
+  renameSync(savedHistory, notificationLog);
+  assert.equal(gateway.getNotificationHistory()[0].status, 'acked');
+  assert.equal(gateway.confirmNotificationInserted({ messageId: 'm2' }).alreadyInserted, false);
+  assert.equal(gateway.getNotificationHistory()[0].status, 'inserted');
+  assert.equal(gateway.getHealth().history.notifications, null);
+});
 
 test('logs/ records state deltas and notification lifecycle and rolls at configured bounds', async (t) => {
   const dir = makeTempDir();

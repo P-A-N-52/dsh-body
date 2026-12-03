@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
+import { FLUID_INJECTION_ACTION, parseFluidInjection } from '../lib/fluid-injection.js';
 import { heartbeatSeconds } from './config.js';
 
 const maxActionIdLength = 256;
@@ -297,6 +298,12 @@ export function createActionQueue({
         },
       };
     }
+    if (action.type === FLUID_INJECTION_ACTION && parseFluidInjection(action) === null) {
+      return {
+        statusCode: 400,
+        body: { error: 'inject_fluid requires a positive volumeMl and accepts an optional nonnegative glucoseG within the supported numeric range' },
+      };
+    }
     if (checkpoint.pendingActionIds.length >= maxPendingActions) {
       return { statusCode: 429, body: { error: 'Too many pending actions' } };
     }
@@ -396,11 +403,16 @@ export function createActionQueue({
     let changed = false;
     for (const id of current.pendingActionIds) {
       const record = actions[id];
-      if (!actionHandlers.has(record.type)) {
+      let failedReason = null;
+      if (!actionHandlers.has(record.type)) failedReason = 'no-handler';
+      else if (record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null) {
+        failedReason = 'invalid-payload';
+      }
+      if (failedReason !== null) {
         setAction(actions, id, {
           ...record,
           status: 'failed',
-          failedReason: 'no-handler',
+          failedReason,
           appliedAtSimulatedSeconds: null,
           appliedAtWallTimeMs: null,
         });

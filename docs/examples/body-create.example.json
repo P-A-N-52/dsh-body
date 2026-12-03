@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "scripts": [
+    "../../organs/human-organs/esophagus/esophagus.ts",
+    "../../organs/human-organs/stomach/motility.ts",
+    "../../organs/human-organs/salivary-glands/saliva.ts"
+  ],
+  "profile": {
+    "weightKg": 80,
+    "heightCm": 175
+  },
+  "parameters": {
+    "salivaryGlands.mealWindowMin": 4
+  }
+}

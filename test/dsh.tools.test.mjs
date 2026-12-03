@@ -1236,18 +1236,18 @@ test('body_state emits zero-digit qualitative feedback across newly exposed repr
 
   const femaleState = await female.tools.body_state.execute({}, fakeExec({ callId: 'female-all' }));
   assertNoDigits(femaleState, 'female new feedbacks');
-  assert.ok(femaleState.feelings.some((f) => f.area === 'thirst' && f.feeling.includes('唾液')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'urinary' && f.feeling.includes('排尿')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'bowel' && f.feeling.includes('排便')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'respiration' && f.feeling.includes('喘气')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'circulation' && f.feeling.includes('心跳偏快')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'thirst' && f.feeling.includes('生津')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'urinary' && f.feeling.includes('排完尿')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'bowel' && f.feeling.includes('排完便')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'respiration' && f.feeling.includes('大口喘')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'circulation' && f.feeling.includes('心跳却偏快')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'stress' && f.feeling.includes('舒畅')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('经血')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('排卵')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('收缩')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('牵扯')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('收紧')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('充盈')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('余韵尚存')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('排乳')));
+  assert.ok(femaleState.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('乳汁')));
 
   const male = await startBody(t, {
     manifestPath: join(root, 'body-modules.male.json'),
@@ -1311,10 +1311,10 @@ test('body_state surfaces discomfort focus, wakeEvent, reward wanting/satiety, a
 
   const all = await tools.body_state.execute({}, fakeExec({ callId: 'polish-all' }));
   assertNoDigits(all, 'polish-all');
-  assert.ok(all.feelings.some((f) => f.area === 'sleep' && f.feeling.includes('唤醒')));
-  assert.ok(all.feelings.some((f) => f.area === 'hunger' && f.feeling.includes('渴求')));
+  assert.ok(all.feelings.some((f) => f.area === 'sleep' && f.feeling.includes('弄醒')));
+  assert.ok(all.feelings.some((f) => f.area === 'hunger' && f.feeling.includes('馋意')));
   assert.ok(all.feelings.some((f) => f.area === 'stress' && f.feeling.includes('饱足')));
-  assert.ok(all.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('排乳前兆')));
+  assert.ok(all.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('涌乳前兆')));
 
   const discomfortFocus = await tools.body_state.execute({ focus: 'discomfort' }, fakeExec({ callId: 'polish-discomfort' }));
   assertNoDigits(discomfortFocus, 'polish-discomfort');
@@ -1333,7 +1333,7 @@ test('body_state surfaces discomfort focus, wakeEvent, reward wanting/satiety, a
   const metabolism = await calcUrgent.tools.body_state.execute({ focus: 'metabolism' }, fakeExec({ callId: 'calc-urgent' }));
   assertNoDigits(metabolism, 'calc-urgent');
   assert.ok(metabolism.feelings.some((f) => f.area === 'metabolism' && f.level === 'urgent' && f.feeling.includes('麻木')));
-  assert.ok(metabolism.feelings.some((f) => f.area === 'metabolism' && f.level === 'urgent' && f.feeling.includes('混浊')));
+  assert.ok(metabolism.feelings.some((f) => f.area === 'metabolism' && f.level === 'urgent' && f.feeling.includes('昏沉发懵')));
 });
 
 test('body_state focus redaction and feelings follow the per-category switches', async (t) => {

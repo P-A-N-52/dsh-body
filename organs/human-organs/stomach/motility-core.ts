@@ -90,7 +90,10 @@
  * （1500 mL），都不是生理容量上限：因子只缩小排空比例，不截断、不拒绝摄入，胃体积仍可超过
  * 参考量（溢出拒绝不建模）。轮初体积缺失按 0；形状（线性饱和）与两个阈值都是工程假设。
  */
+import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+
+export { parseIntake };
 
 export type MealKind = 'liquid' | 'solid' | 'mixed';
 
@@ -184,17 +187,6 @@ export const stomachFields = {
   mealQueue: { unit: '1', mode: 'absolute' },
 };
 
-type Action = {
-  readonly type?: unknown;
-  readonly volumeMl?: unknown;
-  readonly energyKcal?: unknown;
-  readonly mealKind?: unknown;
-  readonly durationMin?: unknown;
-  readonly carbohydrateG?: unknown;
-  readonly fatG?: unknown;
-  readonly fatGSource?: unknown;
-};
-
 export type DuodenumReading = {
   readonly nutrientExposure?: unknown;
 };
@@ -234,10 +226,6 @@ function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function isMealKind(value: unknown): value is MealKind {
-  return value === 'liquid' || value === 'solid' || value === 'mixed';
-}
-
 // 轮初总量与固餐小计的统一钳位；`hydration.ts` 也用它取非固餐体积与水子集，避免两处各写一份。
 export function readStomachBase(prev: StomachStateInput) {
   const volumeMl = Math.max(0, finiteOrZero(prev.volumeMl));
@@ -258,71 +246,6 @@ export function readStomachBase(prev: StomachStateInput) {
     solidCarbohydrateG,
     nonSolidCarbohydrateG: carbohydrateG - solidCarbohydrateG,
     waterVolumeMl: Math.min(nonSolidVolumeMl, Math.max(0, finiteOrZero(prev.waterVolumeMl))),
-  };
-}
-
-type Intake = {
-  volumeMl: number;
-  energyKcal: number;
-  carbohydrateG: number;
-  fatG: number | null;
-  estimatedFat: boolean;
-  rounds: number;
-  mealKind: MealKind;
-  isDrink: boolean;
-};
-
-// 胃与饥饿素共用的摄入解析；返回 null 表示这条动作对胃无效，调用方应整条忽略。
-export function parseIntake(action: Action, dt: number): Intake | null {
-  if (action.type !== 'drink' && action.type !== 'eat') return null;
-  if (typeof action.volumeMl !== 'number' || !Number.isFinite(action.volumeMl) || action.volumeMl <= 0) return null;
-
-  let durationMin = 0;
-  if (action.durationMin !== undefined) {
-    if (typeof action.durationMin !== 'number' || !Number.isFinite(action.durationMin) || action.durationMin < 0) {
-      return null;
-    }
-    durationMin = action.durationMin;
-  }
-  const rounds = durationMin > 0 ? Math.ceil((durationMin * 60) / dt) : 1;
-
-  let carbohydrateG = 0;
-  if (action.carbohydrateG !== undefined) {
-    if (typeof action.carbohydrateG !== 'number' || !Number.isFinite(action.carbohydrateG) || action.carbohydrateG < 0) {
-      return null;
-    }
-    carbohydrateG = action.carbohydrateG;
-  }
-  let fatG: number | null = null;
-  if (action.fatG !== undefined) {
-    if (typeof action.fatG !== 'number' || !Number.isFinite(action.fatG) || action.fatG < 0) return null;
-    fatG = action.fatG;
-  }
-  const estimatedFat = action.fatGSource === 'estimate';
-
-  if (action.type === 'drink') {
-    let energyKcal = 0;
-    if (action.energyKcal !== undefined) {
-      if (typeof action.energyKcal !== 'number' || !Number.isFinite(action.energyKcal) || action.energyKcal < 0) {
-        return null;
-      }
-      energyKcal = action.energyKcal;
-    }
-    return { volumeMl: action.volumeMl, energyKcal, carbohydrateG, fatG, estimatedFat, rounds, mealKind: 'liquid', isDrink: true };
-  }
-  if (typeof action.energyKcal !== 'number' || !Number.isFinite(action.energyKcal) || action.energyKcal < 0) {
-    return null;
-  }
-  if (!isMealKind(action.mealKind)) return null;
-  return {
-    volumeMl: action.volumeMl,
-    energyKcal: action.energyKcal,
-    carbohydrateG,
-    fatG,
-    estimatedFat,
-    rounds,
-    mealKind: action.mealKind,
-    isDrink: false,
   };
 }
 
@@ -391,7 +314,7 @@ function advanceMeal(
 }
 
 function startIntake(
-  intake: Intake,
+  intake: NonNullable<ReturnType<typeof parseIntake>>,
   trackWater: boolean,
   trackCarbohydrate: boolean,
   trackFat: boolean,
@@ -431,7 +354,7 @@ function startIntake(
 
 export function advanceStomach(
   prev: StomachStateInput,
-  actions: readonly Action[],
+  actions: readonly IntakeAction[],
   dt: number,
   simulatedSeconds: number,
   { trackWater = false, trackCarbohydrate = false, trackFat = false, nutrientExposure = 0 }: {

@@ -15,6 +15,7 @@
  * - `SRC-DIJK-1995` (dijk-1995.md)：深睡慢波由高睡眠压力主导，后期及昼夜生物夜相位后移向 REM；
  * - `SRC-PHILLIPS-2007` (phillips-2007.md)：醒-睡双向切换开关与阈值滞回方向。
  */
+import { readExtensibleSensation } from '../../../lib/extensible-sensation.ts';
 import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export type SleepStage = 'awake' | 'light' | 'deep' | 'rem';
@@ -33,7 +34,6 @@ export const ACTIVE_WAKING_ACTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 const NOTIFY_PARAMS = loadParameters(new URL('./notify.parameters.json', import.meta.url));
-const defaultMarked = requireParameter(NOTIFY_PARAMS, 'brainNotify.default.marked');
 const defaultStrong = requireParameter(NOTIFY_PARAMS, 'brainNotify.default.strong');
 const sleepImportantThresholdMm = requireParameter(NOTIFY_PARAMS, 'brainNotify.sleepImportantThresholdMm');
 const deepSleepImportantThresholdMm = requireParameter(NOTIFY_PARAMS, 'brainNotify.deepSleepImportantThresholdMm');
@@ -246,14 +246,11 @@ export function evaluateSleepWakeSignals(
   if (rawSensations && typeof rawSensations === 'object' && !Array.isArray(rawSensations)) {
     for (const key of Object.keys(rawSensations).sort()) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      const entry = rawSensations[key];
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-      const rec = entry as { intensityMm?: unknown; urgent?: unknown; nsfw?: unknown };
-      if (rec.nsfw === true && !(nsfwSexualEnabled || nsfwLactationEnabled)) continue;
-      if (typeof rec.intensityMm !== 'number' || !Number.isFinite(rec.intensityMm)) continue;
-      if (rec.urgent === true && rec.intensityMm >= defaultMarked) {
+      const sensation = readExtensibleSensation(rawSensations[key], nsfwSexualEnabled || nsfwLactationEnabled);
+      if (!sensation) continue;
+      if (sensation.urgent) {
         emergencyIds.push(`sensation:${key}`);
-      } else if (rec.intensityMm >= threshold) {
+      } else if (sensation.intensityMm >= threshold) {
         importantIds.push(`sensation:${key}`);
       }
     }

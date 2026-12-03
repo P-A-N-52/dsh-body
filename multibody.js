@@ -152,7 +152,7 @@ export function resolveBodySpecs({
       fallbackIndex += 1;
     }
 
-    const bodyManifestPath = typeof spec.manifestPath === 'string' && spec.manifestPath !== ''
+    const bodyManifestPath = spec.manifestPath === null || (typeof spec.manifestPath === 'string' && spec.manifestPath !== '')
       ? spec.manifestPath
       : manifestPath;
 

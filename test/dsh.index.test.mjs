@@ -109,6 +109,40 @@ function setupManifest(dir) {
   return manifestPath;
 }
 
+test('only a visible user message in the bound session queues a keyword cue', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-index-cue-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifestPath = setupManifest(dir);
+  writeFileSync(join(dir, 'modules', 'counter.mjs'), counterSource() +
+    '\nexport const sexualCuePhrases = ["I want sexual intimacy with you"];\n');
+  const statePath = join(dir, 'body-state.json');
+  writeFileSync(statePath, JSON.stringify({ ...checkpoint(), boundSessionId: 'bound' }));
+  const host = makeContext(dir, new Map(), { withEvents: true });
+  try {
+    await apply(host.ctx, { manifestPath, statePath, port: 0, nsfwSexual: true });
+    const emit = (id, text, { session = 'bound', source = 'user', type = 'user/message' } = {}) =>
+      host.emit('session/event', { id: session }, {
+        type, data: { id, role: 'user', source: { kind: source }, content: [{ type: 'text', text }] },
+      });
+    const match = 'I want sexual intimacy with you';
+    emit('another-session', match, { session: 'other' });
+    emit('generated-context', match, { source: 'runtime-context' });
+    emit('assistant', match, { type: 'assistant/message' });
+    emit('negated', "I don't want sexual intimacy with you");
+    emit('quote', '"' + match + '"');
+    const saved = () => JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.equal(saved().pendingSexualCue, undefined);
+    emit('one', match);
+    emit('one', match);
+    assert.equal(saved().pendingSexualCue, true);
+    assert.equal(saved().recentSexualCueIds.length, 1);
+    assert.equal(saved().pendingActionIds.length, 0);
+    assert.equal(readFileSync(statePath, 'utf8').includes(match), false);
+  } finally {
+    await host.disposeAll();
+  }
+});
+
 test('apply starts dormant with requireBinding, activates via body_bind, delivers notifications, and cleans up via ctx.effect', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-index-'));
   const home = join(dir, 'profile');

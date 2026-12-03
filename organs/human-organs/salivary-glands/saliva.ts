@@ -33,6 +33,7 @@
  * `duodenum.salivaryAmylaseGain = 0.05` 属于 `duodenum` 消费者；因为共享加载器要求参数 id 以
  * 文件 owner 开头，它保留原 id 放在同文件的 `consumerParameters` 数组，本脚本不读取。
  */
+import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'salivaryGlands';
@@ -42,15 +43,6 @@ type SalivaryState = {
   salivaRateMlPerMin: number;
   mealStimulusMin: number;
   mouthMoistureMm: number;
-};
-
-type Action = {
-  readonly type?: unknown;
-  readonly volumeMl?: unknown;
-  readonly energyKcal?: unknown;
-  readonly mealKind?: unknown;
-  readonly durationMin?: unknown;
-  readonly carbohydrateG?: unknown;
 };
 
 type BodyFluidReading = {
@@ -64,7 +56,7 @@ type SavedSalivaryState = {
 type IO = {
   read(id: 'salivaryGlands'): Readonly<SavedSalivaryState> | undefined;
   read(id: 'bodyFluid'): Readonly<BodyFluidReading> | undefined;
-  readonly actions: readonly Action[];
+  readonly actions: readonly IntakeAction[];
   readonly dt: number;
   write(next: SalivaryState): void;
 };
@@ -102,39 +94,6 @@ function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-function isMealKind(value: unknown): value is 'liquid' | 'solid' | 'mixed' {
-  return value === 'liquid' || value === 'solid' || value === 'mixed';
-}
-
-function isIntake(action: Action): boolean {
-  if (action.type !== 'eat' && action.type !== 'drink') return false;
-  if (typeof action.volumeMl !== 'number' || !Number.isFinite(action.volumeMl) || action.volumeMl <= 0) {
-    return false;
-  }
-  if (action.durationMin !== undefined
-    && (typeof action.durationMin !== 'number'
-      || !Number.isFinite(action.durationMin)
-      || action.durationMin < 0)) {
-    return false;
-  }
-  if (action.carbohydrateG !== undefined
-    && (typeof action.carbohydrateG !== 'number'
-      || !Number.isFinite(action.carbohydrateG)
-      || action.carbohydrateG < 0)) {
-    return false;
-  }
-  if (action.type === 'drink') {
-    return action.energyKcal === undefined
-      || (typeof action.energyKcal === 'number'
-        && Number.isFinite(action.energyKcal)
-        && action.energyKcal >= 0);
-  }
-  return typeof action.energyKcal === 'number'
-    && Number.isFinite(action.energyKcal)
-    && action.energyKcal >= 0
-    && isMealKind(action.mealKind);
-}
-
 function readDeficit(io: IO): number {
   const bodyFluid = io.read('bodyFluid');
   if (bodyFluid === undefined) return 0;
@@ -151,7 +110,7 @@ export function heartbeat(io: IO): void {
   const dtMin = io.dt / 60;
 
   let mealStimulusMin = Math.max(0, savedStimulusMin - dtMin);
-  if (io.actions.some(isIntake)) mealStimulusMin = mealWindowMin;
+  if (io.actions.some((action) => parseIntake(action, io.dt) !== null)) mealStimulusMin = mealWindowMin;
 
   const deficit = readDeficit(io);
   const stimulated = mealStimulusMin > 0 ? mealGain : 1;

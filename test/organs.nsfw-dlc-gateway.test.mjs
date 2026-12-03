@@ -129,8 +129,16 @@ function makeManifestDir(t, { manifestPath, includeNsfwPack }) {
       // 状态机按 fixture 内置实现），只覆盖装载/门控语义，不复制真实模型回主仓。
       mkdirSync(join(dir, 'organs/human-organs/sexual-response'), { recursive: true });
       writeFileSync(join(dir, 'organs/human-organs/sexual-response/response.ts'), MINIMAL_RESPONSE_SOURCE);
+      writeFileSync(join(dir, 'organs/human-organs/sexual-response/desire.ts'), [
+        "export const id = 'sexualDesire';",
+        'export const fields = {};',
+        'export function heartbeat() {}',
+      ].join('\n'));
       writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
-        scripts: ['./organs/human-organs/sexual-response/response.ts'],
+        scripts: [
+          './organs/human-organs/sexual-response/response.ts',
+          './organs/human-organs/sexual-response/desire.ts',
+        ],
       }));
     }
   }
@@ -225,16 +233,17 @@ test('without the pack interoception keeps libidoMm and sexualArousalMm at zero 
   // 开关开但未拉包：focus 照常解析，feeling 走「平静无感」稳态文案（不报数值、不报错）。
   assert.equal(result.status, 'active');
   assert.equal(result.focus, 'sexual');
-  assert.equal(result.summary, '当前处于平静休息状态，没有明显的兴奋或悸动。');
+  assert.equal(result.summary, '身子平静松弛，没有明显的躁动或悸动。');
 });
 
-test('installing the pack next to the manifest restores the M46 matrix exactly', async (t) => {
+test('installing the pack next to the manifest loads the two NSFW parts', async (t) => {
   const { manifestPath } = makeManifestDir(t, { manifestPath: rootManifestPath, includeNsfwPack: true });
   const gateway = await startBody(t, { manifestPath, defaultNsfw: true, parts: { sexualResponse: arousalState(80) } });
 
   const parts = Object.keys(gateway.getState().parts).sort();
-  assert.equal(parts.length, 47, 'the pack restores the 47-part layout');
+  assert.equal(parts.length, 48);
   assert.ok(parts.includes('sexualResponse'), 'sexualResponse must load with the pack');
+  assert.ok(parts.includes('sexualDesire'), 'sexualDesire must load with the pack');
 
   const capabilities = gateway.getCapabilities();
   assert.deepEqual(capabilities.sex, ['physicalActivity', 'sexualResponse']);
@@ -272,10 +281,10 @@ test('installing the pack next to the manifest restores the M46 matrix exactly',
   assert.equal(afterSex.sexualResponse.sexIntensity, 1);
 });
 
-test('female and male manifests follow the same DLC split: 49/48 alone, 50/49 with the pack', async (t) => {
+test('female and male manifests follow the same DLC split: 49/48 alone, 51/50 with the pack', async (t) => {
   for (const [manifestPath, aloneCount, packedCount] of [
-    [femaleManifestPath, 49, 50],
-    [maleManifestPath, 48, 49],
+    [femaleManifestPath, 49, 51],
+    [maleManifestPath, 48, 50],
   ]) {
     const { manifestPath: packedDirManifest } = makeManifestDir(t, { manifestPath, includeNsfwPack: true });
     const packed = await startBody(t, { manifestPath: packedDirManifest });

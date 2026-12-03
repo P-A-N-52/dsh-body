@@ -320,8 +320,8 @@ test('Gateway sleep state and notifications agree on sympathetic recovery and or
   const meal = { type: 'eat', volumeMl: 50, energyKcal: 50, mealKind: 'solid' };
   const speech = { type: 'wake_up', reason: 'speech' };
   for (const [actions, expected, notice] of [
-    [[meal, speech], 'action', /因起身活动已经醒来/],
-    [[speech, meal], 'speech', /因开口说话已经醒来/],
+    [[meal, speech], 'action', /起身活动时醒了过来/],
+    [[speech, meal], 'speech', /开口说话时醒了过来/],
   ]) {
     const gateway = await startRealBody(t, { parts: { sleep, pineal }, boundSessionId: sessionId });
     for (const [index, action] of actions.entries()) {

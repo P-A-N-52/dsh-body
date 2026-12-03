@@ -116,8 +116,8 @@ test('Calibration 1: gentle sex (intensity 0.35, exertion 0.05) climbs past 70 m
     fakeExec(body.sessionId, 'state-pre'),
   );
   const allFeelingsText = stateRes.feelings.map((f) => f.feeling).join('\n');
-  assert.equal(allFeelingsText.includes('四肢在持续发力'), false);
-  assert.equal(allFeelingsText.includes('轻微发力'), false);
+  assert.equal(allFeelingsText.includes('稳步发力'), false);
+  assert.equal(allFeelingsText.includes('微微发力'), false);
   assert.ok(
     stateRes.feelings.some((f) => f.area === 'sexual' && f.level !== 'rest'),
     'expected progressive sexual feeling before orgasm',
@@ -164,7 +164,7 @@ test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown not
     fakeExec(female.sessionId, 'repro-1'),
   );
   assert.ok(
-    reproWithin3Min.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('没能跨过释放门槛')),
+    reproWithin3Min.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('还不够深，没能跨过去')),
     'expected below-threshold explanation in body_state within 3 min',
   );
 
@@ -172,7 +172,7 @@ test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown not
   await female.tickRounds(1);
   const blockContextNotes = female.gateway
     .getNotifications()
-    .filter((n) => n.mode === 'context' && n.text.includes('没能跨过释放门槛'));
+    .filter((n) => n.mode === 'context' && n.text.includes('还不够深，没能跨过去'));
   assert.equal(blockContextNotes.length, 1);
 
   // Advance past 3 min window (> 3 min after simMin 2 => simMin 6)
@@ -182,7 +182,7 @@ test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown not
     fakeExec(female.sessionId, 'repro-expired'),
   );
   assert.equal(
-    reproExpired.feelings.some((f) => f.feeling.includes('没能跨过释放门槛')),
+    reproExpired.feelings.some((f) => f.feeling.includes('还不够深，没能跨过去')),
     false,
   );
 
@@ -221,12 +221,12 @@ test('Calibration 2: blocked orgasm records reason, bypasses normal cooldown not
     fakeExec(male.sessionId, 'male-repro'),
   );
   assert.ok(
-    maleState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('仍处在不应余缓期里')),
+    maleState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('余缓倦意还没退去')),
   );
 
   await male.tickRounds(1);
   assert.ok(
-    male.gateway.getNotifications().some((n) => n.mode === 'context' && n.text.includes('仍处在不应余缓期')),
+    male.gateway.getNotifications().some((n) => n.mode === 'context' && n.text.includes('余缓倦意还没退去')),
   );
 });
 
@@ -361,7 +361,7 @@ test('Calibration 4: 50 kg post-exercise recovery cools via vasodilation, thrott
     fakeExec(runner.sessionId, 'run-active'),
   );
   assert.ok(
-    runningState.feelings.some((f) => f.feeling.includes('出汗') || f.feeling.includes('泛潮') || f.feeling.includes('粘腻')),
+    runningState.feelings.some((f) => f.feeling.includes('出汗') || f.feeling.includes('泛潮') || f.feeling.includes('黏腻')),
     `expected active sweating prose during 0.9 run, got ${JSON.stringify(runningState.feelings)}`,
   );
 
@@ -454,16 +454,16 @@ test('Calibration 6: Hey plot recruits tidalVolumeMl before respiratoryRatePerMi
     { focus: 'respiration' },
     fakeExec(warmRest.sessionId, 'warm-rest-resp'),
   );
-  assert.equal(respState.feelings.some((f) => f.feeling.includes('大口喘气')), false);
+  assert.equal(respState.feelings.some((f) => f.feeling.includes('大口喘')), false);
 });
 
 test('Calibration 7: body_state renders progressive sexual/thirst bands cleanly and guards health.fatal', async (t) => {
   // Progressive sexual arousal tiers
   const expectedSnippets = [
-    [15, '兴奋刚刚泛起', '刚刚泛起'],
-    [30, '稳步爬升'],
-    [50, '明显的燥热与悸动在蔓延'],
-    [70, '高台'],
+    [15, '刚刚泛起'],
+    [30, '一点点往上涌'],
+    [50, '燥热与悸动在蔓延'],
+    [70, '饱满紧实'],
     [82, '临近顶点'],
   ];
   for (const [idx, [arousalMm, snippetA, snippetB]] of expectedSnippets.entries()) {
@@ -499,8 +499,8 @@ test('Calibration 7: body_state renders progressive sexual/thirst bands cleanly 
   const thirstCases = [
     [10, null],
     [20, '隐约有一点微渴'],
-    [45, '有些口渴了'],
-    [70, '非常口渴'],
+    [45, '有些口渴'],
+    [70, '口渴得厉害'],
   ];
   for (const [idx, [thirst, expectedText]] of thirstCases.entries()) {
     const body = await startCalibratedBody(t, {

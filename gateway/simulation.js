@@ -6,6 +6,7 @@ import { emptyCheckpoint } from './checkpoint.js';
 import { heartbeatSeconds } from './config.js';
 import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { formatError } from './runner.js';
+import { applyStartupScripts, startupRecord } from './startup.js';
 
 function truncateError(error) {
   return formatError(error).slice(0, 500);
@@ -76,6 +77,7 @@ export function createBodySimulation({
     const result = await runner.heartbeat({
       snapshot: current.snapshot,
       actions: batch.actionIds.map((id) => current.actions[id].action),
+      cues: batch.sexualCue && getNsfwSexual(current) ? [{ category: 'nsfwSexual' }] : [],
       dt: heartbeatSeconds,
       simulatedSeconds: batch.targetSimulatedSeconds,
       wallTimeMs: batch.targetWallTimeMs,
@@ -178,8 +180,9 @@ export function createBodySimulation({
     let remaining = Math.min(elapsed, limit);
     try {
       if (next.activeBatch) {
-        const batch = { ...next.activeBatch, suppressNotifications: true };
-        next = { ...next, activeBatch: batch };
+        const { sexualCue, ...activeBatch } = next.activeBatch;
+        const batch = { ...activeBatch, suppressNotifications: true };
+        next = { ...next, activeBatch: batch, ...(sexualCue ? { pendingSexualCue: true } : {}) };
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
         publishedParts = result.publishedParts;
@@ -217,25 +220,6 @@ export function createBodySimulation({
       }
       return { checkpoint: failBatch(next, error), catchUpError: truncateError(error) };
     }
-  }
-
-  function startupRecord({ startedAtMs, saved, active, resumedFromPause, caughtUpSeconds, catchUpError }) {
-    const previousStartedAtMs = Number.isSafeInteger(saved?.startup?.startedAtMs)
-      ? saved.startup.startedAtMs
-      : null;
-    return {
-      startedAtMs,
-      previousStartedAtMs,
-      sincePreviousStartMs: previousStartedAtMs === null ? null : Math.max(0, startedAtMs - previousStartedAtMs),
-      hasSavedState: saved !== null,
-      sinceCheckpointMs: resumedFromPause
-        ? 0
-        : saved ? Math.max(0, startedAtMs - saved.wallTimeMs) : null,
-      caughtUpSeconds,
-      catchUpError,
-      active,
-      resumedFromPause,
-    };
   }
 
   async function restore(saved, modules, initializers) {
@@ -325,18 +309,7 @@ export function createBodySimulation({
 
     let snapshot = restored.snapshot;
     if (!catchUpError && !restored.activeBatch) {
-      const context = {
-        ...startup,
-        initialParts,
-        resetOnStart: Object.fromEntries(modules.map(({ id, resetOnStart }) => [id, resetOnStart])),
-      };
-      for (const url of initializers) {
-        const patches = await runner.initialize(url, snapshot, context);
-        const updates = Object.fromEntries(Object.entries(patches).map(([id, part]) => [
-          id, { ...snapshot.parts[id], ...part },
-        ]));
-        snapshot = { ...snapshot, parts: { ...snapshot.parts, ...updates } };
-      }
+      snapshot = await applyStartupScripts(runner, initializers, snapshot, initialParts, modules, startup);
     }
     return {
       ...restored,
@@ -372,6 +345,7 @@ export function createBodySimulation({
         consecutiveFailures: lastHeartbeat.consecutiveFailures,
         inFlight: checkpoint.activeBatch !== null,
       },
+      history: logs?.getErrors() ?? null,
       batch: checkpoint.activeBatch
         ? {
           targetSimulatedSeconds: checkpoint.activeBatch.targetSimulatedSeconds,
@@ -388,6 +362,7 @@ export function createBodySimulation({
     if (fatalFailure) return { ran: false, failed: true, fatal: true };
     let warning;
     let failed = false;
+    let committed;
     try {
       const nowMs = now();
       if (nowMs < store.current.wallTimeMs) {
@@ -401,7 +376,12 @@ export function createBodySimulation({
       let batch = store.current.activeBatch;
       if (!batch) {
         batch = makeBatch(store.current);
-        store.commit({ ...store.current, activeBatch: batch });
+        const current = { ...store.current };
+        if (current.pendingSexualCue) {
+          batch.sexualCue = true;
+          delete current.pendingSexualCue;
+        }
+        store.commit({ ...current, activeBatch: batch });
       }
       warning = setTimeout(
         () => console.warn(`Heartbeat ${batch.targetSimulatedSeconds}s is still running after ${heartbeatIntervalMs}ms`),
@@ -412,14 +392,13 @@ export function createBodySimulation({
       if (isStopping()) return { ran: true, failed: false };
       store.commit(applyBatch(store.current, result, batch));
       publishedParts = result.publishedParts;
-      logs?.recordStateCommit(store.current, { reason: 'heartbeat', actionIds: batch.actionIds });
-      logs?.recordNotificationsQueued(result.notifications);
       lastHeartbeat = {
         lastSuccessAtMs: now(),
         lastErrorAtMs: lastHeartbeat.lastErrorAtMs,
         lastError: null,
         consecutiveFailures: 0,
       };
+      committed = { actionIds: batch.actionIds, notifications: result.notifications };
     } catch (error) {
       failed = true;
       if (!isStopping()) {
@@ -451,6 +430,10 @@ export function createBodySimulation({
       }
     } finally {
       clearTimeout(warning);
+    }
+    if (committed) {
+      logs?.recordStateCommit(store.current, { reason: 'heartbeat', actionIds: committed.actionIds });
+      logs?.recordNotificationsQueued(committed.notifications);
     }
     return { ran: true, failed };
   }
@@ -578,6 +561,11 @@ export function createBodySimulation({
         boundSessionId: null,
         notifications: remainingNotifications,
       };
+      delete next.pendingSexualCue;
+      if (next.activeBatch?.sexualCue) {
+        const { sexualCue: _discardedCue, ...batch } = next.activeBatch;
+        next.activeBatch = batch;
+      }
       store.commit(next);
       return next;
     } finally {

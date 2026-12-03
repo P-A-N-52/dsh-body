@@ -36,6 +36,8 @@
 
 ## 个体参数覆盖示例
 
+v3 身体在创建 JSON 的 `profile` 和 `parameters` 中设置覆盖，然后[建到新的存档路径](docs/gateway-and-scripts.md#创建后按单一存档启动)。以下直接编辑存档顶层的步骤适用于旧清单流程。
+
 到目标部位的 `organs/**/README.md` 找 **个体可自定义参数与默认值**，先核对它是否在这具身体的清单中、是否需要特定输入或门控。例如，为一具仿真身体把[心脏](organs/human-organs/heart/README.md#个体可自定义参数与默认值)的静息心率基线设为 `72 1/min`：
 
 ```json

@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { isPlainObject as isRecord } from '../json-safe.js';
+import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { isPercent } from '../lib/parameters.js';
 import { digestAction, makeActionRecord, pruneActions, setAction } from './actions.js';
 import { heartbeatSeconds, maxNotificationTextLength } from './config.js';
+import { maxRecentSexualCues } from './sexual-cues.js';
+
+export const preparedCheckpointVersion = 3;
+export const defaultMaxCheckpointBytes = 2 * 1024 * 1024;
 
 class CheckpointTooLargeError extends Error {
   constructor(message) {
@@ -22,7 +26,9 @@ function loadCheckpoint(statePath) {
     return null;
   }
   try {
-    return JSON.parse(contents);
+    const parsed = JSON.parse(contents);
+    if (!isRecord(parsed)) throw new Error('Expected a checkpoint object');
+    return parsed;
   } catch (error) {
     throw new Error(`Invalid body checkpoint JSON at ${statePath}`, { cause: error });
   }
@@ -198,6 +204,25 @@ function assertCheckpointBinding(boundSessionId, statePath) {
   }
 }
 
+function assertBodyDefinition(definition, statePath) {
+  if (!isRecord(definition)
+    || !Array.isArray(definition.scripts) || definition.scripts.length === 0
+    || !Array.isArray(definition.startupScripts)
+    || !isRecord(definition.thermalDefaults)
+    || !Number.isSafeInteger(definition.catchUpMinutes)
+    || !Number.isSafeInteger(definition.scriptTimeoutMs)
+    || !Array.isArray(definition.moduleIds) || definition.moduleIds.length !== definition.scripts.length
+    || definition.moduleIds.some((id) => typeof id !== 'string' || !id)
+    || new Set(definition.moduleIds).size !== definition.moduleIds.length
+    || !isRecord(definition.parameterFiles)
+    || Object.values(definition.parameterFiles).some((values) => !isRecord(values))) {
+    throw new Error(`Invalid bodyDefinition in body checkpoint at ${statePath}`);
+  }
+  assertCheckpointProfile(definition.profile, statePath);
+  assertCheckpointParameters(definition.parameters, statePath);
+  assertJsonValue(definition, 'bodyDefinition');
+}
+
 function migrateCheckpoint(saved, statePath) {
   if (!isRecord(saved)) throw new Error(`Invalid body checkpoint at ${statePath}`);
   const active = checkpointActive(saved, statePath);
@@ -211,15 +236,16 @@ function migrateCheckpoint(saved, statePath) {
   if (!Number.isSafeInteger(version) || version < 1) {
     throw new Error(`Invalid body checkpoint schemaVersion ${String(saved.schemaVersion)} at ${statePath}`);
   }
-  if (version > 2) {
+  if (version > preparedCheckpointVersion) {
     throw new Error(`Unsupported body checkpoint schemaVersion ${version} at ${statePath}`);
   }
+  if (version === preparedCheckpointVersion) assertBodyDefinition(saved.bodyDefinition, statePath);
   const migrated = version === 1 ? migrateV1(saved, statePath) : saved;
   return { ...migrated, active };
 }
 
 function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
-  if (!isRecord(checkpoint) || checkpoint.schemaVersion !== 2) {
+  if (!isRecord(checkpoint) || (checkpoint.schemaVersion !== 2 && checkpoint.schemaVersion !== preparedCheckpointVersion)) {
     throw new Error(`Invalid body checkpoint at ${statePath}`);
   }
   if (typeof checkpoint.active !== 'boolean') {
@@ -234,6 +260,12 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   assertCheckpointNsfw(checkpoint.nsfwSexual, 'nsfwSexual', statePath);
   assertCheckpointNsfw(checkpoint.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(checkpoint.boundSessionId, statePath);
+  const recentCues = checkpoint.recentSexualCueIds ?? [];
+  if ((checkpoint.pendingSexualCue !== undefined && checkpoint.pendingSexualCue !== true)
+    || !Array.isArray(recentCues) || recentCues.length > maxRecentSexualCues
+    || recentCues.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/u.test(id))) {
+    throw new Error('Invalid sexual cue state in body checkpoint at ' + statePath);
+  }
   const snapshot = checkpoint.snapshot;
   if (!isRecord(snapshot)
     || !Number.isSafeInteger(snapshot.simulatedSeconds)
@@ -327,6 +359,7 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
       || !Number.isSafeInteger(batch.startedAtWallTimeMs)
       || batch.startedAtWallTimeMs < 0
       || !Array.isArray(batch.actionIds)
+      || (batch.sexualCue !== undefined && batch.sexualCue !== true)
       || batch.actionIds.some((id) => typeof id !== 'string' || !id)
       || new Set(batch.actionIds).size !== batch.actionIds.length
       || !Number.isSafeInteger(batch.attempts)
@@ -401,7 +434,7 @@ export function emptyCheckpoint(nowMs) {
 export function createCheckpointStore({
   statePath,
   legacyStatePath,
-  maxCheckpointBytes,
+  maxCheckpointBytes = defaultMaxCheckpointBytes,
   maxActionRecords,
   actionRetentionMs,
   now,
@@ -424,12 +457,8 @@ export function createCheckpointStore({
     return next.active ? pruneActions(next, now(), maxActionRecords, actionRetentionMs) : next;
   }
 
-  function commit(next, { reserveForAction = false } = {}) {
-    const pruned = prune(next);
-    const serialized = reserveForAction ? JSON.stringify(pruned) : undefined;
-    if (reserveForAction) assertSize(serialized, statePath, maxCheckpointBytes - actionReserveBytes);
-
-    const contents = encodeCheckpoint(pruned, statePath, maxCheckpointBytes, serialized);
+  function write(next, { serialized, exclusive = false } = {}) {
+    const contents = encodeCheckpoint(next, statePath, maxCheckpointBytes, serialized);
     mkdirSync(directory, { recursive: true });
     const temporaryPath = join(directory, `.dsh-checkpoint-${randomUUID()}.tmp`);
     const file = openSync(temporaryPath, 'wx');
@@ -439,12 +468,29 @@ export function createCheckpointStore({
       } finally {
         closeSync(file);
       }
-      renameSync(temporaryPath, statePath);
+      if (exclusive) linkSync(temporaryPath, statePath);
+      else renameSync(temporaryPath, statePath);
     } catch (error) {
       rmSync(temporaryPath, { force: true });
       throw error;
     }
-    current = pruned;
+    current = next;
+    if (exclusive) {
+      try { rmSync(temporaryPath, { force: true }); } catch (error) {
+        console.warn(`Could not remove temporary body checkpoint at ${temporaryPath}`, error);
+      }
+    }
+  }
+
+  function commit(next, { reserveForAction = false } = {}) {
+    const pruned = prune(next);
+    const serialized = reserveForAction ? JSON.stringify(pruned) : undefined;
+    if (reserveForAction) assertSize(serialized, statePath, maxCheckpointBytes - actionReserveBytes);
+    write(pruned, { serialized });
+  }
+
+  function create(next) {
+    write(migrateCheckpoint(next, statePath), { exclusive: true });
   }
 
   function ackNotification(id) {
@@ -457,6 +503,7 @@ export function createCheckpointStore({
   return {
     load,
     prune,
+    create,
     commit,
     ackNotification,
     get current() { return current; },

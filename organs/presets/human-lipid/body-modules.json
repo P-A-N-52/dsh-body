@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "startupScripts": ["../../../startup/reset-parts.js"],
   "scripts": [
     "../../human-organs/esophagus/esophagus.ts",
@@ -48,6 +49,7 @@
     "../../human-organs/skin/sweat.ts",
     "../../human-organs/mammary-glands/composition.ts",
     "../../human-organs/sexual-response/response.ts",
+    "../../human-organs/sexual-response/desire.ts",
     "../../human-organs/liver/bile.ts",
     "../../human-organs/gallbladder/bile-reserve.ts",
     "../../human-organs/pancreas/exocrine.ts",
@@ -58,5 +60,8 @@
   ],
   "catchUpMinutes": 720,
   "scriptTimeoutMs": 10000,
-  "optionalScripts": ["../../human-organs/sexual-response/response.ts"]
+  "optionalScripts": [
+    "../../human-organs/sexual-response/response.ts",
+    "../../human-organs/sexual-response/desire.ts"
+  ]
 }

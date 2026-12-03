@@ -89,6 +89,27 @@
 
 实现状态：脚本 `milk.ts`、参数 `milk.parameters.json`、动作门控与单元/Gateway 测试已落地。部位与参数总数见[三份清单](../../../docs/gateway-and-scripts.md#2-有哪些-json分别由谁管理)。
 
+### 在仿真中维持泌乳
+
+要从已建立的泌乳状态开始，用女性清单新建一具身体，在初始配置中设 `nsfwLactation: true` 和 `profile.lactating: true`。已有身体按存档里的乳腺状态续跑。可通过 `GET /health` 确认开关，通过 `GET /capabilities` 确认动作可用。 [女性清单](../../../body-modules.female.json) · [Gateway 使用指南](../../../docs/gateway-and-scripts.md)
+
+在仿真时间内反复安排 `express_milk` 或 `breastfeed`，以实际排出的乳量和储奶量判断效果。下面的 JSON 可提交给 `POST /actions` 模拟一次双侧排乳。每次新动作使用新 `id`。
+
+```json
+{
+  "id": "milk-001",
+  "type": "express_milk",
+  "durationMin": 15,
+  "bilateral": true
+}
+```
+
+刺激会推动垂体的催乳素和催产素信号。达到催产素门槛后才结算排乳，储奶减少会减轻对后续合成的抑制。`queued` 只表示入队，`applied` 只表示动作所在轮提交。连续查看 `GET /state` 的 `parts.mammaryGlands.ejectedMilkMl` 和 `storedMilkMl`，前者只记录实际排乳的那一轮，也可用状态历史找到该轮。 [排乳与重启测试](../../../test/organs.mammary-gateway.test.mjs)
+
+长期停刺激时，储奶充盈会压低合成。无活动刺激、储奶高充盈且催乳素低时，模型逐步降低 `inductionProgress`，退化半时由 `design` 参数控制。继续按场景安排饮食和饮水，乳汁水和乳糖所需的葡萄糖当量分别通过已有隔室结算。
+
+从仓库根目录运行 `node tools/verify-lactation-replay.mjs`，可用真实 Gateway 对照规律排乳与停排的 72 小时仿真轨迹。两组使用相同的新档初态和饮食日程，逐轮核对体液、储奶和葡萄糖账，并在首次待排乳时验证重启后只排出一次。此回放报告工程模型的轨迹，人体数据验证与 DSH 宿主长时投递另行验收。 [对照回放脚本](../../../tools/verify-lactation-replay.mjs)
+
 ### 泌乳脚本与字段
 
 | 字段 | 单位 | 含义 |

@@ -75,7 +75,7 @@ chokingMm = clamp(chokeGain × max(0, bolusVolumeMl / referenceBolusMl − 1), 0
 | `esophagus.chokeGain` | 50 | `mm/1` | `design` | —（无直接证据） |
 | `esophagus.referenceBolusMl` | 250 | `mL` | `design` | —（无直接证据） |
 
-“合法 eat/drink”沿用胃的输入契约：`volumeMl` 为有限正数，可选 `durationMin` / `carbohydrateG` 有限非负，`drink` 的 `energyKcal` 可缺省，`eat` 必须给出有限非负 `energyKcal` 与 `liquid` / `solid` / `mixed` 餐型；非法动作整条忽略，不报错。具有正 `durationMin` 的慢饮/慢食按与胃一致的 `rounds` 分摊至各轮吞咽（不耦合胃参数），避免长达数十分钟的慢饮在第一轮触发虚假 `chokingMm = 100`；同轮多个切片/瞬时动作相加成一个食团，转运计时重置为 `bolusTransitMin`。
+“合法 eat/drink”采用 [`lib/intake.ts`](../../../lib/intake.ts) 的共用输入契约：`volumeMl` 为有限正数，可选 `durationMin` / `carbohydrateG` / `fatG` 有限非负，`drink` 的 `energyKcal` 可缺省，`eat` 必须给出有限非负 `energyKcal` 与 `liquid` / `solid` / `mixed` 餐型；非法动作整条忽略，不报错。具有正 `durationMin` 的慢饮/慢食按与胃一致的 `rounds` 分摊至各轮吞咽（不耦合胃参数），避免长达数十分钟的慢饮在第一轮触发虚假 `chokingMm = 100`；同轮多个切片/瞬时动作相加成一个食团，转运计时重置为 `bolusTransitMin`。
 
 ## 4. 读写边界
 

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "scripts": [
+    "../../organs/human-organs/stomach/hydration.ts",
+    "../../organs/human-organs/small-intestine/water-absorption.ts",
+    "../../organs/human-organs/colon/colon.ts",
+    "../../organs/human-compartments/body-water/water.injection.ts",
+    "../../organs/human-compartments/glucose/glucose.injection.ts",
+    "../../organs/human-organs/liver/glycogen.ts",
+    "../../organs/human-organs/kidney/gluconeogenesis.ts",
+    "../../organs/human-compartments/blood/blood.ts",
+    "../../organs/human-organs/kidney/glucose-excretion.ts",
+    "../../organs/human-organs/skeletal-muscle/glucose-uptake.ts",
+    "../../organs/human-organs/skeletal-muscle/regions/head.ts",
+    "../../organs/human-organs/skeletal-muscle/regions/trunk.ts",
+    "../../organs/human-organs/skeletal-muscle/regions/limbs.ts",
+    "../../organs/human-organs/kidney/urine-production.ts",
+    "../../organs/human-organs/bladder/storage.ts",
+    "../../organs/human-organs/lungs/respiratory-water-loss.ts",
+    "../../organs/human-organs/skin/sweat.ts"
+  ]
+}

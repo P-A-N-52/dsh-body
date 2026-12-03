@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { bodyFileReference, bodyFileUrl } from '../lib/body-files.js';
 import { readThermalDefaults } from '../lib/thermal-profile.js';
 
 export const heartbeatSeconds = 60;
@@ -13,11 +14,11 @@ const defaultScriptTimeoutMs = 10_000;
 /** Optional NSFW DLC manifest: merged after the main manifest when the file exists next to it, silently skipped otherwise. */
 export const nsfwManifestFilename = 'body-modules-nsfw.json';
 
-export function readManifestFile(path) {
+function parseManifest(spec, scriptUrl) {
   const {
     startupScripts = [], scripts, thermalDefaults, optionalScripts,
     catchUpMinutes = defaultCatchUpMinutes, scriptTimeoutMs = defaultScriptTimeoutMs,
-  } = JSON.parse(readFileSync(path, 'utf8'));
+  } = spec;
   if (!Array.isArray(scripts) || !Array.isArray(startupScripts)) {
     throw new Error('scripts and startupScripts must be arrays');
   }
@@ -30,14 +31,6 @@ export function readManifestFile(path) {
   if (!Number.isInteger(scriptTimeoutMs) || scriptTimeoutMs < 1 || scriptTimeoutMs > 2_147_483_647) {
     throw new Error('scriptTimeoutMs must be a positive integer within the timer range');
   }
-  const directory = dirname(path);
-  const scriptUrl = (relativePath) => {
-    if (typeof relativePath !== 'string' || !relativePath || isAbsolute(relativePath)) {
-      throw new Error('Script paths must be relative to the manifest');
-    }
-    return pathToFileURL(resolve(directory, relativePath)).href;
-  };
-
   function readScript(entry) {
     if (typeof entry === 'string') return { url: scriptUrl(entry), inject: null };
     if (!isRecord(entry)) throw new Error('An entry in scripts must be a path or an object with a path');
@@ -64,6 +57,46 @@ export function readManifestFile(path) {
     catchUpMinutes,
     scriptTimeoutMs,
   };
+}
+
+function parseManifestFile(spec, path) {
+  return parseManifest(spec, (entry) => {
+    if (typeof entry !== 'string' || !entry || isAbsolute(entry) || entry.startsWith('file:')) {
+      throw new Error('Script paths must be relative to the manifest');
+    }
+    return pathToFileURL(resolve(dirname(path), entry)).href;
+  });
+}
+
+export function readManifestFile(path) {
+  return parseManifestFile(JSON.parse(readFileSync(path, 'utf8')), path);
+}
+
+export function readBodyCreation(path) {
+  const spec = JSON.parse(readFileSync(path, 'utf8'));
+  if (!isRecord(spec) || spec.schemaVersion !== 1) throw new Error('Body creation JSON requires schemaVersion 1');
+  if (spec.profile !== undefined && !isRecord(spec.profile)) throw new Error('Body creation profile must be an object');
+  if (spec.parameters !== undefined && !isRecord(spec.parameters)) throw new Error('Body creation parameters must be an object');
+  const manifest = dropMissingScripts(parseManifestFile(spec, path), path);
+  if (manifest.scripts.length === 0) throw new Error('Body creation JSON must select at least one available script');
+  return { spec, manifest };
+}
+
+export function saveBodyManifest({ scripts, initializers, thermalDefaults, catchUpMinutes, scriptTimeoutMs }) {
+  return {
+    scripts: scripts.map(({ url, inject }) => {
+      const path = bodyFileReference(url);
+      return inject === null ? path : { path, inject: Object.fromEntries(inject) };
+    }),
+    startupScripts: initializers.map(bodyFileReference),
+    thermalDefaults,
+    catchUpMinutes,
+    scriptTimeoutMs,
+  };
+}
+
+export function restoreBodyManifest(definition) {
+  return parseManifest(definition, bodyFileUrl);
 }
 
 /**

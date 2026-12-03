@@ -1,7 +1,17 @@
 import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
-import { getThermalProfile, setWorkerParameterConfig } from '../lib/parameters.js';
+import { createParameterFileReference } from '../lib/body-files.js';
+import { FLUID_INJECTION_ACTION } from '../lib/fluid-injection.js';
+import {
+  getBodyProfile,
+  getCapturedParameterFiles,
+  getProfileBodyFatPercent,
+  getProfileLactating,
+  getThermalProfile,
+  getTimezoneOffsetMin,
+  setWorkerParameterConfig,
+} from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
 import { createFieldRegistry } from './operations.js';
 import { normalizeNsfwActionCategories } from './actions.js';
@@ -13,6 +23,11 @@ setWorkerParameterConfig({
   nsfw: workerData.nsfw,
   nsfwSexual: workerData.nsfwSexual,
   nsfwLactation: workerData.nsfwLactation,
+  captureParameterFiles: workerData.captureParameterFiles,
+  parameterFiles: workerData.parameterFiles,
+  referenceParameterFile: workerData.captureParameterFiles || workerData.parameterFiles
+    ? createParameterFileReference(workerData.scripts)
+    : undefined,
 });
 const thermalProfile = getThermalProfile();
 
@@ -28,7 +43,7 @@ function freezeJson(value) {
 }
 
 function describe({
-  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, nsfwActionCategories,
+  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, nsfwActionCategories, sexualCuePhrases,
 }) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
@@ -66,12 +81,17 @@ function describe({
   assertJsonValue(initialStateCopy, 'initialState');
   const fieldsCopy = structuredClone(fields);
   assertJsonValue(fieldsCopy, 'fields');
+  if (sexualCuePhrases !== undefined && (!Array.isArray(sexualCuePhrases)
+    || sexualCuePhrases.some((phrase) => typeof phrase !== 'string' || !phrase.trim()))) {
+    throw new Error('sexualCuePhrases must be an array of nonempty strings');
+  }
   return {
     id,
     initialState: initialStateCopy,
     resetOnStart,
     actionTypes,
     fields: fieldsCopy,
+    ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
     ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
   };
 }
@@ -106,14 +126,51 @@ async function describeModules() {
       const script = await import(url);
       const description = describe(script);
       if (modules.has(description.id)) throw new Error('Heartbeat script ids must be unique');
-      const { heartbeat, step, functions = {} } = script;
-      modules.set(description.id, { url, heartbeat, step, functions, inject, description });
+      const { heartbeat, step, functions = {}, createInitialState } = script;
+      modules.set(description.id, { url, heartbeat, step, functions, inject, description, createInitialState });
     });
   }
 
-  descriptions = [...modules.values()].map(({ url, description }) => ({ ...description, url }));
-  createFieldRegistry(descriptions);
+  const loaded = [...modules.values()].map(({ url, description }) => ({ ...description, url }));
+  const registry = createFieldRegistry(loaded);
+  const injectionHandlers = loaded.filter(({ actionTypes }) => actionTypes.includes(FLUID_INJECTION_ACTION));
+  if (injectionHandlers.length > 0) {
+    const water = registry.get('bodyFluid')?.get('waterVolumeMl');
+    const glucose = registry.get('glucose')?.get('glucoseMassG');
+    if (injectionHandlers.length !== 2
+      || !injectionHandlers.some(({ id }) => id === 'bodyFluid') || water?.mode !== 'absolute' || water.unit !== 'mL'
+      || !injectionHandlers.some(({ id }) => id === 'glucose') || glucose?.mode !== 'absolute' || glucose.unit !== 'g') {
+      throw new Error('inject_fluid requires paired bodyFluid.waterVolumeMl (mL) and glucose.glucoseMassG (g) handlers');
+    }
+  }
+  descriptions = loaded;
   return descriptions;
+}
+
+async function createInitialParts() {
+  const descriptions = await describeModules();
+  const parts = Object.fromEntries(descriptions.map(({ id, initialState }) => [id, initialState]));
+  const initialSnapshot = freezeJson({ simulatedSeconds: 0, parts });
+  const updates = { ...parts };
+  for (const [id, { url, createInitialState }] of modules) {
+    if (createInitialState === undefined) continue;
+    updates[id] = await runScript('createInitialState', url, () => {
+      if (typeof createInitialState !== 'function') throw new Error('Expected a createInitialState function');
+      const patch = createInitialState(initialSnapshot);
+      if (!isRecord(patch)) throw new Error('createInitialState must return its own part patch');
+      assertJsonValue(patch, `${id} initial patch`);
+      return { ...parts[id], ...patch };
+    });
+  }
+  return {
+    parts: updates,
+    profile: {
+      ...getBodyProfile(),
+      bodyFatPercent: getProfileBodyFatPercent(),
+      timezoneOffsetMin: getTimezoneOffsetMin(),
+      lactating: getProfileLactating(),
+    },
+  };
 }
 
 async function initialize({ url, snapshot, context }) {
@@ -132,6 +189,7 @@ function readStatePath(parts, path) {
 async function heartbeat({
   snapshot,
   actions,
+  cues = [],
   dt,
   simulatedSeconds,
   wallTimeMs,
@@ -142,6 +200,7 @@ async function heartbeat({
   await describeModules();
   freezeJson(snapshot);
   freezeJson(actions);
+  freezeJson(cues);
   freezeJson(publishedParts);
 
   function read(id) {
@@ -157,6 +216,7 @@ async function heartbeat({
     },
     getThermalProfile: () => thermalProfile,
     actions,
+    cues,
     dt,
     simulatedSeconds,
     wallTimeMs,
@@ -230,7 +290,7 @@ async function heartbeat({
   return { parts: Object.fromEntries(updates), notifications, adds, transfers };
 }
 
-const operations = { describe: describeModules, initialize, heartbeat };
+const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, initialize, heartbeat };
 parentPort.on('message', async ({ operation, input }) => {
   try {
     parentPort.postMessage({ result: await operations[operation](input) });

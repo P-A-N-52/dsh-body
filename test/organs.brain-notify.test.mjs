@@ -8,6 +8,7 @@ import {
   initialState,
 } from '../organs/human-organs/brain/notify.ts';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
+import { buildBodyFeelingsSummary } from '../tools.js';
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -158,7 +159,7 @@ test('marked hunger sends one context notification with dual-track backoff schem
   assert.deepEqual(notifications, [{
     mode: 'context',
     sessionId: 'session-a',
-    text: '身体感受：胃里有些空，饥饿感开始明显。',
+    text: '身体感受：胃里有些发空，泛起明显的饿意。',
   }]);
   assertNoDigits(notifications);
   assert.equal(written.lastSessionId, 'session-a');
@@ -176,16 +177,16 @@ test('marked hunger sends one context notification with dual-track backoff schem
   });
 });
 
-test('legacy 8 single-signal Core-4 texts are preserved when a single Core-4 signal triggers', () => {
+test('single-signal Core-4 texts use unified somatic wording when a single Core-4 signal triggers', () => {
   const cases = [
-    ['hunger-2', { hunger: 65, fullness: 0, thirst: 0, urinaryUrgency: 0 }, 'context', '身体感受：胃里有些空，饥饿感开始明显。'],
-    ['hunger-3', { hunger: 85, fullness: 0, thirst: 0, urinaryUrgency: 0 }, 'wake', '身体感受：胃里很空，饥饿感很明显。'],
-    ['fullness-2', { hunger: 0, fullness: 65, thirst: 0, urinaryUrgency: 0 }, 'context', '身体感受：胃里有些满，饱足感开始明显。'],
-    ['fullness-3', { hunger: 0, fullness: 85, thirst: 0, urinaryUrgency: 0 }, 'wake', '身体感受：胃里很满，饱足感很明显，可能不太想再吃。'],
-    ['urinary-2', { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 65 }, 'context', '身体感受：膀胱有些满，尿意开始明显。'],
-    ['urinary-3', { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 85 }, 'wake', '身体感受：膀胱很满，尿意很明显。'],
-    ['thirst-2', { hunger: 0, fullness: 0, thirst: 65, urinaryUrgency: 0 }, 'context', '身体感受：有些口渴。'],
-    ['thirst-3', { hunger: 0, fullness: 0, thirst: 85, urinaryUrgency: 0 }, 'wake', '身体感受：很口渴。'],
+    ['hunger-2', { hunger: 65, fullness: 0, thirst: 0, urinaryUrgency: 0 }, 'context', '身体感受：胃里有些发空，泛起明显的饿意。'],
+    ['hunger-3', { hunger: 85, fullness: 0, thirst: 0, urinaryUrgency: 0 }, 'wake', '身体感受：胃里空得发慌，饿得难受。'],
+    ['fullness-2', { hunger: 0, fullness: 65, thirst: 0, urinaryUrgency: 0 }, 'context', '身体感受：胃里沉甸甸的，饱胀感上来了。'],
+    ['fullness-3', { hunger: 0, fullness: 85, thirst: 0, urinaryUrgency: 0 }, 'wake', '身体感受：胃里塞得发胀，撑得难受。'],
+    ['urinary-2', { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 65 }, 'context', '身体感受：小腹微胀，尿意慢慢上来了。'],
+    ['urinary-3', { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 85 }, 'wake', '身体感受：小腹胀满发紧，尿意迫切得快憋不住了。'],
+    ['thirst-2', { hunger: 0, fullness: 0, thirst: 65, urinaryUrgency: 0 }, 'context', '身体感受：喉咙微微发干，有些口渴。'],
+    ['thirst-3', { hunger: 0, fullness: 0, thirst: 85, urinaryUrgency: 0 }, 'wake', '身体感受：嘴里和喉咙干得发紧，口渴得厉害。'],
   ];
   for (const [label, interoception, mode, text] of cases) {
     const { notifications } = round({
@@ -418,7 +419,7 @@ test('urgent lane penetrates normal cooldown without incrementing normal backoff
   assert.deepEqual(urgent.notifications, [{
     mode: 'wake',
     sessionId: 'session-a',
-    text: '身体感受：胃里很空，饥饿感很明显。',
+    text: '身体感受：胃里空得发慌，饿得难受。',
   }]);
   assert.equal(urgent.written.sessions['session-a'].lastSentAt, 120);
   assert.equal(urgent.written.sessions['session-a'].backoffStep, 1);
@@ -680,7 +681,7 @@ test('emergency overrides normal and important candidates so only emergency is s
   assertNoDigits(emergencyOnly.notifications);
   assert.equal(
     emergencyOnly.notifications[0].text,
-    '身体感受：脑子发昏、手脚发软发慌，整个人很虚脱。',
+    '身体感受：脑子发昏、手脚发软发抖，浑身虚脱冒虚汗。',
   );
   // Normal and important levels were NOT marked sent when suppressed by emergency
   assert.deepEqual(emergencyOnly.written.sessions['session-multi'].levels, levels());
@@ -701,7 +702,7 @@ test('emergency overrides normal and important candidates so only emergency is s
   assertNoDigits(importantMulti.notifications);
   assert.equal(
     importantMulti.notifications[0].text,
-    '身体感受：胃里空得难受，饥饿感很强烈；隐约有尿意了；有些口渴了；胃里有些满，饱足感比较明显。',
+    '身体感受：胃里空得发慌，饿得难受；小腹微胀，尿意慢慢上来了；喉咙微微发干，有些口渴；胃里沉甸甸的，饱胀感上来了。',
   );
   assert.deepEqual(
     importantMulti.written.sessions['session-multi-important'].levels,
@@ -813,7 +814,7 @@ test('urinary urgency uses 65 mm context and 85 mm wake thresholds', () => {
   assert.deepEqual(marked.notifications, [{
     mode: 'context',
     sessionId: 'session-marked',
-    text: '身体感受：膀胱有些满，尿意开始明显。',
+    text: '身体感受：小腹微胀，尿意慢慢上来了。',
   }]);
   assert.equal(marked.written.sessions['session-marked'].lastKind, 'urinary');
   assert.equal(marked.written.sessions['session-marked'].lastLevel, 2);
@@ -827,7 +828,7 @@ test('urinary urgency uses 65 mm context and 85 mm wake thresholds', () => {
   assert.deepEqual(strong.notifications, [{
     mode: 'wake',
     sessionId: 'session-strong',
-    text: '身体感受：膀胱很满，尿意很明显。',
+    text: '身体感受：小腹胀满发紧，尿意迫切得快憋不住了。',
   }]);
   assert.equal(strong.written.sessions['session-strong'].lastKind, 'urinary');
   assert.equal(strong.written.sessions['session-strong'].lastLevel, 3);
@@ -851,7 +852,7 @@ test('bladder involuntaryVoidedMl triggers a rising-edge wake alert and re-arms 
   });
   assert.equal(first.notifications.length, 1);
   assert.equal(first.notifications[0].mode, 'wake');
-  assert.equal(first.notifications[0].text, '身体感受：身体一阵失控热流，刚才意外漏尿了。');
+  assert.equal(first.notifications[0].text, '身体感受：下身一阵失控的热流，刚才意外漏尿了。');
   assertNoDigits(first.notifications);
   assert.equal(first.written.sessions['session-void'].lastInvoluntaryVoidedMl, 550);
   assert.equal(first.written.sessions['session-void'].urgentBackoffStep, 1);
@@ -927,7 +928,7 @@ test('a submitted void drops the urinary level watermark and re-arms after it cl
   assert.deepEqual(afterVoid.notifications, [{
     mode: 'context',
     sessionId: 'session-a',
-    text: '身体感受：膀胱有些满，尿意开始明显。',
+    text: '身体感受：小腹微胀，尿意慢慢上来了。',
   }]);
   assert.deepEqual(afterVoid.written.sessions['session-a'].levels, levels({ urinary: 2 }));
 
@@ -953,7 +954,7 @@ test('a submitted void drops the urinary level watermark and re-arms after it cl
   assert.deepEqual(otherCandidate.notifications, [{
     mode: 'wake',
     sessionId: 'session-d',
-    text: '身体感受：胃里很空，饥饿感很明显。',
+    text: '身体感受：胃里空得发慌，饿得难受。',
   }]);
   assert.deepEqual(otherCandidate.written.sessions['session-d'].levels, levels({ hunger: 3 }));
 });
@@ -995,7 +996,7 @@ test('a urinate action in the current round suppresses the urinary candidate', (
   assert.deepEqual(hungerWins.notifications, [{
     mode: 'wake',
     sessionId: 'session-b',
-    text: '身体感受：胃里很空，饥饿感很明显。',
+    text: '身体感受：胃里空得发慌，饿得难受。',
   }]);
   assert.equal(hungerWins.written.sessions['session-b'].lastKind, 'hunger');
   assert.deepEqual(
@@ -1047,7 +1048,7 @@ test('the urinary level watermark stays latched across 40-64 mm and clears below
   assert.deepEqual(repeated.notifications, [{
     mode: 'context',
     sessionId: 'session-a',
-    text: '身体感受：膀胱有些满，尿意开始明显。',
+    text: '身体感受：小腹微胀，尿意慢慢上来了。',
   }]);
 });
 
@@ -1112,7 +1113,7 @@ test('thirst shares normal and urgent backoff tracks with other signals', () => 
   assert.deepEqual(readyNormal.notifications, [{
     mode: 'context',
     sessionId: 'session-a',
-    text: '身体感受：胃里有些满，饱足感开始明显。',
+    text: '身体感受：胃里沉甸甸的，饱胀感上来了。',
   }]);
   assert.deepEqual(readyNormal.written.sessions['session-a'].levels, levels({ fullness: 2, thirst: 2 }));
   assert.equal(readyNormal.written.sessions['session-a'].backoffStep, 2);
@@ -1209,7 +1210,7 @@ test('legacy lastKind and lastLevel migrate into per-signal levels', () => {
   assert.deepEqual(newSignal.notifications, [{
     mode: 'context',
     sessionId: 'session-a',
-    text: '身体感受：膀胱有些满，尿意开始明显。',
+    text: '身体感受：小腹微胀，尿意慢慢上来了。',
   }]);
   assert.deepEqual(
     newSignal.written.sessions['session-a'].levels,
@@ -1263,10 +1264,10 @@ test('sleep raises important wake threshold, accumulates normal/resolved episode
   assert.equal(sleepingImportantWake.notifications.length, 1);
   assert.equal(sleepingImportantWake.notifications[0].mode, 'wake');
   assertNoDigits(sleepingImportantWake.notifications);
-  assert.ok(sleepingImportantWake.notifications[0].text.includes('脱离了睡眠状态'));
+  assert.ok(sleepingImportantWake.notifications[0].text.includes('弄醒了'));
   assert.ok(sleepingImportantWake.notifications[0].text.includes('尿意'));
   assert.ok(sleepingImportantWake.notifications[0].text.includes('口渴'));
-  assert.ok(sleepingImportantWake.notifications[0].text.includes('出过汗'));
+  assert.ok(sleepingImportantWake.notifications[0].text.includes('出汗发潮'));
   assert.equal(sleepingImportantWake.written.sessions['session-sleep'].sleepBacklog, undefined);
 
   // 5. Severe hypotension (< 78 mmHg) triggers emergency startle wake even during deep sleep, overriding normal signals
@@ -1281,7 +1282,7 @@ test('sleep raises important wake threshold, accumulates normal/resolved episode
   assert.equal(sleepingHypotension.notifications.length, 1);
   assert.equal(sleepingHypotension.notifications[0].mode, 'wake');
   assert.ok(sleepingHypotension.notifications[0].text.includes('惊醒'));
-  assert.equal(sleepingHypotension.notifications[0].text.includes('饥饿'), false);
+  assert.equal(sleepingHypotension.notifications[0].text.includes('饿'), false);
 
   // 6. Natural wake after sleepingQuiet flushes accumulated sleepBacklog as wake!
   const awakeAfterSleep = round({
@@ -1345,9 +1346,43 @@ test('nsfw setting gates sexualArousal, libido, mammaryFullness, orgasm text, an
   });
   assert.equal(shown.notifications.length, 1);
   assert.equal(shown.notifications[0].mode, 'wake');
-  assert.match(shown.notifications[0].text, /刚经历过一阵释放余韵/);
-  assert.match(shown.notifications[0].text, /胸部胀痛沉重得十分明显/);
+  assert.match(shown.notifications[0].text, /释放快感.*余韵/);
+  assert.match(shown.notifications[0].text, /胸部胀痛沉重得厉害/);
   assertNoDigits(shown.notifications);
+});
+
+test('a low-intensity urgent flag upgrades an existing sensation and stays deduplicated until relief', () => {
+  const signal = (intensityMm, urgent) => ({
+    sensations: {
+      'wings.strain': { intensityMm, urgent, contextText: '翼根发酸。', wakeText: '翼根疼得发紧。' },
+    },
+  });
+  const boundSessionId = 'session-ext-upgrade';
+  const normal = round({ interoception: signal(70, false), boundSessionId });
+  assert.equal(normal.notifications[0]?.mode, 'context');
+
+  const interoception = signal(20, true);
+  const view = buildBodyFeelingsSummary({ parts: { interoception } });
+  assert.equal(view.feelings.find(({ area }) => area === 'wings')?.level, 'urgent');
+  const urgent = round({
+    state: normal.written, interoception, sleep: { sleeping: true, sleepStage: 'deep' },
+    boundSessionId, simulatedSeconds: 2 * MINUTE,
+  });
+  assert.equal(urgent.notifications[0]?.mode, 'wake');
+  assert.match(urgent.notifications[0].text, /翼根疼得发紧/u);
+
+  const continued = round({
+    state: urgent.written, interoception, boundSessionId, simulatedSeconds: 2 * HOUR,
+  });
+  assert.deepEqual(continued.notifications, []);
+  const relieved = round({
+    state: continued.written, interoception: signal(20, false), boundSessionId,
+    simulatedSeconds: 2 * HOUR + MINUTE,
+  });
+  const returned = round({
+    state: relieved.written, interoception, boundSessionId, simulatedSeconds: 2 * HOUR + 2 * MINUTE,
+  });
+  assert.equal(returned.notifications[0]?.mode, 'wake');
 });
 
 test('extensible sensations support 3 -> 2 step-down, urgent flag, nsfw gating, and zero digits', (t) => {

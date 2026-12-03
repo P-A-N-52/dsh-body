@@ -13,7 +13,7 @@ const rootManifestPath = join(root, 'body-modules.json');
 const sessionId = 'urgency-session';
 const preloadedBladderMl = 410;
 const resetBelowMm = 40;
-const urinaryWakeText = '身体感受：膀胱很满，尿意很明显。';
+const urinaryWakeText = '身体感受：小腹胀满发紧，尿意迫切得快憋不住了。';
 
 function makeTaskTempDir() {
   const parent = join(tmpdir(), 'dsh-body');

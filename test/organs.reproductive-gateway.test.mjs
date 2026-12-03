@@ -81,12 +81,12 @@ function assertClose(actual, expected, label, tolerance = 1e-12) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} != ${expected}`);
 }
 
-test('the female manifest boots 50 parts and pays menses and milk into the water ledger', async (t) => {
+test('the female manifest pays menses and milk into the water ledger', async (t) => {
   silence(t);
   const { gateway } = await startBody(t, { parts: { ovaries: { cycleDay: 0 } } });
   const booted = gateway.getState().parts;
   // 裸主仓 49 部位（无 sexualResponse）；拉包 50。
-  assert.equal(Object.keys(booted).length, packMounted ? 50 : 49);
+  assert.equal(Object.keys(booted).length, packMounted ? 51 : 49);
   assert.equal(Object.hasOwn(booted, 'sexualResponse'), packMounted);
   assert.ok(booted.reward, 'reward must be loaded');
   assert.ok(booted.ovaries, 'ovaries must be loaded');

@@ -185,7 +185,7 @@
 | `brainNotify.urinary.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 | `brainNotify.thirst.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 | `brainNotify.thirst.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.default.marked` | `65` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`、`notify.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `brainNotify.default.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 | `brainNotify.default.strong` | `85` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`、`notify.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `brainNotify.resetBelow` | `40` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 | `brainNotify.baseIntervalMin` | `20` | `min` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
@@ -404,7 +404,7 @@
 | `urinaryUrgency` | `mm` | 尿意的 0–100 mm 代理；由轮初 `bladder.volumeMl` 归一化 |
 | `discomfort` | `mm` | 不适的 0–100 mm 代理；七个感受（饥饿、饱满、口渴、尿意、子宫痉挛、乳腺胀奶、食管呛咳）超过 70 mm 舒适区后的强度取最大值 |
 | `sexualArousalMm` | `mm` | 性反应周期的唤醒读数 0–100 mm；把 `sexualResponse.arousalMm` 原样钳位后读出，不是性欲、情绪或生殖器测量 |
-| `libidoMm` | `mm` | 性欲的 0–100 mm 代理；男性由 `testes.testosteroneRelative`、女性由 `ovaries` E2/P4 驱动并叠加 `reward.wantingMm` 增强与 `reward.satietyMm` / `pituitary.prolactinNgMl` / `discomfort` / `hypoglycemiaMm` / `stressMm` 抑制（受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`），不是性激素浓度或临床性欲评估 |
+| `libidoMm` | `mm` | 性欲的 0–100 mm 代理。由性激素基线、奖赏驱动、可选 DLC 上一轮发布的 `sexualDesire.cueDesireMm` 与饱足、催乳素及身体不适的抑制共同决定。受 `nsfwSexual` 门控，适用范围为身体仿真。 |
 | `bowelUrgencyMm` | `mm` | 便意的 0–100 mm 代理；优先读 `colon.bowelUrgencyMm`，缺失或非有限时回落 `clamp(100 × colon.stoolG / 200, 0, 100)`，不是直肠压力、肛门直肠测压值或临床便意评分 |
 | `dyspneaMm` | `mm` | 气促的 0–100 mm 代理；`clamp(100 × bloodOxygen.oxygenDeficit, 0, 100)`，不是呼吸困难量表、呼吸功或血气指标 |
 | `stressMm` | `mm` | 压力的 0–100 mm 代理；结合 `adrenal.cortisolNmolL / 180` 归一化皮质醇与 `autonomic.sympatheticMm`，并受 `hedonicCalmMm × 0.2` 轻度缓冲，不是应激量表、皮质醇浓度或临床压力评估 |
@@ -447,7 +447,8 @@ afterglowMm     = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.afterglowMm,
 endocrineLibidoMm = testes 已加载 ? clamp(100 × (testes.testosteroneRelative − 0.5), 0, 100)
                   : ovaries 已加载 ? clamp(20 + 48 × (max(0, estradiolPmolL − 120) / 700)^0.75 − 1.15 × max(0, progesteroneNmolL − 4), 0, 100)
                   : 0
-libidoMm        = nsfwSexualEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25)), 0, 100) : 0
+cueDesireMm     = finiteOr(io.readPublished('sexualDesire')?.cueDesireMm, 0)
+libidoMm        = nsfwSexualEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) + cueDesireMm − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25)), 0, 100) : 0
 dyspneaMm       = clamp(100 × finiteOr(bloodOxygen.oxygenDeficit, 0), 0, 100)
 cortisolRel     = finiteOr(adrenal.cortisolNmolL / 180, 0)
 rawStressMm     = clamp(max(100 × (cortisolRel − 1) / 2, 0.75 × autonomic.sympatheticMm), 0, 100)
@@ -614,7 +615,7 @@ lossMl = referenceFluidVolumeMl − bodyFluid.waterVolumeMl   // 按体重同步
 | `lastSessionId` | `1` | 优先取 `io.boundSessionId`，无绑定时取最近一次带 `sessionId` 的动作所属会话；没有则为 `null` |
 | `sessions` | `1` | 每个会话的提醒状态：`lastSentAt`、`backoffStep`、`lastUrgentSentAt`、`urgentBackoffStep`、`lastInvoluntaryVoidedMl`、`lastOrgasmAtSimMin`、`lastAttemptedOrgasmAtSimMin`、`lastSeenAt`、`levels`、`sensations`、`sensationLevels`、`wasSleeping`、`sleepBacklog` |
 
-`sessions` 是内部策略状态，不是生理读数；按 `maxTrackedSessions` 保留最近 32 个会话。每个会话各自保存 `levels`（`{ hunger, fullness, urinary, thirst }`）、`sensations`（17 项扩展体感水位字典）与可选 `sensationLevels`（非标扩展感受水位字典，均存 0/2/3）；每轮只对当前目标会话（优先 `io.boundSessionId`，否则本轮最后带 `sessionId` 的动作，再否则持久化的 `lastSessionId`）按当轮观测调和，其他会话不被当轮观测改写。`lastKind` / `lastLevel` 保留兼容旧档迁移。旧会话缺少 `levels` 时按 `lastKind/lastLevel` 惰性补出对应信号的水位；顶层 `initialState` 为 `{ lastSessionId: null, sessions: {} }`。
+`sessions` 是内部策略状态，不是生理读数；按 `maxTrackedSessions` 保留最近 32 个会话。每个会话各自保存 `levels`（`{ hunger, fullness, urinary, thirst }`）、`sensations`（17 项扩展体感水位字典）与可选 `sensationLevels`（非标扩展感受水位字典，兼容旧档 0/2/3，4 表示已提醒的显式紧急事件）；每轮只对当前目标会话（优先 `io.boundSessionId`，否则本轮最后带 `sessionId` 的动作，再否则持久化的 `lastSessionId`）按当轮观测调和，其他会话不被当轮观测改写。`lastKind` / `lastLevel` 保留兼容旧档迁移。旧会话缺少 `levels` 时按 `lastKind/lastLevel` 惰性补出对应信号的水位；顶层 `initialState` 为 `{ lastSessionId: null, sessions: {} }`。
 
 ## 3. 输入与方程
 
@@ -878,8 +879,8 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 - 17 项内置扩展：`dyspnea`、`palpitation`、`hypoglycemia`、`heat`、`cold`、`bowelUrgency`、`dryMouth`、`uterineCramp`、`muscleFatigue`、`sweatDamp`、`stress`、`sleepiness`、`mammaryFullness`、`sexualArousal`、`libido`、`hypocalcemia`、`hypercalcemia`（统一读取 `brainNotify.default.marked` / `strong`，默认 65 / 85 mm；`sexualArousal === 3` 且 `sexualResponse.phase === 'orgasm'` 时改用高潮余韵文案，并与 `sexualOrgasm` 边沿去重）。
 - 高潮与受阻边沿：`sexualResponse.lastOrgasmAtSimMin` 与会话记录不同且距当前仿真分钟 ≤ 5 min（未睡着、`nsfwSexualEnabled`，未配置时回退旧版 `nsfw`）时触发 `sexualOrgasm` 边沿通知；若主动提交 `orgasm` 被拒（`lastOrgasmBlockReason` 为 `'below_threshold'` 或 `'refractory'`）且 `lastAttemptedOrgasmAtSimMin` 更新，则触发 `sexualOrgasmBlocked` `context` 说明并绕开无关普通冷却；超过 5 min 视为陈旧高潮事件仅静默同步水位不再补发。
 - 漏尿边沿：`bladder.involuntaryVoidedMl` 由 `<= 0` 跃升至 `> 0` 时产生一次 `involuntaryVoid` 紧急 `wake` 候选，待归零后复位边沿标记 `lastInvoluntaryVoidedMl`。
-- 非标扩展 `sensations`：支持 `intensityMm`、`urgent?: boolean`、`nsfw?: boolean`、`contextText?: string`、`wakeText?: string`，共用 65 / 85 / 40 mm 滞回（含 `3 -> 2` 步降）与跨 `nsfw` / 零数字清洗。
-- 高危判据（直接视作 `isUrgent` 并强制 `mode: 'wake'`）：`involuntaryVoid`、`dyspnea >= 90` mm、`heat >= 85` mm、`cold >= 85` mm、`hypoglycemia >= 85` mm、`blood.systolicMmHg < 78` mmHg（同步将 `palpitation` 提升到 3 档），以及扩展感受声明 `urgent: true` 或任意达到 `wakeAtLevel`（默认 3 档 `>= 85` mm）的信号。
+- 非标扩展 `sensations` 支持 `intensityMm`、`urgent?: boolean`、`nsfw?: boolean`、`contextText?: string`、`wakeText?: string`。普通强度采用 65 / 85 / 40 mm 滞回（含 `3 -> 2` 步降）。经过可见性过滤后，任意有限强度的 `urgent: true` 可从已报普通或重要感受升级为紧急。持续标记只提醒一次，标记解除或信号消失后可以进入新事件。所有通知仍遵循睡眠与紧急退避策略，文本经过零数字清洗。
+- 高危判据（直接视作 `isUrgent` 并强制 `mode: 'wake'`）：`involuntaryVoid`、`dyspnea >= 90` mm、`heat >= 85` mm、`cold >= 85` mm、`hypoglycemia >= 85` mm、`blood.systolicMmHg < 78` mmHg（同步将 `palpitation` 提升到 3 档），以及可见扩展感受声明 `urgent: true`。达到 `wakeAtLevel`（默认 3 档 `>= 85` mm）的普通强信号按重要通道处理。
 
 **滞回水位与步骤降**：每个会话保存核心 `levels`、内置扩展 `sensations` 与非标扩展 `sensationLevels`（均存 `0 / 2 / 3`）。观测 `< resetBelow (40 mm)` 时清零水位（并触发对应通道退避复位）；`40–64 mm`（1 档）保持原水位锁定不复位；升至更高档可直接触发；`3 -> 2` 允许步降并复位紧急退避。
 

@@ -6,6 +6,7 @@
  * 回执里的 202 queued 只表示入队；动作在后续轮次提交后才反映到 `body_state`。
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { readExtensibleSensation } from './lib/extensible-sensation.ts';
 import {
   BASE_ACTION_TYPES,
   NSFW_ACTION_TYPES,
@@ -30,6 +31,8 @@ const NSFW_SEXUAL_FOCUS_ALIASES = new Set([
   'orgasm',
   'sexual',
   'sexualresponse',
+  'sexualdesire',
+  'cuedesiremm',
   'testes',
   'epididymis',
   'arousal',
@@ -156,6 +159,8 @@ const FOCUS_AREA_ALIASES = new Map([
   ['orgasm', 'sexual'],
   ['sexual', 'sexual'],
   ['sexualresponse', 'sexual'],
+  ['sexualdesire', 'sexual'],
+  ['cuedesiremm', 'sexual'],
   ['arousal', 'sexual'],
   ['libido', 'sexual'],
   ['testes', 'sexual'],
@@ -188,7 +193,7 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-function sanitizeNoDigits(text, fallback = '身体出现异样感受。') {
+function sanitizeNoDigits(text, fallback = '身上泛起异样感受。') {
   if (typeof text !== 'string') return fallback;
   const trimmed = text.trim();
   if (!trimmed) return fallback;
@@ -337,13 +342,12 @@ function collectCustomSensations(parts, nsfwEnabled) {
       if (!partObj || !isPlainRecord(partObj.sensations)) continue;
       for (const key of Object.keys(partObj.sensations).sort()) {
         if (!key || DISALLOWED_PART_KEYS.has(key)) continue;
-        const entry = partObj.sensations[key];
-        if (!isPlainRecord(entry) || !isFiniteNumber(entry.intensityMm)) continue;
-        if (entry.nsfw === true && !nsfwEnabled) continue;
+        const entry = readExtensibleSensation(partObj.sensations[key], nsfwEnabled);
+        if (!entry) continue;
         entries.set(`${partId}.${key}`, {
           partId,
           intensityMm: clamp(entry.intensityMm, 0, 100),
-          urgent: entry.urgent === true,
+          urgent: entry.urgent,
           contextText: entry.contextText,
           wakeText: entry.wakeText,
         });
@@ -354,16 +358,15 @@ function collectCustomSensations(parts, nsfwEnabled) {
   if (isPlainRecord(rawInteroSensations)) {
     for (const fullKey of Object.keys(rawInteroSensations).sort()) {
       if (!fullKey || DISALLOWED_PART_KEYS.has(fullKey)) continue;
-      const entry = rawInteroSensations[fullKey];
-      if (!isPlainRecord(entry) || !isFiniteNumber(entry.intensityMm)) continue;
-      if (entry.nsfw === true && !nsfwEnabled) continue;
+      const entry = readExtensibleSensation(rawInteroSensations[fullKey], nsfwEnabled);
+      if (!entry) continue;
       const dotIndex = fullKey.indexOf('.');
       const partId = dotIndex > 0 ? fullKey.slice(0, dotIndex) : fullKey;
       if (!entries.has(fullKey)) {
         entries.set(fullKey, {
           partId,
           intensityMm: clamp(entry.intensityMm, 0, 100),
-          urgent: entry.urgent === true,
+          urgent: entry.urgent,
           contextText: entry.contextText,
           wakeText: entry.wakeText,
         });
@@ -509,134 +512,134 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
 
   if (sleeping) {
     const sleepFeeling = sleepStage === 'deep'
-      ? '正在沉睡之中，身体深度休息、恢复精力。'
+      ? '正在沉沉熟睡中，意识沉得深，呼吸慢而沉。'
       : sleepStage === 'rem'
-        ? '正在浅睡与做梦阶段交替中，睡意在慢慢消退。'
+        ? '正浮在浅睡与梦境之间，睡意正慢慢变浅。'
         : (sleepPressureMm ?? 0) >= 65
-          ? '正在沉睡中，身体仍在深切地恢复精力。'
+          ? '正沉在深睡里，倦意一点点散开。'
           : (sleepPressureMm ?? 0) >= 30
-            ? '正在安稳睡眠中，睡意在慢慢消退。'
-            : '正在睡眠中，精神已经恢复得比较充足，接近自然转醒。';
+            ? '正安稳睡着，呼吸平缓，睡意在慢慢退去。'
+            : '正睡得轻浅，精神已养得差不多，快要自然转醒。';
     push('sleep', 'steady', sleepFeeling);
   } else {
     const sleepBand = bandOf(sleepinessMm);
     const wakeNoticeHandled = wakeEvent !== 'none' && wakeEvent !== 'startle';
     if (wakeEvent === 'important') {
-      push('sleep', 'marked', '刚才被明显的身体不适从睡眠中唤醒，人还带着醒后沉重。');
+      push('sleep', 'marked', '刚被一阵明显的身体不适从睡梦里弄醒，浑身还带着醒后的沉重。');
     } else if (wakeEvent === 'speech') {
-      push('sleep', 'mild', '刚从睡眠中被说话举动打断醒来，意识还有些迷糊。');
+      push('sleep', 'mild', '刚因为开口说话醒了过来，意识还有点发懵。');
     } else if (wakeEvent === 'action') {
-      push('sleep', 'mild', '刚从睡眠中被身体活动唤醒，正从迷糊中慢慢回神。');
+      push('sleep', 'mild', '刚因为起身活动醒了过来，正从迷糊里慢慢回神。');
     } else if (wakeEvent === 'natural') {
-      push('sleep', 'steady', '刚自然睡醒脱离睡眠，精力恢复得比较充分。');
+      push('sleep', 'steady', '刚自然睡醒，神清气爽，精神养得挺足。');
     }
     if (sleepBand === 3) push('sleep', 'strong', '困意极重，上下眼皮直打架，几乎撑不住。');
-    else if (sleepBand === 2) push('sleep', 'marked', '眼皮有些发沉，脑子开始明显犯困。');
+    else if (sleepBand === 2) push('sleep', 'marked', '眼皮发沉，阵阵困意涌了上来。');
     else if (sleepInertiaMm >= 40 && wakeEvent !== 'important') {
-      push('sleep', 'marked', '刚醒过来脑子还有些发懵发沉，尚在缓神中。');
-    } else if (sleepBand === 1) push('sleep', 'mild', '略微有些犯困，精神稍微发沉。');
+      push('sleep', 'marked', '刚醒过来脑子还有些发懵发沉，一时缓不过神。');
+    } else if (sleepBand === 1) push('sleep', 'mild', '眼皮微沉，略微有点犯困。');
     else if (sleepInertiaMm >= 12 && !wakeNoticeHandled) {
-      push('sleep', 'mild', '刚醒来还有些轻微犯迷糊，正慢慢清醒。');
+      push('sleep', 'mild', '刚醒来还有些轻微犯迷糊，正慢慢清醒过来。');
     }
   }
 
   const startleStressShown = !sleeping && (wakeEvent === 'startle' || (startleActive && sympatheticMm >= 35));
   if (startleStressShown) {
-    push('stress', sympatheticMm >= 70 ? 'strong' : 'marked', '刚被突发状况惊醒，交感神经高度活跃，心跳很快、整个人瞬间警醒。');
+    push('stress', sympatheticMm >= 70 ? 'strong' : 'marked', '刚才猛地惊醒，心口砰砰直跳，全身瞬间绷紧警觉。');
   }
 
   if (exercising) {
     const activityFeeling = exerciseIntensity >= 0.75
-      ? '正在进行高强度体力活动，身体热起来、呼吸与心跳都在加快。'
+      ? '浑身正使足劲活动着，身上发热、呼吸和心跳都明显加快。'
       : exerciseIntensity >= 0.4
-        ? '正在进行中等强度体力活动，身体微微发力发热。'
+        ? '四肢正稳步发力活动着，身上微微发热。'
         : exerciseIntensity >= 0.15
-          ? '正在进行轻度活动，四肢在轻微发力。'
-          : '正在轻轻活动身体，整体体力负担很轻。';
+          ? '手脚正在轻缓活动，四肢微微发力。'
+          : '正轻轻动着身子，四肢轻松，没什么体力负担。';
     push('activity', 'steady', activityFeeling);
   }
 
   const hungerBand = bandOf(hungerMm);
-  if (hungerBand === 3) push('hunger', 'strong', '胃里空得难受，饥饿感非常强烈。');
-  else if (hungerBand === 2) push('hunger', 'marked', '胃里有些空，开始觉得明显饿了。');
-  else if (hungerBand === 1) push('hunger', 'mild', '胃部略微空荡，隐约有点想吃东西。');
+  if (hungerBand === 3) push('hunger', 'strong', '胃里空得发慌，饿得难受。');
+  else if (hungerBand === 2) push('hunger', 'marked', '胃里有些发空，泛起明显的饿意。');
+  else if (hungerBand === 1) push('hunger', 'mild', '胃里微微空荡，隐约有点想吃东西。');
 
   const fullnessBand = bandOf(fullnessMm);
-  if (fullnessBand === 3) push('hunger', 'strong', '胃里很胀，撑得有些难受。');
-  else if (fullnessBand === 2) push('hunger', 'marked', '胃里有些满，饱足感比较明显。');
-  else if (fullnessBand === 1) push('hunger', 'mild', '胃里有一定充实感，不太需要再进食。');
+  if (fullnessBand === 3) push('hunger', 'strong', '胃里塞得发胀，撑得难受。');
+  else if (fullnessBand === 2) push('hunger', 'marked', '胃里沉甸甸的，饱胀感上来了。');
+  else if (fullnessBand === 1) push('hunger', 'mild', '胃里踏实安稳，带着一点微饱的充实感。');
 
   const thirstBand = bandOf(thirstMm, 40, 65, 15);
-  if (thirstBand === 3) push('thirst', 'strong', '非常口渴，急切想要喝水。');
-  else if (thirstBand === 2) push('thirst', 'marked', '有些口渴了，需要补充水分。');
-  else if (thirstBand === 1) push('thirst', 'mild', '隐约有一点微渴。');
+  if (thirstBand === 3) push('thirst', 'strong', '嘴里和喉咙干得发紧，口渴得厉害。');
+  else if (thirstBand === 2) push('thirst', 'marked', '喉咙微微发干，有些口渴。');
+  else if (thirstBand === 1) push('thirst', 'mild', '喉咙隐约有一点微渴。');
 
   const dryMouthBand = bandOf(dryMouthMm);
-  if (dryMouthBand === 3) push('thirst', 'strong', '口腔干涩发紧，咽口水都不太顺畅。');
+  if (dryMouthBand === 3) push('thirst', 'strong', '嘴里干涩发紧，咽口水都不顺畅。');
   else if (dryMouthBand === 2) push('thirst', 'marked', '嘴里和舌头有些发干。');
-  else if (dryMouthBand === 1) push('thirst', 'mild', '口腔略微有点发干。');
+  else if (dryMouthBand === 1) push('thirst', 'mild', '嘴里略微有点发干。');
   else if (!sleeping && mealStimulusMin > 0 && salivaRateMlMin >= 0.9) {
-    push('thirst', 'steady', '口腔分泌出明显唾液，嘴里湿润生津。');
+    push('thirst', 'steady', '嘴里涌出温润的口水，舌尖湿润生津。');
   }
 
   if (involuntaryVoid) {
-    push('urinary', 'urgent', '刚才膀胱失控溢出了尿液，下身一阵温热潮湿，十分难堪不适。');
+    push('urinary', 'urgent', '刚才下身一阵失控的热流，意外漏尿了，腿间一片温热潮湿。');
   } else if (voluntaryVoidMl > 0) {
-    push('urinary', 'steady', '刚完成排尿，膀胱明显轻松下来。');
+    push('urinary', 'steady', '刚排完尿，小腹一下子松快了下来。');
   } else {
     const urinaryBand = bandOf(urinaryMm);
-    if (urinaryBand === 3) push('urinary', 'strong', '膀胱胀满发紧，尿意非常迫切，几乎憋不住了。');
-    else if (urinaryBand === 2) push('urinary', 'marked', '小腹有些微胀，开始有明显的尿意。');
-    else if (urinaryBand === 1) push('urinary', 'mild', '隐约有一丝尿意。');
+    if (urinaryBand === 3) push('urinary', 'strong', '小腹胀满发紧，尿意迫切得快憋不住了。');
+    else if (urinaryBand === 2) push('urinary', 'marked', '小腹微胀，尿意慢慢上来了。');
+    else if (urinaryBand === 1) push('urinary', 'mild', '小腹隐约有一丝尿意。');
   }
 
   if (defecatedG > 0) {
-    push('bowel', 'steady', '刚完成排便，下腹坠胀感明显缓解。');
+    push('bowel', 'steady', '刚排完便，下腹的坠胀松快了许多。');
   } else {
     const bowelBand = bandOf(bowelMm);
-    if (bowelBand === 3) push('bowel', 'strong', '下腹坠胀明显，便意迫切，需要尽快排便。');
-    else if (bowelBand === 2) push('bowel', 'marked', '肚子有些发沉发胀，开始有明显的便意。');
+    if (bowelBand === 3) push('bowel', 'strong', '下腹坠胀发紧，便意迫切得快忍不住了。');
+    else if (bowelBand === 2) push('bowel', 'marked', '肚子有些发沉发胀，便意上来了。');
     else if (bowelBand === 1) push('bowel', 'mild', '下腹隐约有些微沉，略有一点便意。');
   }
 
   if ((dyspneaMm ?? 0) >= 90) {
-    push('respiration', 'urgent', '呼吸极度困难，胸口像被压住一样窒息发闷，急需停下来缓气。');
+    push('respiration', 'urgent', '几乎喘不上气，胸口像被死死压住一样窒息发闷。');
   } else {
     const dyspneaBand = bandOf(dyspneaMm);
-    if (dyspneaBand === 3) push('respiration', 'strong', '呼吸困难、喘不上气，胸口发闷。');
-    else if (dyspneaBand === 2) push('respiration', 'marked', '呼吸变得有些急促，胸口微微发闷。');
+    if (dyspneaBand === 3) push('respiration', 'strong', '喘不上气，胸口闷得发紧。');
+    else if (dyspneaBand === 2) push('respiration', 'marked', '呼吸有些发急，胸口微微发闷。');
     else if (dyspneaBand === 1) push('respiration', 'mild', '呼吸比平时略深略快，有一丝轻微气短。');
     else if (!sleeping && ((respRatePerMin !== undefined && respRatePerMin >= 24) || (ventilationMlMin !== undefined && ventilationMlMin >= 22000))) {
       if ((respRatePerMin ?? 0) >= 36 || (ventilationMlMin ?? 0) >= 45000) {
-        push('respiration', 'strong', '呼吸又深又快，胸廓大幅起伏喘息着换气。');
+        push('respiration', 'strong', '呼吸又深又急，胸口大幅起伏着大口喘气。');
       } else if ((respRatePerMin ?? 0) >= 28 || (ventilationMlMin ?? 0) >= 28000) {
-        push('respiration', 'marked', '呼吸明显加深加快，正在大口喘气。');
+        push('respiration', 'marked', '呼吸明显加深加快，正大口喘着气。');
       } else {
-        push('respiration', 'mild', '呼吸比平时更深更沉，换气加快。');
+        push('respiration', 'mild', '呼吸比平时更深更沉，气息加快了些。');
       }
     }
   }
 
   if (severeHypotension || (palpitationMm ?? 0) >= 90) {
-    push('circulation', 'urgent', '心跳剧烈发慌、阵阵头晕眼前发黑，几乎站立不稳。');
+    push('circulation', 'urgent', '心跳猛烈发慌，一阵阵头晕眼前发黑，几乎站不稳。');
   } else {
     const palpBand = bandOf(palpitationMm);
-    if (palpBand === 3) push('circulation', 'strong', '心跳剧烈发慌、头晕乏力，感觉站不太稳。');
-    else if (palpBand === 2) push('circulation', 'marked', '觉得心跳有些乱或偏快，头部略微发沉。');
-    else if (palpBand === 1) push('circulation', 'mild', '隐约感觉到心跳比平时稍重或偏快一些。');
+    if (palpBand === 3) push('circulation', 'strong', '心跳猛烈发慌，阵阵头晕乏力，脚下发飘站不稳。');
+    else if (palpBand === 2) push('circulation', 'marked', '心跳有些发快发乱，头略微发沉。');
+    else if (palpBand === 1) push('circulation', 'mild', '隐约觉出心跳比平时更重、更快了些。');
     else if (!moderateOrHigherExercise && !sleeping && hr !== undefined && hr >= 100) {
-      push('circulation', 'mild', '安静状态下心跳偏快，胸口能感到清晰搏动。');
+      push('circulation', 'mild', '明明没怎么动，心跳却偏快，胸口一下下跳得很清晰。');
     }
   }
 
   const heatBand = bandOf(heatMm);
-  if (heatBand === 3) push('temperature', 'urgent', '浑身滚烫发昏，热得十分难受。');
-  else if (heatBand === 2) push('temperature', 'marked', '身上有些燥热冒温。');
-  else if (heatBand === 1) push('temperature', 'mild', '体表略感温热。');
+  if (heatBand === 3) push('temperature', 'urgent', '浑身滚烫发昏，热得难受。');
+  else if (heatBand === 2) push('temperature', 'marked', '身上有些燥热发烫。');
+  else if (heatBand === 1) push('temperature', 'mild', '皮肤微微有些温热。');
 
   const coldBand = bandOf(coldMm);
-  if (coldBand === 3) push('temperature', 'urgent', '浑身冰冷打颤，手脚僵硬发抖。');
-  else if (coldBand === 2) push('temperature', 'marked', '身上觉得有些发凉起鸡皮疙瘩。');
+  if (coldBand === 3) push('temperature', 'urgent', '浑身冰冷打颤，手脚发僵。');
+  else if (coldBand === 2) push('temperature', 'marked', '身上泛起凉意，起了层鸡皮疙瘩。');
   else if (coldBand === 1) push('temperature', 'mild', '皮肤隐约有一点凉意。');
 
   const skinPart = readPart(parts, 'skin');
@@ -648,7 +651,7 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       'temperature',
       'strong',
       activelySweating
-        ? '浑身被汗水浸湿粘腻，汗流个不停。'
+        ? '浑身被汗浸得湿透黏腻，汗水流个不停。'
         : '身上还是汗津津、湿漉漉的，潮意还没散透。',
     );
   } else if (sweatBand === 2) {
@@ -656,8 +659,8 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       'temperature',
       'marked',
       activelySweating
-        ? '后背和皮肤明显在出汗，有些潮湿黏腻。'
-        : '皮肤上还带着刚才出汗留下的潮意，正在慢慢退去。',
+        ? '后背和脖颈渗出不少汗，皮肤潮湿黏腻。'
+        : '皮肤上还带着刚才出汗留下的潮意，正慢慢散去。',
     );
   } else if (sweatBand === 1) {
     push(
@@ -665,78 +668,78 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       'mild',
       activelySweating
         ? '皮肤微微泛潮，渗出些许薄汗。'
-        : '皮肤还残留一点微凉的湿意。',
+        : '皮肤还残留着一点微凉的湿意。',
     );
   }
 
   const fatigueBand = bandOf(muscleFatigueMm);
-  if (fatigueBand === 3) push('fatigue', 'strong', '肌肉酸痛发软，四肢沉重疲乏得使不上力。');
-  else if (fatigueBand === 2) push('fatigue', 'marked', '四肢和躯干肌肉有些发酸发沉，感到疲累。');
-  else if (fatigueBand === 1) push('fatigue', 'mild', '肌肉略微有一点酸沉感。');
+  if (fatigueBand === 3) push('fatigue', 'strong', '肌肉酸痛发软，四肢沉得使不上力。');
+  else if (fatigueBand === 2) push('fatigue', 'marked', '四肢和腰背有些发酸发沉，泛起疲累感。');
+  else if (fatigueBand === 1) push('fatigue', 'mild', '肌肉略微有一点酸沉。');
 
   const hypoBand = bandOf(hypoglycemiaMm);
   if (hypoBand === 3) {
-    push('metabolism', 'urgent', '脑子发昏、手脚发软发慌、冒虚汗，整个人十分虚脱，急需补充糖分或进食。');
+    push('metabolism', 'urgent', '脑子发昏、手脚发软发抖，浑身冒虚汗，发虚得厉害。');
   } else if (hypoBand === 2) {
-    push('metabolism', 'marked', '觉得心慌发虚、精神有些发晃，急切想吃点有能量的东西。');
+    push('metabolism', 'marked', '心里发慌发虚，头微微发晕，馋着想吃点垫肚子的东西。');
   } else if (hypoBand === 1) {
-    push('metabolism', 'mild', '身体隐约有些发虚，精力略微跟不上。');
+    push('metabolism', 'mild', '身上隐约有些发虚，精力略微跟不上。');
   }
 
-  if ((hypocalcemiaMm ?? 0) >= 85) push('metabolism', 'urgent', '四肢与口周明显麻木抽紧。');
-  else if ((hypocalcemiaMm ?? 0) >= 65) push('metabolism', 'marked', '手脚指尖隐约有些发麻发紧。');
-  if ((hypercalcemiaMm ?? 0) >= 85) push('metabolism', 'urgent', '浑身极度沉重无力，精神混浊、恶心烦躁。');
+  if ((hypocalcemiaMm ?? 0) >= 85) push('metabolism', 'urgent', '四肢和嘴边麻木刺痛，肌肉一阵阵抽紧。');
+  else if ((hypocalcemiaMm ?? 0) >= 65) push('metabolism', 'marked', '指尖和嘴边隐隐有些发麻发紧。');
+  if ((hypercalcemiaMm ?? 0) >= 85) push('metabolism', 'urgent', '浑身沉重无力，脑子昏沉发懵、恶心烦躁。');
   else if ((hypercalcemiaMm ?? 0) >= 65) push('metabolism', 'marked', '浑身有些倦怠发沉，口干无力。');
 
   if (!startleStressShown) {
     const stressBand = bandOf(stressMm);
-    if (stressBand === 3) push('stress', 'strong', '心头焦躁紧绷得很，神经高度紧张，难以平静下来。');
-    else if (stressBand === 2) push('stress', 'marked', '心神有些紧绷发焦，感到明显压力。');
-    else if (stressBand === 1) push('stress', 'mild', '隐约有一点紧张感，心情不算完全放松。');
+    if (stressBand === 3) push('stress', 'strong', '心头焦躁紧绷得很，难以平静下来。');
+    else if (stressBand === 2) push('stress', 'marked', '心头紧绷发闷，带着明显的压迫感。');
+    else if (stressBand === 1) push('stress', 'mild', '心头略微有些发紧，不算完全放松。');
     else if (!sleeping && (hedonicCalmMm ?? 0) >= 50) {
       push(
         'stress',
         'steady',
         hedonicCalmMm >= 75
-          ? '身心格外舒畅愉悦，紧绷感消散得很快。'
+          ? '浑身格外舒畅愉悦，紧绷感散得很快。'
           : '神清气爽，心绪柔和放松。',
       );
     } else if (!sleeping && (rewardSatietyMm ?? 0) >= 65) {
-      push('stress', 'steady', '内心感到饱足惬意，渴望感明显平息下来。');
+      push('stress', 'steady', '心里泛起一阵饱足惬意，先前的馋念平息了下来。');
     }
   }
   if (!sleeping && (wantingMm ?? 0) >= 70) {
     if ((hungerMm ?? 0) >= 60) {
-      push('hunger', 'marked', '心里正涌起明显的进食渴求，很想吃点可口的东西。');
+      push('hunger', 'marked', '心里正涌起一阵馋意，很想吃点可口的东西。');
     } else if (!nsfwSexualEnabled) {
-      push('stress', 'marked', '心里升起一阵强烈的期待与渴求感，情绪跃跃欲试。');
+      push('stress', 'marked', '心头升起一阵强烈的期待与悸动，隐隐按捺不住。');
     }
   }
 
   const crampBand = bandOf(uterineCrampMm);
-  if (crampBand === 3) push('reproductive', 'strong', '小腹一阵阵绞痛得厉害，整个人直不起腰。');
-  else if (crampBand === 2) push('reproductive', 'marked', '下腹有些隐隐发坠发紧。');
+  if (crampBand === 3) push('reproductive', 'strong', '小腹一阵阵绞痛得厉害，痛得快直不起腰。');
+  else if (crampBand === 2) push('reproductive', 'marked', '下腹隐隐发坠发紧。');
   else if (crampBand === 1) push('reproductive', 'mild', '下腹略微有些沉胀发紧。');
 
   const bleedingMl = readNum(uterusPart, 'bleedingMl') ?? 0;
   if (bleedingMl > 0) {
-    push('reproductive', 'mild', '处于经期，下身有温热经血流出感，需留意更换护理用品。');
+    push('reproductive', 'mild', '正值经期，下身隐约有温热经血涌出的湿意。');
   }
   const ovaryPhase = typeof ovariesPart?.phase === 'string' ? ovariesPart.phase : undefined;
   if (ovaryPhase === 'ovulatory') {
-    push('reproductive', 'steady', '处于排卵窗口期，小腹一侧隐约有轻微牵扯感。');
+    push('reproductive', 'steady', '小腹一侧隐约传来一点轻微的牵扯酸胀感。');
   }
 
   if (nsfwSexualEnabled) {
     const uterineContractionMm = readMm(uterusPart, 'contractionMm') ?? 0;
     if (uterineContractionMm >= 50) {
-      push('reproductive', 'marked', '小腹深处伴随节律性收紧与收缩感。');
+      push('reproductive', 'marked', '小腹深处伴随一阵阵有节奏的收紧抽动。');
     } else if (uterineContractionMm >= 22) {
-      push('reproductive', 'mild', '下腹隐约传来轻微收缩紧绷感。');
+      push('reproductive', 'mild', '下腹隐约传来轻微的收紧发颤。');
     }
     const pelvicCongestionMm = readMm(uterusPart, 'pelvicCongestionMm') ?? 0;
     if (pelvicCongestionMm >= 55) {
-      push('reproductive', 'mild', '盆腔与下腹一阵温热充盈沉胀。');
+      push('reproductive', 'mild', '小腹深处和腿根一阵温热充盈、微微发胀。');
     }
   }
 
@@ -767,42 +770,42 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
         && (blockReason === 'below_threshold' || blockReason === 'refractory');
 
       if (ejaculatedMl > 0) {
-        push('sexual', 'strong', '刚经历过强烈的射精排出，下身阵阵抽动后随之松弛下来。');
+        push('sexual', 'strong', '刚经历过一阵强烈的射精释放，下身阵阵抽动后渐渐松弛下来。');
       }
       if (phase === 'orgasm') {
-        push('sexual', 'strong', '体内正经历强烈的快感波峰，感官高度集中，呼吸紊乱。');
+        push('sexual', 'strong', '一阵强烈的快感波浪席卷全身，感官发烫发颤，呼吸彻底乱了节奏。');
       } else if (phase === 'refractory') {
-        push('sexual', 'mild', '处于高潮过后的余韵与不应期，身体慵懒微热，反应趋于平缓。');
+        push('sexual', 'mild', '高潮过后的余韵还没散，周身慵懒发软、微微发热，感官暂时钝缓了下来。');
       } else if (phase === 'resolution') {
         if (afterglowMm >= 35) {
           push('sexual', 'mild', '兴奋退潮后温热余韵尚存，呼吸渐缓、周身松软舒适。');
         } else if ((arousalMm ?? 0) >= 65) {
-          push('sexual', 'mild', '方才的燥热余波尚未完全平息，感官仍有些敏锐。');
+          push('sexual', 'mild', '方才的燥热余波还没完全平息，感官仍有些敏锐发烫。');
         } else if ((arousalMm ?? 0) >= 25) {
-          push('sexual', 'mild', '刚才积起的温热敏感正在慢慢回落散去。');
+          push('sexual', 'mild', '刚才积起的温热与敏感正慢慢回落散去。');
         }
       } else if (phase === 'plateau' || (arousalMm ?? 0) >= 85) {
         if ((arousalMm ?? 0) >= 75) {
-          push('sexual', 'strong', '体内翻涌着炽热而饱满的冲动，敏感得仿佛临近顶点，随时可能推过去。');
+          push('sexual', 'strong', '体内翻涌着炽热饱满的冲动，敏感得仿佛临近顶点，一触即发。');
         } else {
-          push('sexual', 'marked', '兴奋已积蓄成饱满紧绷的高台，局部阵阵发麻发紧。');
+          push('sexual', 'marked', '燥热与紧绷已经积蓄到饱满紧实，敏锐处阵阵发麻发紧。');
         }
       } else if (phase === 'excitement' || (arousalMm ?? 0) >= 65) {
         if ((arousalMm ?? 0) >= 45) {
-          push('sexual', 'marked', '明显的燥热与悸动在蔓延，感官变得相当敏锐。');
+          push('sexual', 'marked', '阵阵燥热与悸动在蔓延，感官变得相当敏锐。');
         } else if ((arousalMm ?? 0) >= 25) {
-          push('sexual', 'mild', '体内的温热和躁动感正在稳步爬升，敏感度逐渐加深。');
+          push('sexual', 'mild', '体内的温热与躁动正一点点往上涌，触感越来越敏感。');
         } else {
-          push('sexual', 'mild', '身体刚刚泛起一点轻热与敏感的悸动，唤起才刚开始蓄积。');
+          push('sexual', 'mild', '身上刚刚泛起一点轻热与酥麻悸动，敏感才刚开始化开。');
         }
       } else if ((arousalMm ?? 0) >= 40) {
-        push('sexual', 'mild', '隐约有一点温热悸动的感觉。');
+        push('sexual', 'mild', '隐约泛起一点温热悸动。');
       } else if ((libidoMm ?? 0) >= 85) {
-        push('sexual', 'strong', '体内的欲求感很强，容易泛起冲动。');
+        push('sexual', 'strong', '心底和身子里涌起很强的欲念，动不动就泛起冲动。');
       } else if ((libidoMm ?? 0) >= 65) {
-        push('sexual', 'marked', '隐约有些欲念浮动。');
+        push('sexual', 'marked', '隐约有些欲念在心底浮动。');
       } else if ((libidoMm ?? 0) >= 45) {
-        push('sexual', 'mild', '心底隐约浮现温热渴望。');
+        push('sexual', 'mild', '心底隐约浮现一丝温热渴望。');
       }
 
       if (recentBlockedOrgasm) {
@@ -810,8 +813,8 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
           'sexual',
           'mild',
           blockReason === 'refractory'
-            ? '刚才试图再推一次高潮，但身体仍处在不应余缓期里，没能立刻叠上去。'
-            : '刚才试着往顶点推了一下，但目前的唤起火候还不够深，没能跨过释放门槛。',
+            ? '刚才试着再往顶点推，但高潮后的余缓倦意还没退去，一时蓄不起劲。'
+            : '刚才试着往顶点推，但体内的燥热与敏锐还不够深，没能跨过去。',
         );
       }
     }
@@ -827,19 +830,19 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
 
       const mammaryBand = bandOf(mammaryFullnessMm);
       if (ejectedMilkMl > 0) {
-        push('mammary', 'mild', '正在顺利排乳，温热乳汁涌出后胸部胀重感明显舒缓。');
+        push('mammary', 'mild', '温热乳汁正顺畅涌出，胸部的胀重感随之松快了许多。');
       } else if (pendingEjectionCount > 0) {
-        push('mammary', 'mild', '胸部正承受持续的刺激与牵拉感，伴随隐约发麻的排乳前兆。');
+        push('mammary', 'mild', '胸部伴随持续的牵拉刺激，深处泛起一阵发麻发涨的涌乳前兆。');
       } else if (mammaryBand === 3) {
-        push('mammary', 'strong', '胸部胀痛沉重得十分明显。');
+        push('mammary', 'strong', '胸部胀痛沉重得厉害。');
       } else if (mammaryBand === 2) {
-        push('mammary', 'marked', '胸口觉得有些发胀沉重。');
+        push('mammary', 'marked', '胸部有些发胀发沉。');
       } else if (mammaryBand === 1) {
-        push('mammary', 'mild', '胸部略微有一点发胀感。');
+        push('mammary', 'mild', '胸部略微有一点发胀。');
       } else if (galactorrhea) {
         push('mammary', 'mild', '乳头偶尔渗出少许稀薄乳汁。');
       } else if (mammaryLactating) {
-        push('mammary', 'steady', '胸部有温和产乳充实感，目前没有发胀不适。');
+        push('mammary', 'steady', '胸部带着温和的充实感，目前没有发胀不适。');
       }
     }
   }
@@ -855,12 +858,19 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
     const rawText = (item.urgent || band >= 3)
       ? (item.wakeText ?? item.contextText)
       : item.contextText;
-    push(item.partId, level, sanitizeNoDigits(rawText, '身体该部位出现明显异样感受。'));
+    push(item.partId, level, sanitizeNoDigits(rawText, '这处部位泛起明显的异样感。'));
   }
 
   const esophagealChokingMm = readMm(readPart(parts, 'esophagus'), 'chokingMm') ?? 0;
   if (esophagealChokingMm >= 70) {
-    push('discomfort', bandOf(esophagealChokingMm) >= 3 ? 'strong' : 'marked', '咽喉和胸口深处隐约有些闷堵不适。');
+    const chokingBand = bandOf(esophagealChokingMm);
+    push(
+      'discomfort',
+      chokingBand >= 3 ? 'strong' : 'marked',
+      chokingBand >= 3
+        ? '咽喉和胸口深处卡着一阵明显的闷堵哽咽感。'
+        : '咽喉和胸口深处隐约有些闷堵发紧。',
+    );
   }
 
   feelings.sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level]);
@@ -876,48 +886,48 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
 
 function steadyMessageForArea(area, { sleeping, exercising, nsfwSexualEnabled, nsfwLactationEnabled }) {
   switch (area) {
-    case 'hunger': return '胃部舒缓平稳，既不饿也不撑。';
-    case 'thirst': return '口腔湿润，目前不觉得口渴。';
-    case 'urinary': return '膀胱轻松，目前没有明显尿意。';
-    case 'bowel': return '腹部轻松，目前没有便意。';
+    case 'hunger': return '胃里舒坦安稳，不饿也不撑。';
+    case 'thirst': return '嘴里温润，不觉得口渴。';
+    case 'urinary': return '小腹轻松，没有尿意。';
+    case 'bowel': return '肚子轻松，没有便意。';
     case 'respiration': return '呼吸顺畅平稳，胸口轻松。';
     case 'circulation':
       return exercising
-        ? '活动时心跳有力地加快，循环平稳。'
-        : '心跳平稳有力，没有心慌或头晕的感觉。';
-    case 'temperature': return '体温适中，皮肤干爽舒适，不冷也不热。';
-    case 'sleep': return sleeping ? '正在安稳睡眠中。' : '头脑清醒，目前不困。';
+        ? '活动时心跳有力地加快，节奏稳当。'
+        : '心跳平稳有力，没有心慌或头晕。';
+    case 'temperature': return '身上暖凉正好，皮肤干爽舒适，不冷也不热。';
+    case 'sleep': return sleeping ? '正安稳睡着。' : '头脑清醒，眼下不困。';
     case 'activity':
-      return exercising ? '正在进行体力活动。' : '目前处于静息状态，没有在进行体力活动。';
-    case 'fatigue': return '四肢肌肉轻松有力，没有酸痛疲乏感。';
-    case 'metabolism': return '精力平稳，没有头晕发虚或低血糖乏力感。';
-    case 'stress': return '神情平缓放松，没有紧张焦虑感。';
-    case 'discomfort': return '目前没有明显的呛咳、梗堵或躯体不适感。';
-    case 'reproductive': return '下腹平稳舒适，没有坠胀或绞痛感。';
+      return exercising ? '身子正在活动着。' : '身子正歇着，没在费力活动。';
+    case 'fatigue': return '四肢轻松有力，没有酸痛发沉。';
+    case 'metabolism': return '精力平稳踏实，没有发虚或头晕乏力。';
+    case 'stress': return '心绪平缓放松，没有发紧或焦躁。';
+    case 'discomfort': return '身上舒坦，没有呛咳、闷堵或其他不适。';
+    case 'reproductive': return '下腹平稳舒适，没有坠胀或绞痛。';
     case 'sexual':
       return nsfwSexualEnabled
-        ? '当前处于平静休息状态，没有明显的兴奋或悸动。'
+        ? '身子平静松弛，没有明显的躁动或悸动。'
         : '该感知功能当前未开启。';
     case 'mammary':
       return nsfwLactationEnabled
-        ? '胸部感觉轻松平稳，没有明显发胀。'
+        ? '胸部轻松平稳，没有发胀。'
         : '该感知功能当前未开启。';
     case 'nsfw':
       return nsfwSexualEnabled || nsfwLactationEnabled
-        ? '当前处于平静休息状态，没有明显的兴奋或胀痛感。'
+        ? '身子平静松弛，没有明显的躁动或胀痛。'
         : '该感知功能当前未开启。';
     default:
-      return '这个部位目前感觉平稳，没有明显异样。';
+      return '这处目前感觉平稳，没有明显异样。';
   }
 }
 
 function buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted }) {
   if (feelings.length === 0) {
     return status === 'sleeping'
-      ? '当前正在安稳睡眠中，身体各方面感受平稳舒适。'
+      ? '正安稳睡着，全身舒缓平稳。'
       : exercising
-        ? '当前正在进行体力活动，其余身体感受平稳。'
-        : '当前清醒静息，身体各方面感受平稳舒适。';
+        ? '身子正在活动着，其余感受平稳。'
+        : '清醒放松，周身舒坦，没有明显不适。';
   }
   if (isTargeted) {
     return feelings.map((item) => item.feeling).join(' ');
@@ -926,12 +936,9 @@ function buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted }
   if (sleeping) {
     const hasSleepEntry = feelings.some((item) => item.area === 'sleep');
     const body = phrases.join('；');
-    return hasSleepEntry ? `${body}。` : `当前正在睡眠中；${body}。`;
+    return hasSleepEntry ? `${body}。` : `正睡着；${body}。`;
   }
-  if (exercising) {
-    return `${phrases.join('；')}。`;
-  }
-  return `当前清醒静息；${phrases.join('；')}。`;
+  return `${phrases.join('；')}。`;
 }
 
 export function buildBodyFeelingsSummary(
@@ -1003,7 +1010,7 @@ export function buildBodyFeelingsSummary(
   if (!mappedArea || mappedArea === 'all') {
     const summary = sanitizeNoDigits(
       buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted: false }),
-      '当前身体状态平稳。',
+      '浑身平稳舒坦。',
     );
     return {
       status,
@@ -1039,7 +1046,7 @@ export function buildBodyFeelingsSummary(
         matched = [{
           area: 'discomfort',
           level: bandToLevel(bandOf(interoDiscomfortMm)),
-          feeling: sanitizeNoDigits('身体正因过饱、憋闷、缺水或局部疼痛而明显不适。'),
+          feeling: sanitizeNoDigits('身上泛起一阵说不清具体来处的闷胀不适。'),
         }];
       }
     } else {
@@ -1075,7 +1082,7 @@ export function buildBodyFeelingsSummary(
     feelings: matched,
     summary: sanitizeNoDigits(
       buildSummaryLine(status, matched, { sleeping, exercising, isTargeted: true }),
-      '当前该部位有明显感受。',
+      '这处目前有明显感受。',
     ),
   };
 }
@@ -1093,7 +1100,7 @@ export function formatBodyFeelingsContext(
     active,
   });
   if (result.status === 'dormant' || result.status === 'paused') return '';
-  return sanitizeNoDigits(`[身体背景感受] ${result.summary}`, '[身体背景感受] 当前状态平稳。');
+  return sanitizeNoDigits(`[身体背景感受] ${result.summary}`, '[身体背景感受] 浑身平稳舒坦。');
 }
 
 function renderJson(_args, value) {
