@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createBody } from '../gateway/creation.js';
+import {
+  buildControlCreationSpec,
+  defaultLowResponseCreationPath,
+  defaultScenarioPath,
+  repoRoot,
+  runM6Comparison,
+} from '../tools/verify-m6-insulin-response.mjs';
+
+function makeTempDir(t) {
+  const base = join(tmpdir(), 'dsh-body');
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, 'm6-test.'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function readJson(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+test('default body manifest and liver/muscle insulin sensitivity defaults remain untouched', () => {
+  const defaultManifest = readJson(join(repoRoot, 'body-modules.json'));
+  const lowCreate = readJson(defaultLowResponseCreationPath);
+  const lowPresetDir = dirname(defaultLowResponseCreationPath);
+  const liverParams = readJson(join(repoRoot, 'organs', 'human-organs', 'liver', 'glycogen.parameters.json'));
+  const muscleParams = readJson(join(repoRoot, 'organs', 'human-organs', 'skeletal-muscle', 'glucose-uptake.parameters.json'));
+
+  assert.deepEqual(
+    lowCreate.startupScripts.map((entry) => resolve(lowPresetDir, entry)),
+    (defaultManifest.startupScripts ?? []).map((entry) => resolve(repoRoot, entry)),
+  );
+  assert.deepEqual(
+    lowCreate.scripts.map((entry) => resolve(lowPresetDir, typeof entry === 'string' ? entry : entry.path)),
+    defaultManifest.scripts.map((entry) => resolve(repoRoot, typeof entry === 'string' ? entry : entry.path)),
+  );
+  assert.deepEqual(lowCreate.profile, { weightKg: 75, heightCm: 170 });
+  assert.deepEqual(lowCreate.parameters, {
+    'liver.insulinSensitivity': 0.125,
+    'muscleGlucose.insulinSensitivity': 0.25,
+  });
+
+  const defaultLiverSensitivity = liverParams.parameters.find((p) => p.id === 'liver.insulinSensitivity');
+  const defaultMuscleSensitivity = muscleParams.parameters.find((p) => p.id === 'muscleGlucose.insulinSensitivity');
+  assert.equal(defaultLiverSensitivity?.value, 0.5);
+  assert.equal(defaultLiverSensitivity?.status, 'design');
+  assert.equal(defaultMuscleSensitivity?.value, 1);
+  assert.equal(defaultMuscleSensitivity?.status, 'design');
+  assert.equal(defaultManifest.scripts.length, 46);
+});
+
+test('low-insulin-response preset creates v3 checkpoint with identical initial state and expected parameter diff', async (t) => {
+  const dir = makeTempDir(t);
+  const controlCreatePath = join(dir, 'control.body-create.json');
+  const controlStatePath = join(dir, 'control.body-state.json');
+  const lowStatePath = join(dir, 'low.body-state.json');
+  const controlSpec = buildControlCreationSpec(dir);
+
+  writeFileSync(controlCreatePath, JSON.stringify(controlSpec, null, 2));
+
+  const controlCreated = await createBody({ creationPath: controlCreatePath, statePath: controlStatePath });
+  const lowCreated = await createBody({ creationPath: defaultLowResponseCreationPath, statePath: lowStatePath });
+
+  assert.equal(controlCreated.moduleIds.length, 46);
+  assert.deepEqual(lowCreated.moduleIds, controlCreated.moduleIds);
+
+  const controlCheckpoint = readJson(controlStatePath);
+  const lowCheckpoint = readJson(lowStatePath);
+  assert.deepEqual(lowCheckpoint.snapshot.parts, controlCheckpoint.snapshot.parts);
+  assert.deepEqual(lowCheckpoint.bodyDefinition.parameters, {
+    'liver.insulinSensitivity': 0.125,
+    'muscleGlucose.insulinSensitivity': 0.25,
+  });
+});
+
+test('M6 360-minute standard 75g meal comparison diverges with mass conservation and documents hepatic output boundary', async () => {
+  const result = await runM6Comparison({ scenarioPath: defaultScenarioPath, durationMin: 360 });
+  const recorded = readJson(join(repoRoot, 'scenarios', 'm6-standard-meal-75g.result.json'));
+
+  assert.equal(result.initialStateIdentical, true);
+  assert.equal(result.moduleCount, 46);
+  assert.deepEqual(result.parameterDiff, {
+    'liver.insulinSensitivity': { control: 0.5, lowResponse: 0.125 },
+    'muscleGlucose.insulinSensitivity': { control: 1, lowResponse: 0.25 },
+  });
+
+  const { control, lowResponse } = result.arms;
+  assert.ok(control.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(lowResponse.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(control.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+  assert.ok(lowResponse.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+
+  // Higher and delayed postprandial glucose curve in the low insulin sensitivity preset
+  assert.ok(lowResponse.summary.glucose.peakMgDl > control.summary.glucose.peakMgDl);
+  assert.ok(lowResponse.summary.glucose.peakMin > control.summary.glucose.peakMin);
+  assert.ok(lowResponse.summary.glucose.twoHourMgDl > control.summary.glucose.twoHourMgDl);
+  assert.ok(lowResponse.summary.glucose.iAuc0to180MgMinDl > control.summary.glucose.iAuc0to180MgMinDl);
+  assert.ok(lowResponse.summary.glucose.iAuc0to360MgMinDl > control.summary.glucose.iAuc0to360MgMinDl);
+
+  // Compensatory insulin increase (intact pancreas response)
+  assert.ok(lowResponse.summary.insulin.peakPmolL > control.summary.insulin.peakPmolL);
+  assert.ok(lowResponse.summary.insulin.iAuc0to360PmolMinL > control.summary.insulin.iAuc0to360PmolMinL);
+
+  // Lower insulin-stimulated muscle glucose uptake and hepatic glycogen storage
+  assert.ok(lowResponse.summary.muscle.cumulativeUptakeG < control.summary.muscle.cumulativeUptakeG);
+  assert.ok(lowResponse.summary.muscle.uptake0to180G < control.summary.muscle.uptake0to180G);
+  assert.ok(lowResponse.summary.muscle.netGlycogenGainG < control.summary.muscle.netGlycogenGainG);
+  assert.ok(lowResponse.summary.liver.cumulativeStorageG < control.summary.liver.cumulativeStorageG);
+  assert.ok(lowResponse.summary.liver.storage0to180G < control.summary.liver.storage0to180G);
+
+  // Documented current model boundary: liver.outputG depends on hyperglycemia, not insulin/liver.insulinSensitivity
+  assert.ok(lowResponse.summary.liver.cumulativeOutputG <= control.summary.liver.cumulativeOutputG);
+
+  // Saved result file matches reproducible run exactly
+  assert.deepEqual(result.comparison, recorded.comparison);
+  assert.deepEqual(result.arms.control.summary, recorded.arms.control.summary);
+  assert.deepEqual(result.arms.lowResponse.summary, recorded.arms.lowResponse.summary);
+});
+
+test('M6 low-response parameters persist identically across a mid-meal Gateway stop and restart', async () => {
+  const continuous = await runM6Comparison({ scenarioPath: defaultScenarioPath, durationMin: 180 });
+  const restarted = await runM6Comparison({
+    scenarioPath: defaultScenarioPath,
+    durationMin: 180,
+    restartAtMinute: 60,
+  });
+
+  assert.deepEqual(restarted.comparison, continuous.comparison);
+  assert.deepEqual(restarted.arms.lowResponse.summary, continuous.arms.lowResponse.summary);
+  assert.deepEqual(restarted.arms.lowResponse.timeSeries, continuous.arms.lowResponse.timeSeries);
+});

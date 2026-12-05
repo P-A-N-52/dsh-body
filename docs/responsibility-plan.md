@@ -89,6 +89,7 @@
 | 待实机验收 | 真实 DSH 长时运行 | 在当前版本观察多分钟定时通知，完成尿意提醒、显式排尿和重启补算的闭环，记录宿主投递与回执。用真实在线模型重测自然语言饮食、运动估算准确率和延迟。 [宿主验收口径](./gateway-and-scripts.md) · [尿意提醒计划](./superpowers/plans/2026-11-22-urinary-notification.md) |
 | 已实现并通过 Gateway 回归 | 仿真注射首版 | 普通水糖配对支持 `inject_fluid`，验证了载液与葡萄糖当轮入账、非法载荷、重复提交、缺少配对和失败后重启。 [使用方法](./gateway-and-scripts.md#选配仿真注射) |
 | 已通过 Gateway 回放 | 已建立泌乳的维持与停止 | 两组各跑 4,320 轮，逐轮核对水、乳汁库存和葡萄糖账，重启后首个待排乳会话只结算一次。 [运行命令](../organs/human-organs/mammary-glands/README.md#在仿真中维持泌乳) |
+| 已实现并通过 Gateway 回归 | M6 低胰岛素响应对照首版 | 提供可选低响应预设 [`organs/presets/low-insulin-response`](../organs/presets/low-insulin-response/README.md)、75 g 标准餐对照脚本 [`verify-m6-insulin-response.mjs`](../tools/verify-m6-insulin-response.mjs) 及 Gateway 回归，默认身体不变；仍缺肝输出胰岛素直接抑制与餐后肠促胰素放大。 [M6 结果与肠促胰素最小范围](./2026-12-06-m6-comparison-and-incretin-scope.md) |
 
 ### 仿真注射
 
@@ -107,6 +108,6 @@
 以下取舍是后续立项建议。
 
 - **做**。优先补动作字段描述和只读观测。复用 Gateway 已有的状态、历史与动作回执，为浏览器数据页补字段目录和动作列表，先用同一仿真时间轴对照排乳或排尿的动作与读数。 [前端草案](./2026-12-01-frontend-architecture-survey-and-design-draft.md)
-- **做**。以现有胰岛素作用参数做一份低响应对照预设，给两具身体同样的餐，比较血糖和靶器官响应。场景覆盖和参数取值先按 `design` 登记。 [肝糖原模块](../organs/human-organs/liver/glycogen.ts) · [肌肉葡萄糖摄取](../organs/human-organs/skeletal-muscle/glucose-uptake-core.ts) · [基础病路线图](./virtual-body.md#后续里程碑m5m7)
+- **已落首版对照，下一步做最小闭环。** M6 可选低胰岛素响应对照预设与 75 g 标准餐 Gateway 对比已落地（见 [`2026-12-06-m6-comparison-and-incretin-scope.md`](./2026-12-06-m6-comparison-and-incretin-scope.md)），同时实测定位到 `liver.outputG` 缺 `insulinPmolL` 抑制与胰腺缺肠促胰素放大两项闭环缺口；餐后肠促胰素（GLP-1/GIP/CCK）最小范围已规划，RAAS/T3/骨化三醇-磷/GnRH 均已在 [`organ-hormone-signal-matrix.md`](./organ-hormone-signal-matrix.md#重点激素与人体数据缺口逐项登记当前实现-vs-规划边界) 分项登记缺口。 [肝糖原模块](../organs/human-organs/liver/glycogen.ts) · [肌肉葡萄糖摄取](../organs/human-organs/skeletal-muscle/glucose-uptake-core.ts) · [基础病路线图](./virtual-body.md#后续里程碑m5m7)
 - **暂缓**。完整病况引擎、单身多会话、分时输注、电解质、针筒库存及泌乳的产后阶段。等有明确的使用场景、字段消费者和可检验的结算边界再拆任务。 [病况路线图](./virtual-body.md#后续里程碑m5m7) · [会话边界讨论](./2026-11-27-session-isolation-open-questions.md)
 - **不做**。给注射开放任意药名到即时生理状态的映射，或为没有消费者的内容物新建隔室。真实药理和临床给药方案超出这个仿真动作的建模范围。

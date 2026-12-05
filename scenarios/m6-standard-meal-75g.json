@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "m6-standard-meal-75g",
+  "source": null,
+  "note": "M6 标准混合餐对照场景（design）：500 mL、500 kcal（能量密度 1.0 kcal/mL）、75 g 可消化碳水、mixed 餐型、10 min 进食，用于默认成人身体与可选低胰岛素响应预设的 360 min 餐后同初态对比；剂量尺度参考 75 kg 成人 1.0 g/kg 葡萄糖负载与常见 75 g 口服碳水负荷，非对某一篇临床实验的拟合或复现。",
+  "protocol": {
+    "fasted": true,
+    "actions": [
+      {
+        "atMin": 0,
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 500,
+        "carbohydrateG": 75,
+        "mealKind": "mixed",
+        "durationMin": 10
+      }
+    ]
+  },
+  "baseline": {},
+  "observe": {
+    "atMin": [0, 10, 20, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240, 300, 360],
+    "signals": [
+      "glucose.concentrationMgDl",
+      "glucose.excessMassG",
+      "glucose.disposedGlucoseG",
+      "pancreasEndocrine.insulinPmolL",
+      "pancreasEndocrine.glucagonRelative",
+      "liver.outputG",
+      "liver.storageRequestG",
+      "liver.storageG",
+      "liver.glycogenG",
+      "muscleGlucose.uptakeRequestG",
+      "muscleGlucose.uptakeG",
+      "muscleHead.glycogenG",
+      "muscleTrunk.glycogenG",
+      "muscleLimbs.glycogenG",
+      "kidneyGluconeogenesis.glucoseOutputG",
+      "kidneyGlucose.excretedGlucoseG"
+    ]
+  },
+  "expected": {}
+}
