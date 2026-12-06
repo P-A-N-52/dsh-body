@@ -10,3 +10,10 @@ body-state.json.tmp
 # NSFW 包本地安装链接（M55 双模式：clone dsh-body-nsfw 后放入，主仓不跟踪包内容）
 /body-modules-nsfw.json
 /organs/human-organs/sexual-response
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
