@@ -433,6 +433,24 @@
       "range": [0, 1],
       "source": null,
       "note": "明显困倦（超过起效阈值部分）对主观性欲的温和扣减斜率（100 mm 极困时约扣 11.25 mm；design，非人体拟合斜率）"
+    },
+    {
+      "id": "interoception.libido.ovarianEstradiolLagHalfTimeHours",
+      "unit": "h",
+      "value": 24,
+      "status": "design",
+      "range": [0, 168],
+      "source": "SRC-RONEY-2013",
+      "note": "卵巢雌二醇（E2）对主观性欲影响的一阶平滑滞后半时（design 初始值，仅取 Roney & Simmons 2013 自然周期 1–2 天滞后方向启发，不冒充已验证的人体固定时间常数；0 表示无滞后即时跟随）"
+    },
+    {
+      "id": "interoception.libido.ovarianProgesteroneLagHalfTimeHours",
+      "unit": "h",
+      "value": 18,
+      "status": "design",
+      "range": [0, 168],
+      "source": "SRC-RONEY-2013",
+      "note": "卵巢孕酮（P4）对主观性欲抑制的一阶平滑滞后半时（design 初始值，仅取 Roney & Simmons 2013 当日至前 1–2 天负向滞后方向启发，不冒充已验证的人体固定时间常数；0 表示无滞后即时跟随）"
     }
   ]
 }

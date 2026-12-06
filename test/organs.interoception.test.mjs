@@ -24,6 +24,8 @@ const BASELINE = {
   sleepinessMm: 0,
   dryMouthMm: 0,
   libidoMm: 0,
+  ovarianEstradiolLaggedPmolL: null,
+  ovarianProgesteroneLaggedNmolL: null,
   bowelUrgencyMm: 0,
   heatMm: 0,
   coldMm: 0,
@@ -112,6 +114,8 @@ test('interoception exports the organ module contract', () => {
     sleepinessMm: { unit: 'mm', mode: 'absolute' },
     dryMouthMm: { unit: 'mm', mode: 'absolute' },
     libidoMm: { unit: 'mm', mode: 'absolute' },
+    ovarianEstradiolLaggedPmolL: { unit: 'pmol/L', mode: 'absolute' },
+    ovarianProgesteroneLaggedNmolL: { unit: 'nmol/L', mode: 'absolute' },
     bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
     heatMm: { unit: 'mm', mode: 'absolute' },
     coldMm: { unit: 'mm', mode: 'absolute' },
@@ -1488,4 +1492,97 @@ test('marked sleepiness gently lowers subjective libido without affecting mild d
   assertClose(extreme.libidoMm, 50 - 0.25 * (100 - 55), 'extreme sleepiness penalty stays bounded at 11.25 mm');
   assert.ok(extreme.libidoMm > 35, 'gentle penalty does not crush libido to zero');
   assert.equal(extreme.sexualArousalMm, 0, 'sleepiness libido modulation never creates arousal');
+});
+
+test('ovarian E2/P4 smooth lag hydrates legacy saves, avoids instantaneous jumps, reaches steady state, and keeps non-ovarian paths null', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // Neutral and male paths leave lagged ovarian fields null.
+  const neutral = round({});
+  assert.equal(neutral.ovarianEstradiolLaggedPmolL, null);
+  assert.equal(neutral.ovarianProgesteroneLaggedNmolL, null);
+
+  const male = round({ testes: { testosteroneRelative: 1 } });
+  assert.equal(male.ovarianEstradiolLaggedPmolL, null);
+  assert.equal(male.ovarianProgesteroneLaggedNmolL, null);
+  assert.equal(male.libidoMm, 50);
+
+  // Legacy female checkpoint without lagged fields hydrates cleanly to current E2/P4 (no dip to 0).
+  const hydrated = round({
+    ovaries: { estradiolPmolL: 160, progesteroneNmolL: 1.0 },
+  });
+  assert.equal(hydrated.ovarianEstradiolLaggedPmolL, 160);
+  assert.equal(hydrated.ovarianProgesteroneLaggedNmolL, 1.0);
+  const expectedBase = 20 + 48 * Math.pow((160 - 120) / 700, 0.75);
+  assertClose(hydrated.libidoMm, expectedBase, 'first ovarian round hydrates directly without jump');
+
+  // Sudden step in E2/P4 on the next 1-min round moves smoothly without instantaneous jump.
+  const step1Min = round({
+    interoception: hydrated,
+    ovaries: { estradiolPmolL: 900, progesteroneNmolL: 40 },
+    dt: 60,
+  });
+  const expectedE2OneMin = 900 + (160 - 900) * Math.pow(0.5, (1 / 60) / 24);
+  const expectedP4OneMin = 40 + (1.0 - 40) * Math.pow(0.5, (1 / 60) / 18);
+  assertClose(step1Min.ovarianEstradiolLaggedPmolL, expectedE2OneMin, 'E2 moves smoothly over 1 min');
+  assertClose(step1Min.ovarianProgesteroneLaggedNmolL, expectedP4OneMin, 'P4 moves smoothly over 1 min');
+  assert.ok(Math.abs(step1Min.libidoMm - hydrated.libidoMm) < 0.25, 'no instantaneous libido jump on hormone step');
+
+  // Exact half-time verification: 24 h moves E2 halfway; 18 h moves P4 halfway.
+  const after24h = round({
+    interoception: hydrated,
+    ovaries: { estradiolPmolL: 900, progesteroneNmolL: 1.0 },
+    dt: 24 * 3600,
+  });
+  assertClose(after24h.ovarianEstradiolLaggedPmolL, (160 + 900) / 2, 'E2 reaches exact midpoint at 24 h');
+
+  const after18h = round({
+    interoception: hydrated,
+    ovaries: { estradiolPmolL: 160, progesteroneNmolL: 41.0 },
+    dt: 18 * 3600,
+  });
+  assertClose(after18h.ovarianProgesteroneLaggedNmolL, (1.0 + 41.0) / 2, 'P4 reaches exact midpoint at 18 h');
+
+  // Steady-state fixed point under constant E2/P4 stays unchanged.
+  const steady = round({
+    interoception: { ovarianEstradiolLaggedPmolL: 700, ovarianProgesteroneLaggedNmolL: 12 },
+    ovaries: { estradiolPmolL: 700, progesteroneNmolL: 12 },
+    dt: 60,
+  });
+  assertClose(steady.ovarianEstradiolLaggedPmolL, 700, 'E2 steady state is fixed point');
+  assertClose(steady.ovarianProgesteroneLaggedNmolL, 12, 'P4 steady state is fixed point');
+
+  // Zero lag half-time acts as an explicit lag-off switch; negative half-time is rejected.
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.libido.ovarianEstradiolLagHalfTimeHours': 0,
+      'interoception.libido.ovarianProgesteroneLagHalfTimeHours': 0,
+    },
+  });
+  const instantMod = await import('../organs/human-organs/brain/interoception.ts?ovarian-lag-zero');
+  let instantWritten;
+  instantMod.heartbeat({
+    read: (partId) => {
+      if (partId === 'interoception') return hydrated;
+      if (partId === 'ovaries') return { estradiolPmolL: 900, progesteroneNmolL: 40 };
+      return undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 120,
+    write: (next) => { instantWritten = next; },
+  });
+  assert.equal(instantWritten.ovarianEstradiolLaggedPmolL, 900);
+  assert.equal(instantWritten.ovarianProgesteroneLaggedNmolL, 40);
+
+  for (const [paramId, tag] of [
+    ['interoception.libido.ovarianEstradiolLagHalfTimeHours', 'neg-e2'],
+    ['interoception.libido.ovarianProgesteroneLagHalfTimeHours', 'neg-p4'],
+  ]) {
+    setWorkerParameterConfig({ parameters: { [paramId]: -1 } });
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?ovarian-lag-${tag}`),
+      new RegExp(`${paramId.replaceAll('.', '\\.')}.*finite non-negative number`),
+    );
+  }
 });

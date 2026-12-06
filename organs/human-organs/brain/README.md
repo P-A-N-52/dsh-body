@@ -168,6 +168,8 @@
 | `interoception.libido.maleHillCoefficient` | `3` | `1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
 | `interoception.libido.sleepinessOnsetMm` | `55` | `mm` | `design` | 无 | — |
 | `interoception.libido.sleepinessPenaltyGain` | `0.25` | `mm/mm` | `design` | 无 | — |
+| `interoception.libido.ovarianEstradiolLagHalfTimeHours` | `24` | `h` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.libido.ovarianProgesteroneLagHalfTimeHours` | `18` | `h` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
 
 </details>
 
@@ -409,7 +411,9 @@
 | `urinaryUrgency` | `mm` | 尿意的 0–100 mm 代理；由轮初 `bladder.volumeMl` 归一化 |
 | `discomfort` | `mm` | 不适的 0–100 mm 代理；七个感受（饥饿、饱满、口渴、尿意、子宫痉挛、乳腺胀奶、食管呛咳）超过 70 mm 舒适区后的强度取最大值 |
 | `sexualArousalMm` | `mm` | 性反应周期的唤醒读数 0–100 mm；把 `sexualResponse.arousalMm` 原样钳位后读出，不是性欲、情绪或生殖器测量 |
-| `libidoMm` | `mm` | 性欲的 0–100 mm 代理。由性激素基线、奖赏驱动、可选 DLC 上一轮发布的 `sexualDesire.cueDesireMm` 与饱足、催乳素及身体不适的抑制共同决定。受 `nsfwSexual` 门控，适用范围为身体仿真。 |
+| `libidoMm` | `mm` | 性欲的 0–100 mm 代理。由性激素基线（女性路径经一阶平滑滞后 E2/P4）、奖赏驱动、可选 DLC 上一轮发布的 `sexualDesire.cueDesireMm` 与饱足、催乳素、身体不适、应激及明显困倦的抑制共同决定。受 `nsfwSexual` 门控，适用范围为身体仿真。 |
+| `ovarianEstradiolLaggedPmolL` | `pmol/L` | 持久化卵巢雌二醇（E2）一阶平滑滞后状态（默认半时 `24 h`，`design` 初始值，仅在加载 `ovaries` 且无 `testes` 时推进；未加载或男性路径为 `null`；旧存档缺失时以当前 `ovaries.estradiolPmolL` 初始化） |
+| `ovarianProgesteroneLaggedNmolL` | `nmol/L` | 持久化卵巢孕酮（P4）一阶平滑滞后状态（默认半时 `18 h`，`design` 初始值，仅在加载 `ovaries` 且无 `testes` 时推进；未加载或男性路径为 `null`；旧存档缺失时以当前 `ovaries.progesteroneNmolL` 初始化） |
 | `bowelUrgencyMm` | `mm` | 便意的 0–100 mm 代理；优先读 `colon.bowelUrgencyMm`，缺失或非有限时回落 `clamp(100 × colon.stoolG / 200, 0, 100)`，不是直肠压力、肛门直肠测压值或临床便意评分 |
 | `dyspneaMm` | `mm` | 气促的 0–100 mm 代理；`clamp(100 × bloodOxygen.oxygenDeficit, 0, 100)`，不是呼吸困难量表、呼吸功或血气指标 |
 | `stressMm` | `mm` | 压力的 0–100 mm 代理；结合 `adrenal.cortisolNmolL / 180` 归一化皮质醇与 `autonomic.sympatheticMm`，并受 `hedonicCalmMm × 0.2` 轻度缓冲，不是应激量表、皮质醇浓度或临床压力评估 |
@@ -430,7 +434,7 @@
 
 `interoception` 的 23 个 `mm` 体感读数及同刻度的急性负担状态**不是物理长度、神经放电、激素浓度、膀胱压力或逼尿肌张力**，也不是胃容积、直肠压力、残余尿诊断值、汗液测量、肌肉乳酸或离子钙测量。`mm` 只沿用 100-mm 视觉模拟量表的刻度；把它们与胃内容量、血浆饥饿素、AVP pmol/L、膀胱 mL、粪便 g、压力、血气分压、皮质醇浓度、褪黑素浓度、血钙浓度、血糖浓度、心率/血压、汗量或口腔湿润度互换没有方法学依据。`discomfort` 是“当前最强的不适感受”代理，不是疼痛评分、情绪、疾病严重度或各感受总分；子宫痉挛只是 0–100 mm 的痛经代理，乳腺胀奶只是 0–100 mm 的胀奶代理，食管呛咳只是 0–100 mm 的风险代理，都不是痛觉、乳腺压力或临床呛咳测量。`fullness` 含过充盈胀感项（`stomachSensory.overfullnessMm`，M49），它只是大胃容量（约 1–3 L）的胀感工程代理，不是胃内压或疼痛。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm` 与 `discomfort` 内的乳腺胀奶贡献受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出字段，也不触发通知。
 
-以下方程只用轮初快照；`oralThirstReliefFraction`、`sweatDampMm` 与 `muscleFatigueAcuteMm` 从上一轮自身状态接续。`dtMin = io.dt / 60`：
+以下方程只用轮初快照；`oralThirstReliefFraction`、`sweatDampMm`、`muscleFatigueAcuteMm` 与 `ovarianEstradiolLaggedPmolL` / `ovarianProgesteroneLaggedNmolL` 从上一轮自身状态接续。`dtMin = io.dt / 60`，`dtHours = dtMin / 60`：
 
 ```text
 S              = clamp(finiteOr(hypothalamusThirst.thirst, 0), 0, 100)  // 轮初慢驱动
@@ -449,8 +453,11 @@ bowelUrgencyMm = colon.bowelUrgencyMm 有限
   : clamp(100 × finiteOr(colon.stoolG, 0) / 200, 0, 100)    // 无结肠或均缺失按 0
 sexualArousalMm = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.arousalMm, 0), 0, 100) : 0
 afterglowMm     = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.afterglowMm, 0), 0, 100) : 0
+# 女性卵巢平滑滞后（仅 ovaries 加载且无 testes；首次/旧存档 null 直接按轮初 E2/P4 初始化；半时 24 h / 18 h 为 design 初始值，非已验证人体固定值；方向边界见 SRC-RONEY-2013、SRC-JONES-2018，动物证据单列排除）：
+laggedE2        = prevLaggedE2 === null || tHalfE2 <= 0 ? E2 : E2 + (prevLaggedE2 − E2) × 2^(−dtHours / tHalfE2)
+laggedP4        = prevLaggedP4 === null || tHalfP4 <= 0 ? P4 : P4 + (prevLaggedP4 − P4) × 2^(−dtHours / tHalfP4)
 endocrineLibidoMm = testes 已加载 ? (testes.testosteroneRelative > 0 ? clamp(maleMaxMm / (1 + (maleHalfSaturationRelative / testes.testosteroneRelative)^maleHillCoefficient), 0, 100) : 0)
-                  : ovaries 已加载 ? clamp(20 + 48 × (max(0, estradiolPmolL − 120) / 700)^0.75 − 1.15 × max(0, progesteroneNmolL − 4), 0, 100)
+                  : ovaries 已加载 ? clamp(20 + 48 × (max(0, laggedE2 − 120) / 700)^0.75 − 1.15 × max(0, laggedP4 − 4), 0, 100)
                   : 0
 cueDesireMm     = finiteOr(io.readPublished('sexualDesire')?.cueDesireMm, 0)
 sleepinessLibidoPenaltyMm = sleepinessPenaltyGain × max(0, sleepinessMm − sleepinessOnsetMm)

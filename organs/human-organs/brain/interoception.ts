@@ -117,6 +117,14 @@
  *   `T <= 0` 或 `testes` 未加载、字段缺失、NaN、非有限时为 0。默认 `maleMaxMm = 56.25 mm`、
  *   `maleHalfSaturationRelative = 0.5`、`maleHillCoefficient = 3`，使正常点 `T = 1` 保持
  *   50 mm 基线，正常范围趋于平缓且有界，低值区仍明显下降；非男性卵巢路径与即时唤起模块不变。
+ *   成年女性卵巢路径（`!hasTestes && isPlainRecord(ovaries)`）在 `interoception` 内单写者维护
+ *   一阶平滑滞后状态 `ovarianEstradiolLaggedPmolL` / `ovarianProgesteroneLaggedNmolL`（默认半时
+ *   `24 h` / `18 h`，`design` 初始值，不冒充已验证的人体固定时间常数；方向与边界仅参照人体原始研究
+ *   `SRC-RONEY-2013` `organs/human-organs/ovaries/references/notes/roney-2013.md` 与
+ *   `SRC-JONES-2018` `organs/human-organs/ovaries/references/notes/jones-2018.md`，非人类动物证据
+ *   单列排除、不作人体定量参数；不新增其他激素）。旧存档或首次加载缺少滞后字段（`null`）时直接以当前
+ *   `ovaries` 读数初始化，避免从 0 起跳；加载后按指数平滑推进，无瞬时跳变且重启连续；未加载 `ovaries`
+ *   或男性路径保持 `null`。
  *   明显困倦（`sleepinessMm > sleepinessOnsetMm`，默认 `55 mm`）按 `sleepinessPenaltyGain = 0.25`
  *   对主观 `libidoMm` 施加温和扣减（`design`，`source: null`，100 mm 极困时约扣 11.25 mm），
  *   不改变 `sexualArousalMm` 且不会在无刺激时触发即时唤起。
@@ -200,6 +208,8 @@ type InteroceptionState = {
   sleepinessMm: number;
   dryMouthMm: number;
   libidoMm: number;
+  ovarianEstradiolLaggedPmolL: number | null;
+  ovarianProgesteroneLaggedNmolL: number | null;
   bowelUrgencyMm: number;
   heatMm: number;
   coldMm: number;
@@ -450,6 +460,14 @@ function requirePositiveParameter(parameterId: string): number {
   return value;
 }
 
+function requireNonNegativeParameter(parameterId: string): number {
+  const value = requireParameter(parameters, parameterId);
+  if (!isFiniteNumber(value) || value < 0) {
+    throw new Error(`Parameter ${parameterId} must be a finite non-negative number`);
+  }
+  return value;
+}
+
 const hungerBaseline = requireParameter(parameters, 'interoception.hunger.baselineMm');
 const fullnessBaseline = requireParameter(parameters, 'interoception.fullness.baselineMm');
 const hungerGhrelinGain = requireParameter(parameters, 'interoception.hunger.ghrelinGain');
@@ -586,6 +604,12 @@ const libidoSleepinessPenaltyGain = Math.max(
   0,
   requireParameter(parameters, 'interoception.libido.sleepinessPenaltyGain'),
 );
+const ovarianEstradiolLagHalfTimeHours = requireNonNegativeParameter(
+  'interoception.libido.ovarianEstradiolLagHalfTimeHours',
+);
+const ovarianProgesteroneLagHalfTimeHours = requireNonNegativeParameter(
+  'interoception.libido.ovarianProgesteroneLagHalfTimeHours',
+);
 const muscleRegionBaselines: ReadonlyArray<
   readonly ['muscleHead' | 'muscleTrunk' | 'muscleLimbs', number]
 > = [
@@ -608,6 +632,8 @@ export const initialState: InteroceptionState = {
   sleepinessMm: 0,
   dryMouthMm: 0,
   libidoMm: 0,
+  ovarianEstradiolLaggedPmolL: null,
+  ovarianProgesteroneLaggedNmolL: null,
   bowelUrgencyMm: 0,
   heatMm: 0,
   coldMm: 0,
@@ -637,6 +663,8 @@ export const fields = {
   sleepinessMm: { unit: 'mm', mode: 'absolute' },
   dryMouthMm: { unit: 'mm', mode: 'absolute' },
   libidoMm: { unit: 'mm', mode: 'absolute' },
+  ovarianEstradiolLaggedPmolL: { unit: 'pmol/L', mode: 'absolute' },
+  ovarianProgesteroneLaggedNmolL: { unit: 'nmol/L', mode: 'absolute' },
   bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
   heatMm: { unit: 'mm', mode: 'absolute' },
   coldMm: { unit: 'mm', mode: 'absolute' },
@@ -847,6 +875,8 @@ export function heartbeat(io: IO): void {
       100,
     )
     : 0;
+  let ovarianEstradiolLaggedPmolL: number | null = null;
+  let ovarianProgesteroneLaggedNmolL: number | null = null;
   let endocrineLibidoMm = 0;
   if (hasTestes) {
     endocrineLibidoMm = rawTestosterone > 0
@@ -860,8 +890,25 @@ export function heartbeat(io: IO): void {
   } else if (hasOvaries) {
     const estradiolPmolL = Math.max(0, finiteOr(ovaries.estradiolPmolL, 140));
     const progesteroneNmolL = Math.max(0, finiteOr(ovaries.progesteroneNmolL, 1));
-    const estradiolDrive = 20 + 48 * Math.pow(Math.max(0, estradiolPmolL - 120) / 700, 0.75);
-    const progesteroneSuppression = 1.15 * Math.max(0, progesteroneNmolL - 4);
+    // null survives Gateway default fill, so missing legacy saves hydrate cleanly without dipping to 0.
+    const prevLaggedE2 = isFiniteNumber(prevInteroception?.ovarianEstradiolLaggedPmolL)
+      ? Math.max(0, prevInteroception.ovarianEstradiolLaggedPmolL)
+      : null;
+    const prevLaggedP4 = isFiniteNumber(prevInteroception?.ovarianProgesteroneLaggedNmolL)
+      ? Math.max(0, prevInteroception.ovarianProgesteroneLaggedNmolL)
+      : null;
+    const dtHours = dtMin / 60;
+    ovarianEstradiolLaggedPmolL = prevLaggedE2 === null || ovarianEstradiolLagHalfTimeHours <= 0 || dtHours <= 0
+      ? estradiolPmolL
+      : estradiolPmolL
+        + (prevLaggedE2 - estradiolPmolL) * Math.pow(0.5, dtHours / ovarianEstradiolLagHalfTimeHours);
+    ovarianProgesteroneLaggedNmolL = prevLaggedP4 === null || ovarianProgesteroneLagHalfTimeHours <= 0 || dtHours <= 0
+      ? progesteroneNmolL
+      : progesteroneNmolL
+        + (prevLaggedP4 - progesteroneNmolL) * Math.pow(0.5, dtHours / ovarianProgesteroneLagHalfTimeHours);
+    const estradiolDrive = 20
+      + 48 * Math.pow(Math.max(0, ovarianEstradiolLaggedPmolL - 120) / 700, 0.75);
+    const progesteroneSuppression = 1.15 * Math.max(0, ovarianProgesteroneLaggedNmolL - 4);
     endocrineLibidoMm = clamp(estradiolDrive - progesteroneSuppression, 0, 100);
   }
   const prolactinNgMl = Math.max(0, finiteOr(io.read('pituitary')?.prolactinNgMl, 8));
@@ -1013,6 +1060,8 @@ export function heartbeat(io: IO): void {
     sleepinessMm,
     dryMouthMm,
     libidoMm,
+    ovarianEstradiolLaggedPmolL,
+    ovarianProgesteroneLaggedNmolL,
     bowelUrgencyMm,
     heatMm,
     coldMm,
