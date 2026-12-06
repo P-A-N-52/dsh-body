@@ -772,7 +772,7 @@ test('pancreas parameters reuse the glucose baseline and keep engineering defaul
   }
 });
 
-test('liver glycogen parameters stay design placeholders', () => {
+test('liver glycogen parameters keep design status with traceable human suppression sources', () => {
   const data = readParameters(new URL(
     '../organs/human-organs/liver/glycogen.parameters.json',
     import.meta.url,
@@ -788,25 +788,29 @@ test('liver glycogen parameters stay design placeholders', () => {
     'liver.insulinSensitivity',
     'liver.maxOutputRateGPerMin',
     'liver.maxUptakeRateGPerMin',
+    'liver.outputGlucoseSuppressionScaleMgDl',
+    'liver.outputInsulinHalfSuppressionPmolL',
     'liver.sympatheticOutputGain',
   ]);
-  for (const [parameterId, value, unit] of [
-    ['liver.maxOutputRateGPerMin', 1, 'g/min'],
-    ['liver.basalOutputRateGPerMin', 0.096, 'g/min'],
-    ['liver.hypoglycemiaOutputGainGPerMinPerMgDl', 0.015, 'g/(min·mg/dL)'],
-    ['liver.glucagonOutputGainGPerMin', 0.15, 'g/min'],
-    ['liver.initialGlycogenG', 80, 'g'],
-    ['liver.glycogenCapacityG', 100, 'g'],
-    ['liver.maxUptakeRateGPerMin', 0.2, 'g/min'],
-    ['liver.halfMaxExcessG', 15, 'g'],
-    ['liver.insulinSensitivity', 0.5, '1'],
-    ['liver.sympatheticOutputGain', 0.005, '1/mm'],
+  for (const [parameterId, value, unit, expectedSource] of [
+    ['liver.maxOutputRateGPerMin', 1, 'g/min', null],
+    ['liver.basalOutputRateGPerMin', 0.096, 'g/min', null],
+    ['liver.hypoglycemiaOutputGainGPerMinPerMgDl', 0.015, 'g/(min·mg/dL)', null],
+    ['liver.glucagonOutputGainGPerMin', 0.15, 'g/min', null],
+    ['liver.initialGlycogenG', 80, 'g', null],
+    ['liver.glycogenCapacityG', 100, 'g', null],
+    ['liver.maxUptakeRateGPerMin', 0.2, 'g/min', null],
+    ['liver.halfMaxExcessG', 15, 'g', null],
+    ['liver.insulinSensitivity', 0.5, '1', null],
+    ['liver.sympatheticOutputGain', 0.005, '1/mm', null],
+    ['liver.outputGlucoseSuppressionScaleMgDl', 124, 'mg/dL', 'SRC-MEVORACH-1998'],
+    ['liver.outputInsulinHalfSuppressionPmolL', 174, 'pmol/L', 'SRC-RIZZA-1981'],
   ]) {
     const parameter = byId[parameterId];
     assert.equal(parameter.value, value, `${parameterId}: value`);
     assert.equal(parameter.unit, unit, `${parameterId}: unit`);
     assert.equal(parameter.status, 'design', `${parameterId}: status`);
-    assert.equal(parameter.source, null, `${parameterId}: source`);
+    assert.equal(parameter.source, expectedSource, `${parameterId}: source`);
   }
 });
 

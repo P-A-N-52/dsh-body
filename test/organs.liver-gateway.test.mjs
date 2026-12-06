@@ -110,7 +110,8 @@ test('a carb-rich meal raises glucose, then disposal lowers it while the liver s
   let peakRound = 0;
   let maxStorageG = 0;
   let maxStorageRound = 0;
-  let peakGlycogenG = initialLiverGlycogenG;
+  let troughGlycogenG = initialLiverGlycogenG;
+  let postNadirPeakGlycogenG = 0;
 
   for (let round = 1; round <= 240; round++) {
     const before = gateway.getState().parts;
@@ -125,7 +126,12 @@ test('a carb-rich meal raises glucose, then disposal lowers it while the liver s
       maxStorageG = parts.liver.storageG;
       maxStorageRound = round;
     }
-    peakGlycogenG = Math.max(peakGlycogenG, parts.liver.glycogenG);
+    if (parts.liver.glycogenG < troughGlycogenG && round <= 60) {
+      troughGlycogenG = parts.liver.glycogenG;
+      postNadirPeakGlycogenG = parts.liver.glycogenG;
+    } else if (round <= 150) {
+      postNadirPeakGlycogenG = Math.max(postNadirPeakGlycogenG, parts.liver.glycogenG);
+    }
     cumulative.disposedG += parts.glucose.disposedGlucoseG;
     cumulative.excretedG += parts.kidneyGlucose.excretedGlucoseG;
     cumulative.muscleConsumedG += muscleSum(parts, 'glycogenConsumedG');
@@ -147,8 +153,8 @@ test('a carb-rich meal raises glucose, then disposal lowers it while the liver s
     `liver storage ${maxStorageG} g in round ${maxStorageRound} must be positive`,
   );
   assert.ok(
-    peakGlycogenG > initialLiverGlycogenG,
-    `peak liver glycogen ${peakGlycogenG} g must accumulate above ${initialLiverGlycogenG} g during absorption`,
+    postNadirPeakGlycogenG > troughGlycogenG + 0.5,
+    `post-nadir liver glycogen ${postNadirPeakGlycogenG} g must net-accumulate above trough ${troughGlycogenG} g during absorption`,
   );
   assert.ok(
     final.liver.glycogenG > initialLiverGlycogenG - 240 * 0.096 + 10,

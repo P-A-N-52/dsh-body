@@ -54,7 +54,7 @@
       "status": "design",
       "range": [0, 2],
       "source": null,
-      "note": "胰岛素信号对肝摄糖请求的敏感度工程占位：response = max(0, 1 + sensitivity × (insulinPmolL / 60 − 1))，insulinPmolL = 60 pmol/L 时不影响请求；0.5 低于肌肉的 1.0 只是本切片的工程设定，不是实测肝/肌胰岛素敏感性比，也不作用于释放。无登记来源。range 是工程调参范围，不是人体测量范围"
+      "note": "胰岛素信号对肝糖储存请求与基础肝糖输出直接抑制的敏感度工程占位：储糖按 max(0, 1 + sensitivity × (insulinPmolL / 60 − 1))；基础输出直接抑制项按 sensitivity / 0.5 缩放超过基础 60 pmol/L 的胰岛素增量（与肌肉 1.0 对照同为 0.5 基准，非实测肝/肌敏感性比）。无登记来源。range 是工程调参范围，不是人体测量范围"
     },
     {
       "id": "liver.basalOutputRateGPerMin",
@@ -63,7 +63,7 @@
       "status": "design",
       "range": [0, 0.5],
       "source": null,
-      "note": "空腹基线（90 mg/dL、glucagonRelative = 1、cortisolNmolL = 180 nmol/L）时的基础肝糖输出速率工程占位，约占静息总内源产糖 0.12 g/min 的 80%；餐后随高血糖平滑抑制。不是实测肝糖输出率，无登记来源。range 是工程调参范围"
+      "note": "空腹基线（90 mg/dL、insulinPmolL = 60 pmol/L、glucagonRelative = 1、cortisolNmolL = 180 nmol/L）时的基础肝糖输出速率工程占位，约占静息总内源产糖 0.12 g/min 的 80%；餐后由血糖自身抑制与胰岛素直接抑制在单分母内协同压低。不是实测肝糖输出率，无登记来源。range 是工程调参范围"
     },
     {
       "id": "liver.hypoglycemiaOutputGainGPerMinPerMgDl",
@@ -91,6 +91,24 @@
       "range": [0, 0.05],
       "source": null,
       "note": "autonomic.sympatheticMm 每单位对应的肝糖原释放倍增斜率；design"
+    },
+    {
+      "id": "liver.outputGlucoseSuppressionScaleMgDl",
+      "unit": "mg/dL",
+      "value": 124,
+      "status": "design",
+      "range": [20, 500],
+      "source": "SRC-MEVORACH-1998",
+      "note": "等胰岛素高血糖钳夹（胰岛素、胰高血糖素、GH 维持基础）下仅血糖本身（glucose per se）抑制内源产糖的超基线半衰减特征尺度：参考 SRC-MEVORACH-1998（PMID 9710443，健康成人 90→180 mg/dL 抑制 EGP 42% → 90 × 58 / 42 ≈ 124 mg/dL），取代此前兼作胰岛素代理的 30 mg/dL 占位，避免高血糖与高胰岛素重复抑制；摘要未单列各组例数及离散度且取近似双曲线映射，标 design"
+    },
+    {
+      "id": "liver.outputInsulinHalfSuppressionPmolL",
+      "unit": "pmol/L",
+      "value": 174,
+      "status": "design",
+      "range": [70, 1000],
+      "source": "SRC-RIZZA-1981",
+      "note": "正常血糖条件下基础肝糖输出被血浆胰岛素直接半抑制的浓度尺度：参考 SRC-RIZZA-1981（PMID 7018254，n=15 名健康成人序贯高胰岛素正常血糖钳夹 + [3-3H]葡萄糖，HGP 半抑制 ED50 = 29 ± 2 µU/mL ≈ 174 pmol/L，按 1 µU/mL = 6.0 pmol/L 换算，显著低于外周摄糖 ED50 = 55 ± 7 µU/mL）。模块内以 60 pmol/L 为基础稳态起点，按 (liver.insulinSensitivity / 0.5) × max(0, insulinPmolL − 60) / (174 − 60) 参与抑制分母；属外周静脉钳夹换算且未含独立门静脉浓度梯度或 ± 标签，标 design"
     }
   ]
 }

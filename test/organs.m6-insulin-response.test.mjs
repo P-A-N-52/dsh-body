@@ -106,20 +106,58 @@ test('M6 360-minute standard 75g meal comparison diverges with mass conservation
   assert.ok(lowResponse.summary.insulin.peakPmolL > control.summary.insulin.peakPmolL);
   assert.ok(lowResponse.summary.insulin.iAuc0to360PmolMinL > control.summary.insulin.iAuc0to360PmolMinL);
 
-  // Lower insulin-stimulated muscle glucose uptake and hepatic glycogen storage
+  // Lower insulin-stimulated muscle glucose uptake and hepatic net glycogen retention
   assert.ok(lowResponse.summary.muscle.cumulativeUptakeG < control.summary.muscle.cumulativeUptakeG);
   assert.ok(lowResponse.summary.muscle.uptake0to180G < control.summary.muscle.uptake0to180G);
   assert.ok(lowResponse.summary.muscle.netGlycogenGainG < control.summary.muscle.netGlycogenGainG);
-  assert.ok(lowResponse.summary.liver.cumulativeStorageG < control.summary.liver.cumulativeStorageG);
-  assert.ok(lowResponse.summary.liver.storage0to180G < control.summary.liver.storage0to180G);
+  assert.ok(lowResponse.summary.liver.netGlycogenDeltaG < control.summary.liver.netGlycogenDeltaG);
 
-  // Documented current model boundary: liver.outputG depends on hyperglycemia, not insulin/liver.insulinSensitivity
-  assert.ok(lowResponse.summary.liver.cumulativeOutputG <= control.summary.liver.cumulativeOutputG);
+  // Direct insulin suppression of hepatic glucose output: low insulin sensitivity yields higher 0-3h & 0-6h HGO
+  assert.ok(lowResponse.summary.liver.output0to180G > control.summary.liver.output0to180G);
+  assert.ok(lowResponse.summary.liver.cumulativeOutputG > control.summary.liver.cumulativeOutputG);
+  assert.ok(lowResponse.summary.liver.nadirOutputGPerMin > control.summary.liver.nadirOutputGPerMin);
+  assert.ok(lowResponse.summary.liver.maxOutputSuppressionPct < control.summary.liver.maxOutputSuppressionPct);
+  assert.ok(control.summary.liver.output0to180G < 180 * 0.096);
+  assert.ok(lowResponse.summary.liver.output0to180G < 180 * 0.096);
 
   // Saved result file matches reproducible run exactly
   assert.deepEqual(result.comparison, recorded.comparison);
   assert.deepEqual(result.arms.control.summary, recorded.arms.control.summary);
   assert.deepEqual(result.arms.lowResponse.summary, recorded.arms.lowResponse.summary);
+});
+
+test('M6 low-response parameters preserve exact fasting baseline and mass conservation over 180 minutes', async (t) => {
+  const dir = makeTempDir(t);
+  const fastingScenarioPath = join(dir, 'fasting.json');
+  writeFileSync(fastingScenarioPath, JSON.stringify({
+    schemaVersion: 1,
+    id: 'm6-fasting-baseline',
+    protocol: { fasted: true, actions: [] },
+    observe: { atMin: [0, 60, 120, 180] },
+  }));
+
+  const fasting = await runM6Comparison({ scenarioPath: fastingScenarioPath, durationMin: 180 });
+  const { control, lowResponse } = fasting.arms;
+
+  assert.equal(fasting.initialStateIdentical, true);
+  assert.ok(control.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(lowResponse.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(control.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+  assert.ok(lowResponse.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+
+  assert.equal(control.summary.glucose.peakMgDl, 90);
+  assert.equal(lowResponse.summary.glucose.peakMgDl, 90);
+  assert.equal(control.summary.glucose.iAuc0to180MgMinDl, 0);
+  assert.equal(lowResponse.summary.glucose.iAuc0to180MgMinDl, 0);
+  assert.equal(control.summary.insulin.peakPmolL, 60);
+  assert.equal(lowResponse.summary.insulin.peakPmolL, 60);
+
+  assert.equal(control.summary.liver.cumulativeOutputG, 17.28);
+  assert.equal(lowResponse.summary.liver.cumulativeOutputG, 17.28);
+  assert.equal(control.summary.liver.cumulativeStorageG, 0);
+  assert.equal(lowResponse.summary.liver.cumulativeStorageG, 0);
+  assert.equal(control.summary.muscle.cumulativeUptakeG, 0);
+  assert.equal(lowResponse.summary.muscle.cumulativeUptakeG, 0);
 });
 
 test('M6 low-response parameters persist identically across a mid-meal Gateway stop and restart', async () => {

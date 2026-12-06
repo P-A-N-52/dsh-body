@@ -2,9 +2,9 @@
 
 **功能标签：** 代谢（肝糖原代理）。
 
-`liver` 是根/女/男清单加载的肝糖原部位，脚本为 `glycogen.ts`，没有动作、通知，也不写其他部位。它维护五个以克为单位的量：本轮储存请求 `storageRequestG`、本轮实际储存 `storageG`、肝糖原存量 `glycogenG`、常量容量 `glycogenCapacityG` 与本轮实际释放记录 `outputG`。高血糖时 `liver` 自己按轮初 `glucose.excessMassG`、`insulinPmolL` 与本节参数计算储存请求，并先钳到 `glycogenCapacityG − (glycogenG + storageG)` 的剩余容量；下一轮 `glucose` 按请求结算，实际支付经 transfer 进入 `liver.storageG`，再下一轮并入存量。肝满时请求为 0，未接收部分自然留在血糖池，血糖下降相应变慢。糖原输出采用**平滑比例内源产糖（EGP）**：空腹基线（90 mg/dL、`glucagonRelative = 1`、`cortisolNmolL = 180`）时输出基础速率 `0.096 g/min`（与肾糖异生 `0.024 g/min` 合计 `0.12 g/min` 平衡血糖基础消耗），高血糖时按 `1 / (1 + excessMgDl / 30)` 平滑抑制，低血糖或胰高血糖素升高时按比例增加并乘以轮初归一化比例 `adrenal.cortisolNmolL / 180`，当轮经 transfer 把 `glycogenG` 转回 `glucose.glucoseMassG`；释放量恒受存量限制。只有肝（以及肾糖异生）向血液放糖，肌肉不参与。它不模拟胆汁生成与排泄、解毒、蛋白合成、脂肪代谢、尿素循环、肝血流或肝糖异生，也不是完整肝功能或糖代谢模型。
+`liver` 是根/女/男清单加载的肝糖原部位，脚本为 `glycogen.ts`，没有动作、通知，也不写其他部位。它维护五个以克为单位的量：本轮储存请求 `storageRequestG`、本轮实际储存 `storageG`、肝糖原存量 `glycogenG`、常量容量 `glycogenCapacityG` 与本轮实际释放记录 `outputG`。高血糖时 `liver` 自己按轮初 `glucose.excessMassG`、`insulinPmolL` 与本节参数计算储存请求，并先钳到 `glycogenCapacityG − (glycogenG + storageG)` 的剩余容量；下一轮 `glucose` 按请求结算，实际支付经 transfer 进入 `liver.storageG`，再下一轮并入存量。肝满时请求为 0，未接收部分自然留在血糖池，血糖下降相应变慢。糖原输出采用**平滑比例内源产糖（EGP）**：空腹基线（90 mg/dL、`insulinPmolL = 60 pmol/L`、`glucagonRelative = 1`、`cortisolNmolL = 180`）时输出基础速率 `0.096 g/min`（与肾糖异生 `0.024 g/min` 合计 `0.12 g/min` 平衡血糖基础消耗）；餐后高血糖本身（尺度 `124 mg/dL`，参考 `SRC-MEVORACH-1998`）与血浆胰岛素直接抑制（半抑制尺度 `174 pmol/L`，参考 `SRC-RIZZA-1981` 并按 `liver.insulinSensitivity / 0.5` 缩放）在同一个分母内协同压低基础释放，避免高血糖分支继续充当胰岛素代理造成重复抑制；低血糖、高胰高血糖素、交感激活或显著皮质醇应激时按比例增加并乘以 `effectiveCortisol × sympatheticMultiplier`，当轮经 transfer 把 `glycogenG` 转回 `glucose.glucoseMassG`；释放量恒受存量限制。只有肝（以及肾糖异生）向血液放糖，肌肉不参与。它不模拟胆汁生成与排泄、解毒、蛋白合成、脂肪代谢、尿素循环、肝血流或肝糖异生，也不是完整肝功能或糖代谢模型。
 
-实现状态：脚本、参数与模块契约测试已落地，当前根清单为 43 个部位、39 份唯一参数文件（另含 3 份 DI 变体与 1 份缺区域变体），女性清单为 46 个部位、42 份参数文件，男性清单为 45 个部位、41 份参数文件；硬 transfer 闭包为根与男性 15 部位、女性 17 部位。十个参数全部是 `design`、`source: null`，没有登记人体来源。本文只描述离线模型与契约，未做真实 DSH 会话、肝糖原实测、独立血糖曲线或临床验证。
+实现状态：脚本、参数、证据笔记（`firth-1986`、`rizza-1981`、`mevorach-1998`）与模块/M6 Gateway 回归测试已落地；`glycogen.parameters.json` 共 12 项参数（其中 `outputGlucoseSuppressionScaleMgDl` 归 `SRC-MEVORACH-1998`，`outputInsulinHalfSuppressionPmolL` 归 `SRC-RIZZA-1981`，因换算及双曲线形式均标 `design`；其余 10 项 `design`、`source: null`）。本文只描述离线模型与契约，未做真实 DSH 会话、肝糖原实测、独立人体临床验证或 `validated` 标定。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -43,6 +43,8 @@
 | `liver.hypoglycemiaOutputGainGPerMinPerMgDl` | `0.015` | `g/(min·mg/dL)` | `design` | `weightKg / 75` | — |
 | `liver.glucagonOutputGainGPerMin` | `0.15` | `g/min` | `design` | `weightKg / 75` | — |
 | `liver.sympatheticOutputGain` | `0.005` | `1/mm` | `design` | 无 | — |
+| `liver.outputGlucoseSuppressionScaleMgDl` | `124` | `mg/dL` | `design` | 无 | — |
+| `liver.outputInsulinHalfSuppressionPmolL` | `174` | `pmol/L` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -96,11 +98,17 @@ storageRequestG = min(
 )
 deficitMgDl = max(0, 90 − G)
 excessMgDl  = max(0, G − 90)
-suppression = 1 / (1 + excessMgDl / 30)
+excessInsulinPmolL = max(0, insulinPmolL − 60)
+hepaticInsulinFactor = max(0, insulinSensitivity) / 0.5
+glucoseSuppressionTerm = excessMgDl / outputGlucoseSuppressionScaleMgDl
+insulinSuppressionTerm = hepaticInsulinFactor × excessInsulinPmolL / (outputInsulinHalfSuppressionPmolL − 60)
+suppression = 1 / (1 + glucoseSuppressionTerm + insulinSuppressionTerm)
+activeStressOrDeficit = deficitMgDl > 0 || H > 1 || sympatheticMm > 0 || C > 1.4
+effectiveCortisol = activeStressOrDeficit ? max(0, C) : 1
 rawRate     = (basalOutputRateGPerMin × suppression
               + hypoglycemiaOutputGainGPerMinPerMgDl × deficitMgDl
               + glucagonOutputGainGPerMin × max(0, H − 1))
-              × max(0, C)
+              × effectiveCortisol × (1 + sympatheticOutputGain × sympatheticMm)
 rate        = clamp(rawRate, 0, maxOutputRateGPerMin)
 release     = min(rate × dtMin, stored)
 write.storageRequestG = storageRequestG
@@ -111,34 +119,42 @@ write.outputG = release
 transfer liver.glycogenG → glucose.glucoseMassG: release（release > 0 时）
 ```
 
-储存请求与释放是两条独立路径，均按轮初快照计算：`response` 通过 `max(0, ...)` 确保非负（因此高 `insulinSensitivity` 且 `I < 1` 时不会出现负请求）；释放速率不再使用阶跃开关，而是在 `90 mg/dL` 基础输出 `0.096 g/min` 上，随高血糖按 `1 / (1 + excessMgDl / 30)` 平滑抑制，随低血糖按 `0.015 g/(min·mg/dL)`、随高胰高血糖素按 `0.15 g/min` 平滑增加，整体乘以 `max(0, C)` 并钳到 `[0, maxOutputRateGPerMin]` 与 `stored`。因此，基线静息态（`G = 90`、`H = 1`、`C = 1`）下肝仍维持 `0.096 g/min` 基础内源输出；高血糖（如 180 mg/dL）时基础输出抑制到 `0.096 / 4 = 0.024 g/min`；`C` 只是释放速率乘数，`C = 0` 时输出归 0。`E = 0` 或 `freeCapacity = 0`（肝满）时储存请求为 0，未接收部分留在血糖池。
+储存请求与释放是两条独立路径，均按轮初快照计算：`response` 通过 `max(0, ...)` 确保非负（因此高 `insulinSensitivity` 且 `I < 1` 时不会出现负请求）；释放速率不再由旧 `excessMgDl / 30` 单独自代偿全部餐后抑制，而是在 `90 mg/dL` 基础输出 `0.096 g/min` 上，由“纯高血糖本身”（尺度 `124 mg/dL`，`SRC-MEVORACH-1998`）与“血浆胰岛素直接抑制”（半抑制尺度 `174 pmol/L`，`SRC-RIZZA-1981`，按 `liver.insulinSensitivity / 0.5` 缩放 `> 60 pmol/L` 的增量）放在同一分母内协同平滑抑制，同时随低血糖按 `0.015 g/(min·mg/dL)`、随高胰高血糖素按 `0.15 g/min` 平滑增加，整体乘以 `effectiveCortisol` 与交感倍率并钳到 `[0, maxOutputRateGPerMin]` 与 `stored`。因此：
+
+- 空腹基线静息态（`G = 90`、`insulinPmolL = 60`、`H = 1`、`sympatheticMm = 0`、`C ≤ 1.4`）：无论 `liver.insulinSensitivity` 取何值，肝仍精确维持 `0.096 g/min` 基础内源输出；
+- 等胰岛素高血糖（`I = 60`、`G = 180 mg/dL`）：基础输出按 `1 / (1 + 90 / 124) ≈ 0.579`（抑制约 `42.1%`，对齐 `SRC-MEVORACH-1998` 正常对照 `42%`）；
+- 正常血糖高胰岛素（`G = 90`、`insulinPmolL = 174 pmol/L`、默认 `insulinSensitivity = 0.5`）：基础输出精确抑制一半至 `0.048 g/min`（对齐 `SRC-RIZZA-1981` `ED50 ≈ 29 µU/mL`），低敏感度 `0.125` 仅抑制 `20%` 至 `0.0768 g/min`（右移曲线）；
+- `insulinPmolL <= 60` 时胰岛素抑制项归 `0`（不高于 `1`），避免低血糖期与低血糖/胰高血糖素反调节增益重复叠加；`E = 0` 或 `freeCapacity = 0`（肝满）时储存请求为 0，未接收部分留在血糖池。
 
 - `I = 1` 时 `response = 1`；`I = 3` 时肝（敏感度 0.5）`response = 2`；`I = 0` 时 `response = 0.5`（若调大敏感度使括号内为负，则由 `max(0, ...)` 钳到 0）。
 - 示例：`E = 15`、`I = 1`、`dt = 60` → `0.2 × 0.5 × 1 × 1 = 0.1 g`；`I = 3` → `0.2 g`；`E = 45`、`I = 1` → `0.2 × 0.75 = 0.15 g`。
 - 请求先按速率公式算，再钳到剩余容量；容量是 `design` 工程占位，不随年龄、体重、进食状态或激素变化。预置存量高于容量时 `freeCapacity = 0`，但不截断已有存量或释放。
 
-Thresholds：`90 mg/dL`（`baselineMgDl`）与 `30 mg/dL`（`suppressionScaleMgDl`）是脚本内工程常量；缺失 `glucose` 时 `G` 按 90、`E` 按 0，缺失 `pancreasEndocrine` 时 `I` 与 `H` 按 1，缺失 `adrenal` 时 `C` 按 1。释放由本脚本钳到 `stored`，所以 transfer 不会被源余额拒绝；存量耗尽后 `release = 0`，不虚构供给。两个自身存量字段先求和、再整体钳到 0；缺失、非数值或非有限字段按 0 代入，有限负值原样参与求和，不逐字段钳位，`stored` 不会为负；释放和写出的存量也都不为负。容量字段每轮重写为参数值 100，不保留旧档中的其他容量值。
+Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_L`）、`0.5`（`REFERENCE_LIVER_INSULIN_SENSITIVITY`）与 `180 nmol/L`（`REFERENCE_CORTISOL_NMOL_L`）是脚本内基准常量；`124 mg/dL` 与 `174 pmol/L` 由 `glycogen.parameters.json` 载入。缺失 `glucose` 时 `G` 按 90、`E` 按 0，缺失 `pancreasEndocrine` 时 `I` 与 `H` 按 1（即 `insulinPmolL = 60`），缺失 `adrenal` 时 `C` 按 1。释放由本脚本钳到 `stored`，所以 transfer 不会被源余额拒绝；存量耗尽后 `release = 0`，不虚构供给。两个自身存量字段先求和、再整体钳到 0；缺失、非数值或非有限字段按 0 代入，有限负值原样参与求和，不逐字段钳位，`stored` 不会为负；释放和写出的存量也都不为负。容量字段每轮重写为参数值 100，不保留旧档中的其他容量值。
 
 | 参数 ID | 值 | 单位 | 状态 | 来源与替换点 |
 | --- | ---: | --- | --- | --- |
 | `liver.maxUptakeRateGPerMin` | 0.2 | `g/min` | `design` | `source: null`；半饱和与敏感度修正前的最大储存速率，纯工程占位；不是实测肝糖原合成速率 |
 | `liver.halfMaxExcessG` | 15 | `g` | `design` | `source: null`；超基线质量达到该值时响应为半最大，纯工程占位；不是实测半饱和量 |
-| `liver.insulinSensitivity` | 0.5 | `1` | `design` | `source: null`；相对胰岛素信号每偏离基线 1 个单位时的线性敏感度，肝取 0.5；不是受体亲和力或实测敏感度 |
+| `liver.insulinSensitivity` | 0.5 | `1` | `design` | `source: null`；同时调节储存请求与基础输出胰岛素直接抑制的敏感度（以 0.5 为正常基线）；不是受体亲和力或实测敏感度 |
 | `liver.maxOutputRateGPerMin` | 1 | `g/min` | `design` | `source: null`；肝糖释放速率上限；纯工程占位，不是肝糖输出实测或拟合值 |
-| `liver.basalOutputRateGPerMin` | 0.096 | `g/min` | `design` | `source: null`；空腹基线（90 mg/dL、`H = 1`、`C = 1`）基础肝糖输出速率（约占静息总内源产糖 `0.12 g/min` 的 80%）；不是实测肝糖输出率 |
+| `liver.basalOutputRateGPerMin` | 0.096 | `g/min` | `design` | `source: null`；空腹基线（90 mg/dL、`60 pmol/L`、`H = 1`、`C = 1`）基础肝糖输出速率（约占静息总内源产糖 `0.12 g/min` 的 80%）；不是实测肝糖输出率 |
 | `liver.hypoglycemiaOutputGainGPerMinPerMgDl` | 0.015 | `g/(min·mg/dL)` | `design` | `source: null`；低于 90 mg/dL 时每 mg/dL 缺口的平滑比例释放增量；不是实测剂量反应 |
 | `liver.glucagonOutputGainGPerMin` | 0.15 | `g/min` | `design` | `source: null`；`H > 1` 时每单位超额胰高血糖素信号的平滑释放增量；不是实测剂量反应 |
 | `liver.initialGlycogenG` | 80 | `g` | `design` | `source: null`；新身体初始肝糖原存量，是初始禀赋，不是人体测量或正常范围 |
 | `liver.glycogenCapacityG` | 100 | `g` | `design` | `source: null`；肝糖原储存容量的工程占位，由本脚本自己读取并钳制 `storageRequestG`；不是实测容量、人群均值或临床上限 |
+| `liver.sympatheticOutputGain` | 0.005 | `1/mm` | `design` | `source: null`；`autonomic.sympatheticMm` 激活肝糖释放的斜率 |
+| `liver.outputGlucoseSuppressionScaleMgDl` | 124 | `mg/dL` | `design` | `SRC-MEVORACH-1998`；等胰岛素 `90→180 mg/dL` 抑制 EGP 42% 换算；摘要未单列样本量/误差，属双曲线映射 |
+| `liver.outputInsulinHalfSuppressionPmolL` | 174 | `pmol/L` | `design` | `SRC-RIZZA-1981`；n=15 健康成人正常血糖钳夹 `ED50 = 29 ± 2 µU/mL` 按 `6.0 pmol/µU` 换算；属外周钳夹且缺门静脉梯度 |
 
-九个数值都没有直接证据；`SRC-DALLAMAN-2007` 只作为糖代谢结构背景，不支撑肝糖原存量、容量、释放速率或任何摄取参数。参数文件里的 `range` 只是工程调参范围，不是人体百分位。
+上述 12 项参数全部保持 `status: design`（仅最后两项带可追溯人体出处 ID，`source` 不等同于已拟合或已验证）；`SRC-DALLAMAN-2007` 只作为糖代谢结构背景，动物实验 `SRC-SINDELAR-1998` 单列排除。参数文件里的 `range` 只是工程调参范围，不是人体百分位。
 
 ## 4. 双向自调节链与时序
 
 血糖自调节由两半组成，`liver` 同时参与：
 
-- **高血糖侧（储存）。** 第 N 轮 `glucose` 写出 `excessMassG`；第 N+1 轮 `liver` 按轮初 `excessMassG`、`insulinPmolL` 与本节参数计算 `storageRequestG`，并自己钳到剩余容量；第 N+2 轮 `glucose` 按请求结算，实际支付经 transfer 进入 `storageG`；第 N+3 轮 `liver` 把 `storageG` 并入 `glycogenG`。肝满时请求为 0，未接收部分留在血糖池，使血糖下降变慢。储存请求受本部位参数、容量与 `glucose` 余额钳制，不额外生成质量。
-- **低血糖侧（释放）。** `pancreasEndocrine` 在轮末按轮初血糖写 `glucagonRelative`（血糖低于 90 时目标 `1 + 0.02 × (90 − G)`，钳位上限 5；当前增益下 `G = 0` 只到 2.8，按 10 min 半时一阶趋近）；`liver` 按平滑比例公式计算释放速率 `clamp((0.096 / (1 + excessMgDl / 30) + 0.015 × deficitMgDl + 0.15 × max(0, H − 1)) × max(0, C), 0, 1)` 并钳到存量。释放当轮提交后 `glucoseMassG` 回升，浓度在再下一轮体现，因为 `glucose` 的 `concentrationMgDl` 始终按轮初质量计算。
+- **高血糖侧（储存与抑制输出）。** 第 N 轮 `glucose` 写出 `excessMassG` 与高血糖浓度；第 N+1 轮 `liver` 按轮初 `excessMassG`、`insulinPmolL` 计算 `storageRequestG`（并钳到剩余容量），同时随 `G > 90` 与 `insulinPmolL > 60` 直接压低 `outputG`；第 N+2 轮 `glucose` 按请求结算，实际支付经 transfer 进入 `storageG`；第 N+3 轮 `liver` 把 `storageG` 并入 `glycogenG`。肝满时请求为 0，未接收部分留在血糖池，使血糖下降变慢。
+- **低血糖侧（释放）。** `pancreasEndocrine` 在轮末按轮初血糖写 `glucagonRelative`（血糖低于 90 时目标 `1 + 0.02 × (90 − G)`，钳位上限 5；当前增益下 `G = 0` 只到 2.8，按 10 min 半时一阶趋近）并降 `insulinPmolL`；`liver` 按平滑比例公式计算释放速率并钳到存量（`insulinPmolL <= 60` 时不额外放大 `basalOutputRateGPerMin`）。释放当轮提交后 `glucoseMassG` 回升，浓度在再下一轮体现，因为 `glucose` 的 `concentrationMgDl` 始终按轮初质量计算。
 
 默认 60 s 一轮的时序：
 
@@ -179,19 +195,19 @@ Thresholds：`90 mg/dL`（`baselineMgDl`）与 `30 mg/dL`（`suppressionScaleMgD
 - **脂肪代谢：** 不建脂肪生成、脂解、酮体生成、VLDL 分泌或脂肪组织分区。
 - **其他肝功能：** 不建尿素循环、氨代谢、糖异生、乳酸/Cori 循环、肝血流、门脉循环或肝体积。
 - **容量与再合成：** 容量固定为 100 g，不随年龄、体重、进食状态、胰岛素/胰高血糖素或肝体积变化；不建餐后糖原再合成动力学、容量反馈或超容量存量对释放的抑制。
-- **激素细节：** 胰岛素与皮质醇浓度由各自上游模块产生，本部位只做 `insulinPmolL / 60` 与 `cortisolNmolL / 180` 归一化消费；不建受体、酶促糖原合成/分解或激素相互作用的实测时程。`glucagonRelative` 仍是无量纲相对信号，释放采用血糖超基线平滑抑制而非直接的胰岛素抑制项。
-- **行为与病理：** 不建进食/饥饿行为、胰岛素抵抗、糖尿病、肝病、低血糖症状或任何自动进食/补糖动作。
+- **激素细节：** 胰岛素与皮质醇浓度由各自上游模块产生，本部位消费 `insulinPmolL`（同时用于储存请求与基础输出直接抑制）与 `cortisolNmolL / 180`；不建门静脉-外周首过胰岛素梯度、肠促胰素（GLP-1/GIP，下一阶段单独推进）、游离脂肪酸间接抑制或细胞内酶促时程，`glucagonRelative` 仍是无量纲相对信号。
+- **行为与病理：** 不建进食/饥饿行为、显性 T2D 血糖自调节失效（`Mevorach 1998` 提示 T2D 连血糖本身抑制亦受损）、肝病、低血糖症状或任何自动进食/补糖动作。
 
-**后续项（计划，不是当前实现）：** 肾糖异生已独立接入 [`kidneyGluconeogenesis`](../kidney/README.md)；骨髓造血与胸腺/脾/淋巴免疫搁置（难做出效果）；胆囊不做（无脂肪消化链消费者）。
+**后续项（计划，不是当前实现）：** 肾糖异生已独立接入 [`kidneyGluconeogenesis`](../kidney/README.md)；餐后肠促胰素 GLP-1/GIP 留待下一阶段推进。
 
-未验证：没有肝糖原实测、容量实测、独立血糖曲线、胰高血糖素/胰岛素/皮质醇浓度、正常餐后曲线复现、真实 DSH 会话或临床验证；80 g 初始存量、100 g 容量、1 g/min 释放上限、0.096 g/min 基础释放、0.015 / 0.15 反调节增益、0.2 g/min 最大储存速率、15 g 半饱和、0.5 敏感度、10 min 半时与交感增益都是 `design`、`source: null`，不能称为拟合、已验证或个体预测。全清单性能也未在本切片实测。
+未验证：没有人体肝糖原实测、容量实测、独立血糖曲线、胰高血糖素/门静脉胰岛素实测、正常餐后曲线复现、真实 DSH 会话或临床验证；`124 mg/dL`（`SRC-MEVORACH-1998`）与 `174 pmol/L`（`SRC-RIZZA-1981`）因换算与模型简化仍标 `design`，其余 10 项参数为 `design`、`source: null`，不能称为拟合、已验证或个体预测。全清单性能也未在本切片实测。
 
 ## 7. 证据入口
 
-本切片不新增来源行，也没有本器官的 `references/` 笔记；所有新参数保持 `design`、`source: null`，`SRC-DALLAMAN-2007` 只作既有糖代谢结构背景。
-
+- 文献笔记：[`firth-1986.md`](references/notes/firth-1986.md)（`SRC-FIRTH-1986`）、[`rizza-1981.md`](references/notes/rizza-1981.md)（`SRC-RIZZA-1981`）、[`mevorach-1998.md`](references/notes/mevorach-1998.md)（`SRC-MEVORACH-1998`）；`SRC-SINDELAR-1998`（清醒犬）已在台账标 `excluded` 单列；`SRC-DALLAMAN-2007` 只作既有糖代谢结构背景。
+- M6 对照报告：[`2026-12-06-m6-comparison-and-incretin-scope.md`](../../../docs/2026-12-06-m6-comparison-and-incretin-scope.md)
 - 设计：[`2026-11-23-liver-glycogen-design.md`](../../../docs/superpowers/specs/2026-11-23-liver-glycogen-design.md) 与[各部位自主摄糖设计](../../../docs/superpowers/specs/2026-11-24-tissue-uptake-design.md)
-- 模块契约测试：[`test/organs.liver.test.mjs`](../../../test/organs.liver.test.mjs)
+- 模块契约测试：[`test/organs.liver.test.mjs`](../../../test/organs.liver.test.mjs) 与 [`test/organs.m6-insulin-response.test.mjs`](../../../test/organs.m6-insulin-response.test.mjs)
 - 储存侧：[`glucose` README](../../human-compartments/glucose/README.md) §3–§4
 - 信号侧：[`pancreas` README](../pancreas/README.md) §2–§3
 - 共享来源登记簿：[`../references/source-index.csv`](../references/source-index.csv)

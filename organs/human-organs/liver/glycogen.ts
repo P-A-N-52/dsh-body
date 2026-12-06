@@ -8,12 +8,14 @@
  * transfer 转入 `storageG`。请求与到账分离：`storageRequestG` 是本轮请求，`storageG` 是
  * 已到账、尚未并入存量的实际量（`transferIn`，每轮 write 归 0）。
  *
- * 释放由本脚本当轮发起：低血糖或胰高血糖素高于基线时发起
+ * 释放由本脚本当轮发起：静息稳态维持基础肝糖释放，餐后由轮初高血糖本身（glucose per se）
+ * 与血浆胰岛素（`pancreasEndocrine.insulinPmolL`）协同直接抑制；低血糖或胰高血糖素高于基线时发起
  * `liver.glycogenG → glucose.glucoseMassG` 的 transfer，把糖原真实补回血糖；释放速率再乘
- * 轮初 `adrenal.cortisolNmolL / 180`，皮质醇高于基线时肝糖输出增加。只有肝向血液放糖；肌肉与
- * 脂肪不释放葡萄糖。释放量恒受 `prev.glycogenG + prev.storageG` 钳制，存量耗尽后
- * `release = 0`。释放与摄糖请求各自计算、互不挪用：请求由轮初 `excessMassG` 决定，
- * 释放由轮初血糖浓度、胰高血糖素与皮质醇决定。
+ * 轮初 `adrenal.cortisolNmolL / 180`（仅在低血糖/胰高血糖素/交感或皮质醇明显应激时生效）与交感倍率。
+ * 只有肝与肾向血液放糖；肌肉与脂肪不释放葡萄糖（且肾糖异生不读取胰岛素，避免跨器官重复计数）。
+ * 释放量恒受 `prev.glycogenG + prev.storageG` 钳制，存量耗尽后 `release = 0`。释放与摄糖请求各自计算、
+ * 互不挪用：请求由轮初 `excessMassG` 与 `insulinRelative` 决定，释放由轮初血糖、胰岛素、胰高血糖素、
+ * 皮质醇与交感信号共同决定。
  *
  * 储量上限：`glycogenCapacityG` 是本脚本每轮从参数写出的常量字段，不是 transfer 目标。
  * 请求先按自身速率算，再钳到轮初剩余容量：
@@ -21,7 +23,7 @@
  * 肝已满时请求为 0，超出部分留在血糖池，由 `glucose` 按其自身残余清除处理。
  *
  * 公式（design，`dtMin = io.dt / 60`）：
- *   baselineMgDl = 90
+ *   baselineMgDl = 90，basalInsulinPmolL = 60，referenceInsulinSensitivity = 0.5
  *   response = max(0, 1 + insulinSensitivity × (insulinRelative − 1))
  *   storageRequestG = min(
  *     maxUptakeRateGPerMin × (excessMassG / (excessMassG + halfMaxExcessG)) × response × dtMin,
@@ -30,11 +32,15 @@
  *   stored      = prev.glycogenG + prev.storageG
  *   deficitMgDl = max(0, baselineMgDl − G)
  *   excessMgDl  = max(0, G − baselineMgDl)
- *   suppression = 1 / (1 + excessMgDl / 30)
+ *   excessInsulinPmolL = max(0, insulinPmolL − basalInsulinPmolL)
+ *   hepaticInsulinFactor = max(0, insulinSensitivity) / referenceInsulinSensitivity
+ *   glucoseSuppressionTerm = excessMgDl / outputGlucoseSuppressionScaleMgDl
+ *   insulinSuppressionTerm = hepaticInsulinFactor × excessInsulinPmolL / (outputInsulinHalfSuppressionPmolL − basalInsulinPmolL)
+ *   suppression = 1 / (1 + glucoseSuppressionTerm + insulinSuppressionTerm)
  *   rawRate     = (basalOutputRateGPerMin × suppression
  *                 + hypoglycemiaOutputGainGPerMinPerMgDl × deficitMgDl
  *                 + glucagonOutputGainGPerMin × max(0, glucagonRelative − 1))
- *                 × max(0, cortisolRelative)
+ *                 × effectiveCortisol × sympatheticMultiplier
  *   rate        = clamp(rawRate, 0, maxOutputRateGPerMin)
  *   release     = min(rate × dtMin, max(0, stored))
  *   write {
@@ -48,7 +54,9 @@
  * `excessMassG`、`concentrationMgDl`、`insulinPmolL`、`glucagonRelative` 与
  * `cortisolNmolL` 都是轮初快照；90 mg/dL 参考值与 `glucose.baselineConcentrationMgDl`、
  * `pancreasEndocrine.referenceGlucoseMgDl` 的工程基线一致，只是反调节参考，不是实测低血糖
- * 阈值。
+ * 阈值。将胰岛素抑制与高血糖抑制放在同一个饱和分母内，并用 `SRC-MEVORACH-1998` 尺度
+ * (`124 mg/dL`) 替换旧 `30 mg/dL` 代理值，避免高血糖分支继续兼当胰岛素代理造成重复计算；
+ * 且 `insulinPmolL <= 60` 时 `insulinSuppressionTerm = 0`，避免低血糖期与低血糖/胰高血糖素反调节重复累加。
  *
  * 时序（design）：第 N 轮本脚本写出 `storageRequestG`；`glucose` 在同轮读到的仍是轮初
  * （第 N−1 轮）请求，本轮结算后把实际到账写入 `storageG`；第 N+1 轮本脚本把 `storageG`
@@ -56,12 +64,19 @@
  * 扣除；Gateway 先应用 write 再按目标名结算 transfer，因此不会透支。`outputG` 只是本轮
  * 实际释放记录，不参与外源碳水质量账（释放是内部转移）。
  *
- * 证据与未验证：本切片没有肝糖原储量、容量、摄糖速率、半饱和量、胰岛素敏感度或胰高血糖素—
- * 肝糖输出剂量反应的实测数据。同目录 `glycogen.parameters.json` 的九个参数都是
- * `status: design`、`source: null` 的工程占位，不是拟合值、实测值或临床阈值，不能称
- * validated。未建模：容量随个体/年龄/进食状态变化、餐后糖原再合成细节、胰岛素对肝糖输出的
- * 直接信号抑制（本切片对释放采用血糖超基线平滑抑制）、糖异生、胆汁/解毒/
- * 蛋白合成/脂肪代谢、激素绝对浓度与个体差异。
+ * 证据与未验证（详见 `organs/human-organs/liver/references/notes/`）：
+ * - `SRC-RIZZA-1981` / `rizza-1981` (`PMID 7018254`, n=15 健康成人正常血糖阶梯钳夹 + [3-3H]葡萄糖):
+ *   HGP 半抑制 `ED50 = 29 ± 2 µU/mL`（± 类型未标，按 `6.0 pmol/L` 换算约为 `174 pmol/L`），低于外周
+ *   摄糖 `ED50 = 55 ± 7 µU/mL`（`P < 0.01`）；只支撑肝抑制高敏于外周的方向与量级，因属外周钳夹且缺
+ *   门静脉首过梯度及模型内 `124/174` 双曲线映射，参数标 `design`、`source: SRC-RIZZA-1981`。
+ * - `SRC-MEVORACH-1998` / `mevorach-1998` (`PMID 9710443`, DOI `10.1172/JCI2720`, 健康对照等胰岛素高血糖钳夹):
+ *   胰岛素、胰高血糖素、GH 固定于基础态时血糖 `90→180 mg/dL` 单独抑制 EGP `42%`（对应尺度约 `124 mg/dL`）；
+ *   摘要未单列各组例数与误差型，标 `design`、`source: SRC-MEVORACH-1998`。
+ * - 动物实验单列（不作人体定量依据）：如 `SRC-SINDELAR-1998`（PMID `9568682`，清醒犬）仅作门静脉胰岛素
+ *   直接抑制糖原分解机制背景，已与人体定量参考单列隔离。
+ * - `glycogen.parameters.json` 其余 10 项参数仍为 `status: design`、`source: null`；全脚本没有人体
+ *   肝糖原储量/容量、门静脉胰岛素实测或独立外部验证（`validated` = 0）。未建模：容量随个体变化、
+ *   餐后肝糖异生细化、FFA 间接通路、门静脉-外周胰岛素首过差、胆汁/解毒/蛋白合成与个体差异。
  *
  * 边界：`glucose` 未加载时释放按参考 90 mg/dL、`excessMassG` 按 0 回退；
  * `pancreasEndocrine` 未加载时按 `glucagonRelative = 1`、`insulinPmolL = 60` 回退；
@@ -140,9 +155,17 @@ const halfMaxExcessG = scaleByBodyWeight(
 );
 const insulinSensitivity = requireParameter(parameters, 'liver.insulinSensitivity');
 const sympatheticOutputGain = requireParameter(parameters, 'liver.sympatheticOutputGain');
+const outputGlucoseSuppressionScaleMgDl = requireParameter(
+  parameters,
+  'liver.outputGlucoseSuppressionScaleMgDl',
+);
+const outputInsulinHalfSuppressionPmolL = requireParameter(
+  parameters,
+  'liver.outputInsulinHalfSuppressionPmolL',
+);
 
 const baselineMgDl = 90;
-const suppressionScaleMgDl = 30;
+const REFERENCE_LIVER_INSULIN_SENSITIVITY = 0.5;
 
 export const initialState: LiverState = {
   glycogenG: initialGlycogenG,
@@ -233,7 +256,7 @@ function glucagonRelativeOf(pancreas: Readonly<PancreasReading>): number {
 const BASAL_INSULIN_PMOL_L = 60;
 const REFERENCE_CORTISOL_NMOL_L = 180;
 
-function insulinRelativeOf(pancreas: Readonly<PancreasReading>): number {
+function insulinPmolLOf(pancreas: Readonly<PancreasReading>): number {
   const insulinPmolL = pancreas.insulinPmolL;
   if (
     typeof insulinPmolL !== 'number'
@@ -244,7 +267,7 @@ function insulinRelativeOf(pancreas: Readonly<PancreasReading>): number {
       'liver: pancreasEndocrine.insulinPmolL must be a finite non-negative number',
     );
   }
-  return insulinPmolL / BASAL_INSULIN_PMOL_L;
+  return insulinPmolL;
 }
 
 function cortisolRelativeOf(adrenal: Readonly<AdrenalReading>): number {
@@ -271,7 +294,8 @@ export function heartbeat(io: IO): void {
   const excessMassG = glucose === undefined ? 0 : excessOf(glucose);
   const pancreas = io.read('pancreasEndocrine');
   const glucagonRelative = pancreas === undefined ? 1 : glucagonRelativeOf(pancreas);
-  const insulinRelative = pancreas === undefined ? 1 : insulinRelativeOf(pancreas);
+  const insulinPmolL = pancreas === undefined ? BASAL_INSULIN_PMOL_L : insulinPmolLOf(pancreas);
+  const insulinRelative = insulinPmolL / BASAL_INSULIN_PMOL_L;
   const adrenal = io.read('adrenal');
   const cortisolRelative = adrenal === undefined ? 1 : cortisolRelativeOf(adrenal);
   const rawSympathetic = (io as { read(id: string): Readonly<{ sympatheticMm?: unknown }> | undefined }).read('autonomic')?.sympatheticMm;
@@ -284,7 +308,20 @@ export function heartbeat(io: IO): void {
 
   const deficitMgDl = Math.max(0, baselineMgDl - glucoseMgDl);
   const excessMgDl = Math.max(0, glucoseMgDl - baselineMgDl);
-  const suppression = 1 / (1 + excessMgDl / suppressionScaleMgDl);
+  const excessInsulinPmolL = Math.max(0, insulinPmolL - BASAL_INSULIN_PMOL_L);
+  const halfSuppressionDeltaPmolL = Math.max(
+    1e-6,
+    outputInsulinHalfSuppressionPmolL - BASAL_INSULIN_PMOL_L,
+  );
+  const hepaticInsulinFactor = REFERENCE_LIVER_INSULIN_SENSITIVITY > 0
+    ? Math.max(0, insulinSensitivity) / REFERENCE_LIVER_INSULIN_SENSITIVITY
+    : 0;
+  const glucoseSuppressionTerm = outputGlucoseSuppressionScaleMgDl > 0
+    ? excessMgDl / outputGlucoseSuppressionScaleMgDl
+    : 0;
+  const insulinSuppressionTerm =
+    hepaticInsulinFactor * (excessInsulinPmolL / halfSuppressionDeltaPmolL);
+  const suppression = 1 / (1 + glucoseSuppressionTerm + insulinSuppressionTerm);
   const activeStressOrDeficit = deficitMgDl > 0
     || glucagonRelative > 1
     || sympatheticMm > 0

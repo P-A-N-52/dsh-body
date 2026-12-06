@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadParameters } from '../lib/parameters.js';
+import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 import { assertJsonValue } from '../json-safe.js';
 import {
   actionTypes,
@@ -73,18 +73,27 @@ function round({
 function expectedReleaseG({
   glucoseMgDl = baselineMgDl,
   glucagonRelative = 1,
+  insulinRelative = 1,
   cortisolRelative = 1,
+  insulinSensitivity = 0.5,
   storedG = 80,
   dt = 60,
 } = {}) {
   const deficitMgDl = Math.max(0, baselineMgDl - glucoseMgDl);
   const excessMgDl = Math.max(0, glucoseMgDl - baselineMgDl);
-  const suppression = 1 / (1 + excessMgDl / 30);
+  const excessInsulinPmolL = Math.max(0, insulinRelative * 60 - 60);
+  const glucoseSuppressionTerm = excessMgDl / 124;
+  const insulinSuppressionTerm = (insulinSensitivity / 0.5) * (excessInsulinPmolL / (174 - 60));
+  const suppression = 1 / (1 + glucoseSuppressionTerm + insulinSuppressionTerm);
+  const activeStressOrDeficit = deficitMgDl > 0
+    || glucagonRelative > 1
+    || cortisolRelative > 1.4;
+  const effectiveCortisol = activeStressOrDeficit ? Math.max(0, cortisolRelative) : 1;
   const rawRate = (
     0.096 * suppression
     + 0.015 * deficitMgDl
     + 0.15 * Math.max(0, glucagonRelative - 1)
-  ) * Math.max(0, cortisolRelative);
+  ) * effectiveCortisol;
   const rate = Math.min(1, Math.max(0, rawRate));
   return Math.min(rate * (dt / 60), Math.max(0, storedG));
 }
@@ -145,7 +154,7 @@ test('the capacity field stays at 100 regardless of the stored glycogen', () => 
   }
 });
 
-test('the liver parameters are design defaults with no source', () => {
+test('the liver parameters are design defaults with traceable human suppression sources', () => {
   const data = JSON.parse(readFileSync(parametersUrl, 'utf8'));
   assert.equal(data.schemaVersion, 1);
   assert.equal(data.owner, 'liver');
@@ -163,27 +172,31 @@ test('the liver parameters are design defaults with no source', () => {
     'liver.insulinSensitivity',
     'liver.maxOutputRateGPerMin',
     'liver.maxUptakeRateGPerMin',
+    'liver.outputGlucoseSuppressionScaleMgDl',
+    'liver.outputInsulinHalfSuppressionPmolL',
     'liver.sympatheticOutputGain',
   ]);
 
   const expected = {
-    'liver.maxOutputRateGPerMin': [1, 'g/min'],
-    'liver.basalOutputRateGPerMin': [0.096, 'g/min'],
-    'liver.hypoglycemiaOutputGainGPerMinPerMgDl': [0.015, 'g/(min·mg/dL)'],
-    'liver.glucagonOutputGainGPerMin': [0.15, 'g/min'],
-    'liver.initialGlycogenG': [80, 'g'],
-    'liver.glycogenCapacityG': [100, 'g'],
-    'liver.maxUptakeRateGPerMin': [0.2, 'g/min'],
-    'liver.halfMaxExcessG': [15, 'g'],
-    'liver.insulinSensitivity': [0.5, '1'],
-    'liver.sympatheticOutputGain': [0.005, '1/mm'],
+    'liver.maxOutputRateGPerMin': [1, 'g/min', null],
+    'liver.basalOutputRateGPerMin': [0.096, 'g/min', null],
+    'liver.hypoglycemiaOutputGainGPerMinPerMgDl': [0.015, 'g/(min·mg/dL)', null],
+    'liver.glucagonOutputGainGPerMin': [0.15, 'g/min', null],
+    'liver.initialGlycogenG': [80, 'g', null],
+    'liver.glycogenCapacityG': [100, 'g', null],
+    'liver.maxUptakeRateGPerMin': [0.2, 'g/min', null],
+    'liver.halfMaxExcessG': [15, 'g', null],
+    'liver.insulinSensitivity': [0.5, '1', null],
+    'liver.sympatheticOutputGain': [0.005, '1/mm', null],
+    'liver.outputGlucoseSuppressionScaleMgDl': [124, 'mg/dL', 'SRC-MEVORACH-1998'],
+    'liver.outputInsulinHalfSuppressionPmolL': [174, 'pmol/L', 'SRC-RIZZA-1981'],
   };
-  for (const [parameterId, [value, unit]] of Object.entries(expected)) {
+  for (const [parameterId, [value, unit, source]] of Object.entries(expected)) {
     const parameter = byId[parameterId];
     assert.equal(parameter.value, value, `${parameterId}: value`);
     assert.equal(parameter.unit, unit, `${parameterId}: unit`);
     assert.equal(parameter.status, 'design', `${parameterId}: status`);
-    assert.equal(parameter.source, null, `${parameterId}: source`);
+    assert.equal(parameter.source, source, `${parameterId}: source`);
   }
 
   assert.deepEqual(loadParameters(parametersUrl), {
@@ -197,6 +210,8 @@ test('the liver parameters are design defaults with no source', () => {
     'liver.halfMaxExcessG': 15,
     'liver.insulinSensitivity': 0.5,
     'liver.sympatheticOutputGain': 0.005,
+    'liver.outputGlucoseSuppressionScaleMgDl': 124,
+    'liver.outputInsulinHalfSuppressionPmolL': 174,
   });
 });
 
@@ -246,21 +261,99 @@ test('low glucose with high glucagon releases smoothly via proportional counter-
   ]);
 });
 
-test('high glucose smoothly suppresses basal liver release without abrupt zeroing', () => {
+test('high glucose alone smoothly suppresses basal liver release with Mevorach scale 124 mg/dL', () => {
   const at110 = round({
     state: { glycogenG: 80, storageG: 0, outputG: 0 },
     glucose: glucoseAt(110),
-    pancreas: pancreasAt(0.5),
+    pancreas: pancreasAt(0.5, 1),
   });
-  const at150 = round({
+  const at180 = round({
     state: { glycogenG: 80, storageG: 0, outputG: 0 },
-    glucose: glucoseAt(150),
-    pancreas: pancreasAt(0.5),
+    glucose: glucoseAt(180),
+    pancreas: pancreasAt(0.5, 1),
   });
-  assertClose(at110.written.outputG, 0.096 / (1 + 20 / 30), '110 mg/dL suppression');
-  assertClose(at150.written.outputG, 0.096 / (1 + 60 / 30), '150 mg/dL suppression');
-  assert.ok(at150.written.outputG < at110.written.outputG);
+  assertClose(at110.written.outputG, 0.096 / (1 + 20 / 124), '110 mg/dL glucose-only suppression');
+  assertClose(at180.written.outputG, 0.096 / (1 + 90 / 124), '180 mg/dL ~42% suppression');
+  assert.ok(at180.written.outputG < at110.written.outputG);
   assert.ok(at110.written.outputG < 0.096);
+});
+
+test('insulin directly suppresses euglycemic basal liver release without double counting', () => {
+  const basal = round({
+    state: { glycogenG: 80, storageG: 0, outputG: 0 },
+    glucose: glucoseAt(90),
+    pancreas: pancreasAt(1, 1),
+  });
+  const halfSuppression = round({
+    state: { glycogenG: 80, storageG: 0, outputG: 0 },
+    glucose: glucoseAt(90),
+    pancreas: pancreasAt(1, 174 / 60),
+  });
+  const highInsulin = round({
+    state: { glycogenG: 80, storageG: 0, outputG: 0 },
+    glucose: glucoseAt(90),
+    pancreas: pancreasAt(1, 360 / 60),
+  });
+  const belowBasalInsulin = round({
+    state: { glycogenG: 80, storageG: 0, outputG: 0 },
+    glucose: glucoseAt(90),
+    pancreas: pancreasAt(1, 30 / 60),
+  });
+  const combinedHyper = round({
+    state: { glycogenG: 80, storageG: 0, outputG: 0 },
+    glucose: glucoseAt(180),
+    pancreas: pancreasAt(1, 174 / 60),
+  });
+
+  assertClose(basal.written.outputG, 0.096, 'basal fasting output at 60 pmol/L');
+  assertClose(halfSuppression.written.outputG, 0.048, 'Rizza ED50 174 pmol/L halves basal output');
+  assert.ok(highInsulin.written.outputG < halfSuppression.written.outputG, '360 pmol/L suppresses further');
+  assert.ok(highInsulin.written.outputG > 0, 'asymptotic suppression stays positive');
+  assertClose(
+    belowBasalInsulin.written.outputG,
+    0.096,
+    'sub-basal insulin does not double-boost counter-regulation above 0.096',
+  );
+  assertClose(
+    combinedHyper.written.outputG,
+    0.096 / (1 + 90 / 124 + 1),
+    'single-denominator combination avoids multiplicative double-counting',
+  );
+});
+
+test('lowering liver.insulinSensitivity preserves fasting output and blunts direct insulin suppression', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  setWorkerParameterConfig({
+    profile: { weightKg: 75, heightCm: 170 },
+    parameters: { 'liver.insulinSensitivity': 0.125 },
+  });
+  const lowSensModule = await import('../organs/human-organs/liver/glycogen.ts?m6-low-sens=1');
+
+  function runLowSens(glucose, pancreas) {
+    let written;
+    lowSensModule.heartbeat({
+      read: (partId) => {
+        if (partId === 'liver') return { glycogenG: 80, storageG: 0, outputG: 0 };
+        if (partId === 'glucose') return glucose;
+        if (partId === 'pancreasEndocrine') return pancreas;
+        return undefined;
+      },
+      actions: [],
+      dt: 60,
+      simulatedSeconds: 60,
+      write: (next) => { written = next; },
+      transfer() {},
+    });
+    return written;
+  }
+
+  const fastingLowSens = runLowSens(glucoseAt(90), pancreasAt(1, 1));
+  const clamp174LowSens = runLowSens(glucoseAt(90), pancreasAt(1, 174 / 60));
+  const mevorach180LowSens = runLowSens(glucoseAt(180), pancreasAt(1, 1));
+
+  assertClose(fastingLowSens.outputG, 0.096, 'fasting output invariant at 60 pmol/L');
+  assertClose(clamp174LowSens.outputG, 0.096 / (1 + 0.25), 'low sensitivity suppresses only 20% at 174 pmol/L');
+  assertClose(mevorach180LowSens.outputG, 0.096 / (1 + 90 / 124), 'glucose-only suppression stays intact');
 });
 
 test('glucagon above baseline increases liver release even when glucose is not low', () => {
@@ -458,9 +551,9 @@ test('smooth counter-regulatory output equals basal 0.096 at 90 mg/dL and increa
 
   const above = round({
     state: { glycogenG: 80, storageG: 0, outputG: 0 },
-    glucose: glucoseAt(baselineMgDl + 30),
+    glucose: glucoseAt(baselineMgDl + 124),
   });
-  assertClose(above.written.outputG, 0.048, 'halved at 120 mg/dL');
+  assertClose(above.written.outputG, 0.048, 'halved at +124 mg/dL under basal insulin');
 });
 
 test('a missing glucose falls back to the 90 mg/dL baseline reference with basal output', () => {
