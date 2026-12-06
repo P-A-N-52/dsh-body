@@ -166,6 +166,8 @@
 | `interoception.libido.maleMaxMm` | `56.25` | `mm` | `design` | 无 | — |
 | `interoception.libido.maleHalfSaturationRelative` | `0.5` | `1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
 | `interoception.libido.maleHillCoefficient` | `3` | `1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.libido.sleepinessOnsetMm` | `55` | `mm` | `design` | 无 | — |
+| `interoception.libido.sleepinessPenaltyGain` | `0.25` | `mm/mm` | `design` | 无 | — |
 
 </details>
 
@@ -451,7 +453,8 @@ endocrineLibidoMm = testes 已加载 ? (testes.testosteroneRelative > 0 ? clamp(
                   : ovaries 已加载 ? clamp(20 + 48 × (max(0, estradiolPmolL − 120) / 700)^0.75 − 1.15 × max(0, progesteroneNmolL − 4), 0, 100)
                   : 0
 cueDesireMm     = finiteOr(io.readPublished('sexualDesire')?.cueDesireMm, 0)
-libidoMm        = nsfwSexualEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) + cueDesireMm − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25)), 0, 100) : 0
+sleepinessLibidoPenaltyMm = sleepinessPenaltyGain × max(0, sleepinessMm − sleepinessOnsetMm)
+libidoMm        = nsfwSexualEnabled ? clamp(endocrineLibidoMm + 0.25 × max(0, reward.wantingMm − 25) + cueDesireMm − 0.45 × reward.satietyMm − 0.7 × max(0, prolactinNgMl − 15) − (0.5 × discomfort + 0.5 × hypoglycemiaMm + 0.35 × max(0, stressMm − 25) + sleepinessLibidoPenaltyMm), 0, 100) : 0
 dyspneaMm       = clamp(100 × finiteOr(bloodOxygen.oxygenDeficit, 0), 0, 100)
 cortisolRel     = finiteOr(adrenal.cortisolNmolL / 180, 0)
 rawStressMm     = clamp(max(100 × (cortisolRel − 1) / 2, 0.75 × autonomic.sympatheticMm), 0, 100)

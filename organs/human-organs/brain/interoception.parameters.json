@@ -415,6 +415,24 @@
       "range": [1, 6],
       "source": null,
       "note": "成年男性睾酮→主观性欲有界 Hill 曲线陡度指数（大于 1 使正常范围斜率平缓而低值区陡降）；design"
+    },
+    {
+      "id": "interoception.libido.sleepinessOnsetMm",
+      "unit": "mm",
+      "value": 55,
+      "status": "design",
+      "range": [0, 95],
+      "source": null,
+      "note": "明显困倦开始对主观性欲施加温和扣减的起效阈值（高于白天正常清醒与轻度困意，不影响静息基线；design，非临床界值）"
+    },
+    {
+      "id": "interoception.libido.sleepinessPenaltyGain",
+      "unit": "mm/mm",
+      "value": 0.25,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "明显困倦（超过起效阈值部分）对主观性欲的温和扣减斜率（100 mm 极困时约扣 11.25 mm；design，非人体拟合斜率）"
     }
   ]
 }

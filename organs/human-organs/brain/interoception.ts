@@ -117,6 +117,9 @@
  *   `T <= 0` 或 `testes` 未加载、字段缺失、NaN、非有限时为 0。默认 `maleMaxMm = 56.25 mm`、
  *   `maleHalfSaturationRelative = 0.5`、`maleHillCoefficient = 3`，使正常点 `T = 1` 保持
  *   50 mm 基线，正常范围趋于平缓且有界，低值区仍明显下降；非男性卵巢路径与即时唤起模块不变。
+ *   明显困倦（`sleepinessMm > sleepinessOnsetMm`，默认 `55 mm`）按 `sleepinessPenaltyGain = 0.25`
+ *   对主观 `libidoMm` 施加温和扣减（`design`，`source: null`，100 mm 极困时约扣 11.25 mm），
+ *   不改变 `sexualArousalMm` 且不会在无刺激时触发即时唤起。
  *   它只是 0–100 mm 读数，不参与 `discomfort`，也不产生动作或通知。
  * - `bowelUrgencyMm` 优先直接软读轮初 `colon.bowelUrgencyMm`（有限时钳到 [0, 100]）；
  *   若该字段缺失或非有限，再回落到 `clamp(100 × colon.stoolG / 200, 0, 100)`（`design` 口径，
@@ -574,6 +577,15 @@ const maleLibidoHalfSaturationRelative = requirePositiveParameter(
 const maleLibidoHillCoefficient = requirePositiveParameter(
   'interoception.libido.maleHillCoefficient',
 );
+const libidoSleepinessOnsetMm = clamp(
+  requireParameter(parameters, 'interoception.libido.sleepinessOnsetMm'),
+  0,
+  100,
+);
+const libidoSleepinessPenaltyGain = Math.max(
+  0,
+  requireParameter(parameters, 'interoception.libido.sleepinessPenaltyGain'),
+);
 const muscleRegionBaselines: ReadonlyArray<
   readonly ['muscleHead' | 'muscleTrunk' | 'muscleLimbs', number]
 > = [
@@ -856,7 +868,12 @@ export function heartbeat(io: IO): void {
   const wantingBoostMm = hasReward ? 0.25 * Math.max(0, wantingMm - 25) : 0;
   const satietyPenaltyMm = hasReward ? 0.45 * satietyMm : 0;
   const prolactinPenaltyMm = 0.7 * Math.max(0, prolactinNgMl - 15);
-  const physioLibidoPenaltyMm = 0.5 * discomfort + 0.5 * hypoglycemiaMm + 0.35 * Math.max(0, stressMm - 25);
+  const sleepinessLibidoPenaltyMm = libidoSleepinessPenaltyGain
+    * Math.max(0, sleepinessMm - libidoSleepinessOnsetMm);
+  const physioLibidoPenaltyMm = 0.5 * discomfort
+    + 0.5 * hypoglycemiaMm
+    + 0.35 * Math.max(0, stressMm - 25)
+    + sleepinessLibidoPenaltyMm;
   const cueDesireMm = finiteOr(io.readPublished?.('sexualDesire')?.cueDesireMm, 0);
   const libidoMm = nsfwSexualEnabled
     ? clamp(

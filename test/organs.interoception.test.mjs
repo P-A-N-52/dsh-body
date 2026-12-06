@@ -1456,3 +1456,36 @@ test('male libido curve parameters load from parameters.json and reject non-posi
     );
   }
 });
+
+test('marked sleepiness gently lowers subjective libido without affecting mild drowsiness or arousal', () => {
+  const baseline = round({
+    testes: { testosteroneRelative: 1 },
+    sleep: { sleeping: false, sleepPressureMm: 20, sleepInertiaMm: 0 },
+    pineal: { melatoninRelative: 0.6 },
+  });
+  assert.ok(baseline.sleepinessMm <= 55, 'mild daytime sleepiness stays below onset');
+  assert.equal(baseline.libidoMm, 50, 'mild sleepiness preserves exact baseline libido');
+
+  const atOnset = round({
+    testes: { testosteroneRelative: 1 },
+    sleep: { sleeping: false, sleepPressureMm: 55, sleepInertiaMm: 0 },
+  });
+  assert.equal(atOnset.sleepinessMm, 55);
+  assert.equal(atOnset.libidoMm, 50, 'sleepiness at onset boundary does not reduce libido');
+
+  const marked = round({
+    testes: { testosteroneRelative: 1 },
+    sleep: { sleeping: false, sleepPressureMm: 85, sleepInertiaMm: 0 },
+  });
+  assert.equal(marked.sleepinessMm, 85);
+  assertClose(marked.libidoMm, 50 - 0.25 * (85 - 55), 'marked sleepiness applies gentle penalty');
+
+  const extreme = round({
+    testes: { testosteroneRelative: 1 },
+    sleep: { sleeping: false, sleepPressureMm: 100, sleepInertiaMm: 0 },
+  });
+  assert.equal(extreme.sleepinessMm, 100);
+  assertClose(extreme.libidoMm, 50 - 0.25 * (100 - 55), 'extreme sleepiness penalty stays bounded at 11.25 mm');
+  assert.ok(extreme.libidoMm > 35, 'gentle penalty does not crush libido to zero');
+  assert.equal(extreme.sexualArousalMm, 0, 'sleepiness libido modulation never creates arousal');
+});
