@@ -111,12 +111,13 @@
  *   反向软读（`design` 口径，不是口干量表）：只读轮初 `salivaryGlands.mouthMoistureMm`；
  *   部位未加载、字段缺失、NaN 或非有限时按 0（不按最大口干），与其余可选读数一致。
  *   湿润度超出 0–100 时由钳位截断；它不参与 `discomfort`，也不产生动作或通知。
- * - `libidoMm = clamp(100 × (testosteroneRelative − 0.5), 0, 100)` 是睾丸部位的软读
- *   （`design` 口径，不是性欲量表、睾酮浓度或临床评估）：只读轮初
- *   `testes.testosteroneRelative`，相对值 0.5 及以下为 0、1 为 50、1.5 及以上为 100；
- *   `testes` 未加载、字段缺失、NaN 或非有限时按 0.5（即读数 0）。它只是 0–100 mm
- *   读数，不参与 `discomfort`，也不产生动作或通知；相对值 1 的工程基线对应 50 mm，
- *   没有来源把该斜率标定到主观性欲。
+ * - `libidoMm` 的成年男性内分泌基线项改用有界 Hill 饱和曲线（`design` 口径，不是性欲量表、
+ *   睾酮浓度或临床低睾酮阈值）：只读轮初 `testes.testosteroneRelative`，
+ *   `T > 0` 时按 `clamp(maleMaxMm / (1 + (maleHalfSaturationRelative / T)^maleHillCoefficient), 0, 100)`，
+ *   `T <= 0` 或 `testes` 未加载、字段缺失、NaN、非有限时为 0。默认 `maleMaxMm = 56.25 mm`、
+ *   `maleHalfSaturationRelative = 0.5`、`maleHillCoefficient = 3`，使正常点 `T = 1` 保持
+ *   50 mm 基线，正常范围趋于平缓且有界，低值区仍明显下降；非男性卵巢路径与即时唤起模块不变。
+ *   它只是 0–100 mm 读数，不参与 `discomfort`，也不产生动作或通知。
  * - `bowelUrgencyMm` 优先直接软读轮初 `colon.bowelUrgencyMm`（有限时钳到 [0, 100]）；
  *   若该字段缺失或非有限，再回落到 `clamp(100 × colon.stoolG / 200, 0, 100)`（`design` 口径，
  *   200 g 是与 `colon.referenceStoolG` 一致的工程参考量）；`colon` 未加载、字段全缺失或非有限时
@@ -566,6 +567,13 @@ const sleepinessCortisolSuppressionGain = requireParameter(
   parameters,
   'interoception.sleepiness.cortisolSuppressionGain',
 );
+const maleLibidoMaxMm = requireParameter(parameters, 'interoception.libido.maleMaxMm');
+const maleLibidoHalfSaturationRelative = requirePositiveParameter(
+  'interoception.libido.maleHalfSaturationRelative',
+);
+const maleLibidoHillCoefficient = requirePositiveParameter(
+  'interoception.libido.maleHillCoefficient',
+);
 const muscleRegionBaselines: ReadonlyArray<
   readonly ['muscleHead' | 'muscleTrunk' | 'muscleLimbs', number]
 > = [
@@ -829,7 +837,14 @@ export function heartbeat(io: IO): void {
     : 0;
   let endocrineLibidoMm = 0;
   if (hasTestes) {
-    endocrineLibidoMm = clamp(100 * (rawTestosterone - 0.5), 0, 100);
+    endocrineLibidoMm = rawTestosterone > 0
+      ? clamp(
+        maleLibidoMaxMm
+          / (1 + Math.pow(maleLibidoHalfSaturationRelative / rawTestosterone, maleLibidoHillCoefficient)),
+        0,
+        100,
+      )
+      : 0;
   } else if (hasOvaries) {
     const estradiolPmolL = Math.max(0, finiteOr(ovaries.estradiolPmolL, 140));
     const progesteroneNmolL = Math.max(0, finiteOr(ovaries.progesteroneNmolL, 1));

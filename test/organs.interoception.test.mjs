@@ -464,18 +464,43 @@ test('libido is a 0-100 mm readout with a zero baseline', () => {
   assert.equal(round().libidoMm, 0);
 });
 
-test('round-start testosterone drives libidoMm and clamps to 0-100', () => {
-  assert.equal(round({ testes: { testosteroneRelative: 0.3 } }).libidoMm, 0);
-  assert.equal(round({ testes: { testosteroneRelative: 0.5 } }).libidoMm, 0);
-  assert.equal(round({ testes: { testosteroneRelative: 1 } }).libidoMm, 50);
-  assertClose(
-    round({ testes: { testosteroneRelative: 1.2 } }).libidoMm,
-    70,
-    'testosterone 1.2',
-  );
-  assert.equal(round({ testes: { testosteroneRelative: 1.5 } }).libidoMm, 100);
-  assert.equal(round({ testes: { testosteroneRelative: 2 } }).libidoMm, 100);
+function expectedMaleEndocrineLibidoMm(t, { maxMm = 56.25, k = 0.5, hill = 3 } = {}) {
+  if (!(t > 0)) return 0;
+  return Math.min(100, Math.max(0, maxMm / (1 + (k / t) ** hill)));
+}
+
+test('round-start testosterone drives libidoMm with a bounded Hill curve anchored at 50 mm', () => {
   assert.equal(round({ testes: { testosteroneRelative: -1 } }).libidoMm, 0);
+  assert.equal(round({ testes: { testosteroneRelative: 0 } }).libidoMm, 0);
+  assert.equal(round({ testes: { testosteroneRelative: 1 } }).libidoMm, 50);
+
+  for (const t of [0.2, 0.3, 0.5, 0.7, 0.8, 0.9, 1.1, 1.2, 1.5, 2, 10]) {
+    assertClose(
+      round({ testes: { testosteroneRelative: t } }).libidoMm,
+      expectedMaleEndocrineLibidoMm(t),
+      `testosterone ${t}`,
+    );
+  }
+
+  // Normal range is flatter than the old 100 mm/1 linear slope and flatter than the low-T drop zone.
+  const lowSlope = (
+    round({ testes: { testosteroneRelative: 0.7 } }).libidoMm
+    - round({ testes: { testosteroneRelative: 0.3 } }).libidoMm
+  ) / 0.4;
+  const normalSlope = (
+    round({ testes: { testosteroneRelative: 1.2 } }).libidoMm
+    - round({ testes: { testosteroneRelative: 0.8 } }).libidoMm
+  ) / 0.4;
+  const circadianSpan = round({ testes: { testosteroneRelative: 1.1 } }).libidoMm
+    - round({ testes: { testosteroneRelative: 0.9 } }).libidoMm;
+  assert.ok(lowSlope > 70, `low-T slope should stay steep (got ${lowSlope})`);
+  assert.ok(normalSlope < 25, `normal-range slope should be flattened (got ${normalSlope})`);
+  assert.ok(lowSlope > normalSlope * 3, 'low-T slope must clearly exceed normal-range slope');
+  assert.ok(circadianSpan > 0 && circadianSpan < 5, `normal circadian span stays mild (${circadianSpan})`);
+
+  // Bounded asymptote below 100 mm even for very high testosterone.
+  const veryHigh = round({ testes: { testosteroneRelative: 1e12 } }).libidoMm;
+  assertClose(veryHigh, 56.25, 'bounded male libido asymptote', 1e-9);
 });
 
 test('missing, missing field, NaN or non-finite testosterone counts as zero libido', () => {
@@ -498,7 +523,11 @@ test('libido is a readout: other readings and discomfort stay point-identical', 
     bladder: { volumeMl: 205 },
     testes: { testosteroneRelative: 2 },
   });
-  assert.equal(withLibido.libidoMm, 75);
+  assertClose(
+    withLibido.libidoMm,
+    expectedMaleEndocrineLibidoMm(2) - 25,
+    'high testosterone minus 0.5 * discomfort(50)',
+  );
   assert.equal(withLibido.discomfort, baseline.discomfort);
   assert.deepEqual({ ...withLibido, libidoMm: baseline.libidoMm }, baseline);
 });
@@ -1306,7 +1335,7 @@ test('getNsfwSetting hides sexualArousalMm, libidoMm, and mammary fullness from 
     mammaryGlands: { fullnessMm: 85 },
   });
   assert.equal(shown.sexualArousalMm, 90);
-  assert.equal(shown.libidoMm, 75);
+  assertClose(shown.libidoMm, expectedMaleEndocrineLibidoMm(1.5) - 25, 'nsfw=true bounded male libido minus discomfort');
   assert.equal(shown.mammaryFullnessMm, 85);
   assert.equal(shown.discomfort, 50);
 });
@@ -1383,4 +1412,47 @@ test('incretin saturation: same-trajectory on/off contrast, saturation shape, an
   const offDry = exposureRound(offHeartbeat, { nutrientExposure: 0 });
   const onDry = exposureRound(onHeartbeat, { nutrientExposure: 0 });
   assert.equal(onDry.fullness, offDry.fullness);
+});
+
+test('male libido curve parameters load from parameters.json and reject non-positive half-saturation or Hill exponent', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.libido.maleMaxMm': 62.5,
+      'interoception.libido.maleHalfSaturationRelative': 0.5,
+      'interoception.libido.maleHillCoefficient': 2,
+    },
+  });
+  const customModule = await import('../organs/human-organs/brain/interoception.ts?male-libido-custom');
+  let customWritten;
+  customModule.heartbeat({
+    read: (partId) => (partId === 'testes' ? { testosteroneRelative: 1 } : undefined),
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { customWritten = next; },
+  });
+  assertClose(customWritten.libidoMm, 50, 'custom Hill curve still evaluates 62.5 / (1 + 0.5^2) = 50');
+
+  let customLow;
+  customModule.heartbeat({
+    read: (partId) => (partId === 'testes' ? { testosteroneRelative: 0.5 } : undefined),
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { customLow = next; },
+  });
+  assertClose(customLow.libidoMm, 31.25, 'custom Hill curve at K gives maxMm / 2');
+
+  for (const [paramId, tag] of [
+    ['interoception.libido.maleHalfSaturationRelative', 'bad-k'],
+    ['interoception.libido.maleHillCoefficient', 'bad-hill'],
+  ]) {
+    setWorkerParameterConfig({ parameters: { [paramId]: 0 } });
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?male-libido-${tag}`),
+      new RegExp(`${paramId.replaceAll('.', '\\.')}.*finite positive number`),
+    );
+  }
 });

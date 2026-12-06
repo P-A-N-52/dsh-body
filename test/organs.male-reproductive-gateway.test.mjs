@@ -14,7 +14,9 @@ const requiresPack = { skip: packMounted ? false : 'requires the dsh-body-nsfw p
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const maleManifestPath = join(root, 'body-modules.male.json');
+const femaleManifestPath = join(root, 'body-modules.female.json');
 const oneMinuteArousalRise = 1 - 2 ** (-1 / 5);
+const expectedMaleLibido = (t) => (t > 0 ? 56.25 / (1 + (0.5 / t) ** 3) : 0);
 
 function silence(t) {
   for (const method of ['log', 'error', 'warn']) {
@@ -36,9 +38,9 @@ function arousalState(arousalMm) {
   };
 }
 
-function boot(statePath, { defaultNsfw = true } = {}) {
+function boot(statePath, { defaultNsfw = true, manifestPath = maleManifestPath } = {}) {
   return startGateway({
-    manifestPath: maleManifestPath,
+    manifestPath,
     statePath,
     port: 0,
     autoTick: false,
@@ -47,16 +49,24 @@ function boot(statePath, { defaultNsfw = true } = {}) {
   });
 }
 
-async function startBody(t, { parts = {}, defaultNsfw = true } = {}) {
+async function startBody(t, {
+  parts = {},
+  defaultNsfw = true,
+  manifestPath = maleManifestPath,
+  seedExtras = {},
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-male-'));
   const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify(checkpoint({
-    wallTimeMs: 0,
-    simulatedSeconds: 0,
-    parts,
-  })));
+  writeFileSync(statePath, JSON.stringify({
+    ...checkpoint({
+      wallTimeMs: 0,
+      simulatedSeconds: 0,
+      parts,
+    }),
+    ...seedExtras,
+  }));
   silence(t);
-  const gateway = boot(statePath, { defaultNsfw });
+  const gateway = boot(statePath, { defaultNsfw, manifestPath });
   t.after(async () => {
     await gateway.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -125,7 +135,9 @@ test('seeded high testosterone raises the arousal target and libidoMm', requires
   const baselineParts = baseline.gateway.getState().parts;
   const highParts = high.gateway.getState().parts;
   assert.equal(baselineParts.interoception.libidoMm, 50);
-  assert.equal(highParts.interoception.libidoMm, 100);
+  assertClose(highParts.interoception.libidoMm, expectedMaleLibido(2), 'bounded male libido at T=2', 1e-9);
+  assert.ok(highParts.interoception.libidoMm > baselineParts.interoception.libidoMm);
+  assert.ok(highParts.interoception.libidoMm < 56.25);
 
   const baselineTarget = baselineParts.sexualResponse.arousalMm / oneMinuteArousalRise;
   assertClose(baselineTarget, 100, 'relative testosterone 1 keeps the arousal target at 100', 1e-9);
@@ -220,4 +232,120 @@ test('a restart continues testosterone, sperm recovery and the orgasm record', r
     after.testes.testosteroneRelative < testosteroneBefore,
     'testosterone keeps decaying toward baseline',
   );
+});
+
+test('Gateway verifies bounded male testosterone libido curve and preserves female ovarian libido path', async (t) => {
+  const levels = [0.2, 0.3, 0.5, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.5, 2];
+  const readings = new Map();
+
+  for (const level of levels) {
+    const { gateway } = await startBody(t, {
+      parts: { testes: { testosteroneRelative: level } },
+      seedExtras: { nsfw: false, nsfwSexual: true, nsfwLactation: false },
+    });
+    await gateway.tick();
+    const libidoMm = gateway.getState().parts.interoception.libidoMm;
+    readings.set(level, libidoMm);
+    assertClose(libidoMm, expectedMaleLibido(level), `Gateway male libido at T=${level}`, 1e-9);
+  }
+
+  assert.equal(readings.get(1), 50, 'normal point T=1 stays anchored at 50 mm');
+
+  const lowSlope = (readings.get(0.7) - readings.get(0.3)) / 0.4;
+  const normalSlope = (readings.get(1.2) - readings.get(0.8)) / 0.4;
+  const circadianSlope = (readings.get(1.1) - readings.get(0.9)) / 0.2;
+  const highSlope = (readings.get(2) - readings.get(1)) / 1;
+
+  assert.ok(lowSlope > 70, `low-T zone drops steeply (${lowSlope})`);
+  assert.ok(normalSlope < 25, `normal range flattens vs old 100 mm/1 linear slope (${normalSlope})`);
+  assert.ok(circadianSlope < 25, `circadian band flattens (${circadianSlope})`);
+  assert.ok(highSlope < 10, `above-normal range saturates (${highSlope})`);
+  assert.ok(lowSlope > normalSlope * 3, 'low-T drop slope must exceed normal-range slope');
+  assert.ok(readings.get(0.5) < 30 && readings.get(0.3) < 12, 'low testosterone visibly lowers libido');
+  assert.ok(readings.get(2) > readings.get(1) && readings.get(2) < 56.25, 'high testosterone stays bounded');
+
+  // Female ovarian path remains unchanged in a real Gateway run (both default cycle state and seeded E2/P4).
+  const { gateway: femaleGateway } = await startBody(t, {
+    manifestPath: femaleManifestPath,
+    seedExtras: { nsfw: false, nsfwSexual: true, nsfwLactation: false },
+  });
+  const roundStartOvaries = femaleGateway.getState().parts.ovaries;
+  await femaleGateway.tick();
+  const femaleParts = femaleGateway.getState().parts;
+  const expectedFemaleLibido = Math.min(
+    100,
+    Math.max(
+      0,
+      20
+        + 48 * Math.pow(Math.max(0, roundStartOvaries.estradiolPmolL - 120) / 700, 0.75)
+        - 1.15 * Math.max(0, roundStartOvaries.progesteroneNmolL - 4),
+    ),
+  );
+  assertClose(femaleParts.interoception.libidoMm, expectedFemaleLibido, 'female ovarian libido unchanged', 1e-9);
+});
+
+test('Gateway verifies reward prlSatietyHold across all (nsfwSexual, nsfwLactation) switch combinations', async (t) => {
+  const expectedHoldFromZero = 30 * (1 - 2 ** (-1 / 40));
+  const expectedHoldFromHigh = 30 + (78 - 30) * 2 ** (-1 / 40);
+  const expectedDecayWithoutHold = 78 * 2 ** (-1 / 40);
+
+  const combos = [
+    { label: 'both-on', seedExtras: { nsfw: false, nsfwSexual: true, nsfwLactation: true }, holdActive: true, libidoActive: true },
+    { label: 'sexual-only', seedExtras: { nsfw: false, nsfwSexual: true, nsfwLactation: false }, holdActive: true, libidoActive: true },
+    { label: 'lactation-only', seedExtras: { nsfw: false, nsfwSexual: false, nsfwLactation: true }, holdActive: true, libidoActive: false },
+    { label: 'both-off', seedExtras: { nsfw: false, nsfwSexual: false, nsfwLactation: false }, holdActive: false, libidoActive: false },
+  ];
+
+  const fromZeroResults = {};
+  const fromHighResults = {};
+
+  for (const combo of combos) {
+    const zeroBody = await startBody(t, {
+      parts: {
+        pituitary: { prolactinNgMl: 32, oxytocinPgMl: 2 },
+        reward: { wantingMm: 25, hedonicMm: 15, satietyMm: 0 },
+      },
+      seedExtras: combo.seedExtras,
+    });
+    await zeroBody.gateway.tick();
+    const zeroParts = zeroBody.gateway.getState().parts;
+    fromZeroResults[combo.label] = zeroParts.reward.satietyMm;
+
+    assertClose(
+      zeroParts.reward.satietyMm,
+      combo.holdActive ? expectedHoldFromZero : 0,
+      `${combo.label} from-zero satietyMm`,
+      1e-9,
+    );
+    if (combo.libidoActive) {
+      assert.ok(zeroParts.interoception.libidoMm > 0, `${combo.label} keeps libidoMm active`);
+    } else {
+      assert.equal(zeroParts.interoception.libidoMm, 0, `${combo.label} silences libidoMm`);
+    }
+
+    const highBody = await startBody(t, {
+      parts: {
+        pituitary: { prolactinNgMl: 32, oxytocinPgMl: 2 },
+        reward: { wantingMm: 25, hedonicMm: 15, satietyMm: 78 },
+      },
+      seedExtras: combo.seedExtras,
+    });
+    await highBody.gateway.tick();
+    const highParts = highBody.gateway.getState().parts;
+    fromHighResults[combo.label] = highParts.reward.satietyMm;
+
+    assertClose(
+      highParts.reward.satietyMm,
+      combo.holdActive ? expectedHoldFromHigh : expectedDecayWithoutHold,
+      `${combo.label} from-high satietyMm`,
+      1e-9,
+    );
+  }
+
+  assert.equal(fromZeroResults['sexual-only'], fromZeroResults['both-on']);
+  assert.equal(fromZeroResults['lactation-only'], fromZeroResults['both-on']);
+  assert.equal(fromZeroResults['both-off'], 0);
+  assert.ok(fromHighResults['sexual-only'] > fromHighResults['both-off']);
+  assert.equal(fromHighResults['sexual-only'], fromHighResults['both-on']);
+  assert.equal(fromHighResults['lactation-only'], fromHighResults['both-on']);
 });

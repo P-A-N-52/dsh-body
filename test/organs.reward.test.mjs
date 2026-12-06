@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertJsonValue } from '../json-safe.js';
+import { setWorkerParameterConfig } from '../lib/parameters.js';
 import {
   actionTypes,
   fields,
@@ -148,4 +149,59 @@ test('high cortisol and pain suppress reward without producing invalid values', 
   for (const value of Object.values(stressed)) assert.ok(Number.isFinite(value));
   assertJsonValue(stressed);
   assert.deepEqual(JSON.parse(JSON.stringify(stressed)), stressed);
+});
+
+test('prlSatietyHold follows (nsfwSexual || nsfwLactation) across all switch combinations', (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  const highPrl = { pituitary: { prolactinNgMl: 32, oxytocinPgMl: 12 } }; // prlSatietyHold = (32 - 12) * 1.5 = 30 mm
+  const expectedSatietyFromZero = 30 * (1 - 2 ** (-1 / 40));
+  const expectedHoldFromHigh = 30 + (78 - 30) * 2 ** (-10 / 40);
+  const expectedDecayWithoutHold = 78 * 2 ** (-10 / 40);
+
+  // Both enabled: PRL holds satiety and sexual oxytocin bonus applies.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: true });
+  const bothOn = round(highPrl);
+  assertClose(bothOn.satietyMm, expectedSatietyFromZero, 'both on satiety target');
+
+  // Sexual enabled, lactation disabled: PRL satiety hold must still apply.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: false });
+  const sexualOnly = round(highPrl);
+  assertClose(sexualOnly.satietyMm, expectedSatietyFromZero, 'sexual-only PRL satiety hold');
+  assert.equal(sexualOnly.hedonicMm, bothOn.hedonicMm, 'sexual-only keeps oxytocin hedonic bonus');
+  const sexualOnlyHold = round({
+    state: { ...initialState, satietyMm: 78 },
+    ...highPrl,
+    dt: 10 * 60,
+    simulatedSeconds: 11 * 60,
+  });
+  assertClose(sexualOnlyHold.satietyMm, expectedHoldFromHigh, 'sexual-only slows post-orgasm satiety decay');
+
+  // Sexual disabled, lactation enabled: preserves existing lactation PRL satiety hold, silences sexual bonuses.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: true });
+  const lactationOnly = round({ ...highPrl, sexualResponse: { arousalMm: 90 } });
+  assertClose(lactationOnly.satietyMm, expectedSatietyFromZero, 'lactation-only PRL satiety hold');
+  assert.equal(lactationOnly.hedonicMm, initialState.hedonicMm, 'lactation-only silences sexual oxytocin bonus');
+
+  // Both disabled: prlSatietyHold is zero.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: false, nsfwLactation: false });
+  const bothOff = round(highPrl);
+  assert.equal(bothOff.satietyMm, 0, 'both off disables PRL satiety hold');
+  const bothOffDecay = round({
+    state: { ...initialState, satietyMm: 78 },
+    ...highPrl,
+    dt: 10 * 60,
+    simulatedSeconds: 11 * 60,
+  });
+  assertClose(bothOffDecay.satietyMm, expectedDecayWithoutHold, 'both off decays toward zero');
+
+  // Legacy nsfw=false fallback (both categories off) also disables prlSatietyHold.
+  setWorkerParameterConfig({ nsfw: false });
+  assert.equal(round(highPrl).satietyMm, 0, 'legacy nsfw=false disables PRL satiety hold');
+
+  // Below threshold (<= 12 ng/mL) gives zero hold; very high PRL caps hold at 45 mm.
+  setWorkerParameterConfig({ nsfw: false, nsfwSexual: true, nsfwLactation: false });
+  assert.equal(round({ pituitary: { prolactinNgMl: 12 } }).satietyMm, 0);
+  const capped = round({ pituitary: { prolactinNgMl: 120 } });
+  assertClose(capped.satietyMm, 45 * (1 - 2 ** (-1 / 40)), 'PRL satiety hold clamps at 45 mm');
 });

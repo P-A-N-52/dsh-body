@@ -175,7 +175,9 @@ export function heartbeat(io: IO): void {
   const stressPenalty = stressSuppressionGain * Math.max(cortisolStressMm, painMm);
 
   const oxytocinBonus = nsfwSexualEnabled ? oxytocinHedonicGainMmPerPgMl * Math.max(0, oxytocinPgMl - 2) : 0;
-  const prlSatietyHold = nsfwLactationEnabled ? clamp((prolactinNgMl - 12) * 1.5, 0, 45) : 0;
+  const prlSatietyHold = (nsfwSexualEnabled || nsfwLactationEnabled)
+    ? clamp((prolactinNgMl - 12) * 1.5, 0, 45)
+    : 0;
 
   const hedonicTarget = sleeping
     ? basalHedonicMm

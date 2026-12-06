@@ -163,6 +163,9 @@
 | `interoception.sleepiness.exerciseSuppressionGain` | `25` | `mm` | `design` | 无 | — |
 | `interoception.sleepiness.arousalSuppressionWeight` | `0.25` | `1` | `design` | 无 | — |
 | `interoception.sleepiness.cortisolSuppressionGain` | `15` | `mm` | `design` | 无 | — |
+| `interoception.libido.maleMaxMm` | `56.25` | `mm` | `design` | 无 | — |
+| `interoception.libido.maleHalfSaturationRelative` | `0.5` | `1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.libido.maleHillCoefficient` | `3` | `1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
 
 </details>
 
@@ -444,7 +447,7 @@ bowelUrgencyMm = colon.bowelUrgencyMm 有限
   : clamp(100 × finiteOr(colon.stoolG, 0) / 200, 0, 100)    // 无结肠或均缺失按 0
 sexualArousalMm = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.arousalMm, 0), 0, 100) : 0
 afterglowMm     = nsfwSexualEnabled ? clamp(finiteOr(sexualResponse.afterglowMm, 0), 0, 100) : 0
-endocrineLibidoMm = testes 已加载 ? clamp(100 × (testes.testosteroneRelative − 0.5), 0, 100)
+endocrineLibidoMm = testes 已加载 ? (testes.testosteroneRelative > 0 ? clamp(maleMaxMm / (1 + (maleHalfSaturationRelative / testes.testosteroneRelative)^maleHillCoefficient), 0, 100) : 0)
                   : ovaries 已加载 ? clamp(20 + 48 × (max(0, estradiolPmolL − 120) / 700)^0.75 − 1.15 × max(0, progesteroneNmolL − 4), 0, 100)
                   : 0
 cueDesireMm     = finiteOr(io.readPublished('sexualDesire')?.cueDesireMm, 0)
@@ -700,10 +703,13 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | `interoception.discomfort.onsetMm` | 70 | `mm` | `design` | — |
 | `interoception.sweatDamp.halfTimeMin` | 5 | `min` | `design` | `SRC-KENNY-2008` |
 | `interoception.sweatDamp.referenceEvapRateMlMin` | 4.5 | `mL/min` | `design` | `SRC-CRAMER-2019` |
+| `interoception.libido.maleMaxMm` | 56.25 | `mm` | `design` | — |
+| `interoception.libido.maleHalfSaturationRelative` | 0.5 | `1` | `design` | — |
+| `interoception.libido.maleHillCoefficient` | 3 | `1` | `design` | — |
 
-`interoception.thirst.oralReliefHalfTimeMin`、`interoception.thirst.oralReliefHalfDoseMl`、`interoception.muscleFatigue.halfTimeMin` 与 `interoception.fullness.incretinHalfSaturationKcalPerMin` 是方程分母，必须为正有限数。覆盖不满足时由 `interoception.ts` 在装载时报出具体参数 ID，Gateway 不会就绪；修正该覆盖后再启动，不会静默代用默认值或留到心跳反复重试。原疲劳半时范围为 `[1, 240] min`，没有约定 `0` 的特殊语义。这是这四个分母的局部校验，不改变通用参数系统。
+`interoception.thirst.oralReliefHalfTimeMin`、`interoception.thirst.oralReliefHalfDoseMl`、`interoception.muscleFatigue.halfTimeMin`、`interoception.fullness.incretinHalfSaturationKcalPerMin`、`interoception.libido.maleHalfSaturationRelative` 与 `interoception.libido.maleHillCoefficient` 必须为正有限数（分母或正指数）。覆盖不满足时由 `interoception.ts` 在装载时报出具体参数 ID，Gateway 不会就绪；修正该覆盖后再启动，不会静默代用默认值或留到心跳反复重试。原疲劳半时范围为 `[1, 240] min`，没有约定 `0` 的特殊语义。这是这六项的局部校验，不改变通用参数系统。
 
-前九个参数、不适起始值与肠促胰素两项的 `status` 均为 `design`，`source` 均为 `null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。这些增益与常数都是工程假设：过充盈增益 `overfullnessGainMmPerMm` 只作用于 `fullness`（0.5 mm/mm 使 1.2 L 胀感贡献 5 mm、2 L 贡献 25 mm、5 L 封顶 50 mm），是 M49 为区分机械饱和后的大胃容量加的工程读数项；肠促胰素（GLP-1/CCK）链没有浓度状态，`fullnessIncretinGain` / `incretinHalfSaturationKcalPerMin` 只是轮初营养暴露读数上的工程饱和形状（M50 切片），不是 GLP-1/CCK 浓度或剂量-响应人体测量，胃排空与胆囊也不受它影响。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 与 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数随 M55 迁至内容仓 `dsh-body-nsfw`（`organs/human-organs/sexual-response/`），奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
+前九个参数、不适起始值、肠促胰素两项与成年男性性欲曲线三项的 `status` 均为 `design`，`source` 均为 `null`；尿意参考量也标 `design`，只挂测压队列量级的登记，不是人体测量、自然阈值或独立验证。这些增益与常数都是工程假设：过充盈增益 `overfullnessGainMmPerMm` 只作用于 `fullness`（0.5 mm/mm 使 1.2 L 胀感贡献 5 mm、2 L 贡献 25 mm、5 L 封顶 50 mm），是 M49 为区分机械饱和后的大胃容量加的工程读数项；肠促胰素（GLP-1/CCK）链没有浓度状态，`fullnessIncretinGain` / `incretinHalfSaturationKcalPerMin` 只是轮初营养暴露读数上的工程饱和形状（M50 切片），不是 GLP-1/CCK 浓度或剂量-响应人体测量，胃排空与胆囊也不受它影响；成年男性性欲三项（`maleMaxMm = 56.25 mm`、`maleHalfSaturationRelative = 0.5`、`maleHillCoefficient = 3`）构成有界 Hill 曲线，使正常点 `testosteroneRelative = 1` 保持 `50 mm` 基线、正常范围趋于平缓、低值区仍明显下降，其阈值仅为工程形状参数，不是临床低睾酮标准，非男性卵巢路径与即时唤起模块保持不变。`sexualArousalMm`、`mammaryFullnessMm`、`hedonicCalmMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm` 及非男性 `libidoMm` 均不往 `interoception.parameters.json` 新增参数（各自读取上游参数产出的状态；性反应参数随 M55 迁至内容仓 `dsh-body-nsfw`（`organs/human-organs/sexual-response/`），奖赏参数归 `reward.parameters.json`，血氧参数归 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md)，皮质醇、褪黑素、唾液、睾丸、卵巢、结肠与血钙参数分别归 [`adrenal`](../adrenal/README.md)、[`pineal`](../pineal/README.md)、[`salivary-glands`](../salivary-glands/README.md)、[`testes`](../testes/README.md)、[`ovaries`](../ovaries/README.md)、[`colon`](../colon/README.md) 与 [`calcium`](../../human-compartments/calcium/README.md)）。
 
 ### `hypothalamus-adh.parameters.json`
 
@@ -757,7 +763,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ### `reward.parameters.json`
 
-共 14 项 `design` 参数（基线 `basalWantingMm = 25`、`basalHedonicMm = 15`，性刺激/饥饿素驱动 `wantingMm`，高潮/运动/进食/催产素驱动 `hedonicMm`，高潮 `78 mm` / 营养 `28 mm` 驱动 `satietyMm`，半衰期分别为 `8 / 25 / 40 min`；关联参考 `SRC-OEI-2012`、`SRC-BLAICHER-1999`、`SRC-KRUGER-2003`、`SRC-UVNASMOBERG-2020`），输出 `wantingMm`、`hedonicMm`、`satietyMm`（`0–100 mm`）。
+共 14 项 `design` 参数（基线 `basalWantingMm = 25`、`basalHedonicMm = 15`，性刺激/饥饿素驱动 `wantingMm`，高潮/运动/进食/催产素驱动 `hedonicMm`，高潮 `78 mm` / 营养 `28 mm` 及高催乳素 `prlSatietyHold = clamp((prolactinNgMl - 12) * 1.5, 0, 45)`（`nsfwSexual` 或 `nsfwLactation` 任一开启时生效、双关时置 0）驱动 `satietyMm`，半衰期分别为 `8 / 25 / 40 min`；关联参考 `SRC-OEI-2012`、`SRC-BLAICHER-1999`、`SRC-KRUGER-2003`、`SRC-UVNASMOBERG-2020`），输出 `wantingMm`、`hedonicMm`、`satietyMm`（`0–100 mm`）。
 
 ### `sleep.parameters.json`
 

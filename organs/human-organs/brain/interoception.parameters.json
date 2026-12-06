@@ -388,6 +388,33 @@
       "range": [0, 100],
       "source": null,
       "note": "明显高于基线的皮质醇觉醒/应激对困意的抑制斜率；design"
+    },
+    {
+      "id": "interoception.libido.maleMaxMm",
+      "unit": "mm",
+      "value": 56.25,
+      "status": "design",
+      "range": [0, 100],
+      "source": null,
+      "note": "成年男性睾酮→主观性欲有界 Hill 曲线渐近上限（配合半饱和 0.5 与指数 3 使正常点 testosteroneRelative=1 保持 50 mm 基线，非临床标准）；design"
+    },
+    {
+      "id": "interoception.libido.maleHalfSaturationRelative",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0.1, 1.5],
+      "source": null,
+      "note": "成年男性睾酮→主观性欲有界曲线的半饱和相对阈值（低值明显下降、正常范围趋于平缓的工程形状点，非临床低睾酮标准）；design"
+    },
+    {
+      "id": "interoception.libido.maleHillCoefficient",
+      "unit": "1",
+      "value": 3,
+      "status": "design",
+      "range": [1, 6],
+      "source": null,
+      "note": "成年男性睾酮→主观性欲有界 Hill 曲线陡度指数（大于 1 使正常范围斜率平缓而低值区陡降）；design"
     }
   ]
 }
