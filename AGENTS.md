@@ -9,6 +9,13 @@
 - **资料搜集与排查默认派只读子代理。** 复现、根因分析和已知路径核对也先派工；子代理回报定位、证据和不确定性，主代理归纳，不重复跑一套排查。只有怀疑子代理判断有误时才针对关键证据复核。
 - 文档用中文，区分“当前实现”“设计目标”“尚未实现”。survey 必须给出“做 / 暂缓 / 不做”；调研不等于批准实现。
 
+## Beads 任务库（K6 桌面端）
+
+- Codex Desktop、Kimi Code Desktop、Antigravity Desktop 打开这份 K6 工作目录时，共用同一个 Beads 任务库。命令在仓库根目录运行；若 PATH 找不到 bd，使用 ~/.local/bin/bd。先用 bd --sandbox ready --json 查看当前无阻塞任务。
+- 只有用户明确让你领任务或已指定 Beads ID 时才领取。为每个并行会话使用不同且固定的 actor（例如 codex-会话短ID、kimi-会话短ID、antigravity-会话短ID）；查看 bd --sandbox show <id> 后，用 bd --sandbox --actor <actor> update <id> --claim 领取。收到已被领取的提示就停止，不要强制覆盖。
+- 按项目验收规则验证后，用同一 actor 记录结果并关闭任务。没验完就保留任务状态并说明进度。不开新库、不改端口、不自行配置远程或执行 Dolt push/pull。
+- 如果当前工作目录、网络权限或远控主机无法访问这个库，报告实际阻塞；不要在别的 checkout 或沙箱里重新运行 bd init，以免两套任务各自推进。
+
 ## 项目与事实来源
 
 `dsh-body` 是 DSH 插件：在宿主进程中运行虚拟身体 Gateway，维护仿真时钟、动作队列和身体存档。运行脚本在 `organs/**`。

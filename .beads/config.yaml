@@ -71,5 +71,7 @@
 # - linear.api_key  → use LINEAR_API_KEY env var instead
 # - github.token    → use GITHUB_TOKEN env var instead
 
-sync:
-    # remote: "git+https://github.com/P-A-N-52/dsh-body.git"
+# All local desktop agents use the same K6 task database.
+dolt:
+  port: 35307
+  auto-start: false

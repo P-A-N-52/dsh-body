@@ -3,5 +3,6 @@
   "backend": "dolt",
   "dolt_mode": "server",
   "dolt_database": "dsh",
-  "project_id": "58466f06-7247-41dd-b19a-57a2993fe9c7"
+  "project_id": "58466f06-7247-41dd-b19a-57a2993fe9c7",
+  "dolt_server_port": 35307
 }
