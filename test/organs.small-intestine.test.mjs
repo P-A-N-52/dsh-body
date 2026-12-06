@@ -83,12 +83,14 @@ test('small intestine declares the water and carbohydrate transfer pairs', () =>
       transferOut: ['glucose.glucoseMassG'],
     },
     absorbedCarbohydrateG: { unit: 'g', mode: 'absolute' },
+    incretinRelative: { unit: '1', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     waterVolumeMl: 0,
     absorbedWaterMl: 0,
     carbohydrateG: 0,
     absorbedCarbohydrateG: 0,
+    incretinRelative: 1,
   });
 });
 
@@ -567,4 +569,31 @@ test('absorption feedback parameters are design placeholders', () => {
     assert.equal(parameter.status, 'design', `${parameterId}: status`);
     assert.equal(parameter.source, null, `${parameterId}: source`);
   }
+});
+
+test('incretinRelative stays at exact baseline 1 without carb, rises with carb absorption, saturates below 5, and decays back to 1', () => {
+  // Fasting and water-only keep exact baseline 1
+  const fasted = round({ ...initialState });
+  assert.equal(fasted.written.incretinRelative, 1);
+
+  const waterOnly = round({ ...initialState, waterVolumeMl: 240 });
+  assert.equal(waterOnly.written.incretinRelative, 1);
+
+  // Rising monotonically with luminal carbohydrate load and strictly bounded below 1 + 4 = 5
+  const lowCarb = round({ ...initialState, carbohydrateG: 10 });
+  const highCarb = round({ ...initialState, carbohydrateG: 60 });
+  const extremeCarb = round({ ...initialState, carbohydrateG: 5000 });
+  assert.ok(lowCarb.written.incretinRelative > 1, 'carb absorption must lift incretinRelative above 1');
+  assert.ok(
+    highCarb.written.incretinRelative > lowCarb.written.incretinRelative,
+    'higher carb absorption rate must produce stronger incretin signal',
+  );
+  assert.ok(extremeCarb.written.incretinRelative < 5, 'saturating proxy must stay below physiological ceiling 5');
+
+  // Decays halfway back toward 1 over 10 minutes once carb absorption ceases
+  let state = { ...initialState, incretinRelative: 3 };
+  for (let m = 0; m < 10; m += 1) {
+    state = round(state).written;
+  }
+  assert.ok(Math.abs(state.incretinRelative - 2) < 1e-12, `10 min decay 3 -> 2, got ${state.incretinRelative}`);
 });

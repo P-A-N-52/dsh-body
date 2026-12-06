@@ -45,6 +45,9 @@
 | `smallIntestine.waterAbsorptionDehydrationFactor` | `0.1` | `1` | `design` | 无 | — |
 | `smallIntestine.carbAbsorptionInsulinGain` | `0` | `1` | `design` | 无 | 兼容键，参与工程代理；取零时胰岛素项无贡献。胰腺未加载时用相对基线 1；已加载时 `insulinPmolL` 缺失、非有限数值或为负均报错，即使增益为零。 |
 | `smallIntestine.carbAbsorptionGradientGain` | `0.2` | `1` | `design` | 无 | 碳水吸收的浓度梯度代理。葡萄糖隔室未加载时用模型血糖基线；已加载时 `concentrationMgDl` 缺失、非有限数值或为负均报错。 |
+| `smallIntestine.incretin.halfMaxCarbRateGPerMin` | `0.5` | `g/min` | `design` | 无 | — |
+| `smallIntestine.incretin.maxRelativeExcess` | `4` | `1` | `design` | 无 | — |
+| `smallIntestine.incretin.responseHalfTimeMin` | `10` | `min` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -52,7 +55,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `water-absorption.ts` | `smallIntestine` | `waterVolumeMl`、`absorbedWaterMl`、`carbohydrateG`、`absorbedCarbohydrateG` | 自己的轮初状态 `smallIntestine`；可选轮初 `bodyFluid.waterDeficit`、`glucose.concentrationMgDl`、`pancreasEndocrine.insulinPmolL`；`io.dt` | `water-absorption.parameters.json` |
+| `water-absorption.ts` | `smallIntestine` | `waterVolumeMl`、`absorbedWaterMl`、`carbohydrateG`、`absorbedCarbohydrateG`、`incretinRelative` | 自己的轮初状态 `smallIntestine`；可选轮初 `bodyFluid.waterDeficit`、`glucose.concentrationMgDl`、`pancreasEndocrine.insulinPmolL`；`io.dt` | `water-absorption.parameters.json` |
 
 参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是证据默认值，不做运行中热切换。
 
@@ -66,14 +69,15 @@
 | `absorbedWaterMl` | `mL` | 本轮水吸收量（每轮通量，不是累计） |
 | `carbohydrateG` | `g` | 轮末肠腔可消化葡萄糖当量碳水（状态）；`transferIn` 来自 `stomach.carbohydrateG`，`transferOut` 到 `glucose.glucoseMassG` |
 | `absorbedCarbohydrateG` | `g` | 本轮碳水吸收量（每轮通量，不是累计） |
+| `incretinRelative` | `1` | 餐后合并 GLP-1/GIP 肠促胰素无量纲相对代理（状态，空腹与纯水/静注稳态精确为 `1`，上界 `< 5`；供下一轮 `pancreasEndocrine` β 细胞葡萄糖依赖性胰岛素分泌消费，无质量 transfer，不是 `pmol/L` 绝对浓度） |
 
 两个池不是肠内容物总量的完整分解，也不区分十二指肠、空肠、回肠。碳水不从体积或能量反推；`duodenum.nutrientExposure` 仍是由胃排空能量滤波的到达速率代理，不等于这里的碳水质量吸收。
 
-时间原点：两个存量字段是轮末状态，初值均为 0；两个吸收字段只表示本轮，原点为该轮开始。
+时间原点：两个存量字段初值均为 0、`incretinRelative` 初值为 `1`；两个吸收字段只表示本轮，原点为该轮开始。
 
 ## 3. 方程与参数
 
-设轮初肠水 `W_start = max(0, prev.waterVolumeMl)`、轮初碳水 `C_start = max(0, prev.carbohydrateG)`，`dtMin = io.dt / 60`，`deficit = clamp(bodyFluid.waterDeficit, 0, 1)`（未加载按 0），`I = pancreasEndocrine.insulinPmolL / 60`（未加载按 1），`G = glucose.concentrationMgDl`（未加载按 90）：
+设轮初肠水 `W_start = max(0, prev.waterVolumeMl)`、轮初碳水 `C_start = max(0, prev.carbohydrateG)`、`dtMin = io.dt / 60`，`deficit = clamp(bodyFluid.waterDeficit, 0, 1)`（未加载按 0），`I = pancreasEndocrine.insulinPmolL / 60`（未加载按 1），`G = glucose.concentrationMgDl`（未加载按 90）：
 
 ```text
 waterFactor = max(0, 1 + waterAbsorptionDehydrationFactor × deficit)
@@ -82,6 +86,10 @@ carbFactor  = max(0, 1 + carbAbsorptionInsulinGain × (I − 1)
 
 A_water = clamp(W_start × (1 − 2^(−dtMin / 20)) × waterFactor, 0, W_start)
 A_carb  = clamp(C_start × (1 − 2^(−dtMin / 20)) × carbFactor,  0, C_start)
+
+carbRate = dtMin > 0 ? A_carb / dtMin : 0
+incretinTarget = 1 + maxRelativeExcess × carbRate / (carbRate + halfMaxCarbRateGPerMin)
+incretinNext   = incretinTarget + (prev.incretinRelative − incretinTarget) × 2^(−dtMin / responseHalfTimeMin)
 
 f = clamp(residueFraction, 0, 1)
 remainingWater = max(0, W_start − A_water)
@@ -93,6 +101,7 @@ write.waterVolumeMl = W_start
 write.carbohydrateG = C_start
 write.absorbedWaterMl = A_water
 write.absorbedCarbohydrateG = A_carb
+write.incretinRelative = incretinNext
 transfer smallIntestine → bodyFluid: A_water
 transfer smallIntestine → colon: residue
 transfer smallIntestine → glucose: A_carb
@@ -106,6 +115,9 @@ transfer smallIntestine → glucose: A_carb
 | `smallIntestine.waterAbsorptionDehydrationFactor` | 0.1 | `1` | `design` | —（无直接证据；脱水时 `+0.1 × deficit` 温和维持/略促进吸水） |
 | `smallIntestine.carbAbsorptionInsulinGain` | 0 | `1` | `design` | —（无直接证据；肠腔 SGLT1 吸收不依赖胰岛素，保留参数兼容） |
 | `smallIntestine.carbAbsorptionGradientGain` | 0.2 | `1` | `design` | —（无直接证据；高血糖时负反馈减缓吸收，`90 mg/dL` 为脚本内硬编码参考浓度） |
+| `smallIntestine.incretin.halfMaxCarbRateGPerMin` | 0.5 | `g/min` | `design` | `SRC-BAGGER-2011`（25/75/125 g 负荷饱和递增方向；0.5 为工程尺度假设） |
+| `smallIntestine.incretin.maxRelativeExcess` | 4 | `1` | `design` | `SRC-TOFTNIELSEN-2001`（混合餐 0–240 min 生理升高方向；4 为无量纲饱和代理） |
+| `smallIntestine.incretin.responseHalfTimeMin` | 10 | `min` | `design` | `SRC-NAUCK-1993`（10–30 min 早期起效尺度；10 min 为工程单室半衰期） |
 
 两个 20 min 是独立参数，恰好取相同默认值，不表示水和碳水在人体内有相同吸收机制。碳水半时不能借 Péronnet 的水研究或 Dalla Man 2007 的 `k_abs` 冒充实测值。`residueFraction = 0.05` 采用**按离开通量比例的 95/5 分流**（`A_water × f / (1 − f)` 并钳到 `remainingWater`），使离开小肠的总水通量中约 95% 吸收进 `bodyFluid`、约 5% 进入 `colon.residueWaterMl`，并自然随 `dtMin` 缩放；吸收量与残渣均按 `[0, 轮初池]` 非负且不透支钳位，确保同轮两笔 `transfer` 之和不超过 `W_start`。`bodyFluid`、`glucose`、`pancreasEndocrine` 为可选上游，已加载但字段缺失、非有限或 `glucose.concentrationMgDl` / `insulinPmolL` 为负时抛错，本轮不写状态也不发 transfer。结肠下一轮才回收其中一部分回流 `bodyFluid`，本轮回收量不参与本轮小肠吸收。
 
@@ -133,6 +145,7 @@ transfer smallIntestine → glucose: A_carb
 - 不区分肠段、转运体、刷状缘酶、消化速度、渗透压、肠腔 pH、血流或神经调节。
 - 可消化碳水统一按葡萄糖当量处理；不区分单糖、双糖、淀粉、糖醇和纤维，不建脂肪或蛋白吸收。
 - 两个吸收字段是模型通量读数，不是门静脉实测通量、血浆容量变化或吸收分数。
+- `incretinRelative` 是由小肠碳水吸收率驱动的合并 GLP-1/GIP 无量纲餐后代理（`design`）：不强行拆分近端 K 细胞 GIP 与远端 L 细胞 GLP-1 独立系数（`SRC-GASBJERG-2019`/`2020`、`SRC-NAUCK-1993` 见胰腺证据笔记），不建脂质/蛋白独立促分泌、DPP-4 酶解活性肽分室、绝对 `pmol/L` 浓度、药理剂量、胃排空或饱腹回写；非人体动物实验（`SRC-MOJSOV-1987`）已单列 `excluded` 不用于人体标定。
 - 残渣比例 0.05 是工程假设，不建结肠转运时间、粪便水、纤维或菌群；它会让相当一部分未吸收水进入结肠，而不是全部回流体液。
 - 没有个体化吸收半时，也没有独立生理数据验证。
 

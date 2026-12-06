@@ -13,6 +13,7 @@ import {
 const referenceGlucoseMgDl = 90;
 const basalPmolL = 60;
 const glucoseGain = 0.085;
+const incretinGain = 2;
 const clearanceKmPmolL = 3890;
 const clearanceVmaxPmolLPerMin = 274;
 const maxInsulinPmolL = 900;
@@ -32,10 +33,11 @@ function glucagonTargetAt(concentrationMgDl) {
   return Math.min(glucagonMaxRelative, Math.max(0, raw));
 }
 
-function integrateExpectedInsulin(startPmolL, glucoseMgDl, dtMin) {
+function integrateExpectedInsulin(startPmolL, glucoseMgDl, dtMin, incretinRelative = 1) {
   if (dtMin <= 0) return Math.min(maxInsulinPmolL, Math.max(0, startPmolL));
+  const incretinMultiplier = 1 + incretinGain * Math.max(0, incretinRelative - 1);
   const secretion = glucoseMgDl >= referenceGlucoseMgDl
-    ? basalSecretion + glucoseGain * (glucoseMgDl - referenceGlucoseMgDl)
+    ? basalSecretion + glucoseGain * incretinMultiplier * (glucoseMgDl - referenceGlucoseMgDl)
     : Math.max(0, basalSecretion * Math.max(0, (glucoseMgDl - 45) / (referenceGlucoseMgDl - 45)));
   const steps = Math.max(1, Math.min(480, Math.ceil(dtMin / 0.5)));
   const h = dtMin / steps;
@@ -57,12 +59,13 @@ function glucoseAt(concentrationMgDl) {
   };
 }
 
-function round(state, { glucose, dt = 60, actions = [], writes = [], transfers = [] } = {}) {
+function round(state, { glucose, smallIntestine, dt = 60, actions = [], writes = [], transfers = [] } = {}) {
   const pancreas = { insulinPmolL: basalPmolL, glucagonRelative: 1, ...state };
   heartbeat({
     read: (partId) => {
       if (partId === 'pancreasEndocrine') return pancreas;
       if (partId === 'glucose') return glucose;
+      if (partId === 'smallIntestine') return smallIntestine;
       return undefined;
     },
     actions,
@@ -111,6 +114,7 @@ test('pancreas parameter defaults match the design', () => {
     'pancreasEndocrine.referenceGlucoseMgDl': 90,
     'pancreasEndocrine.insulin.basalPmolL': 60,
     'pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl': 0.085,
+    'pancreasEndocrine.insulin.incretinGain': 2,
     'pancreasEndocrine.insulin.clearanceKmPmolL': 3890,
     'pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin': 274,
     'pancreasEndocrine.insulin.maxPmolL': 900,
@@ -295,5 +299,63 @@ test('pancreas output is finite and JSON-safe', () => {
     }
     assert.doesNotThrow(() => assertJsonValue(written));
     assert.deepEqual(JSON.parse(JSON.stringify(written)), written);
+  }
+});
+
+test('incretin potentiates beta-cell insulin strictly above referenceGlucoseMgDl without affecting fasting, hypoglycemia, or glucagon', () => {
+  // Strictly glucose-dependent: high incretin at G <= 90 does not trigger excess insulin
+  for (const glucoseMgDl of [90, 70, 40]) {
+    const withoutIncretin = round({ insulinPmolL: 60 }, {
+      glucose: glucoseAt(glucoseMgDl),
+      smallIntestine: { incretinRelative: 1 },
+    });
+    const withHighIncretin = round({ insulinPmolL: 60 }, {
+      glucose: glucoseAt(glucoseMgDl),
+      smallIntestine: { incretinRelative: 3.5 },
+    });
+    assert.deepEqual(
+      withHighIncretin,
+      withoutIncretin,
+      `G=${glucoseMgDl}: incretin must not potentiate at or below baseline`,
+    );
+  }
+
+  // Hyperglycemia with elevated incretin potentiates insulin and leaves glucagon untouched
+  const baseHyper = round({ insulinPmolL: 60 }, {
+    glucose: glucoseAt(140),
+    smallIntestine: { incretinRelative: 1 },
+  });
+  const missingIncretinField = round({ insulinPmolL: 60 }, {
+    glucose: glucoseAt(140),
+    smallIntestine: {},
+  });
+  assert.deepEqual(missingIncretinField, baseHyper, 'legacy smallIntestine without incretinRelative falls back to 1');
+
+  const potentiated = round({ insulinPmolL: 60 }, {
+    glucose: glucoseAt(140),
+    smallIntestine: { incretinRelative: 2.5 },
+  });
+  assertClose(
+    potentiated.insulinPmolL,
+    integrateExpectedInsulin(60, 140, 1, 2.5),
+    'G=140 with incretinRelative=2.5',
+  );
+  assert.ok(potentiated.insulinPmolL > baseHyper.insulinPmolL, 'incretin must amplify hyperglycemic insulin');
+  assert.equal(potentiated.glucagonRelative, baseHyper.glucagonRelative, 'round 1 incretin must not alter glucagon');
+});
+
+test('a loaded smallIntestine part with an invalid incretinRelative fails the round without writing', () => {
+  for (const smallIntestine of [
+    { incretinRelative: Number.NaN },
+    { incretinRelative: Number.POSITIVE_INFINITY },
+    { incretinRelative: -0.5 },
+    { incretinRelative: '2' },
+  ]) {
+    const writes = [];
+    assert.throws(
+      () => round({ insulinPmolL: 60 }, { glucose: glucoseAt(120), smallIntestine, writes }),
+      /incretinRelative/,
+    );
+    assert.equal(writes.length, 0);
   }
 });

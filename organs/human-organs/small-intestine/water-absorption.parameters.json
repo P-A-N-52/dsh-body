@@ -55,6 +55,33 @@
       "range": [0, 1],
       "source": null,
       "note": "carbFactor 中负反馈项 −factor × (glucose.concentrationMgDl / 90 − 1) 的权重；血糖升高降低肠腔到血液的浓度梯度从而减缓吸收，90 mg/dL 是硬编码参考浓度。工程假设，不是浓度梯度-吸收实测斜率"
+    },
+    {
+      "id": "smallIntestine.incretin.halfMaxCarbRateGPerMin",
+      "unit": "g/min",
+      "value": 0.5,
+      "status": "design",
+      "range": [0.05, 5],
+      "source": "SRC-BAGGER-2011",
+      "note": "合并餐后肠促胰素代理（GLP-1/GIP）对小肠碳水吸收速率的 Michaelis-Menten 半饱和速率；结构方向参考 SRC-BAGGER-2011（25/75/125 g 口服糖负荷下健康成人肠促胰素效应 36±5 / 53±6 / 65±6% 饱和递增），0.5 g/min 为工程尺度假设（design，非原文拟合值），不区分近端 K 细胞 GIP 与远端 L 细胞 GLP-1"
+    },
+    {
+      "id": "smallIntestine.incretin.maxRelativeExcess",
+      "unit": "1",
+      "value": 4,
+      "status": "design",
+      "range": [0, 20],
+      "source": "SRC-TOFTNIELSEN-2001",
+      "note": "合并餐后肠促胰素无量纲代理相对空腹基线 1 的饱和上限增量（incretinRelative 上界为 1 + 4 = 5，防止药理级失控）；方向参考 SRC-TOFTNIELSEN-2001（混合餐 0–240 min 人体 GLP-1/GIP 生理升高）与 SRC-NAUCK-1993（生理浓度相加作用），4 为无量纲工程代理（design），不是 pmol/L 浓度或已验证标定"
+    },
+    {
+      "id": "smallIntestine.incretin.responseHalfTimeMin",
+      "unit": "min",
+      "value": 10,
+      "status": "design",
+      "range": [1, 60],
+      "source": "SRC-NAUCK-1993",
+      "note": "合并餐后肠促胰素代理一阶趋近目标及吸收结束后回落基线 1 的半衰期；时间尺度参考 SRC-NAUCK-1993（口服后 10–30 min 早期起效）与人体免疫反应性肽分钟级清除尺度，10 min 为工程假设（design），不建 DPP-4 酶解双室（活性 GLP-1 t½ 约 1–2 min）"
     }
   ]
 }

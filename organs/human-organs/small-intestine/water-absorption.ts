@@ -60,6 +60,29 @@
  * 上游契约：`bodyFluid` / `glucose` / `pancreasEndocrine` 未加载（undefined/null）时对应 factor
  * 按 1（原速率）；部位已加载但字段缺失、非有限或为负时抛错，本轮不写状态也不发 transfer。
  * 水亏缺按 [0, 1] 钳位，超出不报错；读数来自轮初快照，滞后一轮。
+ *
+ * 最小餐后 GLP-1/GIP 肠促胰素合并代理（design，不强行拆分双激素系数）：
+ * - 来源与证据笔记（`organs/human-organs/references/source-index.csv`）：
+ *   - `SRC-BAGGER-2011` / `bagger-2011`（`pancreas/references/notes/bagger-2011.md`，PMID 21252240，
+ *     DOI 10.1210/jc.2010-2435，健康 n=8 vs T2D n=8，25/75/125 g OGTT vs IIGI 0–240 min）：
+ *     支撑口服糖负荷递增时肠促胰素信号饱和递增的方向与 75 g 量级。
+ *   - `SRC-TOFTNIELSEN-2001` / `toft-nielsen-2001`（`pancreas/references/notes/toft-nielsen-2001.md`，
+ *     PMID 11502801，DOI 10.1210/jcem.86.8.7750，NGT n=33 / IGT n=15 / T2D n=54，混合餐 0–240 min）：
+ *     支撑混合餐后 GLP-1/GIP 持续生理升高窗口。
+ *   - `SRC-NAUCK-1993` / `nauck-1993`（`pancreas/references/notes/nauck-1993.md`，PMID 8473405，
+ *     DOI 10.1210/jcem.76.4.8473405，健康 n=8）：支撑近生理浓度 GIP 与 GLP-1 对人 β 细胞的相加作用
+ *     及 10–30 min 起效尺度。
+ *   - `SRC-GASBJERG-2019` / `gasbjerg-2019`（PMID 30626611，n=18）与 `SRC-GASBJERG-2020` /
+ *     `gasbjerg-2020`（PMID 32077470，n=12）：两者显示 GIP/GLP-1 各自占比受纯糖液 vs 混合餐与个体
+ *     方差影响较大，且 GLP-1 阻断混杂胃排空/胰高血糖素；在当前单室小肠且首轮仅服务 β 细胞胰岛素分泌的
+ *     最小范围内，不强行拟合两个分开系数，而是输出单一合并无量纲代理 `incretinRelative`（基线 `1`）。
+ *   - 非人体动物实验单列排除：`SRC-MOJSOV-1987`（PMID 3543057，离体灌流大鼠胰腺）仅登记为 `excluded`
+ *     机理背景，不用于人体定量参数。
+ * - 方程（`design`，无质量 transfer，空腹与纯水/静注下精确维持 `1`）：
+ *   carbRate = dtMin > 0 ? absorbedCarbohydrateG / dtMin : 0
+ *   target   = 1 + maxRelativeExcess × carbRate / (carbRate + halfMaxCarbRateGPerMin)
+ *   next     = target + (prevIncretinRelative − target) × 2^(−dtMin / responseHalfTimeMin)
+ * - 未建模：脂质/蛋白独立促分泌、K/L 细胞肠段空间分离、DPP-4 酶解活性肽分室、绝对 pmol/L 浓度与药理剂量。
  */
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
@@ -71,6 +94,7 @@ type SmallIntestineState = {
   absorbedWaterMl: number;
   carbohydrateG: number;
   absorbedCarbohydrateG: number;
+  incretinRelative: number;
 };
 
 export const initialState: SmallIntestineState = {
@@ -78,6 +102,7 @@ export const initialState: SmallIntestineState = {
   absorbedWaterMl: 0,
   carbohydrateG: 0,
   absorbedCarbohydrateG: 0,
+  incretinRelative: 1,
 };
 
 export const fields = {
@@ -95,6 +120,7 @@ export const fields = {
     transferOut: ['glucose.glucoseMassG'],
   },
   absorbedCarbohydrateG: { unit: 'g', mode: 'absolute' },
+  incretinRelative: { unit: '1', mode: 'absolute' },
 };
 
 type BodyFluidReading = {
@@ -157,6 +183,18 @@ const carbAbsorptionInsulinGain = requireParameter(
 const carbAbsorptionGradientGain = requireParameter(
   parameters,
   'smallIntestine.carbAbsorptionGradientGain',
+);
+const incretinHalfMaxCarbRateGPerMin = requireParameter(
+  parameters,
+  'smallIntestine.incretin.halfMaxCarbRateGPerMin',
+);
+const incretinMaxRelativeExcess = requireParameter(
+  parameters,
+  'smallIntestine.incretin.maxRelativeExcess',
+);
+const incretinResponseHalfTimeMin = requireParameter(
+  parameters,
+  'smallIntestine.incretin.responseHalfTimeMin',
 );
 
 const CARBOHYDRATE_BASELINE_MG_DL = 90;
@@ -245,11 +283,26 @@ export function heartbeat(io: IO): void {
         absorbedWaterMl * (clampedResidueFraction / (1 - clampedResidueFraction)),
       );
 
+  const prevIncretinRelative = typeof prev.incretinRelative === 'number'
+    && Number.isFinite(prev.incretinRelative)
+    ? Math.max(0, prev.incretinRelative)
+    : 1;
+  const carbAbsorptionRateGPerMin = dtMin > 0 ? absorbedCarbohydrateG / dtMin : 0;
+  const incretinTarget = 1 + (
+    incretinMaxRelativeExcess > 0 && carbAbsorptionRateGPerMin > 0
+      ? incretinMaxRelativeExcess
+        * (carbAbsorptionRateGPerMin / (carbAbsorptionRateGPerMin + incretinHalfMaxCarbRateGPerMin))
+      : 0
+  );
+  const incretinRetention = dtMin > 0 ? 2 ** (-dtMin / incretinResponseHalfTimeMin) : 1;
+  const incretinRelative = incretinTarget + (prevIncretinRelative - incretinTarget) * incretinRetention;
+
   io.write({
     waterVolumeMl,
     absorbedWaterMl,
     carbohydrateG,
     absorbedCarbohydrateG,
+    incretinRelative,
   });
   io.transfer(id, 'waterVolumeMl', 'bodyFluid', 'waterVolumeMl', absorbedWaterMl);
   io.transfer(id, 'waterVolumeMl', 'colon', 'residueWaterMl', residueWaterMl);

@@ -10,6 +10,7 @@ import {
   defaultScenarioPath,
   repoRoot,
   runM6Comparison,
+  runM6IncretinSwitchComparison,
 } from '../tools/verify-m6-insulin-response.mjs';
 
 function makeTempDir(t) {
@@ -171,4 +172,78 @@ test('M6 low-response parameters persist identically across a mid-meal Gateway s
   assert.deepEqual(restarted.comparison, continuous.comparison);
   assert.deepEqual(restarted.arms.lowResponse.summary, continuous.arms.lowResponse.summary);
   assert.deepEqual(restarted.arms.lowResponse.timeSeries, continuous.arms.lowResponse.timeSeries);
+});
+
+test('M6 75g mixed meal incretin switch ON vs OFF reproduces pre-incretin baseline when OFF and amplifies beta-cell insulin when ON', async () => {
+  const result = await runM6IncretinSwitchComparison({ scenarioPath: defaultScenarioPath, durationMin: 360 });
+  const recorded = readJson(join(repoRoot, 'scenarios', 'm6-incretin-switch-75g.result.json'));
+
+  assert.equal(result.initialStateIdentical, true);
+  assert.equal(result.moduleCount, 46);
+  assert.deepEqual(result.parameterDiff, {
+    'pancreasEndocrine.insulin.incretinGain': { incretinOff: 0, incretinOn: 2 },
+  });
+
+  const { incretinOff, incretinOn } = result.arms;
+  assert.ok(incretinOff.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(incretinOn.summary.otherGlucoseFlux.maxPoolResidualG <= 1e-6);
+  assert.ok(incretinOff.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+  assert.ok(incretinOn.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+
+  // Switch OFF reproduces exact 6ac777d pre-incretin 75 g mixed meal results
+  assert.equal(incretinOff.summary.glucose.peakMgDl, 118.29);
+  assert.equal(incretinOff.summary.glucose.peakMin, 78);
+  assert.equal(incretinOff.summary.glucose.twoHourMgDl, 115.7);
+  assert.equal(incretinOff.summary.glucose.iAuc0to180MgMinDl, 3849.47);
+  assert.equal(incretinOff.summary.glucose.iAuc0to360MgMinDl, 6332.32);
+  assert.equal(incretinOff.summary.insulin.peakPmolL, 94.48);
+  assert.equal(incretinOff.summary.insulin.peakMin, 99);
+  assert.equal(incretinOff.summary.insulin.iAuc0to360PmolMinL, 7737.79);
+  assert.equal(incretinOff.summary.liver.output0to180G, 12.6711);
+  assert.equal(incretinOff.summary.muscle.uptake0to180G, 16.9296);
+
+  // Switch ON raises postprandial insulin peak/AUCs and lowers glucose peak/AUCs
+  assert.ok(incretinOn.summary.incretin.peakRelative > 1);
+  assert.ok(incretinOn.summary.insulin.peakPmolL > incretinOff.summary.insulin.peakPmolL);
+  assert.ok(incretinOn.summary.insulin.iAuc0to180PmolMinL > incretinOff.summary.insulin.iAuc0to180PmolMinL);
+  assert.ok(incretinOn.summary.insulin.iAuc0to360PmolMinL > incretinOff.summary.insulin.iAuc0to360PmolMinL);
+  assert.ok(incretinOn.summary.glucose.peakMgDl < incretinOff.summary.glucose.peakMgDl);
+  assert.ok(incretinOn.summary.glucose.iAuc0to180MgMinDl < incretinOff.summary.glucose.iAuc0to180MgMinDl);
+  assert.ok(incretinOn.summary.glucose.iAuc0to360MgMinDl < incretinOff.summary.glucose.iAuc0to360MgMinDl);
+  assert.ok(incretinOn.summary.liver.output0to180G < incretinOff.summary.liver.output0to180G);
+  assert.ok(incretinOn.summary.muscle.uptake0to180G > incretinOff.summary.muscle.uptake0to180G);
+
+  // Saved result matches reproducible run identically
+  assert.deepEqual(result.comparison, recorded.comparison);
+  assert.deepEqual(result.arms.incretinOff.summary, recorded.arms.incretinOff.summary);
+  assert.deepEqual(result.arms.incretinOn.summary, recorded.arms.incretinOn.summary);
+});
+
+test('incretin switch ON vs OFF preserves identical fasting baseline over 180 minutes and persists across restart', async (t) => {
+  const dir = makeTempDir(t);
+  const fastingScenarioPath = join(dir, 'fasting-incretin.json');
+  writeFileSync(fastingScenarioPath, JSON.stringify({
+    schemaVersion: 1,
+    id: 'm6-incretin-fasting-baseline',
+    protocol: { fasted: true, actions: [] },
+    observe: { atMin: [0, 60, 120, 180] },
+  }));
+
+  const fasting = await runM6IncretinSwitchComparison({ scenarioPath: fastingScenarioPath, durationMin: 180 });
+  const { incretinOff, incretinOn } = fasting.arms;
+  assert.deepEqual(incretinOn.summary, incretinOff.summary);
+  assert.equal(incretinOn.summary.incretin.peakRelative, 1);
+  assert.equal(incretinOn.summary.glucose.peakMgDl, 90);
+  assert.equal(incretinOn.summary.insulin.peakPmolL, 60);
+  assert.equal(incretinOn.summary.liver.cumulativeOutputG, 17.28);
+
+  const continuous = await runM6IncretinSwitchComparison({ scenarioPath: defaultScenarioPath, durationMin: 180 });
+  const restarted = await runM6IncretinSwitchComparison({
+    scenarioPath: defaultScenarioPath,
+    durationMin: 180,
+    restartAtMinute: 60,
+  });
+  assert.deepEqual(restarted.comparison, continuous.comparison);
+  assert.deepEqual(restarted.arms.incretinOff.summary, continuous.arms.incretinOff.summary);
+  assert.deepEqual(restarted.arms.incretinOn.summary, continuous.arms.incretinOn.summary);
 });

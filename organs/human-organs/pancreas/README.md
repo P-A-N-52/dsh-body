@@ -39,6 +39,7 @@
 | `pancreasEndocrine.referenceGlucoseMgDl` | `90` | `mg/dL` | `design` | 无 | — |
 | `pancreasEndocrine.insulin.basalPmolL` | `60` | `pmol/L` | `design` | 无 | — |
 | `pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl` | `0.085` | `pmol/(L·min·mg/dL)` | `design` | 无 | — |
+| `pancreasEndocrine.insulin.incretinGain` | `2` | `1` | `design` | 无 | — |
 | `pancreasEndocrine.insulin.clearanceKmPmolL` | `3890` | `pmol/L` | `design` | 无 | — |
 | `pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin` | `274` | `pmol/(L·min)` | `design` | 无 | — |
 | `pancreasEndocrine.insulin.maxPmolL` | `900` | `pmol/L` | `design` | 无 | — |
@@ -54,10 +55,11 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `insulin.ts` | `pancreasEndocrine` | `insulinPmolL`、`glucagonRelative` | 轮初 `glucose.concentrationMgDl`；自己的轮初 `insulinPmolL` / `glucagonRelative`；`io.dt` | `insulin.parameters.json` |
+| `insulin.ts` | `pancreasEndocrine` | `insulinPmolL`、`glucagonRelative` | 轮初 `glucose.concentrationMgDl`；可选轮初 `smallIntestine.incretinRelative`；自己的轮初 `insulinPmolL` / `glucagonRelative`；`io.dt` | `insulin.parameters.json` |
 
-- 无动作、无 transfer、无通知；不写葡萄糖、肌肉或肝，也不搬任何胰岛素/胰高血糖素质量。
-- 三类消费者：`muscleGlucose` 与 `liver` 各自用 `I = insulinPmolL / 60` 计算摄糖请求（肌肉敏感度 1.0、肝 0.5），`smallIntestine` 在高血糖碳水梯度读 `I`（当前灵敏度 0）；`liver` 与 `kidneyGluconeogenesis` 读 `glucagonRelative` 放大内源升糖。
+- 无动作、无 transfer、无通知；不写葡萄糖、小肠、肌肉或肝，也不搬任何胰岛素/胰高血糖素质量。
+- 餐后肠促胰素反馈（首轮最小切片，`design`）：软读轮初 `smallIntestine.incretinRelative`（合并 GLP-1/GIP 餐后无量纲代理；未加载或旧档缺失该字段回退 `1`，非法值抛错），仅在 `G >= 90 mg/dL` 时按 `1 + incretinGain × max(0, incretinRelative − 1)` 放大高糖分泌斜率；将 `pancreasEndocrine.insulin.incretinGain` 设为 `0` 可完全关闭并逐位复现既有行为。首轮不扩展到胰高血糖素、胃排空、饱腹或药理剂量。
+- 三类消费者：`muscleGlucose` 与 `liver` 各自用 `I = insulinPmolL / 60` 计算摄糖请求（肌肉敏感度 1.0、肝 0.5），`liver` 同时用 `insulinPmolL` 直接抑制基础肝糖输出，`smallIntestine` 在高血糖碳水梯度读 `I`（当前灵敏度 0）；`liver` 与 `kidneyGluconeogenesis` 读 `glucagonRelative` 放大内源升糖。
 
 ## 2. 字段与单位
 
@@ -72,12 +74,13 @@
 
 ## 3. 方程与参数
 
-设 `G = glucose.concentrationMgDl`（未加载按 90），`dtMin = max(0, io.dt / 60)`：
+设 `G = glucose.concentrationMgDl`（未加载按 90），`inc = smallIntestine.incretinRelative`（未加载或缺失按 1），`dtMin = max(0, io.dt / 60)`：
 
 ```text
 basalSecretion = clearanceVmax × basalPmolL / (clearanceKm + basalPmolL)
+incretinMultiplier = 1 + max(0, incretinGain) × max(0, inc − 1)
 secretion = G >= 90
-  ? basalSecretion + glucoseGain × (G − 90)
+  ? basalSecretion + glucoseGain × incretinMultiplier × (G − 90)
   : max(0, basalSecretion × max(0, (G − 45) / 45))
 
 // RK2 亚步积分（每步 <= 0.5 min，clamp [0, maxPmolL]）：
@@ -88,15 +91,17 @@ glucagonTarget = clamp(1 + glucoseGainPerMgDl × (90 − G) + counterregGainPerM
 H_next = glucagonTarget + (H − glucagonTarget) × 2^(−dtMin / responseHalfTimeMin)
 ```
 
-- `G = 90`、初值 `insulinPmolL = 60`、`glucagonRelative = 1` 时，`secretion = basalSecretion` 与饱和清除精确抵消，稳态精确维持 `60 pmol/L` 与 `1`。
-- 高血糖时，`glucoseGainPmolLPerMinPerMgDl = 0.085` 在稳态下于 `+50..+100 mg/dL` 升幅区间温和抬升胰岛素至约 `2–3×` 基线而不致过度清除餐后峰值。
+- `G = 90`、初值 `insulinPmolL = 60`、`glucagonRelative = 1` 时，即使存在 `inc > 1`，因 `(G − 90) = 0` 仍精确维持 `secretion = basalSecretion` 与 `60 pmol/L` 稳态（严格葡萄糖依赖性，不诱发空腹或低血糖胰岛素过冲）。
+- 静脉输注葡萄糖绕过小肠（`inc = 1`）或参数覆盖 `pancreasEndocrine.insulin.incretinGain = 0` 时，`incretinMultiplier = 1`，完全回退为纯高糖 GSIS 既有行为。
+- 口服碳水/混合餐期间 `inc > 1` 与 `G > 90` 同时成立时，高糖分泌斜率受 `incretinMultiplier` 放大，反映人体口服 vs 等血糖静注的肠促胰素效应（`SRC-NAUCK-1986`、`SRC-NAUCK-1986B`、`SRC-BAGGER-2011`、`SRC-NAUCK-1993`、`SRC-GASBJERG-2019/2020`）；不拆分 GLP-1 与 GIP 独立增益系数。
 - 跌破 `68 mg/dL` 低血糖反调节阈值后，额外叠加 `0.06 / (mg/dL)` 陡增反调节增益加速动员肝释放与肾糖异生。
 
 | 参数 ID | 默认值 | 单位 | 状态 | 来源与说明 |
 | --- | ---: | --- | --- | --- |
 | `pancreasEndocrine.referenceGlucoseMgDl` | 90 | `mg/dL` | `design` | 与 `glucose.baselineConcentrationMgDl` 对齐的稳态参考血糖 |
 | `pancreasEndocrine.insulin.basalPmolL` | 60 | `pmol/L` | `design` | 空腹静息基础血浆胰岛素浓度代理 |
-| `pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl` | 0.085 | `pmol/(L·min·mg/dL)` | `design` | 高糖分泌刺激斜率（保证正常餐后稳态 ~2–3x） |
+| `pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl` | 0.085 | `pmol/(L·min·mg/dL)` | `design` | 纯高糖刺激分泌斜率 |
+| `pancreasEndocrine.insulin.incretinGain` | 2 | `1` | `design` | 餐后合并 GLP-1/GIP 葡萄糖依赖性倍增增益（`SRC-BAGGER-2011` 方向/量级参考；设 `0` 关闭） |
 | `pancreasEndocrine.insulin.clearanceKmPmolL` | 3890 | `pmol/L` | `design` | 可饱和清除半饱和常数（量级参考 Thorsteinsson 1985 3.89 nmol/L；design） |
 | `pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin` | 274 | `pmol/(L·min)` | `design` | 血浆室表观最大饱和清除速率 |
 | `pancreasEndocrine.insulin.maxPmolL` | 900 | `pmol/L` | `design` | 浓度保护上限 |
@@ -172,16 +177,17 @@ Gateway 先应用 write，再把本轮 transfer 按 transfer 对键排序后逐�
 ## 7. 证据入口
 
 - 脚本头注释：[`insulin.ts`](insulin.ts)
+- 餐后肠促胰素人体试验笔记：[`references/notes/nauck-1986.md`](references/notes/nauck-1986.md)（`SRC-NAUCK-1986`）、[`references/notes/nauck-1986b.md`](references/notes/nauck-1986b.md)（`SRC-NAUCK-1986B`）、[`references/notes/bagger-2011.md`](references/notes/bagger-2011.md)（`SRC-BAGGER-2011`）、[`references/notes/toft-nielsen-2001.md`](references/notes/toft-nielsen-2001.md)（`SRC-TOFTNIELSEN-2001`）、[`references/notes/nauck-1993.md`](references/notes/nauck-1993.md)（`SRC-NAUCK-1993`）、[`references/notes/gasbjerg-2019.md`](references/notes/gasbjerg-2019.md)（`SRC-GASBJERG-2019`）、[`references/notes/gasbjerg-2020.md`](references/notes/gasbjerg-2020.md)（`SRC-GASBJERG-2020`）；非人体动物实验 [`SRC-MOJSOV-1987`](../references/source-index.csv) 已单列 `excluded`
 - Dalla Man 2007 笔记：[`../../human-compartments/glucose/references/notes/dalla-man-2007.md`](../../human-compartments/glucose/references/notes/dalla-man-2007.md)
 - 共享来源登记簿：[`../references/source-index.csv`](../references/source-index.csv)
-- 设计：[`docs/superpowers/specs/2026-11-22-pancreas-insulin-design.md`](../../../docs/superpowers/specs/2026-11-22-pancreas-insulin-design.md)、[肝糖原/胰高血糖素设计](../../../docs/superpowers/specs/2026-11-23-liver-glycogen-design.md) 与[各部位自主摄糖设计](../../../docs/superpowers/specs/2026-11-24-tissue-uptake-design.md)
+- 设计：[`docs/superpowers/specs/2026-11-22-pancreas-insulin-design.md`](../../../docs/superpowers/specs/2026-11-22-pancreas-insulin-design.md)、[肝糖原/胰高血糖素设计](../../../docs/superpowers/specs/2026-11-23-liver-glycogen-design.md)、[各部位自主摄糖设计](../../../docs/superpowers/specs/2026-11-24-tissue-uptake-design.md) 与 [M6 对比与肠促胰素最小范围](../../../docs/2026-12-06-m6-comparison-and-incretin-scope.md)
 - 消费者：[`liver` README](../liver/README.md) §3–§4、[`muscleGlucose` README](../skeletal-muscle/README.md) §6 与 [`glucose` README](../../human-compartments/glucose/README.md) §3
 
-`SRC-DALLAMAN-2007` 只作结构背景：p.1742 §III.B 与式 (3) 的血浆/肝两室胰岛素动力学，p.1744 §III.C.4 与式 (26) 的葡萄糖驱动分泌，p.1744–1745 §III.C.3 的胰岛素依赖与非依赖组织利用，p.1748 的平均模型说明。当前的一阶目标响应、0.02 增益、10 min 半时和 5 倍上限都不是原文方程或参数，全部保持 `design`、`source: null`；肌肉/肝的 `maxUptakeRateGPerMin`、`halfMaxExcessG` 与 `insulinSensitivity` 同样不是原文值，§III.C.3 只支撑“组织利用可分区”的结构方向。原文不含胰高血糖素；`glucagonRelative` 的反向目标、增益、半时和上限也没有登记来源，不能称 `fitted_dev`、`validated`、正常餐后胰岛素/胰高血糖素曲线或个体预测。
+`SRC-DALLAMAN-2007` 只作结构背景：p.1742 §III.B 与式 (3) 的血浆/肝两室胰岛素动力学，p.1744 §III.C.4 与式 (26) 的葡萄糖驱动分泌，p.1744–1745 §III.C.3 的胰岛素依赖与非依赖组织利用，p.1748 的平均模型说明。当前的一阶目标响应、0.02 增益、10 min 半时、5 倍上限以及肠促胰素增益 `incretinGain = 2` 都不是原文直接标定或拟合结果，全部保持 `design`，不能称 `fitted_dev`、`validated`、正常餐后胰岛素/胰高血糖素曲线或个体预测。
 
 ## 8. 未建模与未验证
 
-- 已建胰岛素绝对浓度与饱和清除；不建胰高血糖素绝对浓度、C-peptide、α/β 细胞相互抑制、受体或胞内信号、肝糖异生、脂肪组织分区、肌糖原容量上限、静息糖原周转或慢速组织隔室；M2 薄切片已含骨骼肌摄糖与肌糖原（肌肉按自身参数写 `uptakeRequestG`，`glucose` 结算后进入 `uptakeG`，下一轮入账 `glycogenG`，运动时消耗）与肝糖原储存/释放（肝按自身参数写 `storageRequestG`，实际到账进入 `storageG`，低血糖或高 `glucagonRelative` 时由肝释放），但不是完整组织分区或激素模型。
-- 不建胰岛素抵抗、脂肪组织摄糖、自动行为或药物作用；`glucagonRelative` 不换算成实测浓度，也不表示胰高血糖素直接促进糖异生。
-- 无激素 transfer，不搬质量；`insulinPmolL / 60` 只被肌肉与肝各自用于计算摄糖请求，`glucagonRelative` 只放大肝糖原释放；`glucose` 的自身残余清除与两者无关。肾糖排泄由独立薄切片处理，与本信号不互相替代；肝释放受存量限制，耗尽后不会凭空升糖。
-- 模块与离线 Gateway 测试不等于真实 DSH 实机验收、独立生理数据验证、临床验证或个体预测；本项目尚未登记/提取可用于对照的餐后胰岛素或胰高血糖素测量。
+- 已建胰岛素绝对浓度、饱和清除与最小合并 GLP-1/GIP 餐后葡萄糖依赖性 β 细胞反馈；不建 GLP-1 与 GIP 分开系数、药理剂量（GLP-1 RA）、GLP-1 抑制胰高血糖素/胃排空/饱腹、C-peptide、门静脉首过梯度、α/β 细胞相互抑制、受体或胞内信号、肝糖异生、脂肪组织分区、肌糖原容量上限、静息糖原周转或慢速组织隔室。
+- 不建胰岛素抵抗、脂肪组织摄糖、自动行为或药物作用；`glucagonRelative` 不换算成实测浓度，也不受本轮肠促胰素信号改写。
+- 无激素 transfer，不搬质量；`insulinPmolL / 60` 只被肌肉与肝各自用于计算摄糖请求（及肝直接抑制 HGO），`glucagonRelative` 只放大肝糖原释放；`glucose` 的自身残余清除与两者无关。肾糖排泄由独立薄切片处理，与本信号不互相替代；肝释放受存量限制，耗尽后不会凭空升糖。
+- 模块与离线 Gateway 测试不等于真实 DSH 实机验收、独立生理数据验证、临床验证或个体预测；全部肠促胰素参数均标 `design`，非 `validated`。

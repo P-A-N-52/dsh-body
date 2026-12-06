@@ -30,6 +30,15 @@
       "note": "高糖刺激胰岛素分泌增益（匹配 Michaelis-Menten 清除下高糖 1.5–4x 增量）；design"
     },
     {
+      "id": "pancreasEndocrine.insulin.incretinGain",
+      "unit": "1",
+      "value": 2,
+      "status": "design",
+      "range": [0, 10],
+      "source": "SRC-BAGGER-2011",
+      "note": "餐后合并 GLP-1/GIP 代理对 β 细胞高糖胰岛素分泌的葡萄糖依赖性倍增增益：G >= referenceGlucoseMgDl 时分泌斜率乘以 (1 + incretinGain × max(0, smallIntestine.incretinRelative − 1))，G <= referenceGlucoseMgDl 时严格为 0；设 0 即完全关闭肠促胰素反馈并复现既有行为。方向与 75 g 口服 vs 等血糖静注量级参考 SRC-BAGGER-2011、SRC-NAUCK-1986、SRC-NAUCK-1986B、SRC-NAUCK-1993 与 SRC-GASBJERG-2019/2020，2 为工程 design 值，不拆分 GLP-1/GIP 独立系数，非已验证标定"
+    },
+    {
       "id": "pancreasEndocrine.insulin.clearanceKmPmolL",
       "unit": "pmol/L",
       "value": 3890,

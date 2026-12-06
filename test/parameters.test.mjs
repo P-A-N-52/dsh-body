@@ -742,6 +742,7 @@ test('pancreas parameters reuse the glucose baseline and keep engineering defaul
     'pancreasEndocrine.insulin.clearanceKmPmolL',
     'pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin',
     'pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl',
+    'pancreasEndocrine.insulin.incretinGain',
     'pancreasEndocrine.insulin.maxPmolL',
     'pancreasEndocrine.referenceGlucoseMgDl',
   ]);
@@ -752,23 +753,24 @@ test('pancreas parameters reuse the glucose baseline and keep engineering defaul
   assert.equal(reference.status, 'design');
   assert.equal(reference.source, null);
 
-  for (const [parameterId, value, unit] of [
-    ['pancreasEndocrine.insulin.basalPmolL', 60, 'pmol/L'],
-    ['pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl', 0.085, 'pmol/(L·min·mg/dL)'],
-    ['pancreasEndocrine.insulin.clearanceKmPmolL', 3890, 'pmol/L'],
-    ['pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin', 274, 'pmol/(L·min)'],
-    ['pancreasEndocrine.insulin.maxPmolL', 900, 'pmol/L'],
-    ['pancreasEndocrine.glucagon.hypoglycemiaThresholdMgDl', 68, 'mg/dL'],
-    ['pancreasEndocrine.glucagon.glucoseGainPerMgDl', 0.02, '1/(mg/dL)'],
-    ['pancreasEndocrine.glucagon.counterregGainPerMgDl', 0.06, '1/(mg/dL)'],
-    ['pancreasEndocrine.glucagon.responseHalfTimeMin', 10, 'min'],
-    ['pancreasEndocrine.glucagon.maxRelative', 5, '1'],
+  for (const [parameterId, value, unit, expectedSource] of [
+    ['pancreasEndocrine.insulin.basalPmolL', 60, 'pmol/L', null],
+    ['pancreasEndocrine.insulin.glucoseGainPmolLPerMinPerMgDl', 0.085, 'pmol/(L·min·mg/dL)', null],
+    ['pancreasEndocrine.insulin.incretinGain', 2, '1', 'SRC-BAGGER-2011'],
+    ['pancreasEndocrine.insulin.clearanceKmPmolL', 3890, 'pmol/L', null],
+    ['pancreasEndocrine.insulin.clearanceVmaxPmolLPerMin', 274, 'pmol/(L·min)', null],
+    ['pancreasEndocrine.insulin.maxPmolL', 900, 'pmol/L', null],
+    ['pancreasEndocrine.glucagon.hypoglycemiaThresholdMgDl', 68, 'mg/dL', null],
+    ['pancreasEndocrine.glucagon.glucoseGainPerMgDl', 0.02, '1/(mg/dL)', null],
+    ['pancreasEndocrine.glucagon.counterregGainPerMgDl', 0.06, '1/(mg/dL)', null],
+    ['pancreasEndocrine.glucagon.responseHalfTimeMin', 10, 'min', null],
+    ['pancreasEndocrine.glucagon.maxRelative', 5, '1', null],
   ]) {
     const parameter = byId[parameterId];
     assert.equal(parameter.value, value, `${parameterId}: value`);
     assert.equal(parameter.unit, unit, `${parameterId}: unit`);
     assert.equal(parameter.status, 'design', `${parameterId}: status`);
-    assert.equal(parameter.source, null, `${parameterId}: source`);
+    assert.equal(parameter.source, expectedSource, `${parameterId}: source`);
   }
 });
 
@@ -885,7 +887,24 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     'smallIntestine.waterAbsorptionDehydrationFactor': 0.1,
     'smallIntestine.carbAbsorptionInsulinGain': 0,
     'smallIntestine.carbAbsorptionGradientGain': 0.2,
+    'smallIntestine.incretin.halfMaxCarbRateGPerMin': 0.5,
+    'smallIntestine.incretin.maxRelativeExcess': 4,
+    'smallIntestine.incretin.responseHalfTimeMin': 10,
   });
+  const intestineRaw = readParameters(new URL(
+    '../organs/human-organs/small-intestine/water-absorption.parameters.json',
+    import.meta.url,
+  ));
+  const intestineById = Object.fromEntries(intestineRaw.parameters.map((p) => [p.id, p]));
+  for (const [id, unit, source] of [
+    ['smallIntestine.incretin.halfMaxCarbRateGPerMin', 'g/min', 'SRC-BAGGER-2011'],
+    ['smallIntestine.incretin.maxRelativeExcess', '1', 'SRC-TOFTNIELSEN-2001'],
+    ['smallIntestine.incretin.responseHalfTimeMin', 'min', 'SRC-NAUCK-1993'],
+  ]) {
+    assert.equal(intestineById[id].status, 'design', `${id}: status`);
+    assert.equal(intestineById[id].unit, unit, `${id}: unit`);
+    assert.equal(intestineById[id].source, source, `${id}: source`);
+  }
 
   const colon = loadParameters(new URL(
     '../organs/human-organs/colon/colon.parameters.json',

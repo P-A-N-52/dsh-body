@@ -26,7 +26,7 @@ export function loadScenario(scenarioPath = defaultScenarioPath) {
   return JSON.parse(readFileSync(scenarioPath, 'utf8'));
 }
 
-export function buildControlCreationSpec(targetDir) {
+export function buildControlCreationSpec(targetDir, parameterOverrides = {}) {
   const manifest = JSON.parse(readFileSync(join(repoRoot, 'body-modules.json'), 'utf8'));
   const toCreationPath = (entry) => relative(targetDir, resolve(repoRoot, entry));
   return {
@@ -38,7 +38,7 @@ export function buildControlCreationSpec(targetDir) {
         : { ...entry, path: toCreationPath(entry.path) }
     )),
     profile: { weightKg: 75, heightCm: 170 },
-    parameters: {},
+    parameters: { ...parameterOverrides },
     catchUpMinutes: manifest.catchUpMinutes ?? 720,
     scriptTimeoutMs: manifest.scriptTimeoutMs ?? 10_000,
   };
@@ -127,6 +127,7 @@ function sampleObservation(minute, parts, totals) {
     glucoseMgDl: roundNum(parts.glucose.concentrationMgDl, 4),
     glucoseMassG: roundNum(parts.glucose.glucoseMassG, 4),
     excessMassG: roundNum(parts.glucose.excessMassG, 4),
+    incretinRelative: roundNum(parts.smallIntestine.incretinRelative ?? 1, 4),
     insulinPmolL: roundNum(parts.pancreasEndocrine.insulinPmolL, 4),
     glucagonRelative: roundNum(parts.pancreasEndocrine.glucagonRelative, 4),
     liverOutputGPerMin: roundNum(parts.liver.outputG, 6),
@@ -153,6 +154,15 @@ function computeTrapezoidalIAuc(values, baseline) {
     const prevExcess = Math.max(0, values[i - 1] - baseline);
     const currExcess = Math.max(0, values[i] - baseline);
     area += 0.5 * (prevExcess + currExcess);
+  }
+  return area;
+}
+
+function computeTrapezoidalTotalAuc(values) {
+  if (values.length < 2) return 0;
+  let area = 0;
+  for (let i = 1; i < values.length; i += 1) {
+    area += 0.5 * (values[i - 1] + values[i]);
   }
   return area;
 }
@@ -218,6 +228,7 @@ async function runSingleArm({
 
     const glucoseCurve = [initial.glucose.concentrationMgDl];
     const insulinCurve = [initial.pancreasEndocrine.insulinPmolL];
+    const incretinCurve = [initial.smallIntestine.incretinRelative ?? 1];
     const liverOutputSeries = [initial.liver.outputG];
     const liverStorageSeries = [initial.liver.storageG];
     const muscleUptakeSeries = [initial.muscleGlucose.uptakeG];
@@ -291,6 +302,7 @@ async function runSingleArm({
 
       glucoseCurve.push(parts.glucose.concentrationMgDl);
       insulinCurve.push(parts.pancreasEndocrine.insulinPmolL);
+      incretinCurve.push(parts.smallIntestine.incretinRelative ?? 1);
       liverOutputSeries.push(parts.liver.outputG);
       liverStorageSeries.push(parts.liver.storageG);
       muscleUptakeSeries.push(parts.muscleGlucose.uptakeG);
@@ -318,6 +330,8 @@ async function runSingleArm({
     let peakGlucoseMin = 0;
     let peakInsulinPmolL = -Infinity;
     let peakInsulinMin = 0;
+    let peakIncretinRelative = -Infinity;
+    let peakIncretinMin = 0;
     let nadirLiverOutputGPerMin = Infinity;
     let nadirLiverOutputMin = 0;
     let peakLiverStorageGPerMin = -Infinity;
@@ -333,6 +347,10 @@ async function runSingleArm({
       if (insulinCurve[m] > peakInsulinPmolL) {
         peakInsulinPmolL = insulinCurve[m];
         peakInsulinMin = m;
+      }
+      if (incretinCurve[m] > peakIncretinRelative) {
+        peakIncretinRelative = incretinCurve[m];
+        peakIncretinMin = m;
       }
       if (liverOutputSeries[m] < nadirLiverOutputGPerMin) {
         nadirLiverOutputGPerMin = liverOutputSeries[m];
@@ -363,8 +381,16 @@ async function runSingleArm({
           glucoseMgDl: roundNum(baselineGlucoseMgDl, 4),
           insulinPmolL: roundNum(baselineInsulinPmolL, 4),
           glucagonRelative: roundNum(initial.pancreasEndocrine.glucagonRelative, 4),
+          incretinRelative: roundNum(initial.smallIntestine.incretinRelative ?? 1, 4),
           liverGlycogenG: roundNum(initialLiverGlycogenG, 4),
           muscleGlycogenTotalG: roundNum(initialMuscleGlycogenG, 4),
+        },
+        incretin: {
+          peakRelative: roundNum(peakIncretinRelative, 4),
+          peakMin: peakIncretinMin,
+          endRelative: roundNum(endParts.smallIntestine.incretinRelative ?? 1, 4),
+          iAuc0to180Min: roundNum(computeTrapezoidalIAuc(incretinCurve.slice(0, 181), 1), 2),
+          iAuc0to360Min: roundNum(computeTrapezoidalIAuc(incretinCurve, 1), 2),
         },
         glucose: {
           peakMgDl: roundNum(peakGlucoseMgDl, 2),
@@ -374,6 +400,8 @@ async function runSingleArm({
           endMgDl: roundNum(endParts.glucose.concentrationMgDl, 2),
           iAuc0to180MgMinDl: roundNum(computeTrapezoidalIAuc(glucoseCurve.slice(0, 181), baselineGlucoseMgDl), 2),
           iAuc0to360MgMinDl: roundNum(computeTrapezoidalIAuc(glucoseCurve, baselineGlucoseMgDl), 2),
+          totalAuc0to180MgMinDl: roundNum(computeTrapezoidalTotalAuc(glucoseCurve.slice(0, 181)), 2),
+          totalAuc0to360MgMinDl: roundNum(computeTrapezoidalTotalAuc(glucoseCurve), 2),
         },
         insulin: {
           peakPmolL: roundNum(peakInsulinPmolL, 2),
@@ -383,6 +411,8 @@ async function runSingleArm({
           endPmolL: roundNum(endParts.pancreasEndocrine.insulinPmolL, 2),
           iAuc0to180PmolMinL: roundNum(computeTrapezoidalIAuc(insulinCurve.slice(0, 181), baselineInsulinPmolL), 2),
           iAuc0to360PmolMinL: roundNum(computeTrapezoidalIAuc(insulinCurve, baselineInsulinPmolL), 2),
+          totalAuc0to180PmolMinL: roundNum(computeTrapezoidalTotalAuc(insulinCurve.slice(0, 181)), 2),
+          totalAuc0to360PmolMinL: roundNum(computeTrapezoidalTotalAuc(insulinCurve), 2),
         },
         liver: {
           cumulativeOutputG: roundNum(totals.liverOutputG, 4),
@@ -564,20 +594,174 @@ export async function runM6Comparison({
   }
 }
 
+function buildSwitchComparisonDeltas(offSummary, onSummary) {
+  const delta = (a, b, digits = 4) => ({
+    incretinOff: a,
+    incretinOn: b,
+    delta: roundNum(b - a, digits),
+    pctChange: a !== 0 ? roundNum(((b - a) / Math.abs(a)) * 100, 2) : null,
+  });
+  return {
+    glucosePeakMgDl: delta(offSummary.glucose.peakMgDl, onSummary.glucose.peakMgDl, 2),
+    glucosePeakMin: delta(offSummary.glucose.peakMin, onSummary.glucose.peakMin, 0),
+    glucoseTwoHourMgDl: delta(offSummary.glucose.twoHourMgDl, onSummary.glucose.twoHourMgDl, 2),
+    glucoseIAuc0to180MgMinDl: delta(
+      offSummary.glucose.iAuc0to180MgMinDl,
+      onSummary.glucose.iAuc0to180MgMinDl,
+      2,
+    ),
+    glucoseIAuc0to360MgMinDl: delta(
+      offSummary.glucose.iAuc0to360MgMinDl,
+      onSummary.glucose.iAuc0to360MgMinDl,
+      2,
+    ),
+    glucoseTotalAuc0to180MgMinDl: delta(
+      offSummary.glucose.totalAuc0to180MgMinDl,
+      onSummary.glucose.totalAuc0to180MgMinDl,
+      2,
+    ),
+    glucoseTotalAuc0to360MgMinDl: delta(
+      offSummary.glucose.totalAuc0to360MgMinDl,
+      onSummary.glucose.totalAuc0to360MgMinDl,
+      2,
+    ),
+    insulinPeakPmolL: delta(offSummary.insulin.peakPmolL, onSummary.insulin.peakPmolL, 2),
+    insulinPeakMin: delta(offSummary.insulin.peakMin, onSummary.insulin.peakMin, 0),
+    insulinIAuc0to180PmolMinL: delta(
+      offSummary.insulin.iAuc0to180PmolMinL,
+      onSummary.insulin.iAuc0to180PmolMinL,
+      2,
+    ),
+    insulinIAuc0to360PmolMinL: delta(
+      offSummary.insulin.iAuc0to360PmolMinL,
+      onSummary.insulin.iAuc0to360PmolMinL,
+      2,
+    ),
+    insulinTotalAuc0to180PmolMinL: delta(
+      offSummary.insulin.totalAuc0to180PmolMinL,
+      onSummary.insulin.totalAuc0to180PmolMinL,
+      2,
+    ),
+    insulinTotalAuc0to360PmolMinL: delta(
+      offSummary.insulin.totalAuc0to360PmolMinL,
+      onSummary.insulin.totalAuc0to360PmolMinL,
+      2,
+    ),
+    liverOutput0to180G: delta(offSummary.liver.output0to180G, onSummary.liver.output0to180G, 4),
+    liverCumulativeOutputG: delta(
+      offSummary.liver.cumulativeOutputG,
+      onSummary.liver.cumulativeOutputG,
+      4,
+    ),
+    muscleUptake0to180G: delta(offSummary.muscle.uptake0to180G, onSummary.muscle.uptake0to180G, 4),
+    muscleCumulativeUptakeG: delta(
+      offSummary.muscle.cumulativeUptakeG,
+      onSummary.muscle.cumulativeUptakeG,
+      4,
+    ),
+  };
+}
+
+export async function runM6IncretinSwitchComparison({
+  scenarioPath = defaultScenarioPath,
+  durationMin = 360,
+  nowMs = DEFAULT_NOW_MS,
+  restartAtMinute = null,
+} = {}) {
+  const scratchBase = join(tmpdir(), 'dsh-body');
+  mkdirSync(scratchBase, { recursive: true });
+  const workDir = mkdtempSync(join(scratchBase, 'm6-incretin-switch.'));
+  try {
+    const scenario = loadScenario(scenarioPath);
+    const offCreationPath = join(workDir, 'incretin-off.body-create.json');
+    const onCreationPath = join(workDir, 'incretin-on.body-create.json');
+    writeFileSync(
+      offCreationPath,
+      JSON.stringify(buildControlCreationSpec(workDir, { 'pancreasEndocrine.insulin.incretinGain': 0 }), null, 2),
+    );
+    writeFileSync(onCreationPath, JSON.stringify(buildControlCreationSpec(workDir), null, 2));
+
+    const offArm = await runSingleArm({
+      name: 'incretinOff',
+      creationPath: offCreationPath,
+      statePath: join(workDir, 'incretin-off', 'body-state.json'),
+      scenario,
+      totalMinutes: durationMin,
+      nowMs,
+      restartAtMinute,
+    });
+    const onArm = await runSingleArm({
+      name: 'incretinOn',
+      creationPath: onCreationPath,
+      statePath: join(workDir, 'incretin-on', 'body-state.json'),
+      scenario,
+      totalMinutes: durationMin,
+      nowMs,
+      restartAtMinute,
+    });
+
+    assert.equal(offArm.moduleCount, onArm.moduleCount);
+    assert.deepEqual(
+      offArm.initialParts,
+      onArm.initialParts,
+      'incretinOff and incretinOn bodies must share the exact same initial parts snapshot',
+    );
+    const rawDiff = resolveParameterDiff(offArm.checkpointData, onArm.checkpointData);
+    assert.deepEqual(Object.keys(rawDiff), ['pancreasEndocrine.insulin.incretinGain']);
+    const parameterDiff = {
+      'pancreasEndocrine.insulin.incretinGain': {
+        incretinOff: rawDiff['pancreasEndocrine.insulin.incretinGain'].control,
+        incretinOn: rawDiff['pancreasEndocrine.insulin.incretinGain'].lowResponse,
+      },
+    };
+
+    return {
+      schemaVersion: 1,
+      scenario: {
+        id: scenario.id,
+        durationMin,
+        actions: scenario.protocol.actions,
+        observeAtMin: scenario.observe.atMin,
+      },
+      initialStateIdentical: true,
+      moduleCount: onArm.moduleCount,
+      parameterDiff,
+      comparison: buildSwitchComparisonDeltas(offArm.summary, onArm.summary),
+      arms: {
+        incretinOff: {
+          summary: offArm.summary,
+          timeSeries: offArm.timeSeries,
+        },
+        incretinOn: {
+          summary: onArm.summary,
+          timeSeries: onArm.timeSeries,
+        },
+      },
+    };
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 function parseCliArgs(argv) {
   let outPath = null;
+  let mode = 'insulin-response';
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--out' && argv[i + 1]) {
       outPath = resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--incretin-switch') {
+      mode = 'incretin-switch';
     }
   }
-  return { outPath };
+  return { outPath, mode };
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  const { outPath } = parseCliArgs(process.argv.slice(2));
-  const result = await runM6Comparison();
+  const { outPath, mode } = parseCliArgs(process.argv.slice(2));
+  const result = mode === 'incretin-switch'
+    ? await runM6IncretinSwitchComparison()
+    : await runM6Comparison();
   const rendered = `${JSON.stringify(result, null, 2)}\n`;
   if (outPath) {
     mkdirSync(dirname(outPath), { recursive: true });
