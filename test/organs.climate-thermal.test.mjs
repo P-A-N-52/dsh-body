@@ -94,7 +94,7 @@ test('legacy catch-up uses compatibility defaults instead of the new body scene 
     './organs/body-inputs/clothing.ts': { wornLayerIds: ['jacket'] },
   }).map(([entry, initialState]) => [
     `real-${engineScripts.indexOf(entry)}.ts`,
-    `export * from '${new URL(entry, manifestUrl)}';\nexport const initialState = ${JSON.stringify(initialState)};`,
+    `import { initialState as baseInitialState } from '${new URL(entry, manifestUrl)}';\nexport * from '${new URL(entry, manifestUrl)}';\nexport const initialState = { ...baseInitialState, ...${JSON.stringify(initialState)} };`,
   ]));
 
   await t.test('no checkpoint keeps both new body presets', async (t) => {

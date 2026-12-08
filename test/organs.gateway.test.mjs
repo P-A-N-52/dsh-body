@@ -46,7 +46,7 @@ test('the root manifest loads all forty-six body parts', async (t) => {
   assert.equal(Object.hasOwn(capabilities, 'orgasm'), false);
   assert.deepEqual(
     Object.keys(capabilities).sort(),
-    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wear_layer'],
+    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wardrobe', 'wear_layer'],
   );
 
   for (const type of ['sex', 'orgasm']) {

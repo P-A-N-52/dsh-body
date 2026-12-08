@@ -117,6 +117,9 @@ const FOCUS_AREA_ALIASES = new Map([
   ['skin', 'temperature'],
   ['sweat', 'temperature'],
   ['thermal', 'temperature'],
+  ['clothing', 'clothing'],
+  ['clothes', 'clothing'],
+  ['wardrobe', 'clothing'],
   ['sleep', 'sleep'],
   ['sleepiness', 'sleep'],
   ['pineal', 'sleep'],
@@ -685,6 +688,86 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
     );
   }
 
+  // Minimal qualitative clothing & skin-surface water hints: emitted ONLY when explicit moisture exists,
+  // naming affected region(s) and water source (sweat vs rinse water) without digits.
+  const clothingPart = readPart(parts, 'clothing');
+  if (clothingPart) {
+    const ZONE_LABELS = {
+      upperBack: '上背',
+      chest: '胸口',
+      lowerBack: '下背',
+      abdomen: '腹部',
+      shouldersArms: '肩臂',
+    };
+    const formatZones = (zoneTotals) => {
+      const top = zoneTotals
+        .filter((item) => item.total >= 1)
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 2)
+        .map((item) => ZONE_LABELS[item.zone] ?? '上身');
+      return top.length > 0 ? top.join('和') : '上身';
+    };
+
+    const wardrobeObj = isPlainRecord(clothingPart.wardrobe) ? clothingPart.wardrobe : null;
+    if (wardrobeObj) {
+      let wornSweatG = 0;
+      let wornRinseG = 0;
+      let wornOtherG = 0;
+      const byZone = new Map();
+      for (const item of Object.values(wardrobeObj)) {
+        if (!isPlainRecord(item) || item.location !== 'worn' || !isPlainRecord(item.zoneWaterG)) continue;
+        for (const [zone, zw] of Object.entries(item.zoneWaterG)) {
+          if (!isPlainRecord(zw)) continue;
+          const s = readNum(zw, 'sweatG') ?? 0;
+          const r = readNum(zw, 'rinseG') ?? 0;
+          const o = readNum(zw, 'otherG') ?? 0;
+          wornSweatG += s;
+          wornRinseG += r;
+          wornOtherG += o;
+          byZone.set(zone, (byZone.get(zone) ?? 0) + s + r + o);
+        }
+      }
+      const wornTotalG = wornSweatG + wornRinseG + wornOtherG;
+      if (wornTotalG >= 2) {
+        const areaText = formatZones(Array.from(byZone.entries(), ([zone, total]) => ({ zone, total })));
+        const level = wornTotalG >= 75 ? 'strong' : wornTotalG >= 25 ? 'marked' : 'mild';
+        if (wornRinseG > 0 && wornSweatG <= 0.1) {
+          push('clothing', level, `${areaText}贴身衣物带着清洗后的清水湿意，并非出汗。`);
+        } else if (wornSweatG > 0 && wornRinseG > 0.1) {
+          push('clothing', level, `${areaText}的衣物潮湿发凉，混有汗湿与冲洗残留的水气。`);
+        } else if (level === 'strong') {
+          push('clothing', 'strong', `${areaText}的衣物被汗水浸透贴在身上，沉甸甸地发凉。`);
+        } else if (level === 'marked') {
+          push('clothing', 'marked', `${areaText}的衣物被汗水明显浸湿，贴着皮肤发潮。`);
+        } else {
+          push('clothing', 'mild', `${areaText}的衣物微微带了点汗湿。`);
+        }
+      }
+    }
+
+    const skinZones = isPlainRecord(clothingPart.skinSurface?.zones) ? clothingPart.skinSurface.zones : null;
+    if (skinZones) {
+      let skinSweatG = 0;
+      let skinRinseG = 0;
+      const skinByZone = [];
+      for (const [zone, zw] of Object.entries(skinZones)) {
+        if (!isPlainRecord(zw)) continue;
+        const s = readNum(zw, 'sweatG') ?? 0;
+        const r = readNum(zw, 'rinseG') ?? 0;
+        skinSweatG += s;
+        skinRinseG += r;
+        skinByZone.push({ zone, total: s + r });
+      }
+      if (skinRinseG >= 1 && skinSweatG < 1) {
+        const areaText = formatZones(skinByZone);
+        push('temperature', skinRinseG >= 15 ? 'marked' : 'mild', `${areaText}皮肤表面留着冲洗后的清水湿意。`);
+      } else if (skinSweatG >= 1 && sweatBand === 0) {
+        const areaText = formatZones(skinByZone);
+        push('temperature', skinSweatG >= 15 ? 'marked' : 'mild', `${areaText}皮肤表面仍残留着未擦干的汗湿。`);
+      }
+    }
+  }
+
   const fatigueBand = bandOf(muscleFatigueMm);
   if (fatigueBand === 3) push('fatigue', 'strong', '肌肉酸痛发软，四肢沉得使不上力。');
   else if (fatigueBand === 2) push('fatigue', 'marked', '四肢和腰背有些发酸发沉，泛起疲累感。');
@@ -909,6 +992,7 @@ function steadyMessageForArea(area, { sleeping, exercising, nsfwSexualEnabled, n
         ? '活动时心跳有力地加快，节奏稳当。'
         : '心跳平稳有力，没有心慌或头晕。';
     case 'temperature': return '身上暖凉正好，皮肤干爽舒适，不冷也不热。';
+    case 'clothing': return '身上的衣物干爽贴合，没有潮湿不适。';
     case 'sleep': return sleeping ? '正安稳睡着。' : '头脑清醒，眼下不困。';
     case 'activity':
       return exercising ? '身子正在活动着。' : '身子正歇着，没在费力活动。';

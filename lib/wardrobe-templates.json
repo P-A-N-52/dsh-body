@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026-12-09.1",
+  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；混纺留空模板但不插值；无依据物性记为 null/unknown，不填 0，不设通用吸水系数（如 0.6）或随机项。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
+  "vocabularies": {
+    "layers": ["base", "mid", "outer"],
+    "thicknesses": ["thin", "medium", "thick"],
+    "zones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+    "locations": ["stored", "worn", "laundry", "drying"],
+    "cleanliness": ["clean", "worn_clean", "sweaty", "soiled", "washed_wet"],
+    "waterSources": ["sweatG", "rinseG", "otherG"]
+  },
+  "templates": [
+    {
+      "templateId": "cotton_tshirt_raccuglia2018",
+      "name": "纯棉短袖 T 恤（Raccuglia 2018 样衣）",
+      "layer": "base",
+      "thermalLayerId": "tshirt",
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": 159,
+          "unit": "g/m²",
+          "status": "prior",
+          "source": "SRC-RACCUGLIA-2018",
+          "condition": "Table 1, 100% cotton T-shirt, per fabric area"
+        },
+        "saturationCapacityGPerM2": {
+          "value": 381,
+          "unit": "g/m²",
+          "status": "prior",
+          "source": "SRC-RACCUGLIA-2018",
+          "condition": "Table 1, immersion water absorption capacity per fabric area"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Not fixed as a universal constant; supply explicit scenario/design fabric area when evaluating mass-per-fabric-area"
+        }
+      },
+      "validationBenchmark": {
+        "source": "SRC-RACCUGLIA-2018",
+        "locator": "Table 1, Table 2-3, Fig. 5-7",
+        "protocol": "50 min running at ~70% VO2max, 27.2°C, 49.7% RH, 1.5 m/s wind",
+        "garmentSweatRetentionGPerM2Fabric": {
+          "mean": 126,
+          "sd": 57,
+          "n": 8,
+          "unit": "g/m²_fabric"
+        },
+        "wholeBodySweatLossGPerM2Bsa": {
+          "mean": 586,
+          "unit": "g/m²_bsa",
+          "denominatorNote": "Denominator is body surface area (BSA), NOT garment fabric area"
+        }
+      }
+    },
+    {
+      "templateId": "polyester_sport_shirt_raccuglia2018",
+      "name": "涤纶运动衫（Raccuglia 2018 样衣）",
+      "layer": "base",
+      "thermalLayerId": "tshirt",
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "polyester", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": 127,
+          "unit": "g/m²",
+          "status": "prior",
+          "source": "SRC-RACCUGLIA-2018",
+          "condition": "Table 1, 100% polyester sport shirt, per fabric area"
+        },
+        "saturationCapacityGPerM2": {
+          "value": 368,
+          "unit": "g/m²",
+          "status": "prior",
+          "source": "SRC-RACCUGLIA-2018",
+          "condition": "Table 1, immersion water absorption capacity per fabric area"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Not fixed as a universal constant; supply explicit scenario/design fabric area when evaluating mass-per-fabric-area"
+        }
+      },
+      "validationBenchmark": {
+        "source": "SRC-RACCUGLIA-2018",
+        "locator": "Table 1, Table 2-3, Fig. 5-7",
+        "protocol": "50 min running at ~70% VO2max, 27.2°C, 49.7% RH, 1.5 m/s wind",
+        "garmentSweatRetentionGPerM2Fabric": {
+          "mean": 51.4,
+          "sd": 27.5,
+          "n": 4,
+          "unit": "g/m²_fabric"
+        },
+        "wholeBodySweatLossGPerM2Bsa": {
+          "mean": 586,
+          "unit": "g/m²_bsa",
+          "denominatorNote": "Denominator is body surface area (BSA), NOT garment fabric area"
+        }
+      }
+    },
+    {
+      "templateId": "blend_tshirt_uncalibrated",
+      "name": "棉涤混纺短袖（未定标空模板）",
+      "layer": "base",
+      "thermalLayerId": "tshirt",
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.5 },
+        { "fiber": "polyester", "ratio": 0.5 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Blend template intentionally left uncalibrated; do not linearly interpolate between cotton and polyester"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Blend immersion capacity is unknown; never substitute 0 or interpolated values"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    }
+  ]
+}

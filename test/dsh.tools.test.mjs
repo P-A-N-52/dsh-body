@@ -370,7 +370,7 @@ test('body_act rejects sex and orgasm and omits them from schema when defaultNsf
   assert.equal(gateway.getNsfw(), false);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
-    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'wear_layer'],
+    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'wardrobe', 'wear_layer'],
   );
   assert.equal(tools.body_act.parameters.properties.type.enum.includes('sex'), false);
   assert.equal(tools.body_act.parameters.properties.type.enum.includes('orgasm'), false);

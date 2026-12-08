@@ -141,8 +141,27 @@ test('old climate saves fill only missing keys with the specified override prece
     const preserved = { thermoregulation: { coreTemperatureC: 38.2 }, skin: { sweatVolumeMl: 1.75 }, bodyFluid: { waterVolumeMl: 29900 } };
     const saved = checkpoint({ wallTimeMs: now, simulatedSeconds: 360, parts: { ...preserved, ...savedParts } });
     const body = await boot(t, { seed: { ...saved, parameters: overrides } });
+    const clothingDefaults = {
+      wornLayerIds: [],
+      wardrobe: {},
+      skinSurface: { zones: {}, odor: null },
+      moistureLedger: {
+        sweatInG: 0,
+        sweatUncoveredG: 0,
+        sweatEvaporatedG: 0,
+        sweatToClothingG: 0,
+        sweatClearedG: 0,
+        rinseAddedToSkinG: 0,
+        rinseRemovedFromSkinG: 0,
+        rinseAddedToGarmentG: 0,
+        garmentEvaporatedG: 0,
+        garmentSweatEvaporatedG: 0,
+        garmentRinseEvaporatedG: 0,
+      },
+      moistureConfig: null,
+    };
     assert.deepEqual(parts(body), {
-      ...preserved, climate: expected, clothing: savedParts.clothing ?? { wornLayerIds: [] },
+      ...preserved, climate: expected, clothing: { ...clothingDefaults, ...savedParts.clothing },
     }, label);
     assert.equal(body.gateway.getState().simulatedSeconds, 360, label);
     assert.equal(body.state().wallTimeMs, now, label);

@@ -1,14 +1,18 @@
 # 身体热平衡输入（climate / clothing）
 
-两部位在根、女性和男性清单启用；各身体分别保存。场景只提供明确的温湿度，穿脱只按使用者的明确指令；不接天气服务、地图、衣柜、自动穿衣或新增宿主工具。两部位不写核心温、水账或疾病状态。
+两部位在根、女性和男性清单启用；各身体分别保存。场景只提供明确的温湿度，穿脱只按使用者的明确指令；不接天气服务、地图、自动穿衣或新增宿主工具。两部位不写核心温、体液总水账或疾病状态。
 
 | 部位／字段 | 配置方式 | 缺省值与单位 | 含义 |
 | --- | --- | --- | --- |
 | `climate.airTemperatureC` | 预设或 `set_environment` | `25 °C` | 保存的空气温度，接受有限数；旧档缺项时可继承旧温度覆盖 |
 | `climate.relativeHumidityPct` | 预设或同一 `set_environment` | `50 %` | `0–100`（含边界），`90` 即 `90 %` |
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
+| `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json` |
+| `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
+| `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本（未配置 `moistureConfig` 时保持全 `0`） |
+| `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |
 
-兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。没有空气温湿度模型、风速、日晒或衣物蓄水。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
+兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。衣柜 v0.1 湿度数据流与 Raccuglia 2018 独立对照边界见[衣柜 v0.1 说明](../../docs/2026-12-09-wardrobe-v01-and-moisture.md)；仍未建模风速、日晒、纤维导湿/通用干燥动力学与体味模型。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
 
 `thermoregulation.ambientComfortMinC` / `ambientComfortMaxC` 与本目录无关：它们是[按身体配置温度参考](../../docs/gateway-and-scripts.md#按身体配置温度参考)里的独立空气舒适带，只供脚本把真实空气输入与自己的接受范围比较，不改变 `climate` 部位、天气、热账或水账；本目录也不读取任何核心温度参考。
 
