@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -114,7 +114,8 @@ test('the root manifest loads all forty-six body parts', async (t) => {
     'stomachSensory',
     'thermoregulation',
     'thyroid',
-  ]);
+    ...nsfwPackPartIds(root),
+  ].sort());
   assert.equal(first.parts.stomach.volumeMl, 330);
   assert.equal(first.parts.stomach.waterVolumeMl, 330);
   assert.equal(first.parts.stomach.emptiedWaterMl, 0);

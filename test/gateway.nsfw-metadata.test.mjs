@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkpoint, launch } from '../test-support/harness.mjs';
+import { checkpoint, launch, nsfwPackPresent } from '../test-support/harness.mjs';
 import { counterSource } from '../test-support/models.mjs';
 import {
   NSFW_SEXUAL_ACTION_TYPES,
@@ -189,14 +189,16 @@ test('builtin module declarations mirror the static translator exports and the a
     }
   }
 
-  // M55 物理切换：sexual-response 只在 NSFW 包（dsh-body-nsfw）里，裸主仓的内置声明只剩
-  // mammaryGlands（nsfwLactation）。nsfwSexual 侧的 sex/orgasm 声明改由包内模块提供——用
-  // 最小 fixture 模块（与包内 response.ts 同样的元数据形状）验证聚合基线，不依赖包在场。
-  assert.deepEqual(modules.map(({ id }) => id).sort(), ['mammaryGlands']);
-  const aggregated = aggregateNsfwActions([
-    ...modules,
-    { id: 'sexualResponse', nsfwActionCategories: { nsfwSexual: ['sex', 'orgasm'] } },
-  ]);
+  // M55 物理切换：裸主仓只含 mammaryGlands（nsfwLactation），此时用最小 fixture 补齐
+  // sexualResponse 验证聚合基线；若已挂载 NSFW 包，则直接校验真实装载的 sexualResponse 声明。
+  const packMounted = nsfwPackPresent();
+  assert.deepEqual(
+    modules.map(({ id }) => id).sort(),
+    packMounted ? ['mammaryGlands', 'sexualResponse'] : ['mammaryGlands'],
+  );
+  const aggregated = aggregateNsfwActions(packMounted
+    ? modules
+    : [...modules, { id: 'sexualResponse', nsfwActionCategories: { nsfwSexual: ['sex', 'orgasm'] } }]);
   assert.deepEqual([...aggregated.nsfwSexual].sort(), [...NSFW_SEXUAL_ACTION_TYPES].sort());
   assert.deepEqual([...aggregated.nsfwLactation].sort(), [...NSFW_LACTATION_ACTION_TYPES].sort());
   assertNsfwCategoriesAligned({
@@ -258,14 +260,22 @@ test('builtin modules: declared metadata reproduces the M46 matrix on the real f
   const { startGateway } = await import('../gateway.js');
   const { makeTempDir } = await import('../test-support/harness.mjs');
   const baseSeed = { ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }) };
-  // M55 物理切换：裸主仓 female 清单不再带 sexual-response（sex/orgasm 走 403 unavailable），
-  // 泌乳支路照旧；拉包口径的 202 行为由 test/organs.nsfw-dlc-gateway.test.mjs 在装包布局下覆盖。
-  const scenarios = [
-    [{ nsfw: true }, { sex: 403, orgasm: 403, express_milk: 202, breastfeed: 202, sexReason: 'unavailable' }],
-    [{ nsfw: false }, { sex: 403, orgasm: 403, express_milk: 403, breastfeed: 403, sexReason: 'unavailable' }],
-    [{ nsfw: false, nsfwSexual: true }, { sex: 403, orgasm: 403, express_milk: 403, breastfeed: 403, sexReason: 'unavailable' }],
-    [{ nsfw: false, nsfwLactation: true }, { sex: 403, orgasm: 403, express_milk: 202, breastfeed: 202, sexReason: 'unavailable' }],
-  ];
+  // M55 物理切换：裸主仓 female 清单不含 sexual-response（sex/orgasm 走 403 unavailable）；
+  // 挂载 NSFW 包后与 M46 矩阵一致（nsfw / nsfwSexual 打开时 202，关闭时 403 disabled）。
+  const packMounted = nsfwPackPresent();
+  const scenarios = packMounted
+    ? [
+      [{ nsfw: true }, { sex: 202, orgasm: 202, express_milk: 202, breastfeed: 202 }],
+      [{ nsfw: false }, { sex: 403, orgasm: 403, express_milk: 403, breastfeed: 403 }],
+      [{ nsfw: false, nsfwSexual: true }, { sex: 202, orgasm: 202, express_milk: 403, breastfeed: 403 }],
+      [{ nsfw: false, nsfwLactation: true }, { sex: 403, orgasm: 403, express_milk: 202, breastfeed: 202 }],
+    ]
+    : [
+      [{ nsfw: true }, { sex: 403, orgasm: 403, express_milk: 202, breastfeed: 202, sexReason: 'unavailable' }],
+      [{ nsfw: false }, { sex: 403, orgasm: 403, express_milk: 403, breastfeed: 403, sexReason: 'unavailable' }],
+      [{ nsfw: false, nsfwSexual: true }, { sex: 403, orgasm: 403, express_milk: 403, breastfeed: 403, sexReason: 'unavailable' }],
+      [{ nsfw: false, nsfwLactation: true }, { sex: 403, orgasm: 403, express_milk: 202, breastfeed: 202, sexReason: 'unavailable' }],
+    ];
 
   for (const [extras, expected] of scenarios) {
     const dir = makeTempDir();
@@ -289,7 +299,7 @@ test('builtin modules: declared metadata reproduces the M46 matrix on the real f
     for (const [type, expectedStatus] of Object.entries(expected).filter(([type]) => type !== 'sexReason')) {
       const receipt = gateway.submitAction({ id: `a-${type}`, type });
       assert.equal(receipt.statusCode, expectedStatus, `${JSON.stringify(extras)} -> ${type}`);
-      if (expectedStatus === 403 && (type === 'sex' || type === 'orgasm')) {
+      if (expectedStatus === 403 && !packMounted && (type === 'sex' || type === 'orgasm')) {
         // 裸主仓：性动作一律「未装载」（模块在 NSFW 包里），与开关取值无关。
         assert.equal(receipt.body.nsfwModuleLoaded, false, `${JSON.stringify(extras)} -> ${type} body`);
         assert.match(receipt.body.error, /is unavailable because its module is not loaded/);

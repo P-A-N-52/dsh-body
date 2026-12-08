@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/harness.mjs';
 import { createBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,8 +59,8 @@ const partIds = [
   'stomachSensory',
   'thermoregulation',
   'thyroid',
-  ...(nsfwPackPresent() ? ['sexualResponse'] : []),
-];
+  ...nsfwPackPartIds(root),
+].sort();
 
 function fakeExec({ sessionId = 'water-session', callId = 'call-1' } = {}) {
   return {

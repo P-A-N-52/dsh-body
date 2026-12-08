@@ -13,6 +13,16 @@ export function nsfwPackPresent(root = join(dirname(fileURLToPath(import.meta.ur
   return existsSync(join(root, 'body-modules-nsfw.json'));
 }
 
+export function nsfwPackPartIds(root = join(dirname(fileURLToPath(import.meta.url)), '..')) {
+  const manifestPath = join(root, 'body-modules-nsfw.json');
+  if (!existsSync(manifestPath)) return [];
+  const scripts = JSON.parse(readFileSync(manifestPath, 'utf8')).scripts ?? [];
+  const ids = [];
+  if (scripts.some((script) => String(script).endsWith('/response.ts'))) ids.push('sexualResponse');
+  if (scripts.some((script) => String(script).endsWith('/desire.ts'))) ids.push('sexualDesire');
+  return ids.sort();
+}
+
 export function checkpoint({
   wallTimeMs = Date.now(),
   simulatedSeconds = 0,

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { readManifest } from '../gateway/config.js';
+import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 import { buildActionPayload, buildBodyFeelingsSummary, createBodyTools, registerBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -305,26 +306,35 @@ test('body_act enqueues sex and orgasm when defaultNsfw is true and exposes both
   assert.ok(tools.body_act.parameters.properties.type.enum.includes('sex'));
   assert.ok(tools.body_act.parameters.properties.type.enum.includes('orgasm'));
 
+  const packMounted = nsfwPackPresent();
   const sexResult = await tools.body_act.execute(
     { type: 'sex', intensity: 0.8, durationMin: 30 },
     fakeExec({ sessionId: 'session-sex', callId: 'sex-1' }),
   );
-  // 模块未装载（包不在场）：队列按 unavailable 403 拒绝，工具如实回传。
-  assert.equal(sexResult.ok, false);
-  assert.equal(sexResult.statusCode, 403);
-  assert.equal(sexResult.receipt.nsfwModuleLoaded, false);
-
   const orgasmResult = await tools.body_act.execute(
     { type: 'orgasm' },
     fakeExec({ sessionId: 'session-sex', callId: 'orgasm-1' }),
   );
-  assert.equal(orgasmResult.ok, false);
-  assert.equal(orgasmResult.statusCode, 403);
-
   const queued = JSON.parse(readFileSync(statePath, 'utf8'));
-  assert.deepEqual(queued.pendingActionIds, [], 'unavailable actions are never enqueued');
-  assert.equal(gateway.getCapabilities().sex, undefined, 'capabilities hide sex without the pack');
-  assert.equal(gateway.getCapabilities().orgasm, undefined);
+  if (packMounted) {
+    assert.equal(sexResult.ok, true);
+    assert.equal(sexResult.statusCode, 202);
+    assert.equal(orgasmResult.ok, true);
+    assert.equal(orgasmResult.statusCode, 202);
+    assert.deepEqual(queued.pendingActionIds, [sexResult.receipt.id, orgasmResult.receipt.id]);
+    assert.deepEqual(gateway.getCapabilities().sex, ['physicalActivity', 'sexualResponse']);
+    assert.deepEqual(gateway.getCapabilities().orgasm, ['sexualResponse']);
+  } else {
+    // 模块未装载（包不在场）：队列按 unavailable 403 拒绝，工具如实回传。
+    assert.equal(sexResult.ok, false);
+    assert.equal(sexResult.statusCode, 403);
+    assert.equal(sexResult.receipt.nsfwModuleLoaded, false);
+    assert.equal(orgasmResult.ok, false);
+    assert.equal(orgasmResult.statusCode, 403);
+    assert.deepEqual(queued.pendingActionIds, [], 'unavailable actions are never enqueued');
+    assert.equal(gateway.getCapabilities().sex, undefined, 'capabilities hide sex without the pack');
+    assert.equal(gateway.getCapabilities().orgasm, undefined);
+  }
 });
 
 test('body_act rejects invalid sex with the exercise validation without enqueuing', async (t) => {
@@ -411,9 +421,10 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
 
   const all = gateway.getState();
   assert.equal(all.simulatedSeconds, 60);
-  // M55：sexual-response 在 NSFW 包里；裸主仓 46 部位，无 sexualResponse。
-  assert.equal(Object.keys(all.parts).length, 46);
-  assert.equal(Object.hasOwn(all.parts, 'sexualResponse'), false);
+  // M55：裸主仓 46 部位（无 sexualResponse），挂载 NSFW 包后同步加载包内脚本。
+  const packMounted = nsfwPackPresent();
+  assert.equal(Object.keys(all.parts).length, readManifest(join(root, 'body-modules.json')).scripts.length);
+  assert.equal(Object.hasOwn(all.parts, 'sexualResponse'), packMounted);
   assert.deepEqual(all.parts.bodyComposition, {
     weightKg: 75, bodyFatPercent: 20, fatMassKg: 15, fatFreeMassKg: 60,
   });

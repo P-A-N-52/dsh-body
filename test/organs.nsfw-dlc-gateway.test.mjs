@@ -113,8 +113,13 @@ function makeManifestDir(t, { manifestPath, includeNsfwPack }) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-dlc-'));
   const manifestJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
   writeFileSync(join(dir, 'body-modules.json'), JSON.stringify(manifestJson));
+  const sexualResponseDir = join(root, 'organs', 'human-organs', 'sexual-response');
   for (const entry of ['organs', 'lib', 'startup', 'json-safe.js']) {
-    cpSync(join(root, entry), join(dir, entry), { recursive: true });
+    cpSync(join(root, entry), join(dir, entry), {
+      recursive: true,
+      // 跳过主仓中可能已挂载的 sexual-response 软链/目录，避免后续写 fixture 穿透软链覆盖外部内容仓。
+      filter: (src) => src !== sexualResponseDir,
+    });
   }
   if (includeNsfwPack) {
     const packRepo = process.env.DSH_BODY_NSFW_TEST_PACK;

@@ -51,6 +51,8 @@ const rowNotes = {
   'sexualResponse.femalePostOrgasmPauseMin': '有卵巢且无睾丸时的停顿分支。',
   'sexualResponse.refractoryMin': '其余清单分支的不应期基线，另有 PRL 影响。',
   'sexualResponse.afterglowHalfTimeMin': '无新释放时衰减已存余韵，关闭门控也不停止衰减。',
+  'sexualResponse.stressSuppressionOnsetMm': '有效急性应激高于该值才抑制唤起目标；低应激与轻度活动保持原行为。',
+  'sexualResponse.stressSuppressionMaxFraction': '极高应激（100 mm）下对唤起目标的最大有界抑制比例。',
   'smallIntestine.carbAbsorptionInsulinGain': '兼容键，参与工程代理；取零时胰岛素项无贡献。胰腺未加载时用相对基线 1；已加载时 `insulinPmolL` 缺失、非有限数值或为负均报错，即使增益为零。',
   'smallIntestine.carbAbsorptionGradientGain': '碳水吸收的浓度梯度代理。葡萄糖隔室未加载时用模型血糖基线；已加载时 `concentrationMgDl` 缺失、非有限数值或为负均报错。',
   'uterus.orgasmContractionPeakMm': '仅性反应门控开启时参与。',

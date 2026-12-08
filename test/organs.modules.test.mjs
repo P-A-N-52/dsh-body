@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { readManifest, readManifestFile } from '../gateway/config.js';
 import { createFieldRegistry } from '../gateway/operations.js';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
 import { initialize as resetPartsInitialize } from '../startup/reset-parts.js';
+import { nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -388,13 +389,23 @@ function collectAllParameterFiles(dir) {
   return files;
 }
 
+const lipidOptionalSexualCount = [
+  'organs/human-organs/sexual-response/response.ts',
+  'organs/human-organs/sexual-response/desire.ts',
+].filter((file) => existsSync(join(root, file))).length;
+
 for (const { file, scriptCount, parameterCount, transferPartCount } of [
   { file: 'body-modules.json', scriptCount: 46, parameterCount: 41, transferPartCount: 15 },
   { file: 'body-modules.female.json', scriptCount: 49, parameterCount: 44, transferPartCount: 17 },
   { file: 'body-modules.male.json', scriptCount: 48, parameterCount: 43, transferPartCount: 15 },
-  // M55：脂质预设保留 sexual-response 条目；裸主仓脚本文件缺失被 readManifest 裁剪
-  // （53 脚本、48 份参数），拉包后由 organs.nsfw-dlc-gateway.test.mjs 的装包布局覆盖 54。
-  { file: 'organs/presets/human-lipid/body-modules.json', scriptCount: 53, parameterCount: 48, transferPartCount: 19 },
+  // M55：脂质预设保留 sexual-response 可选条目；裸主仓缺文件被裁剪（53 脚本、48 参数），
+  // 挂载 NSFW 包后可选脚本在场（55 脚本、50 参数）。
+  {
+    file: 'organs/presets/human-lipid/body-modules.json',
+    scriptCount: 53 + lipidOptionalSexualCount,
+    parameterCount: 48 + lipidOptionalSexualCount,
+    transferPartCount: 19,
+  },
 ]) {
   test(`${file} passes createFieldRegistry, parameter inventory, and transfer closure checks`, async () => {
     const manifestPath = join(root, file);
@@ -497,13 +508,17 @@ test('a required manifest entry whose file is missing still fails the boot loudl
 });
 
 test('readManifest silently merges the NSFW manifest next to the main manifest and degrades without it', () => {
-  // M55：主仓不再跟踪 body-modules-nsfw.json（内容在 dsh-body-nsfw 仓）；裸主仓根清单
-  // 永远是 46 脚本，合并行为改在临时目录里用 fixture 清单核对（含缺文件裁剪）。
+  // M55：裸主仓根清单 46 脚本；挂载 body-modules-nsfw.json 时默认自动合并，mergeNsfw: false 仍保持 46。
   const rootManifest = readManifestFile(join(root, 'body-modules.json'));
   assert.equal(rootManifest.scripts.length, 46, 'the root manifest alone lists 46 scripts');
-  const bare = readManifest(join(root, 'body-modules.json'));
-  assert.equal(bare.scripts.length, 46, 'the bare repo has no repo-root NSFW pack to merge');
+  const bare = readManifest(join(root, 'body-modules.json'), { mergeNsfw: false });
+  assert.equal(bare.scripts.length, 46, 'mergeNsfw: false loads only the 46 root scripts');
   assert.equal(bare.missingScripts, undefined, 'the bare root manifest has no absent entries');
+  const resolved = readManifest(join(root, 'body-modules.json'));
+  const expectedMergedCount = nsfwPackPresent()
+    ? 46 + readManifestFile(join(root, 'body-modules-nsfw.json')).scripts.length
+    : 46;
+  assert.equal(resolved.scripts.length, expectedMergedCount, 'readManifest merges body-modules-nsfw.json when present');
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-manifest-'));
   try {
