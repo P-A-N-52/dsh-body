@@ -82,6 +82,33 @@
       "range": [1, 60],
       "source": "SRC-NAUCK-1993",
       "note": "合并餐后肠促胰素代理一阶趋近目标及吸收结束后回落基线 1 的半衰期；时间尺度参考 SRC-NAUCK-1993（口服后 10–30 min 早期起效）与人体免疫反应性肽分钟级清除尺度，10 min 为工程假设（design），不建 DPP-4 酶解双室（活性 GLP-1 t½ 约 1–2 min）"
+    },
+    {
+      "id": "smallIntestine.lactoseTransit.halfTimeMin",
+      "unit": "min",
+      "value": 25,
+      "status": "design",
+      "range": [5, 120],
+      "source": null,
+      "note": "明确已知乳糖在小肠腔内一阶转运与处置的工程半时（design，非临床呼气氢试验实测值）；决定未消化乳糖到达结肠前的生理延迟窗口，旧场景无已知乳糖时为 0"
+    },
+    {
+      "id": "smallIntestine.lactoseDigestionFraction",
+      "unit": "1",
+      "value": 0.95,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "个体小肠刷状缘乳糖酶对转运乳糖的基线消化比例（design，无可靠临床统一数值）；默认 0.95 代表乳糖耐受个体，下调（如 0.15–0.3）代表不同程度乳糖消化能力不足；与结肠症状敏感度严格分开"
+    },
+    {
+      "id": "smallIntestine.lactoseDigestionCapacityGPerMin",
+      "unit": "g/min",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 5],
+      "source": null,
+      "note": "个体小肠乳糖酶每分钟最大水解速率上限（design，非临床活检酶活实测）；单轮消化量受 min(转运量 × 消化比例, 该速率 × dtMin) 约束，超出部分按质量守恒转入 colon.unabsorbedLactoseG"
     }
   ]
 }

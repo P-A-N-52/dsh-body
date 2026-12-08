@@ -250,6 +250,16 @@ export function readRecordedNutrition(action: IntakeAction | null | undefined): 
   return action.recordedNutrition as RecordedNutrition;
 }
 
+// Only explicitly known lactose enters the physiological GI lactose chain;
+// estimated, unknown, or missing lactose returns null so symptoms are never fabricated.
+export function readKnownLactoseG(action: IntakeAction | null | undefined): number | null {
+  const recorded = readRecordedNutrition(action);
+  if (!recorded) return null;
+  const entry = recorded.fields.lactoseG;
+  if (entry.status !== 'known' || !isNonNegativeFinite(entry.value)) return null;
+  return entry.value;
+}
+
 // The host surfaces the error. Heartbeat consumers ignore the whole invalid action.
 // Modeled return fields stay unchanged so existing GI, hydration, and sleep math do not shift.
 export function readIntakePayload(action: IntakeAction | null | undefined) {

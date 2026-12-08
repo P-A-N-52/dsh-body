@@ -55,6 +55,13 @@ type ColonState = {
   defecatedG: number;
   reclaimedWaterMl: number;
   bowelUrgencyMm: number;
+  unabsorbedLactoseG: number;
+  fermentedLactoseG: number;
+  fermentedLactoseTotalG: number;
+  lactoseGasLoadG: number;
+  bloatingMm: number;
+  borborygmiMm: number;
+  discomfortMm: number;
 };
 
 export const initialState: ColonState = {
@@ -63,6 +70,13 @@ export const initialState: ColonState = {
   defecatedG: 0,
   reclaimedWaterMl: 0,
   bowelUrgencyMm: 0,
+  unabsorbedLactoseG: 0,
+  fermentedLactoseG: 0,
+  fermentedLactoseTotalG: 0,
+  lactoseGasLoadG: 0,
+  bloatingMm: 0,
+  borborygmiMm: 0,
+  discomfortMm: 0,
 };
 
 export const fields = {
@@ -79,6 +93,17 @@ export const fields = {
     transferOut: ['bodyFluid.waterVolumeMl'],
   },
   bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
+  unabsorbedLactoseG: {
+    unit: 'g',
+    mode: 'absolute',
+    transferIn: ['smallIntestine.lactoseG'],
+  },
+  fermentedLactoseG: { unit: 'g', mode: 'absolute' },
+  fermentedLactoseTotalG: { unit: 'g', mode: 'absolute' },
+  lactoseGasLoadG: { unit: 'g', mode: 'absolute' },
+  bloatingMm: { unit: 'mm', mode: 'absolute' },
+  borborygmiMm: { unit: 'mm', mode: 'absolute' },
+  discomfortMm: { unit: 'mm', mode: 'absolute' },
 };
 
 type Action = {
@@ -108,6 +133,11 @@ const parameters = loadParameters(new URL('./colon.parameters.json', import.meta
 const reclamationRatePerMin = requireParameter(parameters, 'colon.reclamationRatePerMin');
 const stoolFormationGPerMin = requireParameter(parameters, 'colon.stoolFormationGPerMin');
 const referenceStoolG = requireParameter(parameters, 'colon.referenceStoolG');
+const lactoseFermentationRatePerMin = requireParameter(parameters, 'colon.lactoseFermentationRatePerMin');
+const lactoseGasClearanceRatePerMin = requireParameter(parameters, 'colon.lactoseGasClearanceRatePerMin');
+const lactoseSymptomThresholdG = requireParameter(parameters, 'colon.lactoseSymptomThresholdG');
+const lactoseSymptomReferenceG = requireParameter(parameters, 'colon.lactoseSymptomReferenceG');
+const lactoseSymptomSensitivity = requireParameter(parameters, 'colon.lactoseSymptomSensitivity');
 
 const MIN_MM = 0;
 const MAX_MM = 100;
@@ -147,12 +177,47 @@ export function heartbeat(io: IO): void {
   const stoolG = defecate ? 0 : startStoolG + stoolFormationGPerMin * dtMin;
   const bowelUrgencyMm = clamp(100 * (stoolG / referenceStoolG), MIN_MM, MAX_MM);
 
+  const startUnabsorbedLactoseG = Math.max(0, finiteOrZero(prev.unabsorbedLactoseG));
+  const startFermentedLactoseTotalG = Math.max(0, finiteOrZero(prev.fermentedLactoseTotalG));
+  const startLactoseGasLoadG = Math.max(0, finiteOrZero(prev.lactoseGasLoadG));
+  const fermentedLactoseG = clamp(
+    startUnabsorbedLactoseG * (1 - Math.exp(-Math.max(0, lactoseFermentationRatePerMin) * dtMin)),
+    0,
+    startUnabsorbedLactoseG,
+  );
+  const unabsorbedLactoseG = Math.max(0, startUnabsorbedLactoseG - fermentedLactoseG);
+  const fermentedLactoseTotalG = startFermentedLactoseTotalG + fermentedLactoseG;
+  const lactoseGasLoadG = Math.max(
+    0,
+    startLactoseGasLoadG * Math.exp(-Math.max(0, lactoseGasClearanceRatePerMin) * dtMin)
+      + fermentedLactoseG,
+  );
+
+  const sensitivity = Math.max(0, lactoseSymptomSensitivity);
+  const safeThresholdG = Math.max(0, lactoseSymptomThresholdG);
+  const safeRefG = Math.max(1e-6, lactoseSymptomReferenceG);
+  const bloatingExcessG = Math.max(0, lactoseGasLoadG - safeThresholdG);
+  const bloatingMm = clamp(100 * sensitivity * (bloatingExcessG / safeRefG), MIN_MM, MAX_MM);
+  const borborygmiDriverG = 0.85 * lactoseGasLoadG + 15 * fermentedLactoseG;
+  const borborygmiExcessG = Math.max(0, borborygmiDriverG - 0.6 * safeThresholdG);
+  const borborygmiMm = clamp(100 * sensitivity * (borborygmiExcessG / safeRefG), MIN_MM, MAX_MM);
+  const discomfortMm = bloatingMm >= 35
+    ? clamp((bloatingMm - 35) * (100 / 65), MIN_MM, MAX_MM)
+    : 0;
+
   io.write({
     residueWaterMl: Math.max(0, startResidueMl - reclaimedWaterMl),
     stoolG,
     defecatedG,
     reclaimedWaterMl,
     bowelUrgencyMm,
+    unabsorbedLactoseG,
+    fermentedLactoseG,
+    fermentedLactoseTotalG,
+    lactoseGasLoadG,
+    bloatingMm,
+    borborygmiMm,
+    discomfortMm,
   });
   io.transfer(id, 'reclaimedWaterMl', 'bodyFluid', 'waterVolumeMl', reclaimedWaterMl);
 }

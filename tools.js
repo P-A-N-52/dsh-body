@@ -431,6 +431,8 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
   const bowelMm = readMm(intero, 'bowelUrgencyMm')
     ?? readMm(colonPart, 'bowelUrgencyMm')
     ?? (stoolG !== undefined ? clamp((100 * Math.max(0, stoolG)) / 200, 0, 100) : undefined);
+  const bloatingMm = readMm(colonPart, 'bloatingMm') ?? 0;
+  const borborygmiMm = readMm(colonPart, 'borborygmiMm') ?? 0;
 
   const lungVentPart = readPart(parts, 'lungsVentilation');
   const respRatePerMin = readNum(lungVentPart, 'respiratoryRatePerMin');
@@ -607,6 +609,11 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
     else if (bowelBand === 2) push('bowel', 'marked', '肚子有些发沉发胀，便意上来了。');
     else if (bowelBand === 1) push('bowel', 'mild', '下腹隐约有些微沉，略有一点便意。');
   }
+
+  const gasBand = bandOf(Math.max(bloatingMm, borborygmiMm), 60, 82, 25);
+  if (gasBand === 3) push('bowel', 'strong', '腹部胀得发紧难受，肠鸣频繁翻涌。');
+  else if (gasBand === 2) push('bowel', 'marked', '腹部明显胀气，肠鸣一阵一阵的，有些闷胀不适。');
+  else if (gasBand === 1) push('bowel', 'mild', '肚子微微发胀，肠子里隐约有些咕噜响。');
 
   if ((dyspneaMm ?? 0) >= 90) {
     push('respiration', 'urgent', '几乎喘不上气，胸口像被死死压住一样窒息发闷。');
@@ -1035,17 +1042,20 @@ export function buildBodyFeelingsSummary(
         (item) => item.area === 'reproductive' || item.area === 'sexual' || item.area === 'mammary',
       );
     } else if (mappedArea === 'discomfort') {
+      const colonDiscomfortMm = readMm(readPart(parts, 'colon'), 'discomfortMm') ?? 0;
       const discomfortSources = new Set([
         'discomfort',
         'hunger',
         'thirst',
         'urinary',
         'reproductive',
+        ...(colonDiscomfortMm >= 25 ? ['bowel'] : []),
         ...(nsfwLactationEnabled ? ['mammary'] : []),
       ]);
       const interoDiscomfortMm = readMm(readPart(parts, 'interoception'), 'discomfort') ?? 0;
       matched = feelings.filter(
         (item) => item.area === 'discomfort'
+          || (colonDiscomfortMm >= 25 && item.area === 'bowel' && (item.level === 'marked' || item.level === 'strong' || item.level === 'urgent'))
           || (interoDiscomfortMm >= 25 && (item.level === 'strong' || item.level === 'urgent') && discomfortSources.has(item.area)),
       );
       if (matched.length === 0 && interoDiscomfortMm >= 25) {

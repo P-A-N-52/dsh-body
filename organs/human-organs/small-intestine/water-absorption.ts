@@ -95,6 +95,10 @@ type SmallIntestineState = {
   carbohydrateG: number;
   absorbedCarbohydrateG: number;
   incretinRelative: number;
+  lactoseG: number;
+  digestedLactoseG: number;
+  unabsorbedLactoseOutG: number;
+  digestedLactoseTotalG: number;
 };
 
 export const initialState: SmallIntestineState = {
@@ -103,6 +107,10 @@ export const initialState: SmallIntestineState = {
   carbohydrateG: 0,
   absorbedCarbohydrateG: 0,
   incretinRelative: 1,
+  lactoseG: 0,
+  digestedLactoseG: 0,
+  unabsorbedLactoseOutG: 0,
+  digestedLactoseTotalG: 0,
 };
 
 export const fields = {
@@ -121,6 +129,15 @@ export const fields = {
   },
   absorbedCarbohydrateG: { unit: 'g', mode: 'absolute' },
   incretinRelative: { unit: '1', mode: 'absolute' },
+  lactoseG: {
+    unit: 'g',
+    mode: 'absolute',
+    transferIn: ['stomach.lactoseG'],
+    transferOut: ['colon.unabsorbedLactoseG'],
+  },
+  digestedLactoseG: { unit: 'g', mode: 'absolute' },
+  unabsorbedLactoseOutG: { unit: 'g', mode: 'absolute' },
+  digestedLactoseTotalG: { unit: 'g', mode: 'absolute' },
 };
 
 type BodyFluidReading = {
@@ -163,6 +180,13 @@ type IO = {
     toField: 'glucoseMassG',
     amount: number,
   ): void;
+  transfer(
+    fromPart: 'smallIntestine',
+    fromField: 'lactoseG',
+    toPart: 'colon',
+    toField: 'unabsorbedLactoseG',
+    amount: number,
+  ): void;
 };
 
 const parameters = loadParameters(new URL('./water-absorption.parameters.json', import.meta.url));
@@ -195,6 +219,18 @@ const incretinMaxRelativeExcess = requireParameter(
 const incretinResponseHalfTimeMin = requireParameter(
   parameters,
   'smallIntestine.incretin.responseHalfTimeMin',
+);
+const lactoseTransitHalfTimeMin = requireParameter(
+  parameters,
+  'smallIntestine.lactoseTransit.halfTimeMin',
+);
+const lactoseDigestionFraction = requireParameter(
+  parameters,
+  'smallIntestine.lactoseDigestionFraction',
+);
+const lactoseDigestionCapacityGPerMin = requireParameter(
+  parameters,
+  'smallIntestine.lactoseDigestionCapacityGPerMin',
 );
 
 const CARBOHYDRATE_BASELINE_MG_DL = 90;
@@ -297,14 +333,36 @@ export function heartbeat(io: IO): void {
   const incretinRetention = dtMin > 0 ? 2 ** (-dtMin / incretinResponseHalfTimeMin) : 1;
   const incretinRelative = incretinTarget + (prevIncretinRelative - incretinTarget) * incretinRetention;
 
+  const startLactoseG = Math.max(0, finiteOrZero(prev.lactoseG));
+  const startDigestedLactoseTotalG = Math.max(0, finiteOrZero(prev.digestedLactoseTotalG));
+  const clearedLactoseG = clamp(
+    absorbedFrom(startLactoseG, dtMin, lactoseTransitHalfTimeMin),
+    0,
+    startLactoseG,
+  );
+  const digestionCapG = Math.max(0, lactoseDigestionCapacityGPerMin) * Math.max(0, dtMin);
+  const digestedLactoseG = clamp(
+    Math.min(clearedLactoseG * clamp(lactoseDigestionFraction, 0, 1), digestionCapG),
+    0,
+    clearedLactoseG,
+  );
+  const unabsorbedLactoseOutG = Math.max(0, clearedLactoseG - digestedLactoseG);
+
   io.write({
     waterVolumeMl,
     absorbedWaterMl,
     carbohydrateG,
     absorbedCarbohydrateG,
     incretinRelative,
+    lactoseG: Math.max(0, startLactoseG - digestedLactoseG),
+    digestedLactoseG,
+    unabsorbedLactoseOutG,
+    digestedLactoseTotalG: startDigestedLactoseTotalG + digestedLactoseG,
   });
   io.transfer(id, 'waterVolumeMl', 'bodyFluid', 'waterVolumeMl', absorbedWaterMl);
   io.transfer(id, 'waterVolumeMl', 'colon', 'residueWaterMl', residueWaterMl);
   io.transfer(id, 'carbohydrateG', 'glucose', 'glucoseMassG', absorbedCarbohydrateG);
+  if (unabsorbedLactoseOutG > 0) {
+    io.transfer(id, 'lactoseG', 'colon', 'unabsorbedLactoseG', unabsorbedLactoseOutG);
+  }
 }

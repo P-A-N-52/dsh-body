@@ -63,6 +63,9 @@ export const initialState = {
   carbohydrateG: 0,
   solidCarbohydrateG: 0,
   emptiedCarbohydrateG: 0,
+  lactoseG: 0,
+  solidLactoseG: 0,
+  emptiedLactoseG: 0,
 };
 
 export const fields = {
@@ -73,6 +76,9 @@ export const fields = {
   carbohydrateG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.carbohydrateG'] },
   solidCarbohydrateG: { unit: 'g', mode: 'absolute' },
   emptiedCarbohydrateG: { unit: 'g', mode: 'absolute' },
+  lactoseG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.lactoseG'] },
+  solidLactoseG: { unit: 'g', mode: 'absolute' },
+  emptiedLactoseG: { unit: 'g', mode: 'absolute' },
 };
 
 type State = typeof initialState & Partial<typeof stomachLipidInitialState>;
@@ -85,9 +91,9 @@ type IO = {
   write(next: State): void;
   transfer(
     fromPart: 'stomach',
-    fromField: 'waterVolumeMl' | 'carbohydrateG',
+    fromField: 'waterVolumeMl' | 'carbohydrateG' | 'lactoseG',
     toPart: 'smallIntestine',
-    toField: 'waterVolumeMl' | 'carbohydrateG',
+    toField: 'waterVolumeMl' | 'carbohydrateG' | 'lactoseG',
     amount: number,
   ): void;
   transfer(
@@ -102,12 +108,12 @@ type IO = {
 export function heartbeat(io: IO, trackFat = false): void {
   const prev = io.read(id) ?? initialState;
   const nutrientExposure = readNutrientExposure(io.read('duodenum'));
-  const { state, emptiedNonSolidMl, deliveredWaterMl, carbohydrate, fat } = advanceStomach(
+  const { state, emptiedNonSolidMl, deliveredWaterMl, carbohydrate, lactose, fat } = advanceStomach(
     prev,
     io.actions,
     io.dt,
     io.simulatedSeconds,
-    { trackWater: true, trackCarbohydrate: true, nutrientExposure, trackFat },
+    { trackWater: true, trackCarbohydrate: true, trackLactose: true, nutrientExposure, trackFat },
   );
   const { nonSolidVolumeMl, waterVolumeMl } = readStomachBase(prev);
   const emptiedWaterMl = nonSolidVolumeMl > 0
@@ -120,6 +126,7 @@ export function heartbeat(io: IO, trackFat = false): void {
     emptiedWaterMl,
     deliveredWaterMl,
     ...carbohydrate,
+    ...lactose,
     ...(trackFat ? fat.state : {}),
   });
   if (emptiedWaterMl > 0) {
@@ -127,6 +134,9 @@ export function heartbeat(io: IO, trackFat = false): void {
   }
   if (carbohydrate.emptiedCarbohydrateG > 0) {
     io.transfer(id, 'carbohydrateG', 'smallIntestine', 'carbohydrateG', carbohydrate.emptiedCarbohydrateG);
+  }
+  if (lactose.emptiedLactoseG > 0) {
+    io.transfer(id, 'lactoseG', 'smallIntestine', 'lactoseG', lactose.emptiedLactoseG);
   }
   if (trackFat && fat.emptiedSolidFatG > 0) {
     io.transfer(id, 'solidFatG', 'intestinalLipid', 'lumenTgG', fat.emptiedSolidFatG);

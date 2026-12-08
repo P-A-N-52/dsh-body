@@ -890,6 +890,9 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     'smallIntestine.incretin.halfMaxCarbRateGPerMin': 0.5,
     'smallIntestine.incretin.maxRelativeExcess': 4,
     'smallIntestine.incretin.responseHalfTimeMin': 10,
+    'smallIntestine.lactoseTransit.halfTimeMin': 25,
+    'smallIntestine.lactoseDigestionFraction': 0.95,
+    'smallIntestine.lactoseDigestionCapacityGPerMin': 0.5,
   });
   const intestineRaw = readParameters(new URL(
     '../organs/human-organs/small-intestine/water-absorption.parameters.json',
@@ -914,6 +917,11 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     'colon.reclamationRatePerMin': 0.01,
     'colon.stoolFormationGPerMin': 0.01,
     'colon.referenceStoolG': 200,
+    'colon.lactoseFermentationRatePerMin': 0.015,
+    'colon.lactoseGasClearanceRatePerMin': 0.01,
+    'colon.lactoseSymptomThresholdG': 0.8,
+    'colon.lactoseSymptomReferenceG': 4,
+    'colon.lactoseSymptomSensitivity': 1,
   });
 
   const duodenum = loadParameters(new URL(

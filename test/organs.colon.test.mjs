@@ -55,6 +55,17 @@ test('colon exports the organ module contract', () => {
       transferOut: ['bodyFluid.waterVolumeMl'],
     },
     bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
+    unabsorbedLactoseG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferIn: ['smallIntestine.lactoseG'],
+    },
+    fermentedLactoseG: { unit: 'g', mode: 'absolute' },
+    fermentedLactoseTotalG: { unit: 'g', mode: 'absolute' },
+    lactoseGasLoadG: { unit: 'g', mode: 'absolute' },
+    bloatingMm: { unit: 'mm', mode: 'absolute' },
+    borborygmiMm: { unit: 'mm', mode: 'absolute' },
+    discomfortMm: { unit: 'mm', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     residueWaterMl: 0,
@@ -62,6 +73,13 @@ test('colon exports the organ module contract', () => {
     defecatedG: 0,
     reclaimedWaterMl: 0,
     bowelUrgencyMm: 0,
+    unabsorbedLactoseG: 0,
+    fermentedLactoseG: 0,
+    fermentedLactoseTotalG: 0,
+    lactoseGasLoadG: 0,
+    bloatingMm: 0,
+    borborygmiMm: 0,
+    discomfortMm: 0,
   });
 });
 
@@ -93,6 +111,13 @@ test('a missing saved part falls back to zero and transfers zero', () => {
     defecatedG: 0,
     reclaimedWaterMl: 0,
     bowelUrgencyMm: 0.005,
+    unabsorbedLactoseG: 0,
+    fermentedLactoseG: 0,
+    fermentedLactoseTotalG: 0,
+    lactoseGasLoadG: 0,
+    bloatingMm: 0,
+    borborygmiMm: 0,
+    discomfortMm: 0,
   });
   assert.deepEqual(transfers, [['colon', 'reclaimedWaterMl', 'bodyFluid', 'waterVolumeMl', 0]]);
 });
@@ -241,12 +266,17 @@ test('the output stays finite and JSON-safe for corrupt state and oversized pool
 test('reclaimed water flows into body fluid while incoming residue lands after the write', () => {
   const smallIntestineStub = {
     id: 'smallIntestine',
-    initialState: { waterVolumeMl: 0 },
+    initialState: { waterVolumeMl: 0, lactoseG: 0 },
     fields: {
       waterVolumeMl: {
         unit: 'mL',
         mode: 'absolute',
         transferOut: ['colon.residueWaterMl'],
+      },
+      lactoseG: {
+        unit: 'g',
+        mode: 'absolute',
+        transferOut: ['colon.unabsorbedLactoseG'],
       },
     },
   };

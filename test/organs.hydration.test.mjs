@@ -28,7 +28,7 @@ function tick(parts, actions = []) {
 
 const smallIntestineStub = {
   id: 'smallIntestine',
-  initialState: { waterVolumeMl: 0, carbohydrateG: 0 },
+  initialState: { waterVolumeMl: 0, carbohydrateG: 0, lactoseG: 0 },
   fields: {
     waterVolumeMl: {
       unit: 'mL',
@@ -41,6 +41,11 @@ const smallIntestineStub = {
       mode: 'absolute',
       transferIn: ['stomach.carbohydrateG'],
       transferOut: ['glucose.glucoseMassG'],
+    },
+    lactoseG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferIn: ['stomach.lactoseG'],
     },
   },
 };

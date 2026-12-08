@@ -30,6 +30,11 @@
 | `colon.reclamationRatePerMin` | `0.01` | `1/min` | `design` | 无 | — |
 | `colon.stoolFormationGPerMin` | `0.01` | `g/min` | `design` | 无 | — |
 | `colon.referenceStoolG` | `200` | `g` | `design` | 无 | — |
+| `colon.lactoseFermentationRatePerMin` | `0.015` | `1/min` | `design` | 无 | — |
+| `colon.lactoseGasClearanceRatePerMin` | `0.01` | `1/min` | `design` | 无 | — |
+| `colon.lactoseSymptomThresholdG` | `0.8` | `g` | `design` | 无 | — |
+| `colon.lactoseSymptomReferenceG` | `4` | `g` | `design` | 无 | — |
+| `colon.lactoseSymptomSensitivity` | `1` | `1` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 

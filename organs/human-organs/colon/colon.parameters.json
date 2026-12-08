@@ -28,6 +28,51 @@
       "range": [10, 1000],
       "source": null,
       "note": "便意代理的归一化参考粪便量；100 × stoolG / 该值并钳到 0–100 mm。200 g 是工程锚点，不是直肠充盈阈值、肛门直肠测压值或临床便意评分；range 是工程调参范围"
+    },
+    {
+      "id": "colon.lactoseFermentationRatePerMin",
+      "unit": "1/min",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "结肠内未消化乳糖一阶发酵速率常数（design，半时约 46 min，非临床呼气氢动力学拟合）；决定未消化乳糖进入结肠后的延迟发酵与产气节奏"
+    },
+    {
+      "id": "colon.lactoseGasClearanceRatePerMin",
+      "unit": "1/min",
+      "value": 0.01,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "结肠乳糖发酵产气负荷一阶消退速率常数（design，半时约 69 min，非临床实测值）；保证胀气与肠鸣在发酵结束后平稳恢复至 0"
+    },
+    {
+      "id": "colon.lactoseSymptomThresholdG",
+      "unit": "g",
+      "value": 0.8,
+      "status": "design",
+      "range": [0, 20],
+      "source": null,
+      "note": "触发结肠胀气代理的产气负荷门槛（design，非临床阈值）；微量残余乳糖不引发虚假症状，乳糖未知或为 0 时保持 0 mm"
+    },
+    {
+      "id": "colon.lactoseSymptomReferenceG",
+      "unit": "g",
+      "value": 4,
+      "status": "design",
+      "range": [0.5, 50],
+      "source": null,
+      "note": "敏感度为 1 时对应 100 mm 胀气/肠鸣代理的超阈产气负荷参考量（design，非临床 VAS 标定）"
+    },
+    {
+      "id": "colon.lactoseSymptomSensitivity",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 5],
+      "source": null,
+      "note": "个体结肠内脏体感敏感度倍率（design，默认 1）；与小肠乳糖消化能力独立，可使相同结肠发酵负荷产生不同强度的胀气、肠鸣与不适"
     }
   ]
 }

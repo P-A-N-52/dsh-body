@@ -300,10 +300,8 @@ test('real Gateway produces identical GI, hydration, and sleep states for regula
   const regParts = bodyReg.gateway.getState().parts;
   const lfParts = bodyLf.gateway.getState().parts;
   for (const partId of [
-    'stomach',
     'stomachGhrelin',
     'duodenum',
-    'smallIntestine',
     'bodyFluid',
     'kidney',
     'bladder',
@@ -317,6 +315,17 @@ test('real Gateway produces identical GI, hydration, and sleep states for regula
       `existing ${partId} calculation must be unchanged between regular and lactose-free milk`,
     );
   }
+  for (const field of ['volumeMl', 'energyKcal', 'solidVolumeMl', 'solidEnergyKcal', 'waterVolumeMl', 'carbohydrateG', 'deliveredWaterMl']) {
+    assert.equal(lfParts.stomach[field], regParts.stomach[field], `stomach.${field} unchanged`);
+  }
+  for (const field of ['waterVolumeMl', 'absorbedWaterMl', 'carbohydrateG', 'absorbedCarbohydrateG', 'incretinRelative']) {
+    assert.equal(lfParts.smallIntestine[field], regParts.smallIntestine[field], `smallIntestine.${field} unchanged`);
+  }
+  assert.ok(regParts.stomach.lactoseG > 0 || regParts.smallIntestine.lactoseG > 0);
+  assert.equal(lfParts.stomach.lactoseG, 0);
+  assert.equal(lfParts.smallIntestine.lactoseG, 0);
+  assert.equal(regParts.colon.bloatingMm, 0);
+  assert.equal(lfParts.colon.bloatingMm, 0);
   // Confirm drink water (250 mL) entered hydration while food recorded moisture (58 mL) did not.
   assert.ok(regParts.stomach.deliveredWaterMl + regParts.stomach.waterVolumeMl <= 250.0001);
 });

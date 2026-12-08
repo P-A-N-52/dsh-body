@@ -497,7 +497,7 @@ test('a hydrated body without kidney glucose fails on the glucose transfer targe
     { id: bodyFluid.id, initialState: bodyFluid.initialState, fields: bodyFluid.fields },
     {
       id: 'colon',
-      initialState: { residueWaterMl: 0, reclaimedWaterMl: 0 },
+      initialState: { residueWaterMl: 0, reclaimedWaterMl: 0, unabsorbedLactoseG: 0 },
       fields: {
         residueWaterMl: {
           unit: 'mL',
@@ -508,6 +508,11 @@ test('a hydrated body without kidney glucose fails on the glucose transfer targe
           unit: 'mL',
           mode: 'absolute',
           transferOut: ['bodyFluid.waterVolumeMl'],
+        },
+        unabsorbedLactoseG: {
+          unit: 'g',
+          mode: 'absolute',
+          transferIn: ['smallIntestine.lactoseG'],
         },
       },
     },

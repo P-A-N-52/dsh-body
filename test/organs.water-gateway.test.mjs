@@ -211,6 +211,10 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
     carbohydrateG: 0,
     absorbedCarbohydrateG: 0,
     incretinRelative: 1,
+    lactoseG: 0,
+    digestedLactoseG: 0,
+    unabsorbedLactoseOutG: 0,
+    digestedLactoseTotalG: 0,
   });
   assert.deepEqual(loaded.glucose, {
     glucoseMassG: 12.69,

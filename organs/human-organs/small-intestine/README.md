@@ -48,6 +48,9 @@
 | `smallIntestine.incretin.halfMaxCarbRateGPerMin` | `0.5` | `g/min` | `design` | 无 | — |
 | `smallIntestine.incretin.maxRelativeExcess` | `4` | `1` | `design` | 无 | — |
 | `smallIntestine.incretin.responseHalfTimeMin` | `10` | `min` | `design` | 无 | — |
+| `smallIntestine.lactoseTransit.halfTimeMin` | `25` | `min` | `design` | 无 | — |
+| `smallIntestine.lactoseDigestionFraction` | `0.95` | `1` | `design` | 无 | — |
+| `smallIntestine.lactoseDigestionCapacityGPerMin` | `0.5` | `g/min` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 

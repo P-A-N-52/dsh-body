@@ -90,7 +90,7 @@
  * （1500 mL），都不是生理容量上限：因子只缩小排空比例，不截断、不拒绝摄入，胃体积仍可超过
  * 参考量（溢出拒绝不建模）。轮初体积缺失按 0；形状（线性饱和）与两个阈值都是工程假设。
  */
-import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
+import { parseIntake, readKnownLactoseG, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export { parseIntake };
@@ -108,6 +108,8 @@ export type StomachMeal = {
   rateWaterMl?: number;
   remainingCarbohydrateG?: number;
   rateCarbohydrateGPerRound?: number;
+  remainingLactoseG?: number;
+  rateLactoseGPerRound?: number;
   remainingFatG?: number;
   rateFatGPerRound?: number;
   fatGSource?: 'estimate';
@@ -133,6 +135,8 @@ export type StomachStateInput = {
   readonly waterVolumeMl?: unknown;
   readonly carbohydrateG?: unknown;
   readonly solidCarbohydrateG?: unknown;
+  readonly lactoseG?: unknown;
+  readonly solidLactoseG?: unknown;
   readonly solidFatG?: number;
   readonly nonSolidFatG?: number;
   readonly mealQueue: readonly StomachMeal[];
@@ -155,6 +159,11 @@ export type StomachAdvance = {
     carbohydrateG: number;
     solidCarbohydrateG: number;
     emptiedCarbohydrateG: number;
+  };
+  lactose: {
+    lactoseG: number;
+    solidLactoseG: number;
+    emptiedLactoseG: number;
   };
   fat: {
     state: typeof stomachLipidInitialState;
@@ -235,6 +244,8 @@ export function readStomachBase(prev: StomachStateInput) {
   const nonSolidVolumeMl = volumeMl - solidVolumeMl;
   const carbohydrateG = Math.max(0, finiteOrZero(prev.carbohydrateG));
   const solidCarbohydrateG = Math.min(carbohydrateG, Math.max(0, finiteOrZero(prev.solidCarbohydrateG)));
+  const lactoseG = Math.max(0, finiteOrZero(prev.lactoseG));
+  const solidLactoseG = Math.min(lactoseG, Math.max(0, finiteOrZero(prev.solidLactoseG)));
   return {
     volumeMl,
     energyKcal,
@@ -245,6 +256,9 @@ export function readStomachBase(prev: StomachStateInput) {
     carbohydrateG,
     solidCarbohydrateG,
     nonSolidCarbohydrateG: carbohydrateG - solidCarbohydrateG,
+    lactoseG,
+    solidLactoseG,
+    nonSolidLactoseG: lactoseG - solidLactoseG,
     waterVolumeMl: Math.min(nonSolidVolumeMl, Math.max(0, finiteOrZero(prev.waterVolumeMl))),
   };
 }
@@ -254,22 +268,32 @@ type Slice = {
   kcal: number;
   waterMl: number;
   carbohydrateG: number;
+  lactoseG: number;
   fatG: number | null;
   estimatedFat: boolean;
 };
 
-function takeSlice(meal: StomachMeal, trackWater: boolean, trackCarbohydrate: boolean, trackFat: boolean): Slice {
+function takeSlice(
+  meal: StomachMeal,
+  trackWater: boolean,
+  trackCarbohydrate: boolean,
+  trackLactose: boolean,
+  trackFat: boolean,
+): Slice {
   const lastRound = meal.remainingRounds <= 1;
   const remainingWaterMl = trackWater ? (meal.remainingWaterMl ?? 0) : 0;
   const rateWaterMl = trackWater ? (meal.rateWaterMl ?? 0) : 0;
   const remainingCarbohydrateG = trackCarbohydrate ? (meal.remainingCarbohydrateG ?? 0) : 0;
   const rateCarbohydrateG = trackCarbohydrate ? (meal.rateCarbohydrateGPerRound ?? 0) : 0;
+  const remainingLactoseG = trackLactose ? (meal.remainingLactoseG ?? 0) : 0;
+  const rateLactoseG = trackLactose ? (meal.rateLactoseGPerRound ?? 0) : 0;
   const remainingFatG = trackFat ? (meal.remainingFatG ?? null) : null;
   return {
     ml: lastRound ? meal.remainingMl : Math.min(meal.rateMlPerRound, meal.remainingMl),
     kcal: lastRound ? meal.remainingKcal : Math.min(meal.rateKcalPerRound, meal.remainingKcal),
     waterMl: lastRound ? remainingWaterMl : Math.min(rateWaterMl, remainingWaterMl),
     carbohydrateG: lastRound ? remainingCarbohydrateG : Math.min(rateCarbohydrateG, remainingCarbohydrateG),
+    lactoseG: lastRound ? remainingLactoseG : Math.min(rateLactoseG, remainingLactoseG),
     fatG: lastRound || remainingFatG === null ? remainingFatG : Math.min(meal.rateFatGPerRound ?? 0, remainingFatG),
     estimatedFat: meal.fatGSource === 'estimate',
   };
@@ -280,15 +304,18 @@ function advanceMeal(
   slice: Slice,
   trackWater: boolean,
   trackCarbohydrate: boolean,
+  trackLactose: boolean,
 ): StomachMeal | null {
   const remainingMl = meal.remainingMl - slice.ml;
   const remainingKcal = meal.remainingKcal - slice.kcal;
   const remainingCarbohydrateG = (meal.remainingCarbohydrateG ?? 0) - slice.carbohydrateG;
+  const remainingLactoseG = (meal.remainingLactoseG ?? 0) - slice.lactoseG;
   const remainingFatG = (meal.remainingFatG ?? 0) - (slice.fatG ?? 0);
   const remainingRounds = meal.remainingRounds - 1;
   const carbohydrateEmpty = !trackCarbohydrate || remainingCarbohydrateG <= 0;
+  const lactoseEmpty = !trackLactose || remainingLactoseG <= 0;
   const fatEmpty = slice.fatG === null || remainingFatG <= 0;
-  if (remainingRounds <= 0 || (remainingMl <= 0 && remainingKcal <= 0 && carbohydrateEmpty && fatEmpty)) return null;
+  if (remainingRounds <= 0 || (remainingMl <= 0 && remainingKcal <= 0 && carbohydrateEmpty && lactoseEmpty && fatEmpty)) return null;
   const advanced: StomachMeal = {
     remainingMl,
     remainingKcal,
@@ -305,6 +332,10 @@ function advanceMeal(
     advanced.remainingCarbohydrateG = remainingCarbohydrateG;
     advanced.rateCarbohydrateGPerRound = meal.rateCarbohydrateGPerRound ?? 0;
   }
+  if (trackLactose && remainingLactoseG > 0) {
+    advanced.remainingLactoseG = remainingLactoseG;
+    advanced.rateLactoseGPerRound = meal.rateLactoseGPerRound ?? 0;
+  }
   if (slice.fatG !== null) {
     advanced.remainingFatG = remainingFatG;
     advanced.rateFatGPerRound = meal.rateFatGPerRound ?? 0;
@@ -315,16 +346,19 @@ function advanceMeal(
 
 function startIntake(
   intake: NonNullable<ReturnType<typeof parseIntake>>,
+  knownLactoseG: number,
   trackWater: boolean,
   trackCarbohydrate: boolean,
+  trackLactose: boolean,
   trackFat: boolean,
 ): { slice: Slice; meal: StomachMeal | null } {
   const ml = intake.volumeMl / intake.rounds;
   const kcal = intake.energyKcal / intake.rounds;
   const carbohydrateG = trackCarbohydrate ? intake.carbohydrateG / intake.rounds : 0;
+  const lactoseG = trackLactose && knownLactoseG > 0 ? knownLactoseG / intake.rounds : 0;
   const fatG = trackFat && intake.fatG !== null ? intake.fatG / intake.rounds : null;
   const slice = {
-    ml, kcal, waterMl: trackWater && intake.isDrink ? ml : 0, carbohydrateG,
+    ml, kcal, waterMl: trackWater && intake.isDrink ? ml : 0, carbohydrateG, lactoseG,
     fatG, estimatedFat: intake.estimatedFat,
   };
   if (intake.rounds <= 1) return { slice, meal: null };
@@ -344,6 +378,10 @@ function startIntake(
     meal.remainingCarbohydrateG = intake.carbohydrateG - carbohydrateG;
     meal.rateCarbohydrateGPerRound = carbohydrateG;
   }
+  if (trackLactose && knownLactoseG > 0) {
+    meal.remainingLactoseG = knownLactoseG - lactoseG;
+    meal.rateLactoseGPerRound = lactoseG;
+  }
   if (intake.fatG !== null && fatG !== null) {
     meal.remainingFatG = intake.fatG - fatG;
     meal.rateFatGPerRound = fatG;
@@ -357,9 +395,16 @@ export function advanceStomach(
   actions: readonly IntakeAction[],
   dt: number,
   simulatedSeconds: number,
-  { trackWater = false, trackCarbohydrate = false, trackFat = false, nutrientExposure = 0 }: {
+  {
+    trackWater = false,
+    trackCarbohydrate = false,
+    trackLactose = false,
+    trackFat = false,
+    nutrientExposure = 0,
+  }: {
     trackWater?: boolean;
     trackCarbohydrate?: boolean;
+    trackLactose?: boolean;
     trackFat?: boolean;
     nutrientExposure?: number;
   } = {},
@@ -387,6 +432,12 @@ export function advanceStomach(
   const emptiedSolidCarbohydrateG = base.solidCarbohydrateG * solidFraction;
   const emptiedCarbohydrateG = emptiedNonSolidCarbohydrateG + emptiedSolidCarbohydrateG;
 
+  const emptiedNonSolidLactoseG = trackLactose && base.nonSolidVolumeMl > 0
+    ? emptiedNonSolidMl * base.nonSolidLactoseG / base.nonSolidVolumeMl
+    : 0;
+  const emptiedSolidLactoseG = trackLactose ? base.solidLactoseG * solidFraction : 0;
+  const emptiedLactoseG = emptiedNonSolidLactoseG + emptiedSolidLactoseG;
+
   const fatState = { ...stomachLipidInitialState };
   if (trackFat) {
     fatState.solidFatG = prev.solidFatG ?? 0;
@@ -412,9 +463,11 @@ export function advanceStomach(
   let deliveredWaterMl = 0;
   let deliveredNonSolidCarbohydrateG = 0;
   let deliveredSolidCarbohydrateG = 0;
+  let deliveredNonSolidLactoseG = 0;
+  let deliveredSolidLactoseG = 0;
 
   function deliver(slice: Slice, mealKind: MealKind): void {
-    if (slice.ml <= 0 && slice.kcal <= 0 && slice.carbohydrateG <= 0 && (slice.fatG ?? 0) <= 0) return;
+    if (slice.ml <= 0 && slice.kcal <= 0 && slice.carbohydrateG <= 0 && slice.lactoseG <= 0 && (slice.fatG ?? 0) <= 0) return;
     if (trackFat) {
       if (slice.fatG === null) {
         fatState.unknownFatIntakeSlices += 1;
@@ -429,10 +482,12 @@ export function advanceStomach(
       nextSolidVolumeMl += slice.ml;
       nextSolidEnergyKcal += slice.kcal;
       deliveredSolidCarbohydrateG += slice.carbohydrateG;
+      deliveredSolidLactoseG += slice.lactoseG;
     } else {
       nextNonSolidVolumeMl += slice.ml;
       nextNonSolidEnergyKcal += slice.kcal;
       deliveredNonSolidCarbohydrateG += slice.carbohydrateG;
+      deliveredNonSolidLactoseG += slice.lactoseG;
     }
     lastIntakeAt = simulatedSeconds;
     deliveredWaterMl += slice.waterMl;
@@ -440,16 +495,17 @@ export function advanceStomach(
 
   const mealQueue: StomachMeal[] = [];
   for (const meal of prev.mealQueue.map((entry) => ({ ...entry }))) {
-    const slice = takeSlice(meal, trackWater, trackCarbohydrate, trackFat);
+    const slice = takeSlice(meal, trackWater, trackCarbohydrate, trackLactose, trackFat);
     deliver(slice, meal.mealKind);
-    const advanced = advanceMeal(meal, slice, trackWater, trackCarbohydrate);
+    const advanced = advanceMeal(meal, slice, trackWater, trackCarbohydrate, trackLactose);
     if (advanced) mealQueue.push(advanced);
   }
 
   for (const action of actions) {
     const intake = parseIntake(action, dt);
     if (intake === null) continue;
-    const started = startIntake(intake, trackWater, trackCarbohydrate, trackFat);
+    const knownLactoseG = trackLactose ? (readKnownLactoseG(action) ?? 0) : 0;
+    const started = startIntake(intake, knownLactoseG, trackWater, trackCarbohydrate, trackLactose, trackFat);
     deliver(started.slice, intake.mealKind);
     if (started.meal) mealQueue.push(started.meal);
   }
@@ -472,6 +528,13 @@ export function advanceStomach(
       carbohydrateG: base.carbohydrateG + deliveredNonSolidCarbohydrateG + deliveredSolidCarbohydrateG,
       solidCarbohydrateG: base.solidCarbohydrateG - emptiedSolidCarbohydrateG + deliveredSolidCarbohydrateG,
       emptiedCarbohydrateG,
+    },
+    lactose: {
+      lactoseG: trackLactose ? base.lactoseG + deliveredNonSolidLactoseG + deliveredSolidLactoseG : 0,
+      solidLactoseG: trackLactose
+        ? Math.max(0, base.solidLactoseG - emptiedSolidLactoseG + deliveredSolidLactoseG)
+        : 0,
+      emptiedLactoseG,
     },
     fat: { state: fatState, emptiedSolidFatG, emptiedNonSolidFatG },
   };

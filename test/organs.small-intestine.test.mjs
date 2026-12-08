@@ -50,7 +50,7 @@ function assertOnlyZeroSmallIntestineCarbohydrateTransfers(transfers) {
 
 const colonStub = {
   id: 'colon',
-  initialState: { residueWaterMl: 0, reclaimedWaterMl: 0 },
+  initialState: { residueWaterMl: 0, reclaimedWaterMl: 0, unabsorbedLactoseG: 0 },
   fields: {
     residueWaterMl: {
       unit: 'mL',
@@ -61,6 +61,11 @@ const colonStub = {
       unit: 'mL',
       mode: 'absolute',
       transferOut: ['bodyFluid.waterVolumeMl'],
+    },
+    unabsorbedLactoseG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferIn: ['smallIntestine.lactoseG'],
     },
   },
 };
@@ -84,6 +89,15 @@ test('small intestine declares the water and carbohydrate transfer pairs', () =>
     },
     absorbedCarbohydrateG: { unit: 'g', mode: 'absolute' },
     incretinRelative: { unit: '1', mode: 'absolute' },
+    lactoseG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferIn: ['stomach.lactoseG'],
+      transferOut: ['colon.unabsorbedLactoseG'],
+    },
+    digestedLactoseG: { unit: 'g', mode: 'absolute' },
+    unabsorbedLactoseOutG: { unit: 'g', mode: 'absolute' },
+    digestedLactoseTotalG: { unit: 'g', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     waterVolumeMl: 0,
@@ -91,6 +105,10 @@ test('small intestine declares the water and carbohydrate transfer pairs', () =>
     carbohydrateG: 0,
     absorbedCarbohydrateG: 0,
     incretinRelative: 1,
+    lactoseG: 0,
+    digestedLactoseG: 0,
+    unabsorbedLactoseOutG: 0,
+    digestedLactoseTotalG: 0,
   });
 });
 
@@ -220,10 +238,11 @@ test('one round absorbs carbohydrate from the round-start pool and transfers it 
 test('carbohydrate delivered by the stomach in the same round is added after absorption', () => {
   const stomachStub = {
     id: 'stomach',
-    initialState: { waterVolumeMl: 0, carbohydrateG: 0 },
+    initialState: { waterVolumeMl: 0, carbohydrateG: 0, lactoseG: 0 },
     fields: {
       waterVolumeMl: { unit: 'mL', mode: 'absolute', transferOut: ['smallIntestine.waterVolumeMl'] },
       carbohydrateG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.carbohydrateG'] },
+      lactoseG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.lactoseG'] },
     },
   };
   const bodyFluidStub = {
@@ -319,10 +338,11 @@ test('water delivered by the stomach in the same round is added after absorption
   const registry = createFieldRegistry([
     {
       id: 'stomach',
-      initialState: { waterVolumeMl: 0, carbohydrateG: 0 },
+      initialState: { waterVolumeMl: 0, carbohydrateG: 0, lactoseG: 0 },
       fields: {
         waterVolumeMl: { unit: 'mL', mode: 'absolute', transferOut: ['smallIntestine.waterVolumeMl'] },
         carbohydrateG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.carbohydrateG'] },
+        lactoseG: { unit: 'g', mode: 'absolute', transferOut: ['smallIntestine.lactoseG'] },
       },
     },
     { id, initialState, fields },
