@@ -6,13 +6,9 @@ import { heartbeatSeconds, readManifest } from '../gateway/config.js';
 import { applyHeartbeatResult, createFieldRegistry } from '../gateway/operations.js';
 import { createBodyRunner } from '../gateway/runner.js';
 import { isPlainObject as isRecord } from '../json-safe.js';
-import * as motility from '../organs/human-organs/stomach/motility.ts';
-import * as ghrelin from '../organs/human-organs/stomach/ghrelin.ts';
-import * as gastricSensory from '../organs/human-organs/stomach/gastric-sensory.ts';
-import * as nutrientExposure from '../organs/human-organs/duodenum/nutrient-exposure.ts';
-import * as interoception from '../organs/human-organs/brain/interoception.ts';
+import { resolveCatalogIntake } from '../lib/food-catalog.js';
+import { setWorkerParameterConfig } from '../lib/parameters.js';
 
-const legacyModules = [motility, ghrelin, gastricSensory, nutrientExposure, interoception];
 const defaultScenarioUrl = new URL('../scenarios/m1-water-240.json', import.meta.url);
 const defaultManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
 
@@ -28,9 +24,275 @@ function looksLikeScenarioFile(candidate) {
   }
 }
 
-function parseArgs(argv) {
+function readJsonArg(raw, label) {
+  if (raw === undefined || raw === null) return null;
+  if (isRecord(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error(`${label} must be a JSON object string or path to a JSON file`);
+  }
+  const trimmed = raw.trim();
+  let parsed;
+  if (trimmed.startsWith('{')) {
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      throw new Error(`${label} is not valid JSON: ${error.message}`);
+    }
+  } else {
+    const resolvedPath = resolve(trimmed);
+    if (!existsSync(resolvedPath)) {
+      throw new Error(`${label} file not found: ${trimmed}`);
+    }
+    try {
+      parsed = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+    } catch (error) {
+      throw new Error(`${label} file "${trimmed}" is not valid JSON: ${error.message}`);
+    }
+  }
+  if (!isRecord(parsed)) {
+    throw new Error(`${label} must decode to a JSON object`);
+  }
+  return parsed;
+}
+
+function parseFixedOffsetString(raw) {
+  const trimmed = raw.trim();
+  if (/^(?:z|utc|gmt)$/i.test(trimmed)) return 0;
+
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+    const minutes = Number(trimmed);
+    if (!Number.isFinite(minutes) || minutes < -720 || minutes > 840) {
+      throw new Error(`timezone offset minutes must be in [-720, 840], got "${raw}"`);
+    }
+    return minutes;
+  }
+
+  const match = trimmed.match(/^(?:utc|gmt)?([+-])(\d{1,2})(?::?(\d{2}))?$/i);
+  if (!match) return null;
+  const sign = match[1] === '-' ? -1 : 1;
+  const hours = Number(match[2]);
+  const mins = match[3] ? Number(match[3]) : 0;
+  if (hours > 14 || mins >= 60) {
+    throw new Error(`Invalid timezone offset "${raw}"`);
+  }
+  const total = sign * (hours * 60 + mins);
+  if (total < -720 || total > 840) {
+    throw new Error(`timezone offset must be in [-720, 840] minutes, got "${raw}"`);
+  }
+  return total;
+}
+
+function resolveIanaOffsetMin(timeZone, wallTimeMs) {
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+  } catch {
+    throw new Error(`Invalid timezone "${timeZone}"`);
+  }
+  const parts = Object.fromEntries(
+    formatter.formatToParts(new Date(wallTimeMs))
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, Number(part.value)]),
+  );
+  const asUtcMs = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+  );
+  const baseSecMs = Math.floor(wallTimeMs / 1000) * 1000;
+  const offsetMin = Math.round((asUtcMs - baseSecMs) / 60_000);
+  if (!Number.isFinite(offsetMin) || offsetMin < -720 || offsetMin > 840) {
+    throw new Error(`Resolved timezone offset for "${timeZone}" is out of range [-720, 840]`);
+  }
+  return offsetMin;
+}
+
+function parseTimezoneInput(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < -720 || raw > 840) {
+      throw new Error(`timezone offset minutes must be in [-720, 840], got ${raw}`);
+    }
+    return { kind: 'fixed', offsetMin: raw, label: String(raw) };
+  }
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('timezone must be a non-empty string or finite offset minutes in [-720, 840]');
+  }
+  const trimmed = raw.trim();
+  const fixed = parseFixedOffsetString(trimmed);
+  if (fixed !== null) {
+    return { kind: 'fixed', offsetMin: fixed, label: trimmed };
+  }
+  // Validate IANA zone name up front.
+  resolveIanaOffsetMin(trimmed, 0);
+  return { kind: 'iana', timeZone: trimmed, label: trimmed };
+}
+
+function parseStartTimeAndTimezone(rawStartTime, rawTimezone, profileTimezoneOffsetMin) {
+  const tzSpec = parseTimezoneInput(rawTimezone);
+  const hasExplicitStartTime = rawStartTime !== undefined && rawStartTime !== null;
+
+  let startWallTimeMs = 0;
+  let embeddedOffsetMin = null;
+
+  if (hasExplicitStartTime) {
+    if (typeof rawStartTime === 'number') {
+      if (!Number.isFinite(rawStartTime)) {
+        throw new Error('startTime number must be finite epoch milliseconds');
+      }
+      startWallTimeMs = rawStartTime;
+    } else if (typeof rawStartTime === 'string' && rawStartTime.trim()) {
+      const trimmed = rawStartTime.trim();
+      if (/^-?\d+$/.test(trimmed)) {
+        const epochMs = Number(trimmed);
+        if (!Number.isFinite(epochMs)) throw new Error(`Invalid startTime "${rawStartTime}"`);
+        startWallTimeMs = epochMs;
+      } else {
+        const offsetTail = trimmed.match(/(z|[+-]\d{2}:?\d{2})$/i);
+        if (offsetTail) {
+          const parsedMs = Date.parse(trimmed);
+          if (!Number.isFinite(parsedMs)) {
+            throw new Error(`Invalid ISO-8601 startTime "${rawStartTime}"`);
+          }
+          startWallTimeMs = parsedMs;
+          embeddedOffsetMin = parseFixedOffsetString(offsetTail[1]);
+        } else {
+          const naive = trimmed.match(
+            /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/,
+          );
+          if (!naive) {
+            throw new Error(`Invalid startTime "${rawStartTime}"`);
+          }
+          const year = Number(naive[1]);
+          const month = Number(naive[2]);
+          const day = Number(naive[3]);
+          const hour = Number(naive[4]);
+          const minute = Number(naive[5]);
+          const second = naive[6] ? Number(naive[6]) : 0;
+          const ms = naive[7] ? Number(naive[7].padEnd(3, '0')) : 0;
+          const localAsUtc = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+          if (tzSpec) {
+            if (tzSpec.kind === 'fixed') {
+              startWallTimeMs = localAsUtc - tzSpec.offsetMin * 60_000;
+            } else {
+              // Two-step convergence handles DST boundaries cleanly.
+              const firstOffset = resolveIanaOffsetMin(tzSpec.timeZone, localAsUtc);
+              const candidate = localAsUtc - firstOffset * 60_000;
+              const refinedOffset = resolveIanaOffsetMin(tzSpec.timeZone, candidate);
+              startWallTimeMs = localAsUtc - refinedOffset * 60_000;
+            }
+          } else if (typeof profileTimezoneOffsetMin === 'number' && Number.isFinite(profileTimezoneOffsetMin)) {
+            startWallTimeMs = localAsUtc - profileTimezoneOffsetMin * 60_000;
+          } else {
+            throw new Error(
+              `Naive startTime "${rawStartTime}" without UTC offset requires --timezone or an explicit offset (e.g. +08:00 or Z)`,
+            );
+          }
+        }
+      }
+    } else {
+      throw new Error('startTime must be an ISO-8601 string or finite epoch milliseconds');
+    }
+  }
+
+  let resolvedTimezoneOffsetMin = null;
+  let timezoneLabel = null;
+  if (tzSpec) {
+    resolvedTimezoneOffsetMin = tzSpec.kind === 'fixed'
+      ? tzSpec.offsetMin
+      : resolveIanaOffsetMin(tzSpec.timeZone, startWallTimeMs);
+    timezoneLabel = tzSpec.label;
+  } else if (typeof profileTimezoneOffsetMin === 'number' && Number.isFinite(profileTimezoneOffsetMin)) {
+    resolvedTimezoneOffsetMin = profileTimezoneOffsetMin;
+  } else if (embeddedOffsetMin !== null) {
+    resolvedTimezoneOffsetMin = embeddedOffsetMin;
+  }
+
+  return {
+    hasExplicitStartTime,
+    hasExplicitTimezone: tzSpec !== null,
+    startWallTimeMs,
+    timezoneOffsetMin: resolvedTimezoneOffsetMin,
+    timezoneLabel,
+  };
+}
+
+export function resolveReplayOptions(scenario, cliArgs = {}) {
+  if (scenario.profile !== undefined && scenario.profile !== null && !isRecord(scenario.profile)) {
+    throw new Error('scenario.profile must be a plain object');
+  }
+  if (scenario.parameters !== undefined && scenario.parameters !== null && !isRecord(scenario.parameters)) {
+    throw new Error('scenario.parameters must be a plain object');
+  }
+
+  const cliProfile = readJsonArg(cliArgs.profileArg, '--profile');
+  const cliParameters = readJsonArg(cliArgs.parametersArg, '--parameters');
+  const scenarioProfile = isRecord(scenario.profile) ? scenario.profile : null;
+  const scenarioParameters = isRecord(scenario.parameters) ? scenario.parameters : null;
+
+  const mergedProfile = (scenarioProfile || cliProfile)
+    ? { ...(scenarioProfile ?? {}), ...(cliProfile ?? {}) }
+    : null;
+  const mergedParameters = (scenarioParameters || cliParameters)
+    ? { ...(scenarioParameters ?? {}), ...(cliParameters ?? {}) }
+    : null;
+
+  const rawStartTime = cliArgs.startTimeArg !== undefined ? cliArgs.startTimeArg : scenario.startTime;
+  const rawTimezone = cliArgs.timezoneArg !== undefined ? cliArgs.timezoneArg : scenario.timezone;
+  const clock = parseStartTimeAndTimezone(
+    rawStartTime,
+    rawTimezone,
+    mergedProfile?.timezoneOffsetMin,
+  );
+
+  const hasCustomOptions = clock.hasExplicitStartTime
+    || clock.hasExplicitTimezone
+    || mergedProfile !== null
+    || mergedParameters !== null;
+
+  const effectiveProfile = (mergedProfile !== null || clock.timezoneOffsetMin !== null)
+    ? {
+      ...(mergedProfile ?? {}),
+      ...(clock.timezoneOffsetMin !== null ? { timezoneOffsetMin: clock.timezoneOffsetMin } : {}),
+    }
+    : null;
+
+  return {
+    hasCustomOptions,
+    startWallTimeMs: clock.startWallTimeMs,
+    timezoneOffsetMin: clock.timezoneOffsetMin,
+    timezoneLabel: clock.timezoneLabel,
+    profile: effectiveProfile,
+    parameters: mergedParameters,
+  };
+}
+
+function readRequiredFlagValue(argv, index, flagName) {
+  if (argv[index + 1] === undefined) {
+    throw new Error(`${flagName} requires a value`);
+  }
+  return argv[index + 1];
+}
+
+export function parseArgs(argv) {
   let useManifest = false;
   let manifestArg = null;
+  let startTimeArg;
+  let timezoneArg;
+  let profileArg;
+  let parametersArg;
   const extraSignals = [];
   const positionals = [];
 
@@ -67,6 +329,46 @@ function parseArgs(argv) {
       );
       continue;
     }
+    if (arg === '--start-time') {
+      startTimeArg = readRequiredFlagValue(argv, i, '--start-time');
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--start-time=')) {
+      startTimeArg = arg.slice('--start-time='.length);
+      continue;
+    }
+    if (arg === '--timezone') {
+      timezoneArg = readRequiredFlagValue(argv, i, '--timezone');
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--timezone=')) {
+      timezoneArg = arg.slice('--timezone='.length);
+      continue;
+    }
+    if (arg === '--profile') {
+      profileArg = readRequiredFlagValue(argv, i, '--profile');
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--profile=')) {
+      profileArg = arg.slice('--profile='.length);
+      continue;
+    }
+    if (arg === '--parameters' || arg === '--params') {
+      parametersArg = readRequiredFlagValue(argv, i, arg);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--parameters=')) {
+      parametersArg = arg.slice('--parameters='.length);
+      continue;
+    }
+    if (arg.startsWith('--params=')) {
+      parametersArg = arg.slice('--params='.length);
+      continue;
+    }
     positionals.push(arg);
   }
 
@@ -75,6 +377,10 @@ function parseArgs(argv) {
     manifestArg,
     scenarioInput: positionals[0] ?? defaultScenarioUrl,
     extraSignals,
+    startTimeArg,
+    timezoneArg,
+    profileArg,
+    parametersArg,
   };
 }
 
@@ -86,17 +392,65 @@ function applyBaseline(parts, baseline) {
   }
 }
 
+function expandScenarioAction(action) {
+  const hasPreset = action.presetId !== undefined || action.mealId !== undefined || action.foodId !== undefined;
+  if (!hasPreset) return [action];
+  const resolved = resolveCatalogIntake({
+    type: action.type,
+    presetId: action.presetId ?? action.mealId ?? action.foodId,
+    portionScale: action.portionScale,
+    foodScale: action.foodScale,
+    drinkScale: action.drinkScale,
+    ...(Object.hasOwn(action, 'drinkId') ? { drinkId: action.drinkId } : {}),
+    durationMin: action.durationMin,
+  });
+  if (resolved.status !== 'hit') {
+    throw new Error(
+      `Failed to resolve scenario preset action at atMin=${action.atMin}: ${resolved.error ?? resolved.reason}`,
+    );
+  }
+  return resolved.actions.map((item) => ({ atMin: action.atMin, ...item }));
+}
+
 function buildActionsByMinute(actions) {
   const actionsByMinute = new Map();
-  for (const action of actions ?? []) {
-    const bucket = actionsByMinute.get(action.atMin) ?? [];
-    bucket.push(action);
-    actionsByMinute.set(action.atMin, bucket);
+  for (const rawAction of actions ?? []) {
+    for (const action of expandScenarioAction(rawAction)) {
+      const bucket = actionsByMinute.get(action.atMin) ?? [];
+      bucket.push(action);
+      actionsByMinute.set(action.atMin, bucket);
+    }
   }
   return actionsByMinute;
 }
 
-async function runLegacyReplay(scenario) {
+function formatReplayConfig(options) {
+  return {
+    startWallTimeMs: options.startWallTimeMs,
+    startTimeIso: new Date(options.startWallTimeMs).toISOString(),
+    timezoneOffsetMin: options.timezoneOffsetMin,
+    ...(options.timezoneLabel !== null ? { timezone: options.timezoneLabel } : {}),
+    profile: options.profile,
+    parameters: options.parameters,
+  };
+}
+
+async function runLegacyReplay(scenario, replayOptions) {
+  if (replayOptions.profile !== null || replayOptions.parameters !== null) {
+    setWorkerParameterConfig({
+      profile: replayOptions.profile,
+      parameters: replayOptions.parameters,
+    });
+  }
+
+  const legacyModules = await Promise.all([
+    import('../organs/human-organs/stomach/motility.ts'),
+    import('../organs/human-organs/stomach/ghrelin.ts'),
+    import('../organs/human-organs/stomach/gastric-sensory.ts'),
+    import('../organs/human-organs/duodenum/nutrient-exposure.ts'),
+    import('../organs/human-organs/brain/interoception.ts'),
+  ]);
+
   const parts = {};
   for (const module of legacyModules) {
     parts[module.id] = structuredClone(module.initialState);
@@ -125,12 +479,16 @@ async function runLegacyReplay(scenario) {
   for (let round = 1; round <= maxRound; round += 1) {
     const start = structuredClone(parts);
     const writes = new Map();
+    const simulatedSeconds = round * heartbeatSeconds;
     for (const module of legacyModules) {
       await module.heartbeat({
         read: (id) => (id === undefined ? start : start[id]),
         actions: actionsByMinute.get(round - 1) ?? [],
         dt: heartbeatSeconds,
-        simulatedSeconds: round * heartbeatSeconds,
+        simulatedSeconds,
+        ...(replayOptions.hasCustomOptions
+          ? { wallTimeMs: replayOptions.startWallTimeMs + simulatedSeconds * 1000 }
+          : {}),
         write: (next) => { writes.set(module.id, next); },
       });
     }
@@ -145,18 +503,26 @@ async function runLegacyReplay(scenario) {
 
   return {
     scenario: scenario.id,
+    ...(replayOptions.hasCustomOptions ? { replayConfig: formatReplayConfig(replayOptions) } : {}),
     actionLagRounds: 1,
     note: note.join(' '),
     observations,
   };
 }
 
-async function runManifestReplay(scenario, { manifestArg, extraSignals }) {
+async function runManifestReplay(scenario, { manifestArg, extraSignals }, replayOptions) {
   const resolvedManifestPath = manifestArg ? resolve(manifestArg) : defaultManifestPath;
   const runner = createBodyRunner(readManifest(resolvedManifestPath));
   try {
-    // Offline scenarios have no body checkpoint to supply a setting.
-    const modules = await runner.describe({ nsfw: null });
+    // Offline scenarios have no body checkpoint to supply an NSFW setting.
+    const describeConfig = replayOptions.hasCustomOptions
+      ? {
+        profile: replayOptions.profile,
+        parameters: replayOptions.parameters,
+        nsfw: null,
+      }
+      : { nsfw: null };
+    const modules = await runner.describe(describeConfig);
     const registry = createFieldRegistry(modules);
     const parts = Object.fromEntries(modules.map(({ id, initialState }) => [id, initialState]));
     applyBaseline(parts, scenario.baseline);
@@ -203,7 +569,7 @@ async function runManifestReplay(scenario, { manifestArg, extraSignals }) {
         actions: actionsByMinute.get(round - 1) ?? [],
         dt: heartbeatSeconds,
         simulatedSeconds,
-        wallTimeMs: simulatedSeconds * 1000,
+        wallTimeMs: replayOptions.startWallTimeMs + simulatedSeconds * 1000,
       });
       ({ snapshot, publishedParts } = applyHeartbeatResult(registry, snapshot, simulatedSeconds, result));
       for (const notification of result.notifications) {
@@ -218,6 +584,7 @@ async function runManifestReplay(scenario, { manifestArg, extraSignals }) {
         path: manifestArg ?? 'body-modules.json',
         scriptCount: modules.length,
       },
+      ...(replayOptions.hasCustomOptions ? { replayConfig: formatReplayConfig(replayOptions) } : {}),
       actionLagRounds: 1,
       note: '全清单仿真回放：第 t 轮投递 atMin = t - 1 的动作（actionLagRounds = 1），复用 Gateway 的单轮脚本执行、结算与状态发布。',
       observations,
@@ -228,10 +595,14 @@ async function runManifestReplay(scenario, { manifestArg, extraSignals }) {
   }
 }
 
-const args = parseArgs(process.argv.slice(2));
-const scenario = JSON.parse(readFileSync(args.scenarioInput, 'utf8'));
-const result = args.useManifest
-  ? await runManifestReplay(scenario, args)
-  : await runLegacyReplay(scenario);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const args = parseArgs(process.argv.slice(2));
+  const scenario = JSON.parse(readFileSync(args.scenarioInput, 'utf8'));
+  const replayOptions = resolveReplayOptions(scenario, args);
+  const result = args.useManifest
+    ? await runManifestReplay(scenario, args, replayOptions)
+    : await runLegacyReplay(scenario, replayOptions);
 
-process.stdout.write(JSON.stringify(result, null, 2));
+  process.stdout.write(JSON.stringify(result, null, 2));
+}

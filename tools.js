@@ -8,6 +8,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readExtensibleSensation } from './lib/extensible-sensation.ts';
 import {
+  describeIntakeFunction,
+  invokeIntakeFunction,
+  listIntakeFunctions,
+  resolveCatalogIntake,
+} from './lib/food-catalog.js';
+import {
   BASE_ACTION_TYPES,
   NSFW_ACTION_TYPES,
   NSFW_LACTATION_ACTION_TYPES,
@@ -1159,9 +1165,12 @@ function buildGateErrorResponse(gateway, sessionId = null) {
   return null;
 }
 
-function digestTranslatorCallInput(type, description, explicitConstraints) {
+function digestTranslatorCallInput(type, description, explicitConstraints, catalogRequest = null) {
+  const payload = catalogRequest
+    ? { type, description: description.trim(), explicitConstraints, catalogRequest }
+    : { type, description: description.trim(), explicitConstraints };
   return createHash('sha256')
-    .update(JSON.stringify({ type, description: description.trim(), explicitConstraints }))
+    .update(JSON.stringify(payload))
     .digest('hex');
 }
 
@@ -1341,16 +1350,53 @@ export function createBodyTools(gateway, options = {}) {
       const callId = explicitCallId ?? randomUUID();
       const rawDescription = typeof input.description === 'string' ? input.description.trim() : '';
       const isTranslatable = TRANSLATABLE_ACTION_TYPES.includes(input.type);
+      const isIntakeType = input.type === 'eat' || input.type === 'drink';
+      const explicitPresetRaw = input.presetId ?? input.mealId ?? input.foodId;
+      const hasExplicitPreset = explicitPresetRaw !== undefined;
+      const hasDrinkId = Object.hasOwn(input, 'drinkId') && input.drinkId !== undefined;
+      const hasCatalogModifier = input.portionScale !== undefined
+        || input.foodScale !== undefined
+        || input.drinkScale !== undefined
+        || hasDrinkId;
 
-      if (isTranslatable && rawDescription !== '' && !hasCompleteDirectFields(input)) {
+      if ((hasExplicitPreset || hasCatalogModifier) && !isIntakeType) {
+        return {
+          ok: false,
+          statusCode: 400,
+          receipt: { error: 'presetId, portionScale, and drinkId are only supported for eat or drink actions' },
+        };
+      }
+      if (hasCatalogModifier && !hasExplicitPreset && rawDescription === '') {
+        return {
+          ok: false,
+          statusCode: 400,
+          receipt: { error: 'portionScale and drinkId require presetId or a matching catalog description' },
+        };
+      }
+
+      if ((isIntakeType && hasExplicitPreset) || (isTranslatable && rawDescription !== '' && !hasCompleteDirectFields(input))) {
         const overrideInvalid = validateOptionalNumericOverrides(input);
         if (overrideInvalid !== null) {
           return { ok: false, statusCode: 400, receipt: { error: overrideInvalid } };
         }
 
         const explicitConstraints = extractExplicitOverrides(input);
+        const catalogRequest = (hasExplicitPreset || hasCatalogModifier)
+          ? {
+            ...(hasExplicitPreset ? { presetId: explicitPresetRaw } : {}),
+            ...(input.portionScale !== undefined ? { portionScale: input.portionScale } : {}),
+            ...(input.foodScale !== undefined ? { foodScale: input.foodScale } : {}),
+            ...(input.drinkScale !== undefined ? { drinkScale: input.drinkScale } : {}),
+            ...(hasDrinkId ? { drinkId: input.drinkId } : {}),
+          }
+          : null;
         const cacheKey = explicitCallId ? `${sessionId}\0${explicitCallId}` : null;
-        const requestDigest = digestTranslatorCallInput(input.type, rawDescription, explicitConstraints);
+        const requestDigest = digestTranslatorCallInput(
+          input.type,
+          rawDescription,
+          explicitConstraints,
+          catalogRequest,
+        );
         const cached = cacheKey ? translatedCallCache.get(cacheKey) : null;
         const primaryId = buildActionPayload({}, { sessionId, callId }).id;
         const previous = target.getTranslatedAction?.(primaryId, requestDigest);
@@ -1388,14 +1434,64 @@ export function createBodyTools(gateway, options = {}) {
           };
         }
 
-        const bodyTranslator = getTranslator(target);
-        const translation = await bodyTranslator.translate({
-          type: input.type,
-          description: rawDescription,
-          explicitConstraints,
-          nsfwSexualEnabled,
-          nsfwLactationEnabled,
-        }, exec);
+        let translation = null;
+        let bodyTranslator = null;
+        const hasConflictingNumericOverrides = Object.keys(explicitConstraints).some(
+          (key) => key !== 'durationMin',
+        );
+        if (isIntakeType && (hasExplicitPreset || (!hasConflictingNumericOverrides && rawDescription !== ''))) {
+          if (hasExplicitPreset && hasConflictingNumericOverrides) {
+            return {
+              ok: false,
+              statusCode: 400,
+              receipt: {
+                error: 'Catalog preset calls cannot be combined with explicit volumeMl/energyKcal/carbohydrateG/fatG/mealKind overrides',
+              },
+            };
+          }
+          const catalogMatch = resolveCatalogIntake({
+            type: input.type,
+            ...(hasExplicitPreset ? { presetId: explicitPresetRaw } : {}),
+            ...(rawDescription !== '' ? { description: rawDescription } : {}),
+            portionScale: input.portionScale,
+            foodScale: input.foodScale,
+            drinkScale: input.drinkScale,
+            ...(hasDrinkId ? { drinkId: input.drinkId } : {}),
+            durationMin: explicitConstraints.durationMin,
+          });
+          if (catalogMatch.status === 'hit') {
+            translation = { ok: true, source: 'catalog', actions: catalogMatch.actions };
+          } else if (catalogMatch.status === 'error') {
+            return {
+              ok: false,
+              statusCode: catalogMatch.statusCode ?? 400,
+              receipt: { error: catalogMatch.error },
+            };
+          } else if (hasExplicitPreset) {
+            return {
+              ok: false,
+              statusCode: catalogMatch.statusCode ?? 404,
+              receipt: { error: catalogMatch.error ?? `Unknown food/meal preset "${String(explicitPresetRaw)}"` },
+            };
+          } else if (hasCatalogModifier) {
+            return {
+              ok: false,
+              statusCode: 400,
+              receipt: { error: 'portionScale and drinkId modifiers require a known food/meal catalog preset' },
+            };
+          }
+        }
+
+        if (!translation) {
+          bodyTranslator = getTranslator(target);
+          translation = await bodyTranslator.translate({
+            type: input.type,
+            description: rawDescription,
+            explicitConstraints,
+            nsfwSexualEnabled,
+            nsfwLactationEnabled,
+          }, exec);
+        }
         if (!translation.ok) {
           return {
             ok: false,
@@ -1450,7 +1546,7 @@ export function createBodyTools(gateway, options = {}) {
           });
         }
 
-        if (accepted && typeof bodyTranslator.recordHistory === 'function') {
+        if (accepted && translation.source !== 'catalog' && typeof bodyTranslator?.recordHistory === 'function') {
           let simulatedSeconds;
           try {
             simulatedSeconds = target.getState?.()?.simulatedSeconds;
@@ -1857,10 +1953,86 @@ export function createBodyTools(gateway, options = {}) {
     },
   };
 
+  // Progressive-disclosure read-only entry for versioned food/meal presets and intake helpers.
+  // DSH ctx.tools.register does not support deferred/lazy tool loading, so default exposure stays minimal.
+  const bodyIntake = {
+    name: 'body_intake',
+    description: 'Read-only discovery and lookup for versioned food/meal presets and intake helpers. '
+      + 'Omit name to list helper names; pass name for parameters and one example; '
+      + 'pass action="invoke" with name and input for read-only lookup. Submit intake via body_act.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'describe', 'invoke'],
+          description: 'list (default without name), describe (default with name), or invoke (read-only helper call).',
+        },
+        name: {
+          type: 'string',
+          description: 'Intake helper function name to inspect or invoke.',
+        },
+        query: {
+          type: 'string',
+          description: 'Optional keyword filter when listing helpers.',
+        },
+        input: {
+          type: 'object',
+          description: 'Arguments for read-only invoke.',
+        },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          statusCode: { type: 'number' },
+          catalogVersion: { type: 'string' },
+          name: { type: 'string' },
+          summary: { type: 'string' },
+          readOnly: { type: 'boolean' },
+          executeVia: { type: 'string' },
+          parameters: { type: 'object' },
+          example: { type: 'object' },
+          functions: { type: 'array' },
+          result: { type: 'object' },
+          error: { type: 'string' },
+          unknownFunction: { type: 'string' },
+          availableFunctions: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['ok', 'statusCode'],
+        additionalProperties: false,
+      },
+      render: renderJson,
+    },
+    async execute(args = {}) {
+      const input = isPlainRecord(args) ? args : {};
+      const explicitAction = input.action;
+      const action = explicitAction ?? (typeof input.name === 'string' && input.name.trim() !== '' ? 'describe' : 'list');
+      if (action === 'list') {
+        return listIntakeFunctions({ query: input.query });
+      }
+      if (action === 'describe') {
+        return describeIntakeFunction(input.name);
+      }
+      if (action === 'invoke') {
+        return invokeIntakeFunction(input.name, input.input);
+      }
+      return {
+        ok: false,
+        statusCode: 400,
+        error: "action must be 'list', 'describe', or 'invoke'",
+      };
+    },
+  };
+
   return {
     body_act: bodyAct,
     body_state: bodyState,
     body_bind: bodyBind,
+    body_intake: bodyIntake,
   };
 }
 

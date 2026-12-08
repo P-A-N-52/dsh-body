@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026-12-08.1",
+  "note": "最小版本化食物与套餐目录。宏量营养与乳糖/咖啡因按 USDA FoodData Central 标准份量给出；食物食团体积与饮品含水率为工程估计（estimated / design）；水源钠等未限定成分标 unknown（null），不以 0 冒充。记录字段与入模字段分离，现有体液/胃肠/睡眠算法仅读取入模字段。",
+  "items": [
+    {
+      "id": "breakfast_toast_egg",
+      "name": "吐司鸡蛋（早餐主食）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 10,
+      "portionLabel": "全麦吐司2片(56g)+水煮蛋1个(50g)",
+      "aliases": [
+        "吐司鸡蛋",
+        "全麦吐司鸡蛋",
+        "吐司配鸡蛋",
+        "toast and egg",
+        "toast with egg"
+      ],
+      "sourceNote": "USDA FoodData Central 标准参考值（全麦面包 56 g + 水煮鸡蛋 50 g）；foodVolumeMl 为食团体积 design 估算；食物水分仅记录，不计入现有体液模型 waterVolumeMl。",
+      "modeled": {
+        "volumeMl": 180,
+        "energyKcal": 218,
+        "carbohydrateG": 24.6,
+        "fatG": 7.3
+      },
+      "nutrition": {
+        "portionG": { "value": 106, "status": "known" },
+        "foodVolumeMl": { "value": 180, "status": "estimated" },
+        "waterMl": { "value": 58, "status": "estimated" },
+        "energyKcal": { "value": 218, "status": "known" },
+        "carbohydrateG": { "value": 24.6, "status": "known" },
+        "proteinG": { "value": 13.3, "status": "known" },
+        "fatG": { "value": 7.3, "status": "known" },
+        "fiberG": { "value": 4, "status": "known" },
+        "sodiumMg": { "value": 322, "status": "known" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "whole_milk_250ml",
+      "name": "普通全脂牛奶 250 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "普通全脂牛奶 250 mL",
+      "aliases": [
+        "普通奶",
+        "普通牛奶",
+        "全脂牛奶",
+        "regular milk",
+        "whole milk"
+      ],
+      "sourceNote": "USDA FoodData Central 全脂牛奶 3.25% 脂肪约 258 g/250 mL；含水率约 88% 为记录值（estimated），现有体液模型仍按 drink.volumeMl = 250 mL 入模不变。",
+      "modeled": {
+        "volumeMl": 250,
+        "energyKcal": 157,
+        "carbohydrateG": 12.4,
+        "fatG": 8.4
+      },
+      "nutrition": {
+        "portionG": { "value": 258, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 227, "status": "estimated" },
+        "energyKcal": { "value": 157, "status": "known" },
+        "carbohydrateG": { "value": 12.4, "status": "known" },
+        "proteinG": { "value": 8.1, "status": "known" },
+        "fatG": { "value": 8.4, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": 111, "status": "known" },
+        "lactoseG": { "value": 12.4, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "lactose_free_milk_250ml",
+      "name": "无乳糖全脂牛奶 250 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "无乳糖全脂牛奶 250 mL",
+      "aliases": [
+        "无乳糖奶",
+        "无乳糖牛奶",
+        "舒化奶",
+        "lactose-free milk",
+        "lactose free milk"
+      ],
+      "sourceNote": "乳糖酶水解全脂牛奶 250 mL：乳糖分解为等量葡萄糖+半乳糖，能量与可消化碳水同普通全脂牛奶，仅 lactoseG 为 0 g（known）。",
+      "modeled": {
+        "volumeMl": 250,
+        "energyKcal": 157,
+        "carbohydrateG": 12.4,
+        "fatG": 8.4
+      },
+      "nutrition": {
+        "portionG": { "value": 258, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 227, "status": "estimated" },
+        "energyKcal": { "value": 157, "status": "known" },
+        "carbohydrateG": { "value": 12.4, "status": "known" },
+        "proteinG": { "value": 8.1, "status": "known" },
+        "fatG": { "value": 8.4, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": 111, "status": "known" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "black_coffee_240ml",
+      "name": "黑咖啡 240 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "现煮黑咖啡 240 mL（无糖无奶）",
+      "aliases": [
+        "黑咖啡",
+        "美式黑咖啡",
+        "纯黑咖啡",
+        "美式咖啡",
+        "black coffee",
+        "americano"
+      ],
+      "sourceNote": "USDA FoodData Central 现煮黑咖啡 240 mL；咖啡因随豆种与萃取波动，标 estimated（95 mg）；冲泡用水钠含量未指定，标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 240,
+        "energyKcal": 2,
+        "carbohydrateG": 0,
+        "fatG": 0
+      },
+      "nutrition": {
+        "portionG": { "value": 240, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 238, "status": "estimated" },
+        "energyKcal": { "value": 2, "status": "known" },
+        "carbohydrateG": { "value": 0, "status": "known" },
+        "proteinG": { "value": 0.3, "status": "known" },
+        "fatG": { "value": 0, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 95, "status": "estimated" }
+      }
+    },
+    {
+      "id": "plain_water_250ml",
+      "name": "白水 250 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 2,
+      "portionLabel": "白水 250 mL",
+      "aliases": [
+        "白水",
+        "白开水",
+        "纯水",
+        "plain water",
+        "water"
+      ],
+      "sourceNote": "250 mL 饮用水；能量/宏量/乳糖/咖啡因确定为 0（known），水源钠含量未限定标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 250,
+        "energyKcal": 0,
+        "carbohydrateG": 0,
+        "fatG": 0
+      },
+      "nutrition": {
+        "portionG": { "value": 250, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 250, "status": "known" },
+        "energyKcal": { "value": 0, "status": "known" },
+        "carbohydrateG": { "value": 0, "status": "known" },
+        "proteinG": { "value": 0, "status": "known" },
+        "fatG": { "value": 0, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    }
+  ],
+  "meals": [
+    {
+      "id": "breakfast_regular_milk",
+      "name": "标准早餐（普通奶）",
+      "actionType": "eat",
+      "portionLabel": "吐司鸡蛋 + 普通全脂牛奶 250 mL",
+      "foodItemId": "breakfast_toast_egg",
+      "drinkItemId": "whole_milk_250ml",
+      "aliases": [
+        "普通奶早餐",
+        "标准早餐（普通奶）",
+        "标准早餐(普通奶)",
+        "标准早餐配普通奶",
+        "吐司鸡蛋配普通奶",
+        "吐司鸡蛋配普通牛奶",
+        "regular milk breakfast",
+        "breakfast with regular milk"
+      ],
+      "sourceNote": "主食 eat 与饮品 drink 分开结算，防止饮品体积、能量、碳水重计。"
+    },
+    {
+      "id": "breakfast_lactose_free_milk",
+      "name": "标准早餐（无乳糖奶）",
+      "actionType": "eat",
+      "portionLabel": "吐司鸡蛋 + 无乳糖全脂牛奶 250 mL",
+      "foodItemId": "breakfast_toast_egg",
+      "drinkItemId": "lactose_free_milk_250ml",
+      "aliases": [
+        "无乳糖奶早餐",
+        "标准早餐（无乳糖奶）",
+        "标准早餐(无乳糖奶)",
+        "标准早餐配无乳糖奶",
+        "吐司鸡蛋配无乳糖奶",
+        "吐司鸡蛋配无乳糖牛奶",
+        "lactose-free milk breakfast",
+        "breakfast with lactose-free milk"
+      ],
+      "sourceNote": "与普通奶早餐入模体积、能量、碳水、脂肪完全相同，仅记录字段 lactoseG 为 0 g（known）。"
+    }
+  ]
+}

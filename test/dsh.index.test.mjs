@@ -188,7 +188,7 @@ test('apply starts dormant with requireBinding, activates via body_bind, deliver
 
   await apply(ctx, { manifestPath, statePath, port: 0, notificationIntervalMs: 10 });
 
-  assert.deepEqual([...registeredTools.keys()].sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual([...registeredTools.keys()].sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.equal(delivered.length, 0);
 
   const dormantAct = await registeredTools.get('body_act').execute(
@@ -442,7 +442,7 @@ test('apply handles empty string port and defaults statePath under profileContex
 
   await apply(ctx, { manifestPath, port: '' });
 
-  assert.deepEqual([...registeredTools.keys()].sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual([...registeredTools.keys()].sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.equal(existsSync(join(home, 'dsh-body', 'body-state.json')), true);
   assert.ok(registeredTools.get('body_bind').output.schema.properties.boundSessionId.oneOf);
 });

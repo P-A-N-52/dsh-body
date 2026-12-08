@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from 'node:path';
 import { resolveBodyLogDir } from './gateway/logs.js';
 import { isPlainObject as isRecord } from './json-safe.js';
-import { readIntakePayload } from './lib/intake.ts';
+import { resolveCatalogIntake } from './lib/food-catalog.js';
+import { buildRecordedNutritionFromIntake, readIntakePayload } from './lib/intake.ts';
 
 export const mealKinds = ['liquid', 'solid', 'mixed'];
 export const BASE_ACTION_TYPES = [
@@ -264,6 +265,13 @@ export function hasCompleteDirectFields(args, nsfwCategories = null) {
 export function stripTranslatorInputFields(args) {
   const copy = { ...args };
   delete copy.description;
+  delete copy.presetId;
+  delete copy.mealId;
+  delete copy.foodId;
+  delete copy.portionScale;
+  delete copy.foodScale;
+  delete copy.drinkScale;
+  delete copy.drinkId;
   return copy;
 }
 
@@ -810,6 +818,12 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explic
   if (clean.fatG !== undefined && explicitOverrides.fatG === undefined) {
     clean.fatGSource = 'estimate';
   }
+  if (type === 'eat' || type === 'drink') {
+    clean.recordedNutrition = buildRecordedNutritionFromIntake(clean, {
+      source: 'llm',
+      explicitKeys: Object.keys(explicitOverrides),
+    });
+  }
   return { action: clean };
 }
 
@@ -938,11 +952,67 @@ export function createBodyActionTranslator({
   async function translate({
     type,
     description,
+    presetId,
+    portionScale,
+    foodScale,
+    drinkScale,
+    drinkId,
     explicitConstraints = {},
     nsfwSexualEnabled = false,
     nsfwLactationEnabled = false,
     nsfwCategories = null,
   }, exec) {
+    const isIntake = type === 'eat' || type === 'drink';
+    const hasExplicitPreset = presetId !== undefined;
+    const hasConflictingNumericOverrides = Object.keys(explicitConstraints).some(
+      (key) => key !== 'durationMin',
+    );
+    if (isIntake && (hasExplicitPreset || (!hasConflictingNumericOverrides && isNonEmptyString(description)))) {
+      if (hasExplicitPreset && hasConflictingNumericOverrides) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Catalog preset calls cannot be combined with explicit volumeMl/energyKcal/carbohydrateG/fatG/mealKind overrides',
+        };
+      }
+      const catalogMatch = resolveCatalogIntake({
+        type,
+        presetId,
+        description,
+        portionScale,
+        foodScale,
+        drinkScale,
+        ...(drinkId !== undefined ? { drinkId } : {}),
+        durationMin: explicitConstraints.durationMin,
+      });
+      if (catalogMatch.status === 'hit') {
+        return {
+          ok: true,
+          source: 'catalog',
+          actions: catalogMatch.actions,
+          catalog: {
+            catalogVersion: catalogMatch.catalogVersion,
+            presetId: catalogMatch.presetId,
+            portionScale: catalogMatch.portionScale,
+          },
+        };
+      }
+      if (catalogMatch.status === 'error') {
+        return {
+          ok: false,
+          statusCode: catalogMatch.statusCode ?? 400,
+          error: catalogMatch.error,
+        };
+      }
+      if (hasExplicitPreset) {
+        return {
+          ok: false,
+          statusCode: catalogMatch.statusCode ?? 404,
+          error: catalogMatch.error ?? `Unknown food/meal preset "${String(presetId)}"`,
+        };
+      }
+    }
+
     const llm = tryGetService(ctx, 'llm');
     if (!llm || typeof llm.stream !== 'function') {
       return {

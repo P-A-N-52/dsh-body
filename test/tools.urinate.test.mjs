@@ -87,7 +87,7 @@ test('repeating urinate with the same session and callId submits the same payloa
 
 test('the tool schema lists urinate and keeps the other tool and payload shape', () => {
   const tools = createBodyTools(fakeGateway());
-  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
     ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up'],

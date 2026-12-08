@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "breakfast-lactose-free-milk",
+  "source": "catalog:2026-12-08.1",
+  "note": "同一早餐无乳糖奶对照样例（08:00+08:00）：使用版本化套餐 breakfast_lactose_free_milk，仅记录字段 lactoseG 为 0 g（known）；与 breakfast-regular-milk 的入模体积/能量/碳水/脂肪完全一致，现有体液/胃肠/睡眠轨迹完全一致。",
+  "startTime": "2026-12-08T08:00:00+08:00",
+  "timezone": "+08:00",
+  "protocol": {
+    "fasted": true,
+    "actions": [
+      {
+        "atMin": 0,
+        "type": "eat",
+        "presetId": "breakfast_lactose_free_milk",
+        "portionScale": 1
+      }
+    ]
+  },
+  "baseline": {},
+  "observe": {
+    "atMin": [0, 5, 10, 15, 30, 60],
+    "signals": [
+      "stomach.volumeMl",
+      "stomach.energyKcal",
+      "stomach.waterVolumeMl",
+      "stomach.carbohydrateG",
+      "smallIntestine.absorbedWaterMl",
+      "smallIntestine.absorbedCarbohydrateG",
+      "bodyFluid.waterVolumeMl",
+      "pineal.melatoninRelative",
+      "sleep.sleepPressureMm",
+      "interoception.hunger",
+      "interoception.fullness",
+      "interoception.sleepinessMm"
+    ]
+  },
+  "expected": {}
+}

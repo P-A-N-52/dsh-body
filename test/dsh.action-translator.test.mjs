@@ -811,3 +811,80 @@ test('body_act exposes sex.exertion in translator schema/prompt and supports org
   assert.equal(badOrgasm.ok, false);
   assert.equal(badOrgasm.statusCode, 400);
 });
+
+test('catalog hits bypass ctx.llm, misses preserve LLM translation with provenance tags, and missing LLM still fails explicitly', async (t) => {
+  const calls = [];
+  const llm = {
+    stream(options) {
+      calls.push(options);
+      return toolCallStream({
+        actions: [{ type: 'eat', volumeMl: 320, energyKcal: 480, carbohydrateG: 62, mealKind: 'mixed', durationMin: 15 }],
+      }, { callId: 'tc-noodle-miss' });
+    },
+  };
+
+  const { statePath, tools } = await startBodyEnv(t, { llm });
+
+  // 1. Deterministic catalog hit via description & drink substitution bypasses LLM completely.
+  const hitMeal = await tools.body_act.execute(
+    { type: 'eat', description: '半份普通奶早餐，饮品换成黑咖啡' },
+    makeAgentExec({ sessionId: 'sess-cat', callId: 'cat-hit-1' }),
+  );
+  assert.equal(hitMeal.ok, true);
+  assert.equal(hitMeal.statusCode, 202);
+  assert.equal(calls.length, 0);
+
+  const hitDrink = await tools.body_act.execute(
+    { type: 'drink', description: '白水' },
+    makeAgentExec({ sessionId: 'sess-cat', callId: 'cat-hit-2' }),
+  );
+  assert.equal(hitDrink.ok, true);
+  assert.equal(hitDrink.statusCode, 202);
+  assert.equal(calls.length, 0);
+
+  // Explicit unknown presetId fails explicitly (404) without calling LLM.
+  const badPreset = await tools.body_act.execute(
+    { type: 'eat', presetId: 'nonexistent_breakfast' },
+    makeAgentExec({ sessionId: 'sess-cat', callId: 'cat-bad-preset' }),
+  );
+  assert.equal(badPreset.ok, false);
+  assert.equal(badPreset.statusCode, 404);
+  assert.equal(calls.length, 0);
+
+  // 2. Unmatched description misses catalog and preserves existing LLM translation path.
+  const missRes = await tools.body_act.execute(
+    { type: 'eat', description: '吃了一碗红烧牛肉面', carbohydrateG: 62 },
+    makeAgentExec({ sessionId: 'sess-cat', callId: 'cat-miss-llm' }),
+  );
+  assert.equal(missRes.ok, true);
+  assert.equal(missRes.statusCode, 202);
+  assert.equal(calls.length, 1);
+
+  const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+  const llmAction = saved.actions[missRes.receipt.id].action;
+  assert.equal(llmAction.recordedNutrition.source, 'llm');
+  assert.equal(llmAction.recordedNutrition.fields.carbohydrateG.status, 'known');
+  assert.equal(llmAction.recordedNutrition.fields.energyKcal.status, 'estimated');
+  assert.equal(llmAction.recordedNutrition.fields.fatG.status, 'unknown');
+  assert.equal(llmAction.recordedNutrition.fields.fatG.value, null);
+  assert.equal(llmAction.recordedNutrition.fields.lactoseG.status, 'unknown');
+  assert.equal(llmAction.recordedNutrition.fields.lactoseG.value, null);
+  assert.equal(llmAction.recordedNutrition.fields.caffeineMg.status, 'unknown');
+  assert.equal(llmAction.recordedNutrition.fields.caffeineMg.value, null);
+
+  // 3. Without ctx.llm, catalog hits still succeed while misses fail explicitly with 503 (never fabricating values).
+  const noLlmEnv = await startBodyEnv(t, { llm: null });
+  const offlineHit = await noLlmEnv.tools.body_act.execute(
+    { type: 'eat', description: '无乳糖奶早餐' },
+    makeAgentExec({ sessionId: 'sess-nollm', callId: 'offline-hit' }),
+  );
+  assert.equal(offlineHit.ok, true);
+  assert.equal(offlineHit.statusCode, 202);
+
+  const offlineMiss = await noLlmEnv.tools.body_act.execute(
+    { type: 'eat', description: '吃了一碗红烧牛肉面' },
+    makeAgentExec({ sessionId: 'sess-nollm', callId: 'offline-miss' }),
+  );
+  assert.equal(offlineMiss.ok, false);
+  assert.equal(offlineMiss.statusCode, 503);
+});

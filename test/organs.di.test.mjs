@@ -371,7 +371,7 @@ test('body_act and body_state keep their shapes under a DI manifest', async (t) 
   const { gateway, tools } = await startBody(t, {
     swaps: { [normalAdhPath]: centralAdhPath, [normalKidneyPath]: centralKidneyPath },
   });
-  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
     ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'wear_layer'],

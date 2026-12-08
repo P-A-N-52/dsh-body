@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { readManifest } from '../gateway/config.js';
+import { getFullIntakeExposureSpecs } from '../lib/food-catalog.js';
 import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 import { buildActionPayload, buildBodyFeelingsSummary, createBodyTools, registerBodyTools } from '../tools.js';
 
@@ -144,7 +145,7 @@ test('body_act queues carbohydrateG unchanged and does not add it when omitted',
 
 test('body_act accepts optional explicit fatG without changing the stated energy', async (t) => {
   const { tools, statePath } = await startBody(t);
-  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.equal(tools.body_act.parameters.properties.fatG.type, 'number');
   const inputs = [
     { type: 'eat', volumeMl: 120, energyKcal: 250, mealKind: 'solid', fatG: 12 },
@@ -934,7 +935,7 @@ test('tool definitions expose JSON Schema and register through ctx.effect', () =
     unbindSession: async () => ({}),
   };
   const tools = createBodyTools(gateway);
-  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_state']);
+  assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
 
   assert.deepEqual(tools.body_act.parameters.required, ['type']);
   assert.deepEqual(
@@ -1002,12 +1003,13 @@ test('tool definitions expose JSON Schema and register through ctx.effect', () =
     },
   };
   const registeredTools = registerBodyTools(ctx, gateway);
-  assert.deepEqual(Object.keys(registeredTools).sort(), ['body_act', 'body_bind', 'body_state']);
-  assert.deepEqual(registered.map((definition) => definition.name), ['body_act', 'body_state', 'body_bind']);
+  assert.deepEqual(Object.keys(registeredTools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
+  assert.deepEqual(registered.map((definition) => definition.name), ['body_act', 'body_state', 'body_bind', 'body_intake']);
   assert.equal(registered[0], registeredTools.body_act);
   assert.equal(registered[1], registeredTools.body_state);
   assert.equal(registered[2], registeredTools.body_bind);
-  assert.equal(disposers.length, 3);
+  assert.equal(registered[3], registeredTools.body_intake);
+  assert.equal(disposers.length, 4);
 });
 
 test('body_state ignores prototype property names and unknown areas cleanly', async (t) => {
@@ -1411,4 +1413,114 @@ test('body_state focus redaction and feelings follow the per-category switches',
   assert.equal(blockedSex.ok, false);
   assert.equal(blockedSex.statusCode, 400);
   assert.equal(blockedSex.receipt.error, 'NSFW actions are disabled for this body (nsfwLactation is false)');
+});
+
+test('body_intake progressive disclosure reduces default exposure, resolves helper specs on demand, rejects unknown/mutating calls, and keeps body_act permissions intact', async (t) => {
+  const { tools, gateway } = await startBody(t, { requireBinding: true });
+
+  // 1. Default exposure omits full sub-function table and is substantially smaller than upfront exposure.
+  const defaultExposure = JSON.stringify({
+    name: tools.body_intake.name,
+    description: tools.body_intake.description,
+    parameters: tools.body_intake.parameters,
+  });
+  const fullSpecs = getFullIntakeExposureSpecs();
+  const fullExposure = JSON.stringify(fullSpecs);
+  assert.ok(
+    defaultExposure.length < fullExposure.length * 0.5,
+    `default exposure (${defaultExposure.length}) should be <50% of full sub-function table (${fullExposure.length})`,
+  );
+  for (const spec of fullSpecs) {
+    assert.equal(
+      defaultExposure.includes(spec.name),
+      false,
+      `default body_intake schema must not expose sub-function name "${spec.name}"`,
+    );
+  }
+
+  // 2. On-demand list & describe return function name, parameter schema, and one concrete example.
+  const listed = await tools.body_intake.execute({});
+  assert.equal(listed.ok, true);
+  assert.equal(listed.statusCode, 200);
+  assert.deepEqual(
+    listed.functions.map((fn) => fn.name),
+    ['list_food_presets', 'get_food_preset', 'resolve_meal_preset', 'submit_preset_intake'],
+  );
+  for (const fn of listed.functions) {
+    assert.equal(Object.hasOwn(fn, 'parameters'), false);
+    assert.equal(Object.hasOwn(fn, 'example'), false);
+  }
+
+  const filtered = await tools.body_intake.execute({ query: 'drink' });
+  assert.equal(filtered.ok, true);
+  assert.ok(filtered.functions.some((fn) => fn.name === 'resolve_meal_preset'));
+
+  const described = await tools.body_intake.execute({ name: 'resolve_meal_preset' });
+  assert.equal(described.ok, true);
+  assert.equal(described.statusCode, 200);
+  assert.equal(described.name, 'resolve_meal_preset');
+  assert.equal(described.readOnly, true);
+  assert.equal(described.executeVia, 'body_intake');
+  assert.ok(described.parameters?.properties?.portionScale);
+  assert.ok(described.parameters?.properties?.drinkId);
+  assert.equal(described.example?.tool, 'body_intake');
+
+  const submitSpec = await tools.body_intake.execute({ action: 'describe', name: 'submit_preset_intake' });
+  assert.equal(submitSpec.ok, true);
+  assert.equal(submitSpec.readOnly, false);
+  assert.equal(submitSpec.executeVia, 'body_act');
+  assert.equal(submitSpec.example?.tool, 'body_act');
+
+  // 3. Read-only invoke works without mutating body state.
+  const preview = await tools.body_intake.execute({
+    action: 'invoke',
+    name: 'resolve_meal_preset',
+    input: { presetId: 'breakfast_regular_milk', portionScale: 0.5, drinkId: 'plain_water_250ml' },
+  });
+  assert.equal(preview.ok, true);
+  assert.equal(preview.statusCode, 200);
+  assert.equal(preview.result.actions.length, 2);
+  assert.equal(gateway.getState().parts.stomach.volumeMl, 0);
+
+  // 4. Unknown function (including prototype keys) returns explicit 404; mutating function cannot run via body_intake.
+  for (const unknownName of ['nonexistent_helper', '__proto__', 'toString', 'constructor']) {
+    const unknownRes = await tools.body_intake.execute({ name: unknownName });
+    assert.equal(unknownRes.ok, false);
+    assert.equal(unknownRes.statusCode, 404);
+    assert.equal(unknownRes.unknownFunction, unknownName);
+    assert.ok(Array.isArray(unknownRes.availableFunctions) && unknownRes.availableFunctions.length === 4);
+  }
+  const deniedMutate = await tools.body_intake.execute({
+    action: 'invoke',
+    name: 'submit_preset_intake',
+    input: { type: 'eat', presetId: 'breakfast_regular_milk' },
+  });
+  assert.equal(deniedMutate.ok, false);
+  assert.equal(deniedMutate.statusCode, 403);
+  assert.equal(deniedMutate.executeVia, 'body_act');
+
+  // 5. Execution permissions and old invocation names on body_act stay unchanged (dormant body still rejects preset calls with 409).
+  const dormantPreset = await tools.body_act.execute(
+    { type: 'eat', presetId: 'breakfast_regular_milk' },
+    fakeExec({ sessionId: 'sess-dormant', callId: 'dormant-preset' }),
+  );
+  assert.equal(dormantPreset.ok, false);
+  assert.equal(dormantPreset.statusCode, 409);
+
+  const bound = await tools.body_bind.execute({ action: 'bind' }, fakeExec({ sessionId: 'sess-owner' }));
+  assert.equal(bound.ok, true);
+
+  const otherSessionPreset = await tools.body_act.execute(
+    { type: 'eat', presetId: 'breakfast_regular_milk' },
+    fakeExec({ sessionId: 'sess-intruder', callId: 'intruder-preset' }),
+  );
+  assert.equal(otherSessionPreset.ok, false);
+  assert.equal(otherSessionPreset.statusCode, 403);
+
+  const ownerPreset = await tools.body_act.execute(
+    { type: 'eat', presetId: 'breakfast_regular_milk' },
+    fakeExec({ sessionId: 'sess-owner', callId: 'owner-preset' }),
+  );
+  assert.equal(ownerPreset.ok, true);
+  assert.equal(ownerPreset.statusCode, 202);
 });

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "breakfast-regular-milk",
+  "source": "catalog:2026-12-08.1",
+  "note": "同一早餐普通全脂奶对照样例（08:00+08:00）：使用版本化套餐 breakfast_regular_milk，主食 eat 与牛奶 drink 分开结算，记录乳糖 12.4 g（known），现有体液/胃肠/睡眠算法不变。",
+  "startTime": "2026-12-08T08:00:00+08:00",
+  "timezone": "+08:00",
+  "protocol": {
+    "fasted": true,
+    "actions": [
+      {
+        "atMin": 0,
+        "type": "eat",
+        "presetId": "breakfast_regular_milk",
+        "portionScale": 1
+      }
+    ]
+  },
+  "baseline": {},
+  "observe": {
+    "atMin": [0, 5, 10, 15, 30, 60],
+    "signals": [
+      "stomach.volumeMl",
+      "stomach.energyKcal",
+      "stomach.waterVolumeMl",
+      "stomach.carbohydrateG",
+      "smallIntestine.absorbedWaterMl",
+      "smallIntestine.absorbedCarbohydrateG",
+      "bodyFluid.waterVolumeMl",
+      "pineal.melatoninRelative",
+      "sleep.sleepPressureMm",
+      "interoception.hunger",
+      "interoception.fullness",
+      "interoception.sleepinessMm"
+    ]
+  },
+  "expected": {}
+}
