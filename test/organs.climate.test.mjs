@@ -185,6 +185,15 @@ test('old climate saves fill only missing keys with the specified override prece
         garmentOtherEvaporatedG: 0,
       },
       moistureConfig: null,
+      shower: {
+        active: false,
+        startedAtSimSec: null,
+        endedAtSimSec: null,
+        elapsedMin: 0,
+        endReason: null,
+        skinWet: false,
+        wetZones: [],
+      },
     };
     assert.deepEqual(parts(body), {
       ...preserved, climate: expected, clothing: { ...clothingDefaults, ...savedParts.clothing },

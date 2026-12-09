@@ -16,6 +16,7 @@
 | `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
 | `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本（未配置 `moistureConfig` 时保持全 `0`） |
 | `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |
+| `clothing.shower` | `wardrobe(start_shower/end_shower)` | `{ active: false, startedAtSimSec: null, endedAtSimSec: null, elapsedMin: 0, endReason: null, skinWet: false, wetZones: [] }` | 最小淋浴持续过程状态（仅室内、离床、清醒且已显式脱衣可开始；不设时长/倒计时/自动停止，经 `io.dt` 推进，`end_shower` 或合理打断只结算一次，擦干复用 `wipe_skin`） |
 
 兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。衣柜 v0.1 湿度数据流与 Raccuglia 2018 独立对照边界见[衣柜 v0.1 说明](../../docs/2026-12-09-wardrobe-v01-and-moisture.md)；可选室外天气、自然晾干、潮湿时长与 ISO 9920 保暖层兼容接口及数据缺口见[第五批说明](../../docs/2026-12-09-weather-drying-odor-and-thermal-layers.md)。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
 

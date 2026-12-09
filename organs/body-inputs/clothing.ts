@@ -1,4 +1,11 @@
+import { validateBedAcEnvironmentAction } from '../../lib/bed-ac.js';
 import { loadParameters, requireParameter } from '../../lib/parameters.js';
+import {
+  cloneShowerState,
+  createDefaultShowerState,
+  resolveShowerZones,
+  validateShowerWardrobeAction,
+} from '../../lib/shower.js';
 import {
   GARMENT_DRYING_CONTEXTS,
   GARMENT_LOCATIONS,
@@ -82,6 +89,24 @@ type MoistureConfig = {
   outdoorRainCatchGPerMmPerMin: DesignRainCatch | null;
 };
 
+type ShowerEndReason =
+  | 'manual_stop'
+  | 'interrupted_sleep'
+  | 'interrupted_bed'
+  | 'interrupted_outdoor'
+  | 'interrupted_exercise'
+  | 'interrupted_wear';
+
+type ShowerState = {
+  active: boolean;
+  startedAtSimSec: number | null;
+  endedAtSimSec: number | null;
+  elapsedMin: number;
+  endReason: ShowerEndReason | null;
+  skinWet: boolean;
+  wetZones: string[];
+};
+
 type ClothingState = {
   wornLayerIds: string[];
   wardrobe: Record<string, GarmentInstance>;
@@ -91,6 +116,7 @@ type ClothingState = {
   };
   moistureLedger: MoistureLedger;
   moistureConfig: MoistureConfig | null;
+  shower: ShowerState;
 };
 
 function emptyLedger(): MoistureLedger {
@@ -122,6 +148,7 @@ export const initialState: ClothingState = {
   },
   moistureLedger: emptyLedger(),
   moistureConfig: null,
+  shower: createDefaultShowerState() as ShowerState,
 };
 
 export const fields = {
@@ -130,6 +157,7 @@ export const fields = {
   skinSurface: { unit: 'record', mode: 'absolute' },
   moistureLedger: { unit: 'g', mode: 'absolute' },
   moistureConfig: { unit: 'record', mode: 'absolute' },
+  shower: { unit: 'record', mode: 'absolute' },
 };
 
 type ClimateSnapshot = {
@@ -143,14 +171,26 @@ type ClimateSnapshot = {
     precipitationMm?: unknown;
     stale?: unknown;
   }> | null;
+  exposure?: Readonly<{
+    environment?: unknown;
+    rainSheltered?: unknown;
+  }> | null;
+  bed?: Readonly<{
+    inBed?: unknown;
+  }> | null;
 };
 
 type IO = {
   read(id: 'clothing'): Readonly<Partial<ClothingState>> | undefined;
   read(id: 'skin'): Readonly<{ sweatVolumeMl?: unknown }> | undefined;
   read(id: 'climate'): Readonly<ClimateSnapshot> | undefined;
+  read(id: 'sleep'): Readonly<{ sleeping?: unknown }> | undefined;
   readonly actions: readonly Readonly<Record<string, unknown>>[];
   readonly dt?: number;
+  readonly simulatedSeconds?: number;
+  readonly suppressNotifications?: boolean;
+  readonly boundSessionId?: string | null;
+  notify?(notification: { mode: 'context' | 'wake'; sessionId: string; text: string }): void;
   write(next: ClothingState): void;
 };
 
@@ -465,6 +505,28 @@ function hasValidOutdoorWeather(climate: Readonly<ClimateSnapshot> | undefined):
     && typeof out.relativeHumidity2mPct === 'number' && Number.isFinite(out.relativeHumidity2mPct);
 }
 
+function hasAnyWornGarment(
+  worn: ReadonlySet<string>,
+  wardrobe: Readonly<Record<string, GarmentInstance>>,
+): boolean {
+  if (worn.size > 0) return true;
+  for (const item of Object.values(wardrobe)) {
+    if (item.location === 'worn') return true;
+  }
+  return false;
+}
+
+function isValidExerciseAction(action: Readonly<Record<string, unknown>>): boolean {
+  return action.type === 'exercise'
+    && typeof action.intensity === 'number'
+    && Number.isFinite(action.intensity)
+    && action.intensity > 0
+    && action.intensity <= 1
+    && typeof action.durationMin === 'number'
+    && Number.isFinite(action.durationMin)
+    && action.durationMin > 0;
+}
+
 export function heartbeat(io: IO): void {
   const prev = io.read(id);
   const worn = new Set(prev?.wornLayerIds ?? initialState.wornLayerIds);
@@ -472,8 +534,28 @@ export function heartbeat(io: IO): void {
   const skinSurface = cloneSkinSurface(prev?.skinSurface);
   const moistureLedger = cloneLedger(prev?.moistureLedger);
   let moistureConfig = normalizeMoistureConfig(prev?.moistureConfig);
+  const shower = cloneShowerState(prev?.shower) as ShowerState;
   const dtMin = typeof io.dt === 'number' && Number.isFinite(io.dt) && io.dt > 0 ? io.dt / 60 : 1;
+  const simSec = typeof io.simulatedSeconds === 'number' && Number.isFinite(io.simulatedSeconds) && io.simulatedSeconds >= 0
+    ? io.simulatedSeconds
+    : null;
+  const climateSnapshot = io.read('climate');
+  const sleepSnapshot = io.read('sleep');
+  let roundIndoor = (climateSnapshot?.exposure?.environment ?? 'indoor') === 'indoor';
+  let roundInBed = climateSnapshot?.bed?.inBed === true;
+  let roundSleeping = sleepSnapshot?.sleeping === true;
+  const wasShowerActive = shower.active;
+  let startedSweatClearedG = 0;
   let changed = false;
+
+  function settleShowerEnd(reason: ShowerEndReason): boolean {
+    if (!shower.active) return false;
+    shower.active = false;
+    shower.endedAtSimSec = simSec;
+    shower.endReason = reason;
+    changed = true;
+    return true;
+  }
 
   // 1. Round-start paid sweat moisture flow (only when explicit design sweat transfer config is active).
   const rawSweatMl = io.read('skin')?.sweatVolumeMl;
@@ -489,10 +571,17 @@ export function heartbeat(io: IO): void {
 
     // Pick worn base-first garments covering each zone (ordered by instance insertion).
     const wornGarments = Object.values(wardrobe).filter((item) => item.location === 'worn');
+    const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
 
     for (const [zone, weight] of Object.entries(moistureConfig.zoneWeights)) {
       const zoneInG = coveredSweatG * weight;
       if (zoneInG <= 0) continue;
+      // During an active shower, new sweat on showered skin zones is rinsed away immediately
+      // into sweatClearedG without accumulating on skin or fabricating extra rinse water.
+      if (showerWetZoneSet?.has(zone)) {
+        moistureLedger.sweatClearedG += zoneInG;
+        continue;
+      }
       const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
       skinZone.sweatG += zoneInG;
 
@@ -532,7 +621,6 @@ export function heartbeat(io: IO): void {
   //    Auto-deduction happens ONLY when an explicit design-labeled rate applies and the required
   //    environment is known; uncalibrated fabrics/environments stay unknown (0 deduction) without
   //    fabricating drying times, humidity multipliers, or odor thresholds.
-  const climateSnapshot = io.read('climate');
   for (const garment of Object.values(wardrobe)) {
     const before = garmentWaterTotals(garment);
 
@@ -628,9 +716,52 @@ export function heartbeat(io: IO): void {
     }
   }
 
-  // 3. Process actions (preserve legacy layerId behavior; support instanceId and wardrobe ops).
+  // 3. Ongoing shower elapsed progression via Gateway's single io.dt clock (no countdown or auto-stop).
+  if (wasShowerActive) {
+    shower.elapsedMin += dtMin;
+    changed = true;
+  }
+
+  // 4. Process actions (preserve legacy layerId behavior; support instanceId, wardrobe ops, and shower).
   for (const action of io.actions) {
     const type = action?.type;
+
+    if (type === 'set_environment') {
+      const envOp = action.op;
+      if (envOp === 'set_exposure') {
+        if (action.environment === 'outdoor_sheltered' || action.environment === 'outdoor_exposed') {
+          roundIndoor = false;
+          roundInBed = false;
+          settleShowerEnd('interrupted_outdoor');
+        } else if (action.environment === 'indoor') {
+          roundIndoor = true;
+        }
+      } else if (envOp === 'enter_bed') {
+        if (roundIndoor && validateBedAcEnvironmentAction(action) === null) {
+          roundInBed = true;
+          settleShowerEnd('interrupted_bed');
+        }
+      } else if (envOp === 'leave_bed') {
+        roundInBed = false;
+      }
+      continue;
+    }
+
+    if (type === 'sleep') {
+      roundSleeping = true;
+      settleShowerEnd('interrupted_sleep');
+      continue;
+    }
+
+    if (type === 'wake_up') {
+      roundSleeping = false;
+      continue;
+    }
+
+    if (isValidExerciseAction(action)) {
+      settleShowerEnd('interrupted_exercise');
+      continue;
+    }
 
     if (type === 'wear_layer') {
       if (isSafeKey(action.instanceId)) {
@@ -641,17 +772,20 @@ export function heartbeat(io: IO): void {
           garment.dryingContext = null;
           garment.dryingRateStatus = 'not_drying';
           if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
+          settleShowerEnd('interrupted_wear');
           changed = true;
         }
         const tpl = getGarmentTemplate(garment.templateId);
         if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId) && !worn.has(tpl.thermalLayerId)) {
           worn.add(tpl.thermalLayerId);
+          settleShowerEnd('interrupted_wear');
           changed = true;
         }
         continue;
       }
       if (typeof action.layerId === 'string' && layers.has(action.layerId) && !worn.has(action.layerId)) {
         worn.add(action.layerId);
+        settleShowerEnd('interrupted_wear');
         changed = true;
       }
       continue;
@@ -724,6 +858,7 @@ export function heartbeat(io: IO): void {
       if (location === 'worn') {
         const tpl = getGarmentTemplate(created.templateId);
         if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId)) worn.add(tpl.thermalLayerId);
+        settleShowerEnd('interrupted_wear');
       }
       changed = true;
       continue;
@@ -737,11 +872,13 @@ export function heartbeat(io: IO): void {
         garment.dryingContext = null;
         garment.dryingRateStatus = 'not_drying';
         if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
+        settleShowerEnd('interrupted_wear');
         changed = true;
       }
       const tpl = getGarmentTemplate(garment.templateId);
       if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId) && !worn.has(tpl.thermalLayerId)) {
         worn.add(tpl.thermalLayerId);
+        settleShowerEnd('interrupted_wear');
         changed = true;
       }
       continue;
@@ -848,7 +985,59 @@ export function heartbeat(io: IO): void {
       continue;
     }
 
+    if (op === 'start_shower') {
+      if (validateShowerWardrobeAction(action) !== null) continue;
+      if (shower.active) continue;
+      if (!roundIndoor || roundInBed || roundSleeping) continue;
+      if (hasAnyWornGarment(worn, wardrobe)) continue;
+
+      const zones = resolveShowerZones(action.zones);
+      if (!zones) continue;
+      const explicitRinseWaterG = Object.hasOwn(action, 'rinseWaterG') && action.rinseWaterG !== undefined
+        ? finiteNonNeg(action.rinseWaterG)
+        : null;
+      const perZone = explicitRinseWaterG !== null && explicitRinseWaterG > 0 && zones.length > 0
+        ? explicitRinseWaterG / zones.length
+        : 0;
+
+      let clearedOnStart = 0;
+      for (const zone of zones) {
+        const existing = skinSurface.zones[zone];
+        if (existing && existing.sweatG > 0) {
+          clearedOnStart += existing.sweatG;
+          moistureLedger.sweatClearedG += existing.sweatG;
+          existing.sweatG = 0;
+        }
+        if (perZone > 0) {
+          const z = existing ?? createEmptyZoneWater();
+          z.rinseG += perZone;
+          skinSurface.zones[zone] = z;
+        }
+      }
+      if (explicitRinseWaterG !== null && explicitRinseWaterG > 0) {
+        moistureLedger.rinseAddedToSkinG += explicitRinseWaterG;
+      }
+      startedSweatClearedG = clearedOnStart;
+
+      shower.active = true;
+      shower.startedAtSimSec = simSec;
+      shower.endedAtSimSec = null;
+      shower.elapsedMin = 0;
+      shower.endReason = null;
+      shower.skinWet = true;
+      shower.wetZones = [...zones];
+      changed = true;
+      continue;
+    }
+
+    if (op === 'end_shower') {
+      if (validateShowerWardrobeAction(action) !== null) continue;
+      settleShowerEnd('manual_stop');
+      continue;
+    }
+
     if (op === 'wipe_skin') {
+      if (shower.active) continue;
       const zones = selectZones(action.zones, Object.keys(skinSurface.zones));
       for (const zone of zones) {
         const z = skinSurface.zones[zone];
@@ -860,6 +1049,21 @@ export function heartbeat(io: IO): void {
         z.otherG = 0;
         changed = true;
       }
+      if (shower.skinWet || shower.wetZones.length > 0) {
+        if (action.zones === undefined) {
+          shower.wetZones = [];
+          shower.skinWet = false;
+          changed = true;
+        } else {
+          const wipedSet = new Set(selectZones(action.zones, GARMENT_ZONES));
+          const remaining = shower.wetZones.filter((z) => !wipedSet.has(z));
+          if (remaining.length !== shower.wetZones.length) {
+            shower.wetZones = remaining;
+            shower.skinWet = remaining.length > 0;
+            changed = true;
+          }
+        }
+      }
       continue;
     }
 
@@ -869,6 +1073,23 @@ export function heartbeat(io: IO): void {
     }
   }
 
+  if (
+    !wasShowerActive
+    && shower.active
+    && typeof io.boundSessionId === 'string'
+    && io.boundSessionId
+    && !io.suppressNotifications
+    && typeof io.notify === 'function'
+  ) {
+    io.notify({
+      mode: 'context',
+      sessionId: io.boundSessionId,
+      text: startedSweatClearedG > 0.1
+        ? '身体感受：水流淋湿皮肤，身上的汗湿已经冲掉，正在洗澡。'
+        : '身体感受：水流淋在身上，皮肤已经湿润，正在洗澡。',
+    });
+  }
+
   if (changed) {
     io.write({
       wornLayerIds: [...worn],
@@ -876,6 +1097,7 @@ export function heartbeat(io: IO): void {
       skinSurface,
       moistureLedger,
       moistureConfig,
+      shower,
     });
   }
 }

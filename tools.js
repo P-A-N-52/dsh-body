@@ -25,6 +25,14 @@ import {
   listWardrobeOps,
   validateBedAcEnvironmentAction,
 } from './lib/bed-ac.js';
+import {
+  cloneShowerState,
+  formatShowerQualitativeDetail,
+  formatShowerShortLine,
+  formatShowerWetZonesLabel,
+  inspectWardrobeState,
+  validateShowerWardrobeAction,
+} from './lib/shower.js';
 import { resolveCurrentlyWornDisplayNames, summarizeWardrobe } from './lib/wardrobe.js';
 import { containsRawIpFieldOrValue } from './lib/weather.js';
 import {
@@ -140,6 +148,9 @@ const FOCUS_AREA_ALIASES = new Map([
   ['ac', 'ac'],
   ['aircon', 'ac'],
   ['climate', 'ac'],
+  ['shower', 'shower'],
+  ['洗澡', 'shower'],
+  ['淋浴', 'shower'],
   ['sleep', 'sleep'],
   ['sleepiness', 'sleep'],
   ['pineal', 'sleep'],
@@ -361,6 +372,8 @@ function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwL
   }
   const bedAcInvalid = validateBedAcEnvironmentAction(args);
   if (bedAcInvalid !== null) return bedAcInvalid;
+  const showerInvalid = validateShowerWardrobeAction(args);
+  if (showerInvalid !== null) return showerInvalid;
   return validateStructuredAction(args, extraActionTypes, { nsfwSexual, nsfwLactation });
 }
 
@@ -758,10 +771,14 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       if (wornTotalG >= 2) {
         const areaText = formatZones(Array.from(byZone.entries(), ([zone, total]) => ({ zone, total })));
         const level = wornTotalG >= 75 ? 'strong' : wornTotalG >= 25 ? 'marked' : 'mild';
-        if (wornRinseG > 0 && wornSweatG <= 0.1) {
+        if (wornSweatG <= 0.1 && wornRinseG <= 0.1 && wornOtherG > 0) {
+          push('clothing', level, `${areaText}的衣物被外部水气打湿，贴着发凉，并非出汗。`);
+        } else if (wornRinseG > 0 && wornSweatG <= 0.1) {
           push('clothing', level, `${areaText}贴身衣物带着清洗后的清水湿意，并非出汗。`);
         } else if (wornSweatG > 0 && wornRinseG > 0.1) {
           push('clothing', level, `${areaText}的衣物潮湿发凉，混有汗湿与冲洗残留的水气。`);
+        } else if (wornSweatG > 0 && wornOtherG > 0.1) {
+          push('clothing', level, `${areaText}的衣物潮湿发凉，混有汗湿与外部水气。`);
         } else if (level === 'strong') {
           push('clothing', 'strong', `${areaText}的衣物被汗水浸透贴在身上，沉甸甸地发凉。`);
         } else if (level === 'marked') {
@@ -772,24 +789,50 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       }
     }
 
+    const showerState = cloneShowerState(clothingPart.shower);
     const skinZones = isPlainRecord(clothingPart.skinSurface?.zones) ? clothingPart.skinSurface.zones : null;
+    let skinSweatG = 0;
+    let skinRinseG = 0;
+    const skinSweatByZone = [];
+    const skinRinseByZone = [];
     if (skinZones) {
-      let skinSweatG = 0;
-      let skinRinseG = 0;
-      const skinByZone = [];
       for (const [zone, zw] of Object.entries(skinZones)) {
         if (!isPlainRecord(zw)) continue;
         const s = readNum(zw, 'sweatG') ?? 0;
         const r = readNum(zw, 'rinseG') ?? 0;
         skinSweatG += s;
         skinRinseG += r;
-        skinByZone.push({ zone, total: s + r });
+        if (s > 0) skinSweatByZone.push({ zone, total: s });
+        if (r > 0) skinRinseByZone.push({ zone, total: r });
       }
-      if (skinRinseG >= 1 && skinSweatG < 1) {
-        const areaText = formatZones(skinByZone);
-        push('temperature', skinRinseG >= 15 ? 'marked' : 'mild', `${areaText}皮肤表面留着冲洗后的清水湿意。`);
+    }
+    if (showerState.active) {
+      push('temperature', 'mild', '水流持续淋在身上，皮肤湿润着。');
+    } else {
+      const hasSkinRinseWet = skinRinseG >= 1 || showerState.skinWet;
+      if (hasSkinRinseWet && skinSweatG >= 1) {
+        const combined = [...skinRinseByZone, ...skinSweatByZone];
+        const areaText = combined.length > 0
+          ? formatZones(combined)
+          : formatShowerWetZonesLabel(showerState.wetZones, ZONE_LABELS);
+        push(
+          'temperature',
+          Math.max(skinRinseG, skinSweatG) >= 15 ? 'marked' : 'mild',
+          `${areaText}皮肤表面还湿着，混有冲洗后的清水与未擦干的汗湿。`,
+        );
+      } else if (hasSkinRinseWet) {
+        const areaText = skinRinseG >= 1
+          ? formatZones(skinRinseByZone)
+          : formatShowerWetZonesLabel(showerState.wetZones, ZONE_LABELS);
+        push(
+          'temperature',
+          skinRinseG >= 15 ? 'marked' : 'mild',
+          skinRinseG >= 1
+            ? `${areaText}皮肤表面留着冲洗后的清水湿意。`
+            : `${areaText}皮肤还湿着，留着冲洗后的清水湿意。`,
+        );
       } else if (skinSweatG >= 1 && sweatBand === 0) {
-        const areaText = formatZones(skinByZone);
+        const areaText = formatZones(skinSweatByZone);
         push('temperature', skinSweatG >= 15 ? 'marked' : 'mild', `${areaText}皮肤表面仍残留着未擦干的汗湿。`);
       }
     }
@@ -1022,6 +1065,7 @@ function steadyMessageForArea(area, { sleeping, exercising, nsfwSexualEnabled, n
     case 'clothing': return '身上的衣物干爽贴合，没有潮湿不适。';
     case 'bed': return '当前不在床上。';
     case 'ac': return '虚拟空调当前处于关闭状态。';
+    case 'shower': return '当前未在洗澡，皮肤干爽。';
     case 'sleep': return sleeping ? '正安稳睡着。' : '头脑清醒，眼下不困。';
     case 'activity':
       return exercising ? '身子正在活动着。' : '身子正歇着，没在费力活动。';
@@ -1140,6 +1184,7 @@ export function buildBodyFeelingsSummary(
       wardrobe: clothingPart.wardrobe,
     })
     : [];
+  const showerShortLine = clothingPart ? formatShowerShortLine(clothingPart.shower) : null;
   const bedShortLine = climatePart ? formatBedShortLine(climatePart.bed) : null;
   const acShortLine = climatePart ? formatAcShortLine(climatePart.ac) : null;
   const withWearingLine = (baseSummary) => (
@@ -1150,6 +1195,7 @@ export function buildBodyFeelingsSummary(
   const withDefaultShortLines = (baseSummary) => {
     const lines = [baseSummary];
     if (wearing.length > 0) lines.push(`穿着：${wearing.join('、')}`);
+    if (showerShortLine) lines.push(showerShortLine);
     if (bedShortLine) lines.push(bedShortLine);
     if (acShortLine) lines.push(acShortLine);
     return lines.length > 1
@@ -1168,6 +1214,24 @@ export function buildBodyFeelingsSummary(
       feelings,
       summary: withDefaultShortLines(baseSummary),
       ...(wearing.length > 0 ? { wearing } : {}),
+    };
+  }
+
+  if (mappedArea === 'shower') {
+    const showerState = cloneShowerState(clothingPart?.shower);
+    const showerText = sanitizeNoDigits(
+      formatShowerQualitativeDetail(clothingPart?.shower, clothingPart?.skinSurface),
+      '当前未在洗澡，皮肤干爽。',
+    );
+    const skinRinseG = isPlainRecord(clothingPart?.skinSurface?.zones)
+      ? Object.values(clothingPart.skinSurface.zones).reduce((s, z) => s + (readNum(z, 'rinseG') ?? 0), 0)
+      : 0;
+    const isWetOrActive = showerState.active || showerState.skinWet || skinRinseG >= 1;
+    return {
+      status,
+      focus: resolvedFocus,
+      feelings: [{ area: 'shower', level: isWetOrActive ? 'mild' : 'steady', feeling: showerText }],
+      summary: showerText,
     };
   }
 
@@ -1786,12 +1850,7 @@ export function createBodyTools(gateway, options = {}) {
         return {
           ok: true,
           statusCode: 200,
-          receipt: {
-            status: 'inspected',
-            domain: 'wardrobe',
-            wornLayerIds: Array.isArray(clothingState.wornLayerIds) ? [...clothingState.wornLayerIds] : [],
-            items: summarizeWardrobe(clothingState.wardrobe),
-          },
+          receipt: inspectWardrobeState(clothingState, summarizeWardrobe),
         };
       }
 
@@ -1863,8 +1922,8 @@ export function createBodyTools(gateway, options = {}) {
     name: 'body_state',
     description: 'Sense your current subjective qualitative bodily feelings without raw numbers or measurements. '
       + 'Pass part or focus (such as all, hunger, thirst, urinary, bowel, respiration, circulation, '
-      + 'temperature, clothing, bed, ac, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
-      + 'to focus on one sensation area, or omit it to sense the whole body. Default summary briefly includes currently worn clothes, in-bed/duvet status, and active AC when present. Actions still queued with 202 take effect in a later heartbeat.',
+      + 'temperature, clothing, shower, bed, ac, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
+      + 'to focus on one sensation area, or omit it to sense the whole body. Default summary briefly includes currently worn clothes, ongoing shower, in-bed/duvet status, and active AC when present. Actions still queued with 202 take effect in a later heartbeat.',
     parameters: {
       type: 'object',
       properties: {
