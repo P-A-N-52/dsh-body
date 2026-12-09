@@ -1,8 +1,31 @@
+import {
+  applyBedAcAction,
+  cloneAcState,
+  cloneBedState,
+  createDefaultAcState,
+  createDefaultBedState,
+} from '../../lib/bed-ac.js';
 import { sanitizeWeatherSnapshot } from '../../lib/weather.js';
 import { defaultClimate } from './climate-state.js';
 
 export const id = 'climate';
 export const actionTypes = ['set_environment'];
+
+type BedState = {
+  inBed: boolean;
+  duvetType: 'thin_duvet' | 'thick_duvet' | null;
+  coverage: 'none' | 'partial_legs' | 'full';
+  lastEvent: 'entered_bed' | 'left_bed' | 'covered' | 'pulled_back' | 'uncovered' | 'kicked_off' | 'changed_duvet' | null;
+  lastEventAtSimSec: number | null;
+};
+
+type AcState = {
+  on: boolean;
+  mode: 'cool' | 'heat' | 'fan' | 'dry' | 'auto' | null;
+  targetTemperatureC: number | null;
+  fanLevel: 'low' | 'medium' | 'high' | 'auto' | null;
+  timerMin: number | null;
+};
 
 type IndoorClimate = {
   airTemperatureC: number;
@@ -41,6 +64,8 @@ type ClimateState = {
   indoor: IndoorClimate | null;
   outdoor: OutdoorWeather | null;
   exposure: ExposureState;
+  bed: BedState;
+  ac: AcState;
 };
 
 export const initialState: ClimateState = {
@@ -51,6 +76,8 @@ export const initialState: ClimateState = {
     environment: 'indoor',
     rainSheltered: null,
   },
+  bed: createDefaultBedState() as BedState,
+  ac: createDefaultAcState() as AcState,
 };
 
 export const fields = {
@@ -59,11 +86,14 @@ export const fields = {
   indoor: { unit: 'record', mode: 'absolute' },
   outdoor: { unit: 'record', mode: 'absolute' },
   exposure: { unit: 'record', mode: 'absolute' },
+  bed: { unit: 'record', mode: 'absolute' },
+  ac: { unit: 'record', mode: 'absolute' },
 };
 
 type IO = {
   read(id: 'climate'): Readonly<Partial<ClimateState>> | undefined;
   readonly actions: readonly Readonly<Record<string, unknown>>[];
+  readonly simulatedSeconds?: number;
   readonly wallTimeMs?: number;
   write(next: ClimateState): void;
 };
@@ -140,6 +170,8 @@ export function heartbeat(io: IO): void {
   let indoor = cloneIndoor(prev?.indoor);
   let outdoor = sanitizeWeatherSnapshot(prev?.outdoor, { nowMs: io.wallTimeMs }) as OutdoorWeather | null;
   let exposure = cloneExposure(prev?.exposure);
+  let bed = cloneBedState(prev?.bed) as BedState;
+  let ac = cloneAcState(prev?.ac) as AcState;
   let changed = false;
 
   // Refresh staleness flag deterministically against simulation wallTimeMs when a TTL exists.
@@ -223,11 +255,39 @@ export function heartbeat(io: IO): void {
       if (env === 'indoor') {
         airTemperatureC = indoor.airTemperatureC;
         relativeHumidityPct = indoor.relativeHumidityPct;
-      } else if (outdoor !== null) {
-        airTemperatureC = outdoor.temperature2mC;
-        relativeHumidityPct = outdoor.relativeHumidity2mPct;
+      } else {
+        if (bed.inBed) {
+          bed = {
+            ...bed,
+            inBed: false,
+            coverage: 'none',
+            lastEvent: 'left_bed',
+            lastEventAtSimSec: typeof io.simulatedSeconds === 'number' && Number.isFinite(io.simulatedSeconds)
+              ? io.simulatedSeconds
+              : null,
+          };
+        }
+        if (outdoor !== null) {
+          airTemperatureC = outdoor.temperature2mC;
+          relativeHumidityPct = outdoor.relativeHumidity2mPct;
+        }
       }
       changed = true;
+      continue;
+    }
+
+    // Explicit bed, duvet, and virtual AC state/command ops (invalid inputs never write state;
+    // AC target temperature NEVER overwrites room airTemperatureC/indoor).
+    const bedAcResult = applyBedAcAction(bed, ac, action, {
+      simulatedSeconds: io.simulatedSeconds,
+      exposureEnvironment: exposure.environment,
+    });
+    if (bedAcResult.handled) {
+      if (bedAcResult.changed) {
+        bed = bedAcResult.bed as BedState;
+        ac = bedAcResult.ac as AcState;
+        changed = true;
+      }
       continue;
     }
 
@@ -254,6 +314,8 @@ export function heartbeat(io: IO): void {
       indoor,
       outdoor,
       exposure,
+      bed,
+      ac,
     });
   }
 }

@@ -13,6 +13,20 @@ const climateExtras = {
   indoor: null,
   outdoor: null,
   exposure: { environment: 'indoor', rainSheltered: null },
+  bed: {
+    inBed: false,
+    duvetType: null,
+    coverage: 'none',
+    lastEvent: null,
+    lastEventAtSimSec: null,
+  },
+  ac: {
+    on: false,
+    mode: null,
+    targetTemperatureC: null,
+    fanLevel: null,
+    timerMin: null,
+  },
 };
 const climateState = (airTemperatureC, relativeHumidityPct) => ({
   airTemperatureC, relativeHumidityPct, ...climateExtras,

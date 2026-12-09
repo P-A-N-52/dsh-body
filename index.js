@@ -100,6 +100,13 @@ function isSleepExemptTool(exec) {
     const args = exec?.arguments ?? exec?.args;
     const actionType = args?.type ?? args?.action;
     if (actionType === 'sleep' || actionType === 'wake_up') return true;
+    if ((actionType === 'set_environment' || actionType === 'wardrobe')
+      && (args?.op === 'describe' || args?.op === 'inspect')) {
+      return true;
+    }
+    if (actionType === 'set_environment' && args?.op === 'kick_off_duvet') {
+      return true;
+    }
   }
   return false;
 }

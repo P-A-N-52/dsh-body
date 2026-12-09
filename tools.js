@@ -13,7 +13,19 @@ import {
   listIntakeFunctions,
   resolveCatalogIntake,
 } from './lib/food-catalog.js';
-import { resolveCurrentlyWornDisplayNames } from './lib/wardrobe.js';
+import {
+  describeEnvironmentOp,
+  describeWardrobeOp,
+  formatAcQualitativeDetail,
+  formatAcShortLine,
+  formatBedQualitativeDetail,
+  formatBedShortLine,
+  inspectBedAcState,
+  listEnvironmentOps,
+  listWardrobeOps,
+  validateBedAcEnvironmentAction,
+} from './lib/bed-ac.js';
+import { resolveCurrentlyWornDisplayNames, summarizeWardrobe } from './lib/wardrobe.js';
 import { containsRawIpFieldOrValue } from './lib/weather.js';
 import {
   BASE_ACTION_TYPES,
@@ -122,6 +134,12 @@ const FOCUS_AREA_ALIASES = new Map([
   ['clothing', 'clothing'],
   ['clothes', 'clothing'],
   ['wardrobe', 'clothing'],
+  ['bed', 'bed'],
+  ['bedding', 'bed'],
+  ['duvet', 'bed'],
+  ['ac', 'ac'],
+  ['aircon', 'ac'],
+  ['climate', 'ac'],
   ['sleep', 'sleep'],
   ['sleepiness', 'sleep'],
   ['pineal', 'sleep'],
@@ -341,6 +359,8 @@ function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwL
   if (args?.type === 'set_environment' && containsRawIpFieldOrValue(args)) {
     return 'set_environment must not include raw IP fields or IP addresses';
   }
+  const bedAcInvalid = validateBedAcEnvironmentAction(args);
+  if (bedAcInvalid !== null) return bedAcInvalid;
   return validateStructuredAction(args, extraActionTypes, { nsfwSexual, nsfwLactation });
 }
 
@@ -1000,6 +1020,8 @@ function steadyMessageForArea(area, { sleeping, exercising, nsfwSexualEnabled, n
         : '心跳平稳有力，没有心慌或头晕。';
     case 'temperature': return '身上暖凉正好，皮肤干爽舒适，不冷也不热。';
     case 'clothing': return '身上的衣物干爽贴合，没有潮湿不适。';
+    case 'bed': return '当前不在床上。';
+    case 'ac': return '虚拟空调当前处于关闭状态。';
     case 'sleep': return sleeping ? '正安稳睡着。' : '头脑清醒，眼下不困。';
     case 'activity':
       return exercising ? '身子正在活动着。' : '身子正歇着，没在费力活动。';
@@ -1111,17 +1133,29 @@ export function buildBodyFeelingsSummary(
   const evaluation = evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled });
   const { status, exercising, sleeping, feelings } = evaluation;
   const clothingPart = readPart(parts, 'clothing');
+  const climatePart = readPart(parts, 'climate');
   const wearing = clothingPart
     ? resolveCurrentlyWornDisplayNames({
       wornLayerIds: clothingPart.wornLayerIds,
       wardrobe: clothingPart.wardrobe,
     })
     : [];
+  const bedShortLine = climatePart ? formatBedShortLine(climatePart.bed) : null;
+  const acShortLine = climatePart ? formatAcShortLine(climatePart.ac) : null;
   const withWearingLine = (baseSummary) => (
     wearing.length > 0
       ? sanitizeNoDigits(`${baseSummary}\n穿着：${wearing.join('、')}`, baseSummary)
       : baseSummary
   );
+  const withDefaultShortLines = (baseSummary) => {
+    const lines = [baseSummary];
+    if (wearing.length > 0) lines.push(`穿着：${wearing.join('、')}`);
+    if (bedShortLine) lines.push(bedShortLine);
+    if (acShortLine) lines.push(acShortLine);
+    return lines.length > 1
+      ? sanitizeNoDigits(lines.join('\n'), baseSummary)
+      : baseSummary;
+  };
 
   if (!mappedArea || mappedArea === 'all') {
     const baseSummary = sanitizeNoDigits(
@@ -1132,8 +1166,30 @@ export function buildBodyFeelingsSummary(
       status,
       focus: 'all',
       feelings,
-      summary: withWearingLine(baseSummary),
+      summary: withDefaultShortLines(baseSummary),
       ...(wearing.length > 0 ? { wearing } : {}),
+    };
+  }
+
+  if (mappedArea === 'bed') {
+    const bedText = sanitizeNoDigits(formatBedQualitativeDetail(climatePart?.bed), '当前不在床上。');
+    const inBed = climatePart?.bed?.inBed === true;
+    return {
+      status,
+      focus: resolvedFocus,
+      feelings: [{ area: 'bed', level: inBed ? 'mild' : 'steady', feeling: bedText }],
+      summary: bedText,
+    };
+  }
+
+  if (mappedArea === 'ac') {
+    const acText = sanitizeNoDigits(formatAcQualitativeDetail(climatePart?.ac), '虚拟空调当前处于关闭状态。');
+    const acOn = climatePart?.ac?.on === true;
+    return {
+      status,
+      focus: resolvedFocus,
+      feelings: [{ area: 'ac', level: acOn ? 'mild' : 'steady', feeling: acText }],
+      summary: acText,
     };
   }
 
@@ -1690,6 +1746,55 @@ export function createBodyTools(gateway, options = {}) {
         };
       }
 
+      // Read-only progressive disclosure (`op: "describe"`) and on-demand inspection (`op: "inspect"`)
+      // for set_environment (bed/duvet/virtual AC) and wardrobe without enqueuing actions or mutating state.
+      if (
+        (input.type === 'set_environment' || input.type === 'wardrobe')
+        && (input.op === 'describe' || input.op === 'inspect')
+      ) {
+        if (!extraActionTypes.includes(input.type)) {
+          return { ok: false, statusCode: 400, receipt: { error: `Action type "${input.type}" is not enabled on this body` } };
+        }
+        if (input.op === 'describe') {
+          if (typeof input.name === 'string' && input.name.trim() !== '') {
+            const desc = input.type === 'set_environment'
+              ? describeEnvironmentOp(input.name)
+              : describeWardrobeOp(input.name);
+            return desc.ok
+              ? { ok: true, statusCode: desc.statusCode, receipt: desc.receipt }
+              : {
+                ok: false,
+                statusCode: desc.statusCode,
+                receipt: {
+                  error: desc.error,
+                  ...(desc.unknownOp ? { unknownOp: desc.unknownOp } : {}),
+                  ...(desc.availableOps ? { availableOps: desc.availableOps } : {}),
+                },
+              };
+          }
+          const listed = input.type === 'set_environment'
+            ? listEnvironmentOps(input.query)
+            : listWardrobeOps(input.query);
+          return { ok: true, statusCode: 200, receipt: listed };
+        }
+
+        const currentParts = target.getState?.()?.parts ?? {};
+        if (input.type === 'set_environment') {
+          return { ok: true, statusCode: 200, receipt: inspectBedAcState(currentParts.climate) };
+        }
+        const clothingState = currentParts.clothing ?? {};
+        return {
+          ok: true,
+          statusCode: 200,
+          receipt: {
+            status: 'inspected',
+            domain: 'wardrobe',
+            wornLayerIds: Array.isArray(clothingState.wornLayerIds) ? [...clothingState.wornLayerIds] : [],
+            items: summarizeWardrobe(clothingState.wardrobe),
+          },
+        };
+      }
+
       const invalid = validateAction(input, extraActionTypes, {
         nsfwSexual: nsfwSexualEnabled,
         nsfwLactation: nsfwLactationEnabled,
@@ -1748,6 +1853,7 @@ export function createBodyTools(gateway, options = {}) {
         + `For ${translatableHint}, pass natural-language description and omit physiology numbers unless exact measurements are known; `
         + 'the background translator converts description into structured parameters using this body\'s recent references. '
         + 'Also supports any additional declared organ actions from gateway capabilities. '
+        + 'For set_environment or wardrobe sub-actions and details, pass op:"describe" (optional name) or op:"inspect" without mutating state. '
         + 'A 202 queued receipt only means the action is queued; it takes effect in a later heartbeat, '
         + 'so read body_state afterwards. Retrying the same session and tool call reuses the same action id.';
     },
@@ -1757,8 +1863,8 @@ export function createBodyTools(gateway, options = {}) {
     name: 'body_state',
     description: 'Sense your current subjective qualitative bodily feelings without raw numbers or measurements. '
       + 'Pass part or focus (such as all, hunger, thirst, urinary, bowel, respiration, circulation, '
-      + 'temperature, clothing, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
-      + 'to focus on one sensation area, or omit it to sense the whole body. When garments are worn, summary appends a short worn-items line. Actions still queued with 202 take effect in a later heartbeat.',
+      + 'temperature, clothing, bed, ac, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
+      + 'to focus on one sensation area, or omit it to sense the whole body. Default summary briefly includes currently worn clothes, in-bed/duvet status, and active AC when present. Actions still queued with 202 take effect in a later heartbeat.',
     parameters: {
       type: 'object',
       properties: {

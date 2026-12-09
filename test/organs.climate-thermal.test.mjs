@@ -59,6 +59,20 @@ const climateState = (airTemperatureC, relativeHumidityPct) => ({
   indoor: null,
   outdoor: null,
   exposure: { environment: 'indoor', rainSheltered: null },
+  bed: {
+    inBed: false,
+    duvetType: null,
+    coverage: 'none',
+    lastEvent: null,
+    lastEventAtSimSec: null,
+  },
+  ac: {
+    on: false,
+    mode: null,
+    targetTemperatureC: null,
+    fanLevel: null,
+    timerMin: null,
+  },
 });
 const shirt = { wornLayerIds: ['tshirt'] };
 const thermo = (coreTemperatureC, setpointC = 37) => ({ coreTemperatureC, setpointC });

@@ -9,6 +9,8 @@
 | `climate.indoor` | `set_environment(set_indoor)` | `null`（未单独覆写时沿用顶层温湿） | 独立室内房间微环境（绝不被室外天气或 10 m 气象风速覆盖） |
 | `climate.outdoor` | `set_environment(set_outdoor_weather)` | `null`（默认关闭/不猜城） | 脱敏室外天气快照（Open-Meteo 2 m 温湿、10 m 风速、降水、观测时间、来源、过期状态；不含 raw IP） |
 | `climate.exposure` | `set_environment(set_exposure)` | `{ environment: 'indoor', rainSheltered: null }` | 室内/室外遮蔽/室外露天暴露标记（缺数据不默认淋雨） |
+| `climate.bed` | `set_environment(enter_bed/leave_bed/...)` | `{ inBed: false, duvetType: null, coverage: 'none', lastEvent: null, lastEventAtSimSec: null }` | 在床/离床、薄被/厚被与全身/仅腿/未覆盖状态（与 `sleep` 解耦、不强制脱衣、不设无依据 `clo`） |
+| `climate.ac` | `set_environment(set_ac)` | `{ on: false, mode: null, targetTemperatureC: null, fanLevel: null, timerMin: null }` | 虚拟空调配置（开关、模式、16–30 °C 设定温度、风量、0–1440 min 定时；不接真实设备、不改写实际室温） |
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
 | `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态、原始潮湿时长与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json`，可选入门分组（`starter` / `feminine` / `all`）仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
 | `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
