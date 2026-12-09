@@ -30,7 +30,7 @@
 
 ## 2. Raccuglia 2018 独立对照与未辨识数据
 - 证据笔记：[organs/body-inputs/references/notes/raccuglia-2018.md](../organs/body-inputs/references/notes/raccuglia-2018.md)（已登记 `SRC-RACCUGLIA-2018` 至 [source-index.csv](../organs/human-organs/references/source-index.csv)）。
-- 回放对照脚本：[tools/verify-raccuglia-2018-clothing.mjs](../tools/verify-raccuglia-2018-clothing.mjs)（运行 `node tools/verify-raccuglia-2018-clothing.mjs`）。
+- 回放对照脚本：[tools/verify-raccuglia-2018-clothing.mjs](../tools/verify-raccuglia-2018-clothing.mjs)（运行 `node tools/verify-raccuglia-2018-clothing.mjs`）；全身失汗偏低逐轮排查诊断见 [tools/diagnose-sweat-deficit.mjs](../tools/diagnose-sweat-deficit.mjs) 与 [全身失汗偏低排查报告](2026-12-09-whole-body-sweat-deficit-diagnosis.md)。
   - 严格区分分母：全身失汗对照目标 `586 g/m²` 为体表面积（BSA），样衣留汗对照目标 `126 ± 57 g/m²`（棉 `n=8`）与 `51.4 ± 27.5 g/m²`（涤 `n=4`）为布面积。
   - 回放使用中性显式 `design` 输入，报告模拟值、独立目标值、偏差、全链汗水守恒误差以及未辨识项（`1.5 m/s` 风速对流、纤维毛细导湿与衣面蒸发阻力、展开布面积、70% VO2max 出汗驱动上限、微气候气隙接触转移），绝不将实测目标灌入模型输出。
 

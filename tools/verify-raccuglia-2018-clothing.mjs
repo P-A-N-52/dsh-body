@@ -95,8 +95,13 @@ export async function runSingleGarmentReplay({
       { type: 'exercise', ...inputs.exercise },
     ];
 
-    // Run 52 rounds total (1 setup/action lag + 50 exercise + 1 final paid sweat settlement).
-    const totalRounds = inputs.exercise.durationMin + 2;
+    // Run durationMin + 3 rounds (53 for a 50-min run) to settle all 3 snapshot hops:
+    // R1: actions commit -> R2..R(N+1): N exercise sweat requests -> R3..R(N+2): N bodyFluid payments
+    // -> R4..R(N+3): N clothing ledger entries (excluding post-exercise recovery requests from R(N+2)+).
+    const exerciseRounds = inputs.exercise.durationMin;
+    const totalRounds = exerciseRounds + 3;
+    let exerciseSweatRequestedMl = 0;
+    let exerciseSweatPaidMl = 0;
     for (let round = 1; round <= totalRounds; round += 1) {
       const simulatedSeconds = round * heartbeatSeconds;
       const result = await runner.heartbeat({
@@ -108,6 +113,12 @@ export async function runSingleGarmentReplay({
         wallTimeMs: startWallMs + simulatedSeconds * 1000,
       });
       ({ snapshot, publishedParts } = applyHeartbeatResult(registry, snapshot, simulatedSeconds, result));
+      if (round >= 2 && round <= exerciseRounds + 1) {
+        exerciseSweatRequestedMl += snapshot.parts.skin?.sweatRequestMl ?? 0;
+      }
+      if (round >= 3 && round <= exerciseRounds + 2) {
+        exerciseSweatPaidMl += snapshot.parts.skin?.sweatVolumeMl ?? 0;
+      }
     }
 
     const clothing = snapshot.parts.clothing;
@@ -134,6 +145,15 @@ export async function runSingleGarmentReplay({
           ? wholeBodySweatGPerM2Bsa - targetWholeBody.mean
           : null,
         denominator: 'body_surface_area_m2',
+        settlementAccounting: {
+          exerciseRounds,
+          totalRounds,
+          exerciseSweatRequestedMl,
+          exerciseSweatPaidMl,
+          clothingSweatInG: conservation.sweatInG,
+          requestMinusPaidMl: Math.abs(exerciseSweatRequestedMl - exerciseSweatPaidMl),
+          paidMinusClothingG: Math.abs(exerciseSweatPaidMl - conservation.sweatInG),
+        },
       },
       garmentRetention: {
         simulatedTotalSweatG: summary.totalSweatG,
@@ -178,10 +198,11 @@ export async function runRaccuglia2018Verification(options = {}) {
     cotton,
     polyester,
     unidentifiedData: [
-      'forced_convection_wind_1.5_m_per_s: climate 仅记录气温与相对湿度，尚未建模 1.5 m/s 风速对皮肤与衣面蒸发对流的增益。',
+      'intensity_is_not_pct_vo2max: activity.intensity=0.7 在 bloodOxygen 中仅对应 950 mL O2/min（3.62 MET、4.75 kcal/min），即使 intensity=1.0 也仅 1250 mL O2/min（4.76 MET、6.25 kcal/min），远低于 70% VO2max 跑步的 ~10-11 MET（13-14.5 kcal/min）。',
+      'forced_convection_wind_1.5_m_per_s: climate 仅记录气温与相对湿度，尚未建模 1.5 m/s 风速对皮肤与衣面蒸发对流的增益（当前静风 tshirt 蒸发上限 7.10 mL/min = 4.12 kcal/min）。',
+      'sweat_gain_and_physiological_ceiling: skin.heatGain=5 mL/(min·°C) 约为 Gagnon 2011 实测蒸发斜率的 1/3，且 skin.sweat.maxRateMlPerMin=15 mL/min（50 min 封顶 750 g = 398.5 g/m² BSA）低于 586 g/m² BSA（均值 22.06 g/min）。',
       'fiber_wicking_and_garment_evaporation_kinetics: 棉（381 g/m²）与涤（368 g/m²）表 1 浸泡容量接近，但实测留汗相差约 2.45 倍（126±57 vs 51.4±27.5 g/m² 布）；在无可靠纤维导湿/衣面蒸发阻力参数前，中性一致输入下无法复现该材质差，不为此伪造通用棉/涤百分比。',
       'garment_fabric_area_and_zone_areas: 样衣展开总布面积与各分区布面积未从全文逐区测定，当前使用显式 design 场景假设（总 0.75 m² 布面积），严格区别于体表面积 BSA（约 1.88 m²）。',
-      'exercise_sweat_drive_at_70pct_vo2max: 现有 skin/sweat.ts 含 15 mL/min 速率上限且使用强度线性驱动，与 50 min 70% VO2max 跑步全身失汗 586 g/m² BSA 存在实测偏差。',
       'microclimate_air_gap_and_skin_to_fabric_contact: 皮肤→衣物接触转移取决于贴合度、动作摆动与局部饱和，不能用全身比例 9.3% 或固定 0.6 替代。',
     ],
   };
