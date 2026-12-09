@@ -1,6 +1,5 @@
 import { loadParameters, requireParameter } from '../../lib/parameters.js';
 import {
-  EVERYDAY_STARTER_WARDROBE,
   GARMENT_DRYING_CONTEXTS,
   GARMENT_LOCATIONS,
   GARMENT_ZONES,
@@ -9,6 +8,7 @@ import {
   createGarmentInstance,
   deductWaterProportionally,
   getGarmentTemplate,
+  getWardrobePackSpec,
   normalizeGarmentInstance,
   totalWaterInZone,
 } from '../../lib/wardrobe.js';
@@ -689,7 +689,8 @@ export function heartbeat(io: IO): void {
     const op = action.op;
 
     if (op === 'seed_starter') {
-      for (const spec of EVERYDAY_STARTER_WARDROBE) {
+      const pack = action.pack === 'feminine' || action.pack === 'all' ? action.pack : 'starter';
+      for (const spec of getWardrobePackSpec(pack)) {
         if (Object.hasOwn(wardrobe, spec.instanceId)) continue;
         if (!getGarmentTemplate(spec.templateId)) continue;
         wardrobe[spec.instanceId] = createGarmentInstance({

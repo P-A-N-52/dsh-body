@@ -77,7 +77,7 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   const catalog = getWardrobeTemplatesCatalog();
   assert.equal(catalog.schemaVersion, 1);
   assert.equal(catalog.catalogVersion, WARDROBE_CATALOG_VERSION);
-  assert.equal(catalog.templates.length, 7);
+  assert.equal(catalog.templates.length, 13);
 
   const cotton = getGarmentTemplate('cotton_tshirt_raccuglia2018');
   const polyester = getGarmentTemplate('polyester_sport_shirt_raccuglia2018');

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-12-09.2",
-  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；仅 Raccuglia 2018 两件样衣保留表 1 织物物性，其余日常示例与混纺模板物性一律记为 null/unknown，不冒用样衣参数、不插值、不填 0，不设通用吸水系数（如 0.6）或随机项。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
+  "catalogVersion": "2026-12-09.3",
+  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；仅 Raccuglia 2018 两件样衣保留表 1 织物物性，其余日常示例与混纺模板物性一律记为 null/unknown，不冒用样衣参数、不插值、不填 0，不设通用吸水系数（如 0.6）或随机项。styleTags 仅为风格描述词条，不限制任何角色穿着，不强制套装。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
   "vocabularies": {
     "layers": ["base", "mid", "outer"],
     "thicknesses": ["thin", "medium", "thick"],
@@ -14,6 +14,8 @@
     {
       "templateId": "cotton_tshirt_raccuglia2018",
       "name": "纯棉短袖 T 恤（Raccuglia 2018 样衣）",
+      "shortName": "纯棉短袖T恤",
+      "styleTags": ["everyday", "basic"],
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
@@ -64,6 +66,8 @@
     {
       "templateId": "polyester_sport_shirt_raccuglia2018",
       "name": "涤纶运动衫（Raccuglia 2018 样衣）",
+      "shortName": "涤纶运动衫",
+      "styleTags": ["everyday", "sport"],
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
@@ -114,6 +118,8 @@
     {
       "templateId": "blend_tshirt_uncalibrated",
       "name": "棉涤混纺短袖（未定标空模板）",
+      "shortName": "棉涤混纺短袖",
+      "styleTags": ["everyday", "basic"],
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
@@ -150,6 +156,8 @@
     {
       "templateId": "blend_long_sleeve_uncalibrated",
       "name": "棉涤混纺长袖（日常未定标）",
+      "shortName": "混纺长袖",
+      "styleTags": ["everyday", "basic"],
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "medium",
@@ -186,6 +194,8 @@
     {
       "templateId": "hoodie_uncalibrated",
       "name": "连帽卫衣（日常未定标）",
+      "shortName": "连帽卫衣",
+      "styleTags": ["everyday", "casual"],
       "layer": "mid",
       "thermalLayerId": null,
       "thickness": "thick",
@@ -221,6 +231,8 @@
     {
       "templateId": "denim_jeans_uncalibrated",
       "name": "牛仔长裤（日常未定标）",
+      "shortName": "牛仔长裤",
+      "styleTags": ["everyday", "casual"],
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thick",
@@ -256,6 +268,8 @@
     {
       "templateId": "athletic_shorts_uncalibrated",
       "name": "运动短裤（日常未定标）",
+      "shortName": "运动短裤",
+      "styleTags": ["everyday", "sport"],
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thin",
@@ -277,6 +291,229 @@
           "status": "unknown",
           "source": null,
           "condition": "Everyday lower-body uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "blouse_shirt_uncalibrated",
+      "name": "衬衫式女式上衣（日常未定标）",
+      "shortName": "衬衫式女式上衣",
+      "styleTags": ["everyday", "feminine"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; do not copy cotton T-shirt sample specs"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "knit_cardigan_uncalibrated",
+      "name": "针织开衫（日常未定标）",
+      "shortName": "针织开衫",
+      "styleTags": ["everyday", "feminine"],
+      "layer": "outer",
+      "thermalLayerId": null,
+      "thickness": "medium",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday outer knit layer; do not copy jacket thermal multiplier or T-shirt fabric specs"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "aline_skirt_uncalibrated",
+      "name": "A 字半裙（日常未定标）",
+      "shortName": "A字半裙",
+      "styleTags": ["everyday", "feminine"],
+      "layer": "mid",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body skirt template; fabric properties unknown"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "one_piece_dress_uncalibrated",
+      "name": "连衣裙（日常未定标）",
+      "shortName": "连衣裙",
+      "styleTags": ["everyday", "feminine"],
+      "layer": "mid",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday full-body dress template; fabric properties unknown"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "tights_uncalibrated",
+      "name": "连裤袜（日常未定标）",
+      "shortName": "连裤袜",
+      "styleTags": ["everyday", "feminine"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.85 },
+        { "fiber": "elastane", "ratio": 0.15 }
+      ],
+      "coveredZones": ["hipsThighs", "lowerLegs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body base hosiery template (feet not separately zoned yet); fabric properties unknown"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "nightgown_uncalibrated",
+      "name": "睡裙（日常未定标）",
+      "shortName": "睡裙",
+      "styleTags": ["sleepwear", "feminine"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday sleepwear dress template; fabric properties unknown"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
         },
         "garmentAreaM2": {
           "value": null,

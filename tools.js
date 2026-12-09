@@ -13,6 +13,7 @@ import {
   listIntakeFunctions,
   resolveCatalogIntake,
 } from './lib/food-catalog.js';
+import { resolveCurrentlyWornDisplayNames } from './lib/wardrobe.js';
 import { containsRawIpFieldOrValue } from './lib/weather.js';
 import {
   BASE_ACTION_TYPES,
@@ -1109,9 +1110,21 @@ export function buildBodyFeelingsSummary(
 
   const evaluation = evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled });
   const { status, exercising, sleeping, feelings } = evaluation;
+  const clothingPart = readPart(parts, 'clothing');
+  const wearing = clothingPart
+    ? resolveCurrentlyWornDisplayNames({
+      wornLayerIds: clothingPart.wornLayerIds,
+      wardrobe: clothingPart.wardrobe,
+    })
+    : [];
+  const withWearingLine = (baseSummary) => (
+    wearing.length > 0
+      ? sanitizeNoDigits(`${baseSummary}\n穿着：${wearing.join('、')}`, baseSummary)
+      : baseSummary
+  );
 
   if (!mappedArea || mappedArea === 'all') {
-    const summary = sanitizeNoDigits(
+    const baseSummary = sanitizeNoDigits(
       buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted: false }),
       '浑身平稳舒坦。',
     );
@@ -1119,7 +1132,8 @@ export function buildBodyFeelingsSummary(
       status,
       focus: 'all',
       feelings,
-      summary,
+      summary: withWearingLine(baseSummary),
+      ...(wearing.length > 0 ? { wearing } : {}),
     };
   }
 
@@ -1174,22 +1188,28 @@ export function buildBodyFeelingsSummary(
       level: 'steady',
       feeling: sanitizeNoDigits(steadyText),
     };
+    const steadySummary = mappedArea === 'clothing'
+      ? withWearingLine(steadyEntry.feeling)
+      : steadyEntry.feeling;
     return {
       status,
       focus: resolvedFocus,
       feelings: [steadyEntry],
-      summary: steadyEntry.feeling,
+      summary: steadySummary,
+      ...(mappedArea === 'clothing' && wearing.length > 0 ? { wearing } : {}),
     };
   }
 
+  const matchedSummary = sanitizeNoDigits(
+    buildSummaryLine(status, matched, { sleeping, exercising, isTargeted: true }),
+    '这处目前有明显感受。',
+  );
   return {
     status,
     focus: resolvedFocus,
     feelings: matched,
-    summary: sanitizeNoDigits(
-      buildSummaryLine(status, matched, { sleeping, exercising, isTargeted: true }),
-      '这处目前有明显感受。',
-    ),
+    summary: mappedArea === 'clothing' ? withWearingLine(matchedSummary) : matchedSummary,
+    ...(mappedArea === 'clothing' && wearing.length > 0 ? { wearing } : {}),
   };
 }
 
@@ -1737,8 +1757,8 @@ export function createBodyTools(gateway, options = {}) {
     name: 'body_state',
     description: 'Sense your current subjective qualitative bodily feelings without raw numbers or measurements. '
       + 'Pass part or focus (such as all, hunger, thirst, urinary, bowel, respiration, circulation, '
-      + 'temperature, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
-      + 'to focus on one sensation area, or omit it to sense the whole body. Actions still queued with 202 take effect in a later heartbeat.',
+      + 'temperature, clothing, sleep, activity, fatigue, metabolism, stress, discomfort, reproductive, or a body part id) '
+      + 'to focus on one sensation area, or omit it to sense the whole body. When garments are worn, summary appends a short worn-items line. Actions still queued with 202 take effect in a later heartbeat.',
     parameters: {
       type: 'object',
       properties: {
@@ -1778,6 +1798,10 @@ export function createBodyTools(gateway, options = {}) {
             ],
           },
           summary: { type: 'string' },
+          wearing: {
+            type: 'array',
+            items: { type: 'string' },
+          },
         },
         required: ['status', 'focus', 'feelings', 'summary'],
         additionalProperties: false,
