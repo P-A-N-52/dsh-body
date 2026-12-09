@@ -9,7 +9,15 @@ const modules = Object.fromEntries(['climate', 'clothing'].map((id) => [
 ]));
 const legacySkin = 'skin.sweat.ambientTemperatureC';
 const legacyThermo = 'thermoregulation.ambientTemperatureC';
-const defaults = { airTemperatureC: 25, relativeHumidityPct: 50 };
+const climateExtras = {
+  indoor: null,
+  outdoor: null,
+  exposure: { environment: 'indoor', rainSheltered: null },
+};
+const climateState = (airTemperatureC, relativeHumidityPct) => ({
+  airTemperatureC, relativeHumidityPct, ...climateExtras,
+});
+const defaults = climateState(25, 50);
 
 function boot(t, options = {}) {
   const { gatewayOptions, ...rest } = options;
@@ -33,7 +41,7 @@ async function tick(body) {
 }
 
 test('a fresh body keeps both initial climate values from its enabled owner', async (t) => {
-  const preset = { airTemperatureC: 16, relativeHumidityPct: 80 };
+  const preset = climateState(16, 80);
   const body = await boot(t, {
     modules: {
       ...modules,
@@ -64,11 +72,11 @@ test('only complete valid climate pairs take effect, last valid in queue order',
   }
   assert.deepEqual(parts(body).climate, defaults);
   await tick(body);
-  assert.deepEqual(parts(body).climate, { airTemperatureC: 32, relativeHumidityPct: 0 });
+  assert.deepEqual(parts(body).climate, climateState(32, 0));
   assert.equal(body.gateway.getReceipt('too-humid').status, 'applied');
   await post(body, environment('saturated', 21, 100));
   await tick(body);
-  assert.deepEqual(parts(body).climate, { airTemperatureC: 21, relativeHumidityPct: 100 });
+  assert.deepEqual(parts(body).climate, climateState(21, 100));
 });
 
 test('clothing is an ordered set, and restart keeps both committed inputs despite old overrides', async (t) => {
@@ -94,7 +102,7 @@ test('clothing is an ordered set, and restart keeps both committed inputs despit
   await body.gateway.stop();
 
   const restarted = await boot(t, { statePath: body.statePath });
-  assert.deepEqual(parts(restarted).climate, { airTemperatureC: 16, relativeHumidityPct: 50 });
+  assert.deepEqual(parts(restarted).climate, climateState(16, 50));
   assert.deepEqual(parts(restarted).clothing.wornLayerIds, ['tshirt', 'jacket']);
   await post(restarted, layer('coat-off', 'remove_layer', 'jacket'));
   await tick(restarted);
@@ -121,22 +129,22 @@ test('new climate and clothing actions use the existing paused and session bindi
   assert.equal(reply.statusCode, 202);
   await post(dormant, { ...layer('owner-coat', 'wear_layer', 'jacket'), sessionId: 'owner' });
   await tick(dormant);
-  assert.deepEqual(parts(dormant).climate, { airTemperatureC: 16, relativeHumidityPct: 50 });
+  assert.deepEqual(parts(dormant).climate, climateState(16, 50));
   assert.deepEqual(parts(dormant).clothing.wornLayerIds, ['jacket']);
 });
 
 test('old climate saves fill only missing keys with the specified override precedence', async (t) => {
   for (const [label, overrides, savedParts, expected, conflict] of [
     ['without overrides', { [legacySkin]: null }, {}, defaults],
-    ['skin only', { [legacySkin]: 31 }, {}, { airTemperatureC: 31, relativeHumidityPct: 50 }],
-    ['thermo only', { [legacyThermo]: 17 }, {}, { airTemperatureC: 17, relativeHumidityPct: 50 }],
-    ['same', { [legacySkin]: 19, [legacyThermo]: 19 }, {}, { airTemperatureC: 19, relativeHumidityPct: 50 }],
+    ['skin only', { [legacySkin]: 31 }, {}, climateState(31, 50)],
+    ['thermo only', { [legacyThermo]: 17 }, {}, climateState(17, 50)],
+    ['same', { [legacySkin]: 19, [legacyThermo]: 19 }, {}, climateState(19, 50)],
     ['conflict', { [legacySkin]: 31, [legacyThermo]: 18 }, { climate: { relativeHumidityPct: 0 } },
-      { airTemperatureC: 18, relativeHumidityPct: 0 },
+      climateState(18, 0),
       { skinAirTemperatureC: 31, thermoregulationAirTemperatureC: 18, selectedAirTemperatureC: 18 }],
     ['already saved', { [legacySkin]: 31, [legacyThermo]: 18 },
       { climate: { airTemperatureC: 0 }, clothing: { wornLayerIds: ['tshirt'] } },
-      { airTemperatureC: 0, relativeHumidityPct: 50 }],
+      climateState(0, 50)],
   ]) {
     const preserved = { thermoregulation: { coreTemperatureC: 38.2 }, skin: { sweatVolumeMl: 1.75 }, bodyFluid: { waterVolumeMl: 29900 } };
     const saved = checkpoint({ wallTimeMs: now, simulatedSeconds: 360, parts: { ...preserved, ...savedParts } });
@@ -154,9 +162,13 @@ test('old climate saves fill only missing keys with the specified override prece
         rinseAddedToSkinG: 0,
         rinseRemovedFromSkinG: 0,
         rinseAddedToGarmentG: 0,
+        rainAddedToGarmentG: 0,
+        garmentRinseClearedG: 0,
+        garmentOtherClearedG: 0,
         garmentEvaporatedG: 0,
         garmentSweatEvaporatedG: 0,
         garmentRinseEvaporatedG: 0,
+        garmentOtherEvaporatedG: 0,
       },
       moistureConfig: null,
     };
@@ -219,12 +231,12 @@ test('a failed batch commits no input; startup retries it once before later queu
     gatewayOptions: { now: () => now + 25 },
   });
   assert.equal(resumed.state().startup.caughtUpSeconds, 60);
-  assert.deepEqual(parts(resumed).climate, { airTemperatureC: 32, relativeHumidityPct: 90 });
+  assert.deepEqual(parts(resumed).climate, climateState(32, 90));
   assert.deepEqual(parts(resumed).clothing.wornLayerIds, ['jacket']);
   const repeat = await post(resumed, environment('pending-room', 32, 90), 200);
   assert.equal(repeat.appliedAtSimulatedSeconds, 60);
   assert.equal(repeat.attempts, 1);
   await tick(resumed);
-  assert.deepEqual(parts(resumed).climate, { airTemperatureC: 16, relativeHumidityPct: 50 });
+  assert.deepEqual(parts(resumed).climate, climateState(16, 50));
   assert.deepEqual(resumed.state().pendingActionIds, []);
 });

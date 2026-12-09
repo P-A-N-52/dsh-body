@@ -1,6 +1,7 @@
 import { loadParameters, requireParameter } from '../../lib/parameters.js';
 import {
   EVERYDAY_STARTER_WARDROBE,
+  GARMENT_DRYING_CONTEXTS,
   GARMENT_LOCATIONS,
   GARMENT_ZONES,
   cloneZoneWater,
@@ -11,6 +12,7 @@ import {
   normalizeGarmentInstance,
   totalWaterInZone,
 } from '../../lib/wardrobe.js';
+import { resolveIndoorClimate } from './climate.ts';
 
 export const id = 'clothing';
 export const actionTypes = ['wear_layer', 'remove_layer', 'wardrobe'];
@@ -21,12 +23,20 @@ type ZoneWater = {
   otherG: number;
 };
 
+type DryingContext = 'indoor' | 'outdoor_sheltered' | 'outdoor_exposed' | null;
+type DryingRateStatus = 'not_drying' | 'explicit_design_rate' | 'uncalibrated_unknown' | 'paused_rain_exposure';
+
 type GarmentInstance = {
   instanceId: string;
   templateId: string;
   label: string;
   location: 'stored' | 'worn' | 'laundry' | 'drying';
   cleanliness: 'clean' | 'worn_clean' | 'sweaty' | 'soiled' | 'washed_wet';
+  dryingContext: DryingContext;
+  dryingRateStatus: DryingRateStatus;
+  wetDurationMin: number;
+  sweatyWetDurationMin: number;
+  rinseWetDurationMin: number;
   zoneWaterG: Record<string, ZoneWater>;
   odor: null;
 };
@@ -40,9 +50,25 @@ type MoistureLedger = {
   rinseAddedToSkinG: number;
   rinseRemovedFromSkinG: number;
   rinseAddedToGarmentG: number;
+  rainAddedToGarmentG: number;
+  garmentRinseClearedG: number;
+  garmentOtherClearedG: number;
   garmentEvaporatedG: number;
   garmentSweatEvaporatedG: number;
   garmentRinseEvaporatedG: number;
+  garmentOtherEvaporatedG: number;
+};
+
+type DesignDryingRates = {
+  status: 'design';
+  indoor: number | Record<string, number> | null;
+  outdoor_sheltered: number | Record<string, number> | null;
+  outdoor_exposed: number | Record<string, number> | null;
+};
+
+type DesignRainCatch = {
+  status: 'design';
+  rateGPerMmPerMin: number;
 };
 
 type MoistureConfig = {
@@ -52,6 +78,8 @@ type MoistureConfig = {
   skinEvaporationFraction: number;
   skinToGarmentTransferFraction: number | Record<string, number> | null;
   garmentEvaporationRateGPerMin: number | Record<string, number> | null;
+  dryingRatesGPerMin: DesignDryingRates | null;
+  outdoorRainCatchGPerMmPerMin: DesignRainCatch | null;
 };
 
 type ClothingState = {
@@ -75,9 +103,13 @@ function emptyLedger(): MoistureLedger {
     rinseAddedToSkinG: 0,
     rinseRemovedFromSkinG: 0,
     rinseAddedToGarmentG: 0,
+    rainAddedToGarmentG: 0,
+    garmentRinseClearedG: 0,
+    garmentOtherClearedG: 0,
     garmentEvaporatedG: 0,
     garmentSweatEvaporatedG: 0,
     garmentRinseEvaporatedG: 0,
+    garmentOtherEvaporatedG: 0,
   };
 }
 
@@ -100,9 +132,23 @@ export const fields = {
   moistureConfig: { unit: 'record', mode: 'absolute' },
 };
 
+type ClimateSnapshot = {
+  airTemperatureC?: unknown;
+  relativeHumidityPct?: unknown;
+  indoor?: Readonly<Record<string, unknown>> | null;
+  outdoor?: Readonly<{
+    temperature2mC?: unknown;
+    relativeHumidity2mPct?: unknown;
+    windSpeed10mMs?: unknown;
+    precipitationMm?: unknown;
+    stale?: unknown;
+  }> | null;
+};
+
 type IO = {
   read(id: 'clothing'): Readonly<Partial<ClothingState>> | undefined;
   read(id: 'skin'): Readonly<{ sweatVolumeMl?: unknown }> | undefined;
+  read(id: 'climate'): Readonly<ClimateSnapshot> | undefined;
   readonly actions: readonly Readonly<Record<string, unknown>>[];
   readonly dt?: number;
   write(next: ClothingState): void;
@@ -199,6 +245,27 @@ function normalizeRateOrMap(
   return null;
 }
 
+function normalizeDesignDryingRates(raw: unknown): DesignDryingRates | null {
+  if (!isPlainRecord(raw) || raw.status !== 'design') return null;
+  const indoor = normalizeRateOrMap(raw.indoor);
+  const outdoorSheltered = normalizeRateOrMap(raw.outdoor_sheltered);
+  const outdoorExposed = normalizeRateOrMap(raw.outdoor_exposed);
+  if (indoor === null && outdoorSheltered === null && outdoorExposed === null) return null;
+  return {
+    status: 'design',
+    indoor,
+    outdoor_sheltered: outdoorSheltered,
+    outdoor_exposed: outdoorExposed,
+  };
+}
+
+function normalizeDesignRainCatch(raw: unknown): DesignRainCatch | null {
+  if (!isPlainRecord(raw) || raw.status !== 'design') return null;
+  const rate = raw.rateGPerMmPerMin;
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return null;
+  return { status: 'design', rateGPerMmPerMin: rate };
+}
+
 function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
   if (!isPlainRecord(raw)) return null;
   const covered = typeof raw.coveredBodyAreaFraction === 'number'
@@ -207,7 +274,6 @@ function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
     && raw.coveredBodyAreaFraction <= 1
     ? raw.coveredBodyAreaFraction
     : null;
-  if (covered === null) return null;
 
   const zoneWeights: Record<string, number> = {};
   let weightSum = 0;
@@ -220,9 +286,19 @@ function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
       }
     }
   }
-  if (weightSum <= 0) return null;
-  for (const zone of Object.keys(zoneWeights)) {
-    zoneWeights[zone] /= weightSum;
+  const dryingRatesGPerMin = normalizeDesignDryingRates(raw.dryingRatesGPerMin);
+  const outdoorRainCatchGPerMmPerMin = normalizeDesignRainCatch(raw.outdoorRainCatchGPerMmPerMin);
+  const garmentEvaporationRateGPerMin = normalizeRateOrMap(raw.garmentEvaporationRateGPerMin);
+
+  // Allow pure drying-only explicit design configs without forcing sweat transfer config.
+  const hasSweatConfig = covered !== null && weightSum > 0;
+  if (!hasSweatConfig && dryingRatesGPerMin === null && garmentEvaporationRateGPerMin === null && outdoorRainCatchGPerMmPerMin === null) {
+    return null;
+  }
+  if (weightSum > 0) {
+    for (const zone of Object.keys(zoneWeights)) {
+      zoneWeights[zone] /= weightSum;
+    }
   }
 
   let zoneAreaM2: Record<string, number> | null = null;
@@ -243,12 +319,14 @@ function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
     : 0;
 
   return {
-    coveredBodyAreaFraction: covered,
+    coveredBodyAreaFraction: covered ?? 0,
     zoneWeights,
     zoneAreaM2,
     skinEvaporationFraction: skinEvap,
     skinToGarmentTransferFraction: normalizeRateOrMap(raw.skinToGarmentTransferFraction, { max: 1 }),
-    garmentEvaporationRateGPerMin: normalizeRateOrMap(raw.garmentEvaporationRateGPerMin),
+    garmentEvaporationRateGPerMin,
+    dryingRatesGPerMin,
+    outdoorRainCatchGPerMmPerMin,
   };
 }
 
@@ -346,6 +424,7 @@ function evaporateGarmentTotal(
     ledger.garmentEvaporatedG += res.evaporatedG;
     ledger.garmentSweatEvaporatedG += res.sweatEvapG;
     ledger.garmentRinseEvaporatedG += res.rinseEvapG;
+    ledger.garmentOtherEvaporatedG += res.otherEvapG;
     evapSum += res.evaporatedG;
   }
   let remainingTotal = 0;
@@ -353,7 +432,37 @@ function evaporateGarmentTotal(
   if (garment.cleanliness === 'washed_wet' && remainingTotal <= 1e-9) {
     garment.cleanliness = 'clean';
   }
+  if (remainingTotal <= 1e-9) {
+    garment.wetDurationMin = 0;
+    garment.sweatyWetDurationMin = 0;
+    garment.rinseWetDurationMin = 0;
+  }
   return evapSum;
+}
+
+function garmentWaterTotals(garment: GarmentInstance) {
+  let sweatG = 0;
+  let rinseG = 0;
+  let otherG = 0;
+  for (const zw of Object.values(garment.zoneWaterG)) {
+    sweatG += zw.sweatG;
+    rinseG += zw.rinseG;
+    otherG += zw.otherG;
+  }
+  return { sweatG, rinseG, otherG, totalG: sweatG + rinseG + otherG };
+}
+
+function parseDryingContext(raw: unknown): DryingContext {
+  return typeof raw === 'string' && GARMENT_DRYING_CONTEXTS.includes(raw)
+    ? raw as Exclude<DryingContext, null>
+    : null;
+}
+
+function hasValidOutdoorWeather(climate: Readonly<ClimateSnapshot> | undefined): boolean {
+  const out = climate?.outdoor;
+  return isPlainRecord(out)
+    && typeof out.temperature2mC === 'number' && Number.isFinite(out.temperature2mC)
+    && typeof out.relativeHumidity2mPct === 'number' && Number.isFinite(out.relativeHumidity2mPct);
 }
 
 export function heartbeat(io: IO): void {
@@ -366,13 +475,13 @@ export function heartbeat(io: IO): void {
   const dtMin = typeof io.dt === 'number' && Number.isFinite(io.dt) && io.dt > 0 ? io.dt / 60 : 1;
   let changed = false;
 
-  // 1. Round-start paid sweat moisture flow (only when explicit design moistureConfig is active).
+  // 1. Round-start paid sweat moisture flow (only when explicit design sweat transfer config is active).
   const rawSweatMl = io.read('skin')?.sweatVolumeMl;
   const paidSweatG = typeof rawSweatMl === 'number' && Number.isFinite(rawSweatMl) && rawSweatMl > 0
     ? rawSweatMl
     : 0;
 
-  if (moistureConfig !== null && paidSweatG > 0) {
+  if (moistureConfig !== null && Object.keys(moistureConfig.zoneWeights).length > 0 && paidSweatG > 0) {
     moistureLedger.sweatInG += paidSweatG;
     const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
     const uncoveredSweatG = Math.max(0, paidSweatG - coveredSweatG);
@@ -419,14 +528,103 @@ export function heartbeat(io: IO): void {
     changed = true;
   }
 
-  // 2. Explicit optional garment evaporation rate (design demo input only; no universal drying countdown).
-  if (moistureConfig !== null && moistureConfig.garmentEvaporationRateGPerMin !== null) {
-    for (const garment of Object.values(wardrobe)) {
-      if (garment.location !== 'worn' && garment.location !== 'drying') continue;
-      const rateGPerMin = resolveGarmentSetting(moistureConfig.garmentEvaporationRateGPerMin, garment);
-      if (rateGPerMin === null || rateGPerMin <= 0) continue;
-      const evap = evaporateGarmentTotal(garment, rateGPerMin * dtMin, moistureLedger);
-      if (evap > 0) changed = true;
+  // 2. Natural drying on tick (indoor vs outdoor climate separated) + raw wet-duration tracking.
+  //    Auto-deduction happens ONLY when an explicit design-labeled rate applies and the required
+  //    environment is known; uncalibrated fabrics/environments stay unknown (0 deduction) without
+  //    fabricating drying times, humidity multipliers, or odor thresholds.
+  const climateSnapshot = io.read('climate');
+  for (const garment of Object.values(wardrobe)) {
+    const before = garmentWaterTotals(garment);
+
+    if (garment.location === 'drying') {
+      const ctx = garment.dryingContext;
+      const outdoorReady = hasValidOutdoorWeather(climateSnapshot);
+      const precipMm = outdoorReady
+        && typeof climateSnapshot?.outdoor?.precipitationMm === 'number'
+        && Number.isFinite(climateSnapshot.outdoor.precipitationMm)
+        && climateSnapshot.outdoor.precipitationMm > 0
+        ? climateSnapshot.outdoor.precipitationMm
+        : null;
+
+      if (ctx === 'outdoor_exposed' && precipMm !== null) {
+        if (garment.dryingRateStatus !== 'paused_rain_exposure') {
+          garment.dryingRateStatus = 'paused_rain_exposure';
+          changed = true;
+        }
+        // Only add rain water (to `otherG`, never sweat/rinse) when caller supplied explicit design rain-catch rate.
+        const rainCatch = moistureConfig?.outdoorRainCatchGPerMmPerMin ?? null;
+        if (rainCatch !== null) {
+          const addedRainG = distributeAddToGarmentZones(
+            garment,
+            precipMm * rainCatch.rateGPerMmPerMin * dtMin,
+            'otherG',
+            moistureConfig,
+          );
+          if (addedRainG > 0) {
+            moistureLedger.rainAddedToGarmentG += addedRainG;
+            changed = true;
+          }
+        }
+      } else if (before.totalG > 1e-9) {
+        const envKnown = ctx === 'indoor'
+          ? Boolean(resolveIndoorClimate(climateSnapshot))
+          : (ctx === 'outdoor_sheltered' || ctx === 'outdoor_exposed' ? outdoorReady : true);
+        const contextRateSetting = ctx !== null && moistureConfig?.dryingRatesGPerMin
+          ? moistureConfig.dryingRatesGPerMin[ctx]
+          : null;
+        const explicitRate = envKnown
+          ? (resolveGarmentSetting(contextRateSetting, garment)
+            ?? resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment))
+          : null;
+
+        if (explicitRate !== null && explicitRate > 0) {
+          const evap = evaporateGarmentTotal(garment, explicitRate * dtMin, moistureLedger);
+          const nextStatus: DryingRateStatus = garmentWaterTotals(garment).totalG <= 1e-9
+            ? 'not_drying'
+            : 'explicit_design_rate';
+          if (evap > 0 || garment.dryingRateStatus !== nextStatus) {
+            garment.dryingRateStatus = nextStatus;
+            changed = true;
+          }
+        } else if (garment.dryingRateStatus !== 'uncalibrated_unknown') {
+          garment.dryingRateStatus = 'uncalibrated_unknown';
+          changed = true;
+        }
+      } else if (garment.dryingRateStatus !== 'not_drying') {
+        garment.dryingRateStatus = 'not_drying';
+        changed = true;
+      }
+    } else if (garment.location === 'worn' && moistureConfig?.garmentEvaporationRateGPerMin !== null && before.totalG > 1e-9) {
+      const rateGPerMin = resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment);
+      if (rateGPerMin !== null && rateGPerMin > 0) {
+        const evap = evaporateGarmentTotal(garment, rateGPerMin * dtMin, moistureLedger);
+        if (evap > 0) changed = true;
+      }
+    } else if (garment.dryingRateStatus !== 'not_drying') {
+      garment.dryingRateStatus = 'not_drying';
+      changed = true;
+    }
+
+    // Raw wet-duration tracking (separates clean washed rinse-wet from sweaty laundry-wet; odor stays null).
+    const after = garmentWaterTotals(garment);
+    if (after.totalG > 1e-9) {
+      garment.wetDurationMin += dtMin;
+      if (after.sweatG > 1e-9) {
+        garment.sweatyWetDurationMin += dtMin;
+        garment.rinseWetDurationMin = 0;
+      } else if (after.rinseG > 1e-9) {
+        garment.rinseWetDurationMin += dtMin;
+        garment.sweatyWetDurationMin = 0;
+      } else {
+        garment.sweatyWetDurationMin = 0;
+        garment.rinseWetDurationMin = 0;
+      }
+      changed = true;
+    } else if (garment.wetDurationMin > 0 || garment.sweatyWetDurationMin > 0 || garment.rinseWetDurationMin > 0) {
+      garment.wetDurationMin = 0;
+      garment.sweatyWetDurationMin = 0;
+      garment.rinseWetDurationMin = 0;
+      changed = true;
     }
   }
 
@@ -440,6 +638,8 @@ export function heartbeat(io: IO): void {
         if (!garment) continue;
         if (garment.location !== 'worn') {
           garment.location = 'worn';
+          garment.dryingContext = null;
+          garment.dryingRateStatus = 'not_drying';
           if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
           changed = true;
         }
@@ -467,6 +667,8 @@ export function heartbeat(io: IO): void {
           ? action.targetLocation as 'stored' | 'laundry' | 'drying'
           : defaultRemovalLocation(garment);
         garment.location = requestedTarget;
+        garment.dryingContext = requestedTarget === 'drying' ? parseDryingContext(action.dryingContext) : null;
+        if (requestedTarget !== 'drying') garment.dryingRateStatus = 'not_drying';
         const tpl = getGarmentTemplate(garment.templateId);
         if (
           tpl?.thermalLayerId
@@ -515,6 +717,7 @@ export function heartbeat(io: IO): void {
         templateId: action.templateId,
         label: typeof action.label === 'string' ? action.label : undefined,
         location,
+        dryingContext: location === 'drying' ? parseDryingContext(action.dryingContext) : null,
       }) as GarmentInstance;
       wardrobe[instanceId] = created;
       if (location === 'worn') {
@@ -530,6 +733,8 @@ export function heartbeat(io: IO): void {
       if (!garment) continue;
       if (garment.location !== 'worn') {
         garment.location = 'worn';
+        garment.dryingContext = null;
+        garment.dryingRateStatus = 'not_drying';
         if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
         changed = true;
       }
@@ -550,6 +755,8 @@ export function heartbeat(io: IO): void {
         ? action.targetLocation as 'stored' | 'laundry' | 'drying'
         : defaultRemovalLocation(garment);
       garment.location = target;
+      garment.dryingContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
+      if (target !== 'drying') garment.dryingRateStatus = 'not_drying';
       const tpl = getGarmentTemplate(garment.templateId);
       if (tpl?.thermalLayerId && !hasOtherWornWithLayer(wardrobe, garment.instanceId, tpl.thermalLayerId)) {
         worn.delete(tpl.thermalLayerId);
@@ -558,13 +765,28 @@ export function heartbeat(io: IO): void {
       continue;
     }
 
+    if (op === 'hang' && isSafeKey(action.instanceId)) {
+      const garment = wardrobe[action.instanceId.trim()];
+      if (!garment || garment.location === 'worn') continue;
+      const nextContext = parseDryingContext(action.dryingContext);
+      if (garment.location !== 'drying' || garment.dryingContext !== nextContext) {
+        garment.location = 'drying';
+        garment.dryingContext = nextContext;
+        changed = true;
+      }
+      continue;
+    }
+
     if (op === 'move' && isSafeKey(action.instanceId)) {
       const garment = wardrobe[action.instanceId.trim()];
       const target = action.location;
       if (!garment || garment.location === 'worn') continue;
       if (typeof target !== 'string' || !['stored', 'laundry', 'drying'].includes(target)) continue;
-      if (garment.location !== target) {
+      const nextContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
+      if (garment.location !== target || garment.dryingContext !== nextContext) {
         garment.location = target as 'stored' | 'laundry' | 'drying';
+        garment.dryingContext = nextContext;
+        if (target !== 'drying') garment.dryingRateStatus = 'not_drying';
         changed = true;
       }
       continue;
@@ -576,6 +798,8 @@ export function heartbeat(io: IO): void {
       for (const zone of Object.keys(garment.zoneWaterG)) {
         const z = garment.zoneWaterG[zone];
         moistureLedger.sweatClearedG += z.sweatG;
+        moistureLedger.garmentRinseClearedG += z.rinseG;
+        moistureLedger.garmentOtherClearedG += z.otherG;
         z.sweatG = 0;
         z.rinseG = 0;
         z.otherG = 0;
@@ -584,11 +808,16 @@ export function heartbeat(io: IO): void {
       const addedRinse = distributeAddToGarmentZones(garment, rinseWaterG, 'rinseG', moistureConfig);
       moistureLedger.rinseAddedToGarmentG += addedRinse;
       garment.cleanliness = addedRinse > 0 ? 'washed_wet' : 'clean';
+      garment.wetDurationMin = 0;
+      garment.sweatyWetDurationMin = 0;
+      garment.rinseWetDurationMin = 0;
       const target = typeof action.targetLocation === 'string'
         && ['stored', 'laundry', 'drying'].includes(action.targetLocation)
         ? action.targetLocation as 'stored' | 'laundry' | 'drying'
         : (addedRinse > 0 ? 'drying' : 'stored');
       garment.location = target;
+      garment.dryingContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
+      garment.dryingRateStatus = 'not_drying';
       changed = true;
       continue;
     }

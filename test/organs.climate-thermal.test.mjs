@@ -53,6 +53,13 @@ async function start(t, {
 }
 
 const climate = (airTemperatureC, relativeHumidityPct) => ({ airTemperatureC, relativeHumidityPct });
+const climateState = (airTemperatureC, relativeHumidityPct) => ({
+  airTemperatureC,
+  relativeHumidityPct,
+  indoor: null,
+  outdoor: null,
+  exposure: { environment: 'indoor', rainSheltered: null },
+});
 const shirt = { wornLayerIds: ['tshirt'] };
 const thermo = (coreTemperatureC, setpointC = 37) => ({ coreTemperatureC, setpointC });
 const totalLoss = (balance) => balance.dryHeatLossKcal + balance.evaporativeHeatLossKcal;
@@ -100,7 +107,7 @@ test('legacy catch-up uses compatibility defaults instead of the new body scene 
   await t.test('no checkpoint keeps both new body presets', async (t) => {
     const fresh = await start(t, { extras, seed: null });
     assert.equal(fresh.state().startup.hasSavedState, false);
-    assert.deepEqual(fresh.parts().climate, climate(16, 80));
+    assert.deepEqual(fresh.parts().climate, climateState(16, 80));
     assert.deepEqual(fresh.parts().clothing.wornLayerIds, ['jacket']);
   });
 
@@ -143,7 +150,7 @@ test('legacy catch-up uses compatibility defaults instead of the new body scene 
       t.diagnostic(JSON.stringify({ climate: actual.climate, layers: actual.clothing.wornLayerIds,
         dryMultiplier: balance.dryExchangeMultiplier, evaporationMultiplier: balance.evaporationMultiplier,
         dryHeatLossKcal: balance.dryHeatLossKcal, stockDryHeatLossKcal }));
-      assert.deepEqual(actual.climate, fixture.expected);
+      assert.deepEqual(actual.climate, climateState(fixture.expected.airTemperatureC, fixture.expected.relativeHumidityPct));
       assert.deepEqual(actual.clothing.wornLayerIds, fixture.layers);
       assert.equal(balance.airTemperatureC, fixture.expected.airTemperatureC);
       assert.equal(balance.relativeHumidityPct, fixture.expected.relativeHumidityPct);
@@ -464,7 +471,7 @@ test('human-lipid preset settles a paced fat drink alongside the climate, clothi
   const firstHeat = verifyHeatRound(initial, first);
   assert.deepEqual([firstHeat.airTemperatureC, firstHeat.relativeHumidityPct, firstHeat.dryExchangeMultiplier], [25, 50, 1]);
   assert.equal(firstHeat.paidSweatMl, 0);
-  assert.deepEqual(first.climate, climate(32, 90));
+  assert.deepEqual(first.climate, climateState(32, 90));
   assert.deepEqual(first.clothing.wornLayerIds, ['tshirt', 'jacket']);
   assert.equal(first.skin.sweatVolumeMl, 2);
   assert.equal(first.bodyFluid.waterVolumeMl, 28998);

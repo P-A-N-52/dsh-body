@@ -13,6 +13,7 @@ import {
   listIntakeFunctions,
   resolveCatalogIntake,
 } from './lib/food-catalog.js';
+import { containsRawIpFieldOrValue } from './lib/weather.js';
 import {
   BASE_ACTION_TYPES,
   NSFW_ACTION_TYPES,
@@ -336,6 +337,9 @@ function getAllowedActionTypes(gateway) {
 }
 
 function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false } = {}) {
+  if (args?.type === 'set_environment' && containsRawIpFieldOrValue(args)) {
+    return 'set_environment must not include raw IP fields or IP addresses';
+  }
   return validateStructuredAction(args, extraActionTypes, { nsfwSexual, nsfwLactation });
 }
 

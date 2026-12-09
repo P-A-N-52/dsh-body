@@ -74,7 +74,13 @@ test('human-lipid keeps paced fat delivery, humidity and clothing heat, and fast
   assert.deepEqual(waterSlices, [80, 80, 80, 0]);
   assert.equal(first.stomach.mealQueue[0].remainingFatG, 12);
   assert.ok(second.intestinalLipid.lumenTgG > 0);
-  assert.deepEqual(first.climate, { airTemperatureC: 32, relativeHumidityPct: 90 });
+  assert.deepEqual(first.climate, {
+    airTemperatureC: 32,
+    relativeHumidityPct: 90,
+    indoor: null,
+    outdoor: null,
+    exposure: { environment: 'indoor', rainSheltered: null },
+  });
   assert.deepEqual(first.clothing.wornLayerIds, ['tshirt', 'jacket']);
   const previousHeat = first.thermoregulation.heatBalance;
   assert.deepEqual([previousHeat.relativeHumidityPct, previousHeat.paidSweatMl], [50, 0]);

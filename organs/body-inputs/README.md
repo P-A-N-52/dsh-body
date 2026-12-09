@@ -4,15 +4,18 @@
 
 | 部位／字段 | 配置方式 | 缺省值与单位 | 含义 |
 | --- | --- | --- | --- |
-| `climate.airTemperatureC` | 预设或 `set_environment` | `25 °C` | 保存的空气温度，接受有限数；旧档缺项时可继承旧温度覆盖 |
+| `climate.airTemperatureC` | 预设或 `set_environment` | `25 °C` | 当前有效微环境空气温度（默认室内；旧档缺项时可继承旧温度覆盖） |
 | `climate.relativeHumidityPct` | 预设或同一 `set_environment` | `50 %` | `0–100`（含边界），`90` 即 `90 %` |
+| `climate.indoor` | `set_environment(set_indoor)` | `null`（未单独覆写时沿用顶层温湿） | 独立室内房间微环境（绝不被室外天气或 10 m 气象风速覆盖） |
+| `climate.outdoor` | `set_environment(set_outdoor_weather)` | `null`（默认关闭/不猜城） | 脱敏室外天气快照（Open-Meteo 2 m 温湿、10 m 风速、降水、观测时间、来源、过期状态；不含 raw IP） |
+| `climate.exposure` | `set_environment(set_exposure)` | `{ environment: 'indoor', rainSheltered: null }` | 室内/室外遮蔽/室外露天暴露标记（缺数据不默认淋雨） |
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
 | `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json`，可选 6 件日常入门衣柜仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
 | `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
 | `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本（未配置 `moistureConfig` 时保持全 `0`） |
 | `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |
 
-兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。衣柜 v0.1 湿度数据流与 Raccuglia 2018 独立对照边界见[衣柜 v0.1 说明](../../docs/2026-12-09-wardrobe-v01-and-moisture.md)；仍未建模风速、日晒、纤维导湿/通用干燥动力学与体味模型。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
+兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。衣柜 v0.1 湿度数据流与 Raccuglia 2018 独立对照边界见[衣柜 v0.1 说明](../../docs/2026-12-09-wardrobe-v01-and-moisture.md)；可选室外天气、自然晾干、潮湿时长与 ISO 9920 保暖层兼容接口及数据缺口见[第五批说明](../../docs/2026-12-09-weather-drying-odor-and-thermal-layers.md)。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
 
 `thermoregulation.ambientComfortMinC` / `ambientComfortMaxC` 与本目录无关：它们是[按身体配置温度参考](../../docs/gateway-and-scripts.md#按身体配置温度参考)里的独立空气舒适带，只供脚本把真实空气输入与自己的接受范围比较，不改变 `climate` 部位、天气、热账或水账；本目录也不读取任何核心温度参考。
 
