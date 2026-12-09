@@ -1,5 +1,6 @@
 import { loadParameters, requireParameter } from '../../lib/parameters.js';
 import {
+  EVERYDAY_STARTER_WARDROBE,
   GARMENT_LOCATIONS,
   GARMENT_ZONES,
   cloneZoneWater,
@@ -484,6 +485,22 @@ export function heartbeat(io: IO): void {
 
     if (type !== 'wardrobe') continue;
     const op = action.op;
+
+    if (op === 'seed_starter') {
+      for (const spec of EVERYDAY_STARTER_WARDROBE) {
+        if (Object.hasOwn(wardrobe, spec.instanceId)) continue;
+        if (!getGarmentTemplate(spec.templateId)) continue;
+        wardrobe[spec.instanceId] = createGarmentInstance({
+          instanceId: spec.instanceId,
+          templateId: spec.templateId,
+          label: spec.label,
+          location: spec.location,
+          cleanliness: spec.cleanliness,
+        }) as GarmentInstance;
+        changed = true;
+      }
+      continue;
+    }
 
     if (op === 'add') {
       if (!isSafeKey(action.instanceId) || typeof action.templateId !== 'string') continue;

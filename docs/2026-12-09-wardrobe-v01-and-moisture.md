@@ -5,16 +5,21 @@
 ## 1. 当前实现
 
 ### 1.1 固定模板与单件实例分离
-- 固定模板目录：[lib/wardrobe-templates.json](../lib/wardrobe-templates.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-09.1"`）。
-  - 固定词条：`layer`（`base`/`mid`/`outer`）、`thermalLayerId`、`thickness`（`thin`/`medium`/`thick`）、`materials`（纤维与成分比之和为 1）、`coveredZones`（`chest`/`abdomen`/`upperBack`/`lowerBack`/`shouldersArms`）及可选 `fabricSpecs`（带 `status`/`source`/`condition`，未知一律 `null` 不填 `0`）。
-  - 内置两件可验收样衣：`cotton_tshirt_raccuglia2018`（100% 棉，159 g/m²、浸泡容量 381 g/m² 布）与 `polyester_sport_shirt_raccuglia2018`（100% 涤，127 g/m²、浸泡容量 368 g/m² 布），以及不插值、物性全留 `unknown`/`null` 的混纺空模板 `blend_tshirt_uncalibrated`。
+- 固定模板目录：[lib/wardrobe-templates.json](../lib/wardrobe-templates.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-09.2"`）。
+  - 固定词条：`layer`（`base`/`mid`/`outer`）、`thermalLayerId`（仅短袖内层对应 `tshirt`，无依据或无热倍率定义者一律 `null`）、`thickness`（`thin`/`medium`/`thick`）、`materials`（纤维与成分比之和为 1）、`coveredZones`（上身 `chest`/`abdomen`/`upperBack`/`lowerBack`/`shouldersArms` + 下肢 `hipsThighs`/`lowerLegs`）及可选 `fabricSpecs`（带 `status`/`source`/`condition`，未知一律 `null` 不填 `0`）。
+  - 证据明确的两件样衣保留表 1 物性：`cotton_tshirt_raccuglia2018`（100% 棉，159 g/m²、浸泡容量 381 g/m² 布）与 `polyester_sport_shirt_raccuglia2018`（100% 涤，127 g/m²、浸泡容量 368 g/m² 布）。
+  - 混纺与日常未定标模板物性全留 `unknown`/`null`、`validationBenchmark: null`，不冒用样衣参数、不插值：`blend_tshirt_uncalibrated`（混纺短袖）、`blend_long_sleeve_uncalibrated`（混纺长袖）、`hoodie_uncalibrated`（连帽卫衣，`layer: "mid"`、`thermalLayerId: null`）、`denim_jeans_uncalibrated`（牛仔长裤，`hipsThighs`/`lowerLegs`、`thermalLayerId: null`）、`athletic_shorts_uncalibrated`（运动短裤，`hipsThighs`、`thermalLayerId: null`）。
 - 核心逻辑：[lib/wardrobe.js](../lib/wardrobe.js)。
   - 同款多件实例以独立 `instanceId` 分别保存：`location`（`stored`/`worn`/`laundry`/`drying`）、`cleanliness`（`clean`/`worn_clean`/`sweaty`/`soiled`/`washed_wet`）、分区含水量 `zoneWaterG[zone]`（按 `sweatG`/`rinseG`/`otherG` 分源，单位 `g`）及体味未知占位 `odor: null`。
+- 可选日常入门 6 件衣柜与显式幂等入口：
+  - 预设清单 `EVERYDAY_STARTER_WARDROBE` 含 6 件：`starter-cotton-tshirt`（棉 T 恤）、`starter-polyester-shirt`（涤纶运动衫）、`starter-blend-long-sleeve`（混纺长袖）、`starter-hoodie`（连帽卫衣）、`starter-denim-jeans`（牛仔长裤）、`starter-athletic-shorts`（运动短裤），默认均为 `stored` / `clean`。
+  - 仅在显式调用 `wardrobe` 动作 `op: "seed_starter"` 或隔离工具 [tools/seed-starter-wardrobe.mjs](../tools/seed-starter-wardrobe.mjs)（要求显式 `--state <隔离路径>`，拒绝写仓库根 `body-state.json`）时按缺失 `instanceId` 补齐；重复执行幂等，绝不覆盖或重置已有衣物，也不自动改旧档。
+  - 当前能力边界说明：`clothing.parameters.json` 目前仅含 `tshirt`/`jacket` 两项全身热交换倍率，因此连帽卫衣、混纺长袖、牛仔长裤与运动短裤的 `thermalLayerId` 诚实保持 `null`（不冒用 `jacket` 或 `tshirt`）；下肢分区（`hipsThighs`/`lowerLegs`）已加入覆盖与提示词条，但尚无下肢出汗转移或织物吸湿标定。
 
 ### 1.2 复用 `clothing` 模块、最小湿度数据流与状态提示
 - 复用既有 [organs/body-inputs/clothing.ts](../organs/body-inputs/clothing.ts)（不增清单脚本数、不改 `clothing.parameters.json`、不新增宿主工具或 Web UI）：
   - 保留 `wear_layer` / `remove_layer` 旧 `layerId` 语义不变，同时支持按 `instanceId` 穿脱并同步 `wornLayerIds` 供 `thermoregulation.ts` 读取。
-  - 新增 `wardrobe` 动作，支持 `add` / `wear` / `remove` / `move` / `wash` / `dry_garment` / `rinse_skin` / `wipe_skin` / `configure_moisture`。
+  - 新增 `wardrobe` 动作，支持 `seed_starter` / `add` / `wear` / `remove` / `move` / `wash` / `dry_garment` / `rinse_skin` / `wipe_skin` / `configure_moisture`。
   - 皮肤汗、皮肤冲洗水、衣物汗水、衣物冲洗水严格分开：
     - 汗水从皮肤转移至穿着衣物时同轮等量扣皮肤、加衣物，绝不重复记账；
     - 脱换衣物不会清掉皮肤表面水分，脱下的旧衣原样保留自身含水量与清洁状态；

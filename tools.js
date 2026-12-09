@@ -698,6 +698,8 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       lowerBack: '下背',
       abdomen: '腹部',
       shouldersArms: '肩臂',
+      hipsThighs: '髋腿',
+      lowerLegs: '小腿',
     };
     const formatZones = (zoneTotals) => {
       const top = zoneTotals

@@ -7,7 +7,7 @@
 | `climate.airTemperatureC` | 预设或 `set_environment` | `25 °C` | 保存的空气温度，接受有限数；旧档缺项时可继承旧温度覆盖 |
 | `climate.relativeHumidityPct` | 预设或同一 `set_environment` | `50 %` | `0–100`（含边界），`90` 即 `90 %` |
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
-| `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json` |
+| `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json`，可选 6 件日常入门衣柜仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
 | `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
 | `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本（未配置 `moistureConfig` 时保持全 `0`） |
 | `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |

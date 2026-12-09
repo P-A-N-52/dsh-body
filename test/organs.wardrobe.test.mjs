@@ -6,17 +6,21 @@ import { fileURLToPath } from 'node:url';
 
 import { startGateway } from '../gateway.js';
 import {
+  EVERYDAY_STARTER_WARDROBE,
   GARMENT_LOCATIONS,
   GARMENT_ZONES,
   WARDROBE_CATALOG_VERSION,
+  buildStarterWardrobeAction,
   computeMostellerBsaM2,
   createGarmentInstance,
   evaluateGarmentRetentionPerFabricArea,
   getGarmentTemplate,
+  getStarterWardrobeSpec,
   getWardrobeTemplatesCatalog,
   summarizeGarmentInstance,
 } from '../lib/wardrobe.js';
 import { createBodyTools } from '../tools.js';
+import { seedStarterWardrobeArchive } from '../tools/seed-starter-wardrobe.mjs';
 import {
   RACCUGLIA_DESIGN_SCENARIO_INPUTS,
   runRaccuglia2018Verification,
@@ -73,13 +77,17 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   const catalog = getWardrobeTemplatesCatalog();
   assert.equal(catalog.schemaVersion, 1);
   assert.equal(catalog.catalogVersion, WARDROBE_CATALOG_VERSION);
-  assert.equal(catalog.templates.length, 3);
+  assert.equal(catalog.templates.length, 7);
 
   const cotton = getGarmentTemplate('cotton_tshirt_raccuglia2018');
   const polyester = getGarmentTemplate('polyester_sport_shirt_raccuglia2018');
   const blend = getGarmentTemplate('blend_tshirt_uncalibrated');
+  const blendLong = getGarmentTemplate('blend_long_sleeve_uncalibrated');
+  const hoodie = getGarmentTemplate('hoodie_uncalibrated');
+  const jeans = getGarmentTemplate('denim_jeans_uncalibrated');
+  const shorts = getGarmentTemplate('athletic_shorts_uncalibrated');
 
-  assert.ok(cotton && polyester && blend);
+  assert.ok(cotton && polyester && blend && blendLong && hoodie && jeans && shorts);
   assert.equal(cotton.fabricSpecs.massPerAreaGPerM2.value, 159);
   assert.equal(cotton.fabricSpecs.saturationCapacityGPerM2.value, 381);
   assert.equal(cotton.fabricSpecs.garmentAreaM2.value, null);
@@ -90,17 +98,39 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   assert.equal(polyester.fabricSpecs.garmentAreaM2.value, null);
   assert.equal(polyester.fabricSpecs.garmentAreaM2.status, 'unknown');
 
-  // Uncalibrated blend template must NOT interpolate cotton/polyester numbers or fill 0.
+  // Uncalibrated blend and all 4 everyday templates must NOT copy sample specs, interpolate, or fill 0.
   assert.deepEqual(blend.materials, [
     { fiber: 'cotton', ratio: 0.5 },
     { fiber: 'polyester', ratio: 0.5 },
   ]);
-  assert.equal(blend.fabricSpecs.massPerAreaGPerM2.value, null);
-  assert.equal(blend.fabricSpecs.massPerAreaGPerM2.status, 'unknown');
-  assert.equal(blend.fabricSpecs.saturationCapacityGPerM2.value, null);
-  assert.equal(blend.fabricSpecs.saturationCapacityGPerM2.status, 'unknown');
-  assert.equal(blend.fabricSpecs.garmentAreaM2.value, null);
-  assert.equal(blend.fabricSpecs.garmentAreaM2.status, 'unknown');
+  for (const uncal of [blend, blendLong, hoodie, jeans, shorts]) {
+    assert.equal(uncal.fabricSpecs.massPerAreaGPerM2.value, null, uncal.templateId);
+    assert.equal(uncal.fabricSpecs.massPerAreaGPerM2.status, 'unknown', uncal.templateId);
+    assert.equal(uncal.fabricSpecs.saturationCapacityGPerM2.value, null, uncal.templateId);
+    assert.equal(uncal.fabricSpecs.saturationCapacityGPerM2.status, 'unknown', uncal.templateId);
+    assert.equal(uncal.fabricSpecs.garmentAreaM2.value, null, uncal.templateId);
+    assert.equal(uncal.fabricSpecs.garmentAreaM2.status, 'unknown', uncal.templateId);
+    assert.equal(uncal.validationBenchmark, null, uncal.templateId);
+  }
+  assert.equal(blendLong.thermalLayerId, null);
+  assert.equal(hoodie.layer, 'mid');
+  assert.equal(hoodie.thermalLayerId, null);
+  assert.deepEqual(jeans.coveredZones, ['hipsThighs', 'lowerLegs']);
+  assert.equal(jeans.thermalLayerId, null);
+  assert.deepEqual(shorts.coveredZones, ['hipsThighs']);
+  assert.equal(shorts.thermalLayerId, null);
+
+  // Starter wardrobe spec has exactly 6 distinct everyday items backed by valid templates.
+  const starterSpec = getStarterWardrobeSpec();
+  assert.equal(starterSpec.length, 6);
+  assert.deepEqual(starterSpec, EVERYDAY_STARTER_WARDROBE);
+  assert.deepEqual(buildStarterWardrobeAction(), { type: 'wardrobe', op: 'seed_starter' });
+  assert.equal(new Set(starterSpec.map((item) => item.instanceId)).size, 6);
+  for (const item of starterSpec) {
+    assert.ok(getGarmentTemplate(item.templateId), item.templateId);
+    assert.equal(item.location, 'stored');
+    assert.equal(item.cleanliness, 'clean');
+  }
 
   // Benchmark targets stay independent and BSA != fabric area.
   assert.equal(cotton.validationBenchmark.wholeBodySweatLossGPerM2Bsa.mean, 586);
@@ -120,7 +150,8 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   assert.equal(b.location, 'stored');
   assert.equal(a.odor, null);
   assert.equal(b.odor, null);
-  assert.deepEqual(Object.keys(a.zoneWaterG), [...GARMENT_ZONES]);
+  assert.deepEqual(Object.keys(a.zoneWaterG), [...cotton.coveredZones]);
+  assert.ok(GARMENT_ZONES.includes('hipsThighs') && GARMENT_ZONES.includes('lowerLegs'));
   assert.ok(GARMENT_LOCATIONS.includes('drying'));
 
   // Mosteller BSA for 75 kg / 170 cm is ~1.88 m², distinct from garment fabric area.
@@ -406,4 +437,138 @@ test('legacy behavior without wardrobe or moistureConfig stays unchanged', async
   assert.equal(gateway.submitAction({ id: 'legacy-rm', type: 'remove_layer', layerId: 'tshirt' }).statusCode, 202);
   await gateway.tick();
   assert.deepEqual(gateway.getState().parts.clothing.wornLayerIds, []);
+});
+
+test('optional 6-item starter wardrobe seeds an isolated demo archive idempotently without touching existing items or legacy saves', async (t) => {
+  const demoDir = makeTempDir();
+  const demoStatePath = join(demoDir, 'body-state.json');
+  t.after(() => rmSync(demoDir, { recursive: true, force: true }));
+
+  // Guard: must require explicit isolated statePath and refuse repo-root body-state.json.
+  await assert.rejects(() => seedStarterWardrobeArchive({ silent: true }), /explicit isolated statePath/);
+  await assert.rejects(
+    () => seedStarterWardrobeArchive({ statePath: fileURLToPath(new URL('../body-state.json', import.meta.url)), silent: true }),
+    /Refusing to write starter wardrobe into repo-root archive/,
+  );
+
+  // First seed creates all 6 starter garments in the isolated demo archive.
+  const firstSeed = await seedStarterWardrobeArchive({
+    statePath: demoStatePath,
+    now,
+    silent: true,
+  });
+  assert.equal(firstSeed.addedInstanceIds.length, 6);
+  assert.deepEqual(firstSeed.keptExistingInstanceIds, []);
+  assert.equal(firstSeed.totalGarments, 6);
+
+  const savedAfterFirst = JSON.parse(readFileSync(demoStatePath, 'utf8'));
+  const savedWardrobe = savedAfterFirst.snapshot.parts.clothing.wardrobe;
+  assert.equal(Object.keys(savedWardrobe).length, 6);
+  assert.deepEqual(savedAfterFirst.snapshot.parts.clothing.wornLayerIds, []);
+  for (const spec of EVERYDAY_STARTER_WARDROBE) {
+    const item = savedWardrobe[spec.instanceId];
+    assert.ok(item, spec.instanceId);
+    assert.equal(item.templateId, spec.templateId);
+    assert.equal(item.location, 'stored');
+    assert.equal(item.cleanliness, 'clean');
+    assert.equal(item.odor, null);
+  }
+
+  // Boot the isolated demo archive in a real Gateway and run an everyday wear -> workout -> change -> wash flow,
+  // plus add a second independent cotton T-shirt from the same template.
+  const demo = await startFullBody(t, { seed: savedAfterFirst });
+  const dayStartActions = [
+    { id: 'env-am', type: 'set_environment', airTemperatureC: 22, relativeHumidityPct: 50 },
+    { id: 'add-extra-tee', type: 'wardrobe', op: 'add', instanceId: 'extra-cotton-2', templateId: 'cotton_tshirt_raccuglia2018', location: 'stored', label: '备用纯棉 T 恤' },
+    { id: 'wear-am-tee', type: 'wardrobe', op: 'wear', instanceId: 'starter-cotton-tshirt' },
+    { id: 'wear-am-hoodie', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' },
+    { id: 'wear-am-jeans', type: 'wardrobe', op: 'wear', instanceId: 'starter-denim-jeans' },
+  ];
+  for (const act of dayStartActions) {
+    assert.equal(demo.gateway.submitAction(act).statusCode, 202);
+  }
+  await demo.gateway.tick();
+
+  let clothing = demo.gateway.getState().parts.clothing;
+  // Only starter-cotton-tshirt maps to thermalLayerId 'tshirt'; hoodie & jeans must NOT fake 'jacket' or 'tshirt'.
+  assert.deepEqual(clothing.wornLayerIds, ['tshirt']);
+  assert.equal(clothing.wardrobe['starter-cotton-tshirt'].location, 'worn');
+  assert.equal(clothing.wardrobe['starter-hoodie'].location, 'worn');
+  assert.equal(clothing.wardrobe['starter-denim-jeans'].location, 'worn');
+  assert.equal(clothing.wardrobe['extra-cotton-2'].location, 'stored');
+  assert.equal(clothing.wardrobe['extra-cotton-2'].cleanliness, 'clean');
+
+  // Switch to workout outfit (polyester sport shirt + uncalibrated athletic shorts) and exercise.
+  for (const act of [
+    { id: 'rm-am-hoodie', type: 'wardrobe', op: 'remove', instanceId: 'starter-hoodie', targetLocation: 'stored' },
+    { id: 'rm-am-jeans', type: 'wardrobe', op: 'remove', instanceId: 'starter-denim-jeans', targetLocation: 'stored' },
+    { id: 'rm-am-tee', type: 'wardrobe', op: 'remove', instanceId: 'starter-cotton-tshirt', targetLocation: 'stored' },
+    { id: 'wear-run-shirt', type: 'wardrobe', op: 'wear', instanceId: 'starter-polyester-shirt' },
+    { id: 'wear-run-shorts', type: 'wardrobe', op: 'wear', instanceId: 'starter-athletic-shorts' },
+    { id: 'env-run', type: 'set_environment', airTemperatureC: 27.2, relativeHumidityPct: 49.7 },
+    { id: 'cfg-run', type: 'wardrobe', op: 'configure_moisture', config: RACCUGLIA_DESIGN_SCENARIO_INPUTS.moistureConfig },
+    { id: 'ex-run', type: 'exercise', intensity: 0.7, durationMin: 15 },
+  ]) {
+    assert.equal(demo.gateway.submitAction(act).statusCode, 202);
+  }
+  for (let i = 0; i < 17; i += 1) await demo.gateway.tick();
+
+  clothing = demo.gateway.getState().parts.clothing;
+  const polySummary = summarizeGarmentInstance(clothing.wardrobe['starter-polyester-shirt']);
+  const shortsSummary = summarizeGarmentInstance(clothing.wardrobe['starter-athletic-shorts']);
+  const cottonSummary = summarizeGarmentInstance(clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(polySummary.totalSweatG > 2, 'worn calibrated polyester shirt should record sweat');
+  assert.equal(shortsSummary.totalSweatG, 0, 'uncalibrated shorts must not fabricate sweat absorption');
+  assert.equal(cottonSummary.totalWaterG, 0, 'stored cotton shirt must remain untouched and dry');
+  assert.ok(sweatConservationErrorG(clothing).absErrorG < 1e-9);
+
+  // Post-workout: remove sweaty polyester shirt (moves to laundry), rinse & wipe skin, wear blend long-sleeve + jeans.
+  for (const act of [
+    { id: 'rm-run-shirt', type: 'wardrobe', op: 'remove', instanceId: 'starter-polyester-shirt' },
+    { id: 'rm-run-shorts', type: 'wardrobe', op: 'remove', instanceId: 'starter-athletic-shorts', targetLocation: 'laundry' },
+    { id: 'env-post', type: 'set_environment', airTemperatureC: 20, relativeHumidityPct: 45 },
+    { id: 'rinse-post', type: 'wardrobe', op: 'rinse_skin', rinseWaterG: 15 },
+    { id: 'wipe-post', type: 'wardrobe', op: 'wipe_skin' },
+    { id: 'wear-post-long', type: 'wardrobe', op: 'wear', instanceId: 'starter-blend-long-sleeve' },
+    { id: 'wear-post-jeans', type: 'wardrobe', op: 'wear', instanceId: 'starter-denim-jeans' },
+  ]) {
+    assert.equal(demo.gateway.submitAction(act).statusCode, 202);
+  }
+  await demo.gateway.tick();
+
+  clothing = demo.gateway.getState().parts.clothing;
+  // Neither blend long-sleeve nor denim jeans carries a fake thermalLayerId.
+  assert.deepEqual(clothing.wornLayerIds, []);
+  assert.equal(clothing.wardrobe['starter-polyester-shirt'].location, 'laundry');
+  assert.equal(clothing.wardrobe['starter-polyester-shirt'].cleanliness, 'sweaty');
+  assert.equal(clothing.wardrobe['starter-blend-long-sleeve'].location, 'worn');
+  assert.equal(clothing.wardrobe['starter-denim-jeans'].location, 'worn');
+  assert.ok(sweatConservationErrorG(clothing).absErrorG < 1e-9);
+
+  // Persist the modified demo archive to disk, then re-run seedStarterWardrobeArchive:
+  // it MUST be idempotent and MUST NOT reset sweaty/laundry/worn items or drop extra-cotton-2!
+  const beforeReseedSnapshot = JSON.parse(readFileSync(demo.statePath, 'utf8'));
+  const polySweatBeforeReseed = summarizeGarmentInstance(
+    beforeReseedSnapshot.snapshot.parts.clothing.wardrobe['starter-polyester-shirt'],
+  ).totalSweatG;
+  await demo.gateway.stop();
+
+  const secondSeed = await seedStarterWardrobeArchive({
+    statePath: demo.statePath,
+    now: now + 3600_000,
+    silent: true,
+  });
+  assert.deepEqual(secondSeed.addedInstanceIds, []);
+  assert.equal(secondSeed.keptExistingInstanceIds.length, 6);
+  assert.equal(secondSeed.totalGarments, 7, 'must preserve existing 6 starter items plus custom extra-cotton-2');
+
+  const afterReseed = JSON.parse(readFileSync(demo.statePath, 'utf8'));
+  const reseededWardrobe = afterReseed.snapshot.parts.clothing.wardrobe;
+  assert.equal(reseededWardrobe['starter-polyester-shirt'].location, 'laundry');
+  assert.equal(reseededWardrobe['starter-polyester-shirt'].cleanliness, 'sweaty');
+  assert.ok(Math.abs(summarizeGarmentInstance(reseededWardrobe['starter-polyester-shirt']).totalSweatG - polySweatBeforeReseed) < 1e-9);
+  assert.equal(reseededWardrobe['starter-blend-long-sleeve'].location, 'worn');
+  assert.equal(reseededWardrobe['starter-denim-jeans'].location, 'worn');
+  assert.equal(reseededWardrobe['extra-cotton-2'].label, '备用纯棉 T 恤');
+  assert.equal(reseededWardrobe['extra-cotton-2'].location, 'stored');
 });

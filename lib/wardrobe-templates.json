@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-12-09.1",
-  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；混纺留空模板但不插值；无依据物性记为 null/unknown，不填 0，不设通用吸水系数（如 0.6）或随机项。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
+  "catalogVersion": "2026-12-09.2",
+  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；仅 Raccuglia 2018 两件样衣保留表 1 织物物性，其余日常示例与混纺模板物性一律记为 null/unknown，不冒用样衣参数、不插值、不填 0，不设通用吸水系数（如 0.6）或随机项。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
   "vocabularies": {
     "layers": ["base", "mid", "outer"],
     "thicknesses": ["thin", "medium", "thick"],
-    "zones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+    "zones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms", "hipsThighs", "lowerLegs"],
     "locations": ["stored", "worn", "laundry", "drying"],
     "cleanliness": ["clean", "worn_clean", "sweaty", "soiled", "washed_wet"],
     "waterSources": ["sweatG", "rinseG", "otherG"]
@@ -136,6 +136,147 @@
           "status": "unknown",
           "source": null,
           "condition": "Blend immersion capacity is unknown; never substitute 0 or interpolated values"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "blend_long_sleeve_uncalibrated",
+      "name": "棉涤混纺长袖（日常未定标）",
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "medium",
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.5 },
+        { "fiber": "polyester", "ratio": 0.5 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; do not copy sample garment values or interpolate blends"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "hoodie_uncalibrated",
+      "name": "连帽卫衣（日常未定标）",
+      "layer": "mid",
+      "thermalLayerId": null,
+      "thickness": "thick",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; do not assume jacket thermal multiplier or sample T-shirt fabric specs"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "denim_jeans_uncalibrated",
+      "name": "牛仔长裤（日常未定标）",
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thick",
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["hipsThighs", "lowerLegs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body uncalibrated template; no denim fabric measurement loaded"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "athletic_shorts_uncalibrated",
+      "name": "运动短裤（日常未定标）",
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "materials": [
+        { "fiber": "polyester", "ratio": 1 }
+      ],
+      "coveredZones": ["hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body uncalibrated template; do not copy polyester sport shirt fabric specs"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Everyday lower-body uncalibrated template; immersion capacity is unknown"
         },
         "garmentAreaM2": {
           "value": null,
