@@ -43,7 +43,6 @@ type IO = {
   }> | undefined;
   read(id: 'reward'): Readonly<{ hedonicMm?: unknown }> | undefined;
   read(id: 'pituitary'): Readonly<{ oxytocinPgMl?: unknown }> | undefined;
-  readonly actions: readonly Readonly<{ type?: unknown; reason?: unknown; startle?: unknown }>[];
   readonly dt: number;
   readonly wallTimeMs?: number;
   write(next: HypothalamusEndocrineState): void;

@@ -29,7 +29,6 @@ export const ZERO_PAYLOAD_ACTION_TYPES = [
   'stop_exercise',
   'sleep',
   'wake_up',
-  'orgasm',
 ];
 export const TRANSLATABLE_ACTION_TYPES = [
   'eat',
@@ -102,7 +101,7 @@ export function validateLactationAction(args) {
   return null;
 }
 
-function nsfwCategoryBlocks(actionType, { nsfwSexual, nsfwLactation, nsfwCategories } = {}) {
+export function nsfwCategoryBlocks(actionType, { nsfwSexual, nsfwLactation, nsfwCategories } = {}) {
   const categories = normalizeNsfwCategoryMap(nsfwCategories);
   if (categories.nsfwSexual.includes(actionType)) return !nsfwSexual;
   if (categories.nsfwLactation.includes(actionType)) return !nsfwLactation;
@@ -566,7 +565,19 @@ export function buildTranslatorToolSchema(allowedQuantitativeTypes) {
   };
 }
 
-export function buildTranslatorSystemPrompt({ nsfwSexualEnabled = false, nsfwLactationEnabled = false } = {}) {
+export function buildTranslatorSystemPrompt({
+  nsfwSexualEnabled = false,
+  nsfwLactationEnabled = false,
+  allowedQuantitativeTypes = null,
+} = {}) {
+  // 段落可见性与 schema enum 同源：调用方给出已按模块装载过滤的类型清单时以它为准，
+  // 否则回退纯开关口径（离线/测试场景没有 capabilities 可查）。
+  const sexualVisible = Array.isArray(allowedQuantitativeTypes)
+    ? allowedQuantitativeTypes.includes('sex')
+    : nsfwSexualEnabled;
+  const lactationVisible = Array.isArray(allowedQuantitativeTypes)
+    ? allowedQuantitativeTypes.some((t) => t === 'express_milk' || t === 'breastfeed')
+    : nsfwLactationEnabled;
   const lines = [
     '你是虚拟身体 Gateway 的“动作定量翻译官”。你的唯一职责是把自然语言身体动作描述精准翻译为客观生理参数，并通过调用 submit_translated_actions 工具提交。',
     '严禁直接回复正文或解释说明，必须调用 submit_translated_actions 一次。',
@@ -577,10 +588,10 @@ export function buildTranslatorSystemPrompt({ nsfwSexualEnabled = false, nsfwLac
     '- eat / drink 可选 fatG（食物中膳食长链脂肪当量克数，>= 0）：只用明确成分或食物和份量足够可信的估值；不明就省略，确认不含脂肪才填 0。不从 kcal 反推，不额外增加 energyKcal。',
     '- exercise：必填 intensity（0 < intensity <= 1）与 durationMin（> 0，min）。强度参考：散步慢走 0.15–0.25，快走/家务 0.30–0.45，慢跑/中速骑行 0.50–0.65，高强度跑/HIIT 0.75–0.90，极限冲刺 0.95–1.0。',
   ];
-  if (nsfwSexualEnabled) {
+  if (sexualVisible) {
     lines.push('- sex：必填 intensity（0 < intensity <= 1，代表局部/感官性刺激强度：温和 0.25–0.40、中等 0.45–0.65、剧烈 0.70–0.85）、durationMin（> 0，min）与 exertion（0 <= exertion <= 1，代表全身骨骼肌体力负荷：躺卧轻抚或单人轻柔自慰设 0–0.08，非插入伴侣爱抚设 0.08–0.20，主动伴侣性交设 0.30–0.65）。');
   }
-  if (nsfwLactationEnabled) {
+  if (lactationVisible) {
     lines.push('- express_milk / breastfeed：可选 durationMin（0 < durationMin <= 120，单次吸奶/哺乳耗时 min，如简短 8–10、常规 15–20）与 bilateral（boolean，是否双侧）。');
   }
   lines.push(
@@ -827,31 +838,8 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explic
   return { action: clean };
 }
 
-function parseTranslatedResult({ blocks, finish }, requestedType, nsfwSwitches, explicitConstraints) {
-  if (finish?.kind === 'error' || finish?.kind === 'aborted') {
-    const message = finish.failure?.message || `LLM stream finished with ${finish.kind}`;
-    return { error: message, terminalKind: finish.kind };
-  }
-  if (finish?.kind === 'max-tokens') {
-    return { error: 'Translator output reached maxTokens before completing tool call' };
-  }
-  const toolCall = blocks.find(
-    (block) => block?.type === 'tool-call' && block.name === TRANSLATOR_TOOL_NAME,
-  );
-  if (!toolCall) {
-    return { error: `Translator did not invoke ${TRANSLATOR_TOOL_NAME}` };
-  }
-
-  let parsedArgs;
-  if (typeof toolCall.arguments === 'string') {
-    try {
-      parsedArgs = JSON.parse(toolCall.arguments);
-    } catch {
-      return { error: `${TRANSLATOR_TOOL_NAME} arguments were not valid JSON` };
-    }
-  } else if (isRecord(toolCall.arguments)) {
-    parsedArgs = toolCall.arguments;
-  } else {
+export function parseTranslatedPayload(parsedArgs, requestedType, nsfwSwitches, explicitConstraints = {}) {
+  if (!isRecord(parsedArgs)) {
     return { error: `${TRANSLATOR_TOOL_NAME} arguments must be a JSON object` };
   }
 
@@ -896,7 +884,38 @@ function parseTranslatedResult({ blocks, finish }, requestedType, nsfwSwitches, 
   return tasteFeedback ? { actions: normalized, tasteFeedback } : { actions: normalized };
 }
 
-function createAbortSignal(parentSignal, timeoutMs) {
+function parseTranslatedResult({ blocks, finish }, requestedType, nsfwSwitches, explicitConstraints) {
+  if (finish?.kind === 'error' || finish?.kind === 'aborted') {
+    const message = finish.failure?.message || `LLM stream finished with ${finish.kind}`;
+    return { error: message, terminalKind: finish.kind };
+  }
+  if (finish?.kind === 'max-tokens') {
+    return { error: 'Translator output reached maxTokens before completing tool call' };
+  }
+  const toolCall = blocks.find(
+    (block) => block?.type === 'tool-call' && block.name === TRANSLATOR_TOOL_NAME,
+  );
+  if (!toolCall) {
+    return { error: `Translator did not invoke ${TRANSLATOR_TOOL_NAME}` };
+  }
+
+  let parsedArgs;
+  if (typeof toolCall.arguments === 'string') {
+    try {
+      parsedArgs = JSON.parse(toolCall.arguments);
+    } catch {
+      return { error: `${TRANSLATOR_TOOL_NAME} arguments were not valid JSON` };
+    }
+  } else if (isRecord(toolCall.arguments)) {
+    parsedArgs = toolCall.arguments;
+  } else {
+    return { error: `${TRANSLATOR_TOOL_NAME} arguments must be a JSON object` };
+  }
+
+  return parseTranslatedPayload(parsedArgs, requestedType, nsfwSwitches, explicitConstraints);
+}
+
+export function createAbortSignal(parentSignal, timeoutMs) {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -924,6 +943,28 @@ function createAbortSignal(parentSignal, timeoutMs) {
       cleanupParent?.();
     },
   };
+}
+
+const RATE_LIMIT_ERROR_RE = /\b429\b|rate[_\s-]?limit|overloaded|too many requests/i;
+
+function sleepAbortable(ms, signal) {
+  if (!(ms > 0)) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
 }
 
 export function createBodyActionTranslator({
@@ -1041,16 +1082,35 @@ export function createBodyActionTranslator({
       maxRecent: config?.maxRecentReferences ?? DEFAULT_RECENT_REFERENCE_LIMIT,
     });
 
-    const allowedQuantitativeTypes = TRANSLATABLE_ACTION_TYPES.filter(
+    const allowedBySwitch = TRANSLATABLE_ACTION_TYPES.filter(
       (t) => !nsfwCategoryBlocks(t, {
         nsfwSexual: nsfwSexualEnabled,
         nsfwLactation: nsfwLactationEnabled,
         nsfwCategories: categories,
       }),
     );
+    // 翻译官 schema 与 body_act 枚举同源：模块未装载的动作（含开关开但 DLC 缺席的
+    // sex、非泌乳身体的 express_milk/breastfeed）不进枚举，否则翻译产物注定入队失败。
+    // Gateway 未暴露 getCapabilities（单元测试 mock 等）时回退纯开关口径。
+    let capabilityTypes = null;
+    if (typeof gateway?.getCapabilities === 'function') {
+      try {
+        const caps = gateway.getCapabilities();
+        if (caps && typeof caps === 'object') {
+          capabilityTypes = Object.keys(caps)
+            .filter((t) => t && Array.isArray(caps[t]) && caps[t].length > 0);
+        }
+      } catch {
+        capabilityTypes = null;
+      }
+    }
+    const allowedQuantitativeTypes = capabilityTypes !== null
+      ? allowedBySwitch.filter((t) => capabilityTypes.includes(t))
+      : allowedBySwitch;
     const system = buildTranslatorSystemPrompt({
       nsfwSexualEnabled,
       nsfwLactationEnabled,
+      allowedQuantitativeTypes,
     });
     const tools = [buildTranslatorToolSchema(allowedQuantitativeTypes)];
     const deadline = createAbortSignal(exec?.signal, timeoutMs);
@@ -1110,10 +1170,24 @@ export function createBodyActionTranslator({
             };
           }
           lastError = error?.message || String(error);
-          if (attempt < maxAttempts) continue;
+          if (attempt < maxAttempts) {
+            if (RATE_LIMIT_ERROR_RE.test(lastError)) {
+              await sleepAbortable(1500 * attempt, deadline.signal);
+              if (deadline.signal.aborted) {
+                return {
+                  ok: false,
+                  statusCode: deadline.wasTimedOut() ? 504 : 499,
+                  error: deadline.wasTimedOut()
+                    ? `Body action translation timed out after ${timeoutMs} ms`
+                    : 'Body action translation was aborted',
+                };
+              }
+            }
+            continue;
+          }
           return {
             ok: false,
-            statusCode: 502,
+            statusCode: RATE_LIMIT_ERROR_RE.test(lastError) ? 429 : 502,
             error: `Body action translation failed: ${lastError}`,
           };
         }
@@ -1129,6 +1203,18 @@ export function createBodyActionTranslator({
             : { ok: true, actions: parsed.actions };
         }
         lastError = parsed.error;
+        if (attempt < maxAttempts && parsed.terminalKind === 'error' && RATE_LIMIT_ERROR_RE.test(String(lastError))) {
+          await sleepAbortable(1500 * attempt, deadline.signal);
+          if (deadline.signal.aborted) {
+            return {
+              ok: false,
+              statusCode: deadline.wasTimedOut() ? 504 : 499,
+              error: deadline.wasTimedOut()
+                ? `Body action translation timed out after ${timeoutMs} ms`
+                : 'Body action translation was aborted',
+            };
+          }
+        }
       }
 
       return {

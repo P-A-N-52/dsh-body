@@ -337,33 +337,60 @@ export function buildActionPayload(args, { sessionId, callId }) {
   return { ...args, id: `body-${digest.slice(0, 32)}`, sessionId };
 }
 
-function getExtraActionTypes(gateway) {
-  if (typeof gateway?.getCapabilities !== 'function') return [];
+// 枚举与提示的权威来源是 getCapabilities()（Gateway 已按 NSFW 开关与模块装载过滤）：
+// 未装载模块的动作不广告。Gateway 未就绪或宿主侧 mock 拿不到 capabilities 时，
+// 才回退静态拼装（BASE + 开关拼 NSFW），保证旧 mock 与启动期 schema 可用。
+function getCapabilitiesTypes(gateway) {
+  if (typeof gateway?.getCapabilities !== 'function') return null;
   let capabilities;
   try {
     capabilities = gateway.getCapabilities();
   } catch {
-    return [];
+    return null;
   }
-  if (!capabilities || typeof capabilities !== 'object') return [];
-  return Object.keys(capabilities)
-    .filter((type) => type
-      && !BASE_ACTION_TYPES.includes(type)
-      && !NSFW_ACTION_TYPES.includes(type)
-      && Array.isArray(capabilities[type])
-      && capabilities[type].length > 0)
+  if (!capabilities || typeof capabilities !== 'object') return null;
+  const types = Object.keys(capabilities)
+    .filter((type) => type && Array.isArray(capabilities[type]) && capabilities[type].length > 0);
+  return types.length > 0 ? types : [];
+}
+
+function getExtraActionTypes(gateway) {
+  const types = getCapabilitiesTypes(gateway) ?? [];
+  return types
+    .filter((type) => !BASE_ACTION_TYPES.includes(type) && !NSFW_ACTION_TYPES.includes(type))
     .sort();
 }
 
 function getAllowedActionTypes(gateway) {
+  const capabilityTypes = getCapabilitiesTypes(gateway);
+  if (capabilityTypes !== null) {
+    const base = BASE_ACTION_TYPES.filter((type) => capabilityTypes.includes(type));
+    const rest = capabilityTypes.filter((type) => !BASE_ACTION_TYPES.includes(type)).sort();
+    return [...base, ...rest];
+  }
   const nsfwSexual = isNsfwSexualEnabled(gateway);
   const nsfwLactation = isNsfwLactationEnabled(gateway);
   return [
     ...BASE_ACTION_TYPES,
     ...((nsfwSexual ? NSFW_SEXUAL_ACTION_TYPES : [])),
     ...((nsfwLactation ? NSFW_LACTATION_ACTION_TYPES : [])),
-    ...getExtraActionTypes(gateway),
   ];
+}
+
+// 提示语里「可翻译 / 时长 / 强度适用哪些动作」跟枚举同源：capabilities 在场时
+// 以装载为准（裸仓不提 sex，非泌乳身体不提 express_milk），拿不到时回退开关口径。
+function getHintFlags(gateway) {
+  const capabilityTypes = getCapabilitiesTypes(gateway);
+  if (capabilityTypes !== null) {
+    return {
+      sexual: NSFW_SEXUAL_ACTION_TYPES.some((type) => capabilityTypes.includes(type)),
+      lactation: NSFW_LACTATION_ACTION_TYPES.some((type) => capabilityTypes.includes(type)),
+    };
+  }
+  return {
+    sexual: isNsfwSexualEnabled(gateway),
+    lactation: isNsfwLactationEnabled(gateway),
+  };
 }
 
 function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwLactation = false } = {}) {
@@ -1464,13 +1491,12 @@ export function createBodyTools(gateway, options = {}) {
     enumerable: true,
     configurable: true,
     get() {
-      const nsfwSexual = isNsfwSexualEnabled(gateway);
-      const nsfwLactation = isNsfwLactationEnabled(gateway);
-      const kinds = nsfwSexual && nsfwLactation
+      const hints = getHintFlags(gateway);
+      const kinds = hints.sexual && hints.lactation
         ? 'exercise, sex, express_milk, or breastfeed'
-        : nsfwSexual
+        : hints.sexual
           ? 'exercise or sex'
-          : nsfwLactation
+          : hints.lactation
             ? 'exercise, express_milk, or breastfeed'
             : 'exercise';
       return `Optional explicit override: ${kinds} duration in minutes; intake duration otherwise. Omit when passing description.`;
@@ -1482,7 +1508,7 @@ export function createBodyTools(gateway, options = {}) {
     enumerable: true,
     configurable: true,
     get() {
-      return isNsfwSexualEnabled(gateway)
+      return getHintFlags(gateway).sexual
         ? 'Optional explicit override: relative exercise or sex intensity, greater than 0 and at most 1. Omit when passing description.'
         : 'Optional explicit override: relative exercise intensity, greater than 0 and at most 1. Omit when passing description.';
     },
@@ -1899,13 +1925,12 @@ export function createBodyTools(gateway, options = {}) {
     configurable: true,
     get() {
       const allowed = getAllowedActionTypes(gateway).join(', ');
-      const nsfwSexual = isNsfwSexualEnabled(gateway);
-      const nsfwLactation = isNsfwLactationEnabled(gateway);
-      const translatableHint = nsfwSexual && nsfwLactation
+      const hints = getHintFlags(gateway);
+      const translatableHint = hints.sexual && hints.lactation
         ? 'eat, drink, exercise, sex, express_milk, or breastfeed'
-        : nsfwSexual
+        : hints.sexual
           ? 'eat, drink, exercise, or sex'
-          : nsfwLactation
+          : hints.lactation
             ? 'eat, drink, exercise, express_milk, or breastfeed'
             : 'eat, drink, or exercise';
       return `Submit a body action (${allowed}) to the Gateway. `
