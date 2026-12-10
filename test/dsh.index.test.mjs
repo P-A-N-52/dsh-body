@@ -94,11 +94,11 @@ function makeSystemPromptMock() {
   };
 }
 
-function setupManifest(dir) {
+function setupManifest(dir, { actionTypes } = {}) {
   const modulesDir = join(dir, 'modules');
   mkdirSync(modulesDir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
-  writeFileSync(join(modulesDir, 'counter.mjs'), counterSource());
+  writeFileSync(join(modulesDir, 'counter.mjs'), counterSource(actionTypes ? { actionTypes } : {}));
   const manifestPath = join(dir, 'body-modules.json');
   writeFileSync(manifestPath, JSON.stringify({
     startupScripts: [],
@@ -823,7 +823,11 @@ test('apply forwards nsfwSexual and nsfwLactation plugin config to body_act enum
   const dir = mkdtempSync(join(tmpdir(), 'dsh-index-nsfw-'));
   const home = join(dir, 'profile');
   const statePath = join(dir, 'state', 'body-state.json');
-  const manifestPath = setupManifest(dir);
+  // dsh-qto 契约：枚举以 capabilities 为准，模块必须实际声明动作；这里的 counter
+  // 声明四类 NSFW 动作，验证开关经由 Gateway 门控间接塑形枚举（开关→capabilities→enum）。
+  const manifestPath = setupManifest(dir, {
+    actionTypes: ['eat', 'sex', 'orgasm', 'express_milk', 'breastfeed'],
+  });
 
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});

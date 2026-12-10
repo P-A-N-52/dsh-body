@@ -69,9 +69,13 @@ test('pathname routing, method rejection and health are observable', async (t) =
   assert.equal(state.status, 200);
   assert.equal(JSON.parse(state.body).simulatedSeconds, 0);
 
-  const wrongMethod = await rawRequest(app.base, { path: '/actions' });
+  const wrongMethod = await rawRequest(app.base, { method: 'DELETE', path: '/actions' });
   assert.equal(wrongMethod.status, 405);
-  assert.equal(wrongMethod.headers.allow, 'POST');
+  assert.equal(wrongMethod.headers.allow, 'GET, POST');
+
+  const wrongBindMethod = await rawRequest(app.base, { path: '/bind' });
+  assert.equal(wrongBindMethod.status, 405);
+  assert.equal(wrongBindMethod.headers.allow, 'POST');
 
   const health = await app.get('/health');
   assert.equal(health.status, 200);

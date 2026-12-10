@@ -298,16 +298,16 @@ test('body_act rejects invalid exercise intensity and duration without enqueuing
 });
 
 test('body_act enqueues sex and orgasm when defaultNsfw is true and exposes both capabilities', async (t) => {
-  // M55：sexual-response 已迁 NSFW 包；裸主仓默认清单上仍可验证 body_act 的门控与
-  // schema 链路——开关开时 sex/orgasm 出现在 schema（翻译官不管模块是否装载），
-  // 但 202 入队需要已装载模块。这里用 defaultNsfw 开关注册链路 + 未装载 403 语义。
+  // M55 修订契约（2026-12-10，dsh-qto）：schema 枚举以 capabilities 为准——sexual-response
+  // 已迁 NSFW 包，裸主仓上开关开也不再广告 sex/orgasm，翻译官同样不再产出注定入队失败的动作。
+  // 包装载时枚举与 202 入队恢复；未装载时入队 403 unavailable 语义不变。
   const { gateway, statePath, tools } = await startBody(t, { defaultNsfw: true });
 
   assert.equal(gateway.getNsfw(), true);
-  assert.ok(tools.body_act.parameters.properties.type.enum.includes('sex'));
-  assert.ok(tools.body_act.parameters.properties.type.enum.includes('orgasm'));
-
   const packMounted = nsfwPackPresent();
+  assert.equal(tools.body_act.parameters.properties.type.enum.includes('sex'), packMounted);
+  assert.equal(tools.body_act.parameters.properties.type.enum.includes('orgasm'), packMounted);
+
   const sexResult = await tools.body_act.execute(
     { type: 'sex', intensity: 0.8, durationMin: 30 },
     fakeExec({ sessionId: 'session-sex', callId: 'sex-1' }),
@@ -1032,11 +1032,20 @@ test('body_act dynamically exposes extra capability actionTypes while keeping bu
     getNsfw: () => nsfw,
     isDormant: () => false,
     getCapabilities() {
-      return {
+      // 枚举严格镜像 capabilities（dsh-qto）：开关翻转时真实 Gateway 的 capabilities
+      // 同样变化，这里模拟同一动态。
+      const caps = {
         drink: ['stomach'],
         fold_wings: ['wings'],
         wag_tail: ['tail'],
       };
+      if (nsfw) {
+        caps.sex = ['sexualResponse'];
+        caps.orgasm = ['sexualResponse'];
+        caps.express_milk = ['milk'];
+        caps.breastfeed = ['milk'];
+      }
+      return caps;
     },
     submitAction(payload) {
       submitted.push(payload);
@@ -1049,20 +1058,13 @@ test('body_act dynamically exposes extra capability actionTypes while keeping bu
   const tools = createBodyTools(fakeGateway);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
-    [
-      'drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up',
-      'fold_wings', 'wag_tail',
-    ],
+    ['drink', 'fold_wings', 'wag_tail'],
   );
 
   nsfw = true;
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
-    [
-      'drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up',
-      'sex', 'orgasm', 'express_milk', 'breastfeed',
-      'fold_wings', 'wag_tail',
-    ],
+    ['drink', 'breastfeed', 'express_milk', 'fold_wings', 'orgasm', 'sex', 'wag_tail'],
   );
   nsfw = false;
 
@@ -1362,7 +1364,9 @@ test('body_state focus redaction and feelings follow the per-category switches',
   };
 
   // lactation-only body: sexual focus redacts, mammary focus stays visible.
+  // 女性清单装载 milk 模块，express_milk/breastfeed 才能进 capabilities（dsh-qto）。
   const lactationOnly = await startBody(t, {
+    manifestPath: join(root, 'body-modules.female.json'),
     parts,
     nsfw: false,
     nsfwLactation: true,
@@ -1389,22 +1393,31 @@ test('body_state focus redaction and feelings follow the per-category switches',
   const milkHidden = await sexualOnly.tools.body_state.execute({ focus: 'mammaryGlands' }, fakeExec({ callId: 'so-milk' }));
   assert.equal(milkHidden.feelings, null);
 
-  // body_act enum and 400 messages follow the same split.
+  // body_act enum and 400 messages follow the same split.（dsh-qto：枚举以 capabilities
+  // 为准——泌乳模块在女性清单里所以 express_milk 出现在枚举；sex/orgasm 需要 NSFW 包在场。）
   const lactEnum = lactationOnly.tools.body_act.parameters.properties.type.enum;
   assert.equal(lactEnum.includes('sex'), false);
   assert.equal(lactEnum.includes('express_milk'), true);
   const sexEnum = sexualOnly.tools.body_act.parameters.properties.type.enum;
-  assert.equal(sexEnum.includes('sex'), true);
+  assert.equal(sexEnum.includes('sex'), nsfwPackPresent());
+  assert.equal(sexEnum.includes('orgasm'), nsfwPackPresent());
   assert.equal(sexEnum.includes('express_milk'), false);
 
   assert.match(
     lactationOnly.tools.body_act.parameters.properties.durationMin.description,
     /exercise, express_milk, or breastfeed/,
   );
-  assert.match(
-    sexualOnly.tools.body_act.parameters.properties.durationMin.description,
-    /exercise or sex/,
-  );
+  if (nsfwPackPresent()) {
+    assert.match(
+      sexualOnly.tools.body_act.parameters.properties.durationMin.description,
+      /exercise or sex/,
+    );
+  } else {
+    assert.match(
+      sexualOnly.tools.body_act.parameters.properties.durationMin.description,
+      /exercise duration/,
+    );
+  }
 
   const blockedSex = await sexualOnly.tools.body_act.execute(
     { type: 'express_milk' },
@@ -1438,7 +1451,8 @@ test('body_intake progressive disclosure reduces default exposure, resolves help
     );
   }
 
-  // 2. On-demand list & describe return function name, parameter schema, and one concrete example.
+  // 2. List without query exposes the full category spec in one call (parameters + example included);
+  //    per-item describe stays available for single-op lookup.
   const listed = await tools.body_intake.execute({});
   assert.equal(listed.ok, true);
   assert.equal(listed.statusCode, 200);
@@ -1447,13 +1461,18 @@ test('body_intake progressive disclosure reduces default exposure, resolves help
     ['list_food_presets', 'get_food_preset', 'resolve_meal_preset', 'submit_preset_intake'],
   );
   for (const fn of listed.functions) {
-    assert.equal(Object.hasOwn(fn, 'parameters'), false);
-    assert.equal(Object.hasOwn(fn, 'example'), false);
+    assert.equal(Object.hasOwn(fn, 'parameters'), true);
+    assert.equal(Object.hasOwn(fn, 'example'), true);
   }
 
   const filtered = await tools.body_intake.execute({ query: 'drink' });
   assert.equal(filtered.ok, true);
   assert.ok(filtered.functions.some((fn) => fn.name === 'resolve_meal_preset'));
+  // Filtered list stays lightweight: full spec arrives via describe.
+  for (const fn of filtered.functions) {
+    assert.equal(Object.hasOwn(fn, 'parameters'), false);
+    assert.equal(Object.hasOwn(fn, 'example'), false);
+  }
 
   const described = await tools.body_intake.execute({ name: 'resolve_meal_preset' });
   assert.equal(described.ok, true);
