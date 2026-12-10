@@ -248,15 +248,16 @@ test('progressive disclosure (describe / inspect), on-demand focus (bed / ac), i
     assert.equal(defaultDesc.includes(opName), false, `default body_act description must not expose "${opName}"`);
   }
 
-  // 2. Read-only describe lists ops cleanly and resolves one op with parameters + example; unknown op -> 404.
+  // 2. Describe without name exposes the full category spec in one call (parameters + example included);
+  //    per-op describe stays available for single-op lookup; unknown op -> 404.
   const listed = await tools.body_act.execute({ type: 'set_environment', op: 'describe' }, fakeExec({ callId: 'desc-list' }));
   assert.equal(listed.ok, true);
   assert.equal(listed.statusCode, 200);
   assert.ok(listed.receipt.ops.some((o) => o.name === 'kick_off_duvet'));
   assert.ok(listed.receipt.ops.some((o) => o.name === 'set_ac'));
   for (const op of listed.receipt.ops) {
-    assert.equal(Object.hasOwn(op, 'parameters'), false);
-    assert.equal(Object.hasOwn(op, 'example'), false);
+    assert.equal(Object.hasOwn(op, 'parameters'), true);
+    assert.equal(Object.hasOwn(op, 'example'), true);
   }
 
   const acSpec = await tools.body_act.execute({ type: 'set_environment', op: 'describe', name: 'set_ac' }, fakeExec({ callId: 'desc-ac' }));

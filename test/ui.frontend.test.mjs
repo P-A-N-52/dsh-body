@@ -1,0 +1,718 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
+import { createBodyViewService } from '../gateway/view-service.js';
+import { createBodyFacade } from '../multibody.js';
+import { makeTempDir } from '../test-support/harness.mjs';
+import { buildClientBundle } from '../tools/build-client.mjs';
+import { mountBodyMonitor } from '../ui/core/app.js';
+import { renderBodyRegionMap, summarizeBodyRegions } from '../ui/core/body-map.js';
+import { inferFieldRole } from '../ui/core/catalog.js';
+import {
+  alignActionsToWindow,
+  buildCausalEvents,
+  buildHistoryTimeline,
+  buildPartsCatalog,
+  collectSensations,
+  collectVitalCards,
+  formatFieldValue,
+} from '../ui/core/format.js';
+import { CORE_CSS } from '../ui/core/styles.js';
+
+const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+test('timeline reconstruction avoids reverse-backfill on truncated logs and preserves catch-up markers', () => {
+  const truncatedHistory = [
+    {
+      simulatedSeconds: 600,
+      wallTimeMs: 1000,
+      reason: 'heartbeat',
+      actionIds: [],
+      changedParts: { fluid: { volumeMl: 3500 } },
+    },
+    {
+      simulatedSeconds: 660,
+      wallTimeMs: 2000,
+      reason: 'catch-up',
+      actionIds: ['act-1'],
+      changedParts: { fluid: { volumeMl: 3400 }, bladder: { volumeMl: 220 } },
+    },
+  ];
+  const currentState = {
+    simulatedSeconds: 720,
+    parts: {
+      fluid: { volumeMl: 3380, staticConstant: 42 },
+      bladder: { volumeMl: 240 },
+    },
+  };
+
+  const timeline = buildHistoryTimeline(truncatedHistory, currentState);
+  assert.equal(timeline.hasBootBaseline, false);
+
+  // bladder.volumeMl first changed at index 1 -> index 0 must stay null (no reverse backfill!)
+  const bladderSeries = timeline.extractSeries('bladder', 'volumeMl');
+  assert.equal(bladderSeries.hasUnknownBaseline, true);
+  assert.equal(bladderSeries.hasCatchUp, true);
+  assert.deepEqual(
+    bladderSeries.points.map((p) => [p.simulatedSeconds, p.value, p.reason]),
+    [
+      [600, null, 'heartbeat'],
+      [660, 220, 'catch-up'],
+      [720, 240, 'current'],
+    ],
+  );
+
+  // staticConstant never changed in window -> constant fill from current snapshot is valid
+  const constSeries = timeline.extractSeries('fluid', 'staticConstant');
+  assert.equal(constSeries.hasUnknownBaseline, false);
+  assert.deepEqual(
+    constSeries.points.map((p) => p.value),
+    [42, 42, 42],
+  );
+
+  const aligned = alignActionsToWindow([
+    { id: 'old', type: 'drink', status: 'applied', appliedAtSimulatedSeconds: 120 },
+    { id: 'in-win', type: 'void', status: 'applied', appliedAtSimulatedSeconds: 660 },
+    { id: 'queued', type: 'drink', status: 'queued', effectiveAt: 720 },
+  ], 600, 720);
+  assert.deepEqual(aligned.map((a) => a.id), ['in-win', 'queued']);
+});
+
+test('Core UI self-describing catalog adapts to heterogeneous non-human scripts and display metadata', () => {
+  const schema = {
+    schemaVersion: 1,
+    bodyId: 'dragon',
+    active: true,
+    loaded: true,
+    modules: [
+      {
+        id: 'essenceReserve',
+        actionTypes: ['channel_essence'],
+        display: { label: '魔力源池', group: '异构性状', order: 1 },
+        fields: {
+          reserve: {
+            unit: 'essence-unit',
+            mode: 'absolute',
+            transferOut: ['dragonWings.stamina'],
+            display: { label: '魔力存量', axisRange: [0, 100] },
+          },
+          unmeasured: { unit: 'pct', mode: 'absolute' },
+        },
+      },
+      {
+        id: 'dragonWings',
+        actionTypes: ['strain_wings'],
+        fields: {
+          stamina: { unit: 'essence-unit', mode: 'absolute', transferIn: ['essenceReserve.reserve'] },
+          spread: { unit: 'flag', mode: 'absolute' },
+        },
+      },
+      {
+        id: 'intimateExt',
+        actionTypes: ['intimate_act'],
+        nsfwActionCategories: { nsfwSexual: ['intimate_act'] },
+        fields: {
+          arousalMm: { unit: 'mm', mode: 'absolute' },
+        },
+      },
+    ],
+    transfers: [
+      { fromPart: 'essenceReserve', fromField: 'reserve', toPart: 'dragonWings', toField: 'stamina', unit: 'essence-unit' },
+    ],
+  };
+  const state = {
+    simulatedSeconds: 180,
+    parts: {
+      essenceReserve: { reserve: 72.5, unmeasured: null },
+      dragonWings: { stamina: 40, spread: true },
+      intimateExt: { arousalMm: 18 },
+      interoception: {
+        sensations: {
+          'dragonWings.wingAche': { intensityMm: 62, level: 'moderate', label: '翼肌酸胀' },
+        },
+      },
+    },
+  };
+
+  const timeline = buildHistoryTimeline([], state);
+  const sensations = collectSensations(schema, state);
+  assert.equal(sensations.length, 2);
+  assert.equal(sensations[0].key, 'dragonWings.wingAche');
+  assert.equal(sensations[0].intensityMm, 62);
+  assert.equal(sensations[1].key, 'intimateExt.arousalMm');
+
+  const visibleAll = buildPartsCatalog(schema, state, timeline, { hideSensitive: false });
+  assert.equal(visibleAll.length, 3);
+  const essence = visibleAll.find((p) => p.id === 'essenceReserve');
+  assert.equal(essence.label, '魔力源池');
+  assert.equal(essence.group, '异构性状');
+  const unmeasuredField = essence.fields.find((f) => f.name === 'unmeasured');
+  assert.equal(unmeasuredField.kind, 'null');
+  assert.equal(formatFieldValue(unmeasuredField.value), '—');
+
+  const hiddenSensitive = buildPartsCatalog(schema, state, timeline, { hideSensitive: true });
+  assert.equal(hiddenSensitive.some((p) => p.id === 'intimateExt'), false);
+});
+
+test('CORE_CSS avoids self-referential custom property cycles in DSH theme mapping', () => {
+  assert.equal(/--vb-bg\s*:\s*var\([^)]*--vb-bg/.test(CORE_CSS), false);
+  assert.equal(/--vb-text\s*:\s*var\([^)]*--vb-text/.test(CORE_CSS), false);
+});
+
+test('pre-built lib/client.js matches build-client.mjs output and registers DSH slots cleanly', () => {
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.exports['./client'], './lib/client.js');
+  assert.equal(pkg.dsh.client.platform, 'web');
+  assert.equal(pkg.engines?.dsh, undefined);
+  assert.equal(pkg.peerDependencies, undefined);
+
+  const built = buildClientBundle();
+  const committed = readFileSync(resolve(repoRoot, 'lib/client.js'), 'utf8');
+  assert.equal(committed, built, 'lib/client.js is out of date; run `npm run build:client`');
+
+  const injectedStyles = [];
+  const registrations = [];
+  const fakeDocument = {
+    body: { hasAttribute: () => false },
+    head: {
+      querySelector: () => null,
+      appendChild(tag) {
+        injectedStyles.push(tag);
+      },
+    },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), dataset: {}, textContent: '' };
+    },
+  };
+
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(reg) {
+          registrations.push(reg);
+        },
+      },
+    },
+    document: fakeDocument,
+    console,
+    setTimeout,
+    clearTimeout,
+    AbortController,
+  };
+  vm.runInNewContext(committed, sandbox, { filename: 'lib/client.js' });
+
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].id, pkg.name);
+  assert.equal(typeof registrations[0].factory, 'function');
+
+  const requiredIds = [];
+  const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useRef: (init) => ({ current: init }),
+    useEffect: () => {},
+    useCallback: (fn) => fn,
+    useSyncExternalStore: (_sub, getSnap) => getSnap(),
+  };
+
+  const plugin = registrations[0].factory((id) => {
+    requiredIds.push(id);
+    if (id === 'react') return fakeReact;
+    throw new Error(`Unexpected require(${id})`);
+  });
+
+  assert.deepEqual(requiredIds, ['react']);
+  assert.equal(injectedStyles.length, 1);
+  assert.equal(injectedStyles[0].dataset.plugin, 'dsh-body');
+  assert.equal(injectedStyles[0].dataset.pluginCss, 'dsh-body/core.css');
+  assert.equal(plugin.name, 'dsh-body');
+  assert.deepEqual([...plugin.inject], ['slots', 'connection', 'sidebarRight', 'sidebarRightTabs']);
+
+  const registeredTabs = [];
+  const registeredSlots = [];
+  const openedTabs = [];
+  const fakeCtx = {
+    connection: { rpc: { call: async () => ({ ok: true, value: {} }) } },
+    sidebarRight: {
+      openTabIn(sessionId, kind) {
+        openedTabs.push({ method: 'openTabIn', sessionId, kind });
+      },
+      openTab(kind) {
+        openedTabs.push({ method: 'openTab', kind });
+      },
+    },
+    sidebarRightTabs: {
+      register(def) {
+        registeredTabs.push(def);
+        return () => {};
+      },
+    },
+    slots: {
+      inject(slotName, fn) {
+        return fn();
+      },
+      register(meta, component) {
+        registeredSlots.push({ meta, component });
+        return () => {};
+      },
+    },
+    effect(fn) {
+      return fn();
+    },
+  };
+
+  plugin.apply(fakeCtx);
+  assert.equal(registeredTabs.length, 1);
+  assert.equal(registeredTabs[0].id, 'dsh-body');
+  assert.equal(registeredTabs[0].kind, 'dsh-body');
+  assert.deepEqual(
+    registeredSlots.map((s) => `${s.meta.name}:${s.meta.key ?? s.meta.id}`),
+    [
+      'sidebar.right.pane.tab:dsh-body',
+      'sidebar.right.pane.tab.title:dsh-body',
+      'conversation.session.header.utilities:dsh-body-entry',
+    ],
+  );
+
+  // Trigger header button click and confirm openTabIn is invoked with sessionId
+  const headerEntry = registeredSlots.find((s) => s.meta.id === 'dsh-body-entry');
+  const buttonVNode = headerEntry.component({ sessionId: 'sess-42' });
+  buttonVNode.props.onClick();
+  assert.deepEqual(openedTabs, [{ method: 'openTabIn', sessionId: 'sess-42', kind: 'dsh-body' }]);
+});
+
+function createMiniDom() {
+  class MiniNode {
+    constructor(doc, tag, ns = null) {
+      this.ownerDocument = doc;
+      this.tagName = tag.toUpperCase();
+      this.namespaceURI = ns;
+      this.className = '';
+      this.dataset = {};
+      this.style = {};
+      this.attributes = new Map();
+      this.children = [];
+      this.listeners = new Map();
+      this._textContent = '';
+      this.value = '';
+      this.type = '';
+      this.disabled = false;
+      this.selected = false;
+      this.title = '';
+      this.placeholder = '';
+      this.classList = {
+        toggle: (cls, force) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          const shouldAdd = force === undefined ? !set.has(cls) : Boolean(force);
+          if (shouldAdd) set.add(cls);
+          else set.delete(cls);
+          this.className = [...set].join(' ');
+        },
+        add: (cls) => this.classList.toggle(cls, true),
+        contains: (cls) => this.className.split(/\s+/).includes(cls),
+      };
+    }
+
+    get textContent() {
+      if (this.children.length === 0) return this._textContent;
+      return this.children.map((c) => c.textContent).join('');
+    }
+
+    set textContent(val) {
+      this.children = [];
+      this._textContent = String(val ?? '');
+    }
+
+    setAttribute(k, v) {
+      this.attributes.set(k, String(v));
+      if (k === 'class') this.className = String(v);
+    }
+
+    getAttribute(k) {
+      return this.attributes.get(k) ?? null;
+    }
+
+    appendChild(child) {
+      if (child.tagName === '#FRAGMENT') {
+        for (const nested of child.children) this.children.push(nested);
+        child.children = [];
+      } else {
+        this.children.push(child);
+      }
+      return child;
+    }
+
+    append(...nodes) {
+      for (const n of nodes) this.appendChild(n);
+    }
+
+    replaceChildren(...nodes) {
+      this.children = [];
+      this._textContent = '';
+      for (const n of nodes) this.appendChild(n);
+    }
+
+    addEventListener(event, handler) {
+      if (!this.listeners.has(event)) this.listeners.set(event, []);
+      this.listeners.get(event).push(handler);
+    }
+
+    dispatch(event) {
+      for (const fn of this.listeners.get(event) ?? []) fn({ target: this });
+    }
+
+    findAll(predicate, out = []) {
+      if (predicate(this)) out.push(this);
+      for (const c of this.children) {
+        if (typeof c.findAll === 'function') c.findAll(predicate, out);
+      }
+      return out;
+    }
+
+    querySelector(selector) {
+      if (selector.startsWith('style[data-plugin-css=')) {
+        const expected = JSON.parse(selector.slice('style[data-plugin-css='.length, -1));
+        return this.findAll((n) => n.tagName === 'STYLE' && n.dataset.pluginCss === expected)[0] ?? null;
+      }
+      if (selector === 'input[data-vb-search="1"]') {
+        return this.findAll((n) => n.tagName === 'INPUT' && n.dataset.vbSearch === '1')[0] ?? null;
+      }
+      return null;
+    }
+
+    focus() {
+      this.ownerDocument.activeElement = this;
+    }
+
+    setSelectionRange() {}
+  }
+
+  const doc = {
+    activeElement: null,
+    head: null,
+    createElement(tag) {
+      return new MiniNode(doc, tag);
+    },
+    createElementNS(ns, tag) {
+      return new MiniNode(doc, tag, ns);
+    },
+    createDocumentFragment() {
+      return new MiniNode(doc, '#fragment');
+    },
+    createTextNode(text) {
+      const node = new MiniNode(doc, '#text');
+      node._textContent = String(text);
+      return node;
+    },
+  };
+  doc.head = new MiniNode(doc, 'head');
+  const container = new MiniNode(doc, 'div');
+  return { doc, container };
+}
+
+test('mountBodyMonitor renders real 46-part adult body across all 5 tabs including mounting topology and organ chips', async (t) => {
+  const dir = makeTempDir();
+  const gw = startGateway({
+    bodyId: 'adult-46',
+    host: { platform: 'dsh', label: 'DSH' },
+    statePath: join(dir, 'body-state.json'),
+    port: 0,
+    autoTick: false,
+    now: () => 1_700_000_000_000,
+  });
+  t.after(async () => {
+    await gw.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await gw.ready;
+  await gw.bindSession('sess-adult-1');
+  gw.submitAction({ id: 'drink-smoke', type: 'drink', sessionId: 'sess-adult-1', volumeMl: 300 });
+  await gw.tick();
+  await gw.tick();
+
+  const facade = createBodyFacade({
+    entries: [{ id: 'adult-46', gateway: gw }],
+    defaultId: 'adult-46',
+    sessions: { 'sess-adult-*': 'adult-46' },
+  });
+  const viewService = createBodyViewService(facade, {
+    host: { platform: 'dsh', label: 'DSH' },
+  });
+  const { container } = createMiniDom();
+
+  const controller = mountBodyMonitor(container, {
+    transport: viewService,
+    hostOptions: {
+      hostKind: 'dsh',
+      sessionId: 'sess-adult-1',
+      colorScheme: 'dark',
+      visible: false, // disable polling timer during unit test
+    },
+  });
+  t.after(() => controller.destroy());
+
+  await controller.refresh();
+
+  const root = container.children[0];
+  assert.equal(root.dataset.colorScheme, 'dark');
+  assert.equal(root.classList.contains('vb-host-dsh'), true);
+
+  // Overview tab shows mounting breadcrumb strip, vital cards, Chinese primary sensations and system partition cards
+  const mountStrip = root.findAll((n) => n.className === 'vb-mount-strip');
+  assert.equal(mountStrip.length, 1);
+  assert.match(mountStrip[0].textContent, /DSH/);
+  assert.match(mountStrip[0].textContent, /adult-46/);
+  assert.match(mountStrip[0].textContent, /75 kg/);
+  const vitalCards = root.findAll((n) => n.classList.contains('vb-vital-card'));
+  assert.equal(vitalCards.length >= 6, true);
+  assert.match(root.textContent, /核心体温/);
+  const systemCards = root.findAll((n) => n.className === 'vb-system-card');
+  assert.equal(systemCards.length >= 7, true);
+  assert.match(root.textContent, /消化系统/);
+  const sensationItems = root.findAll((n) => n.className === 'vb-sensation-item');
+  assert.equal(sensationItems.length > 0, true);
+  sensationItems[0].dispatch('click');
+  assert.equal(root.findAll((n) => n.className === 'vb-chart-box').length, 1);
+
+  // Switch to Mounting & Config tab (tab index 1) and verify 4-column SVG topology, read-only config + 46 organ chips
+  const tabs = root.findAll((n) => n.classList.contains('vb-tab'));
+  assert.equal(tabs.length, 5);
+  tabs[1].dispatch('click');
+  const mountSvgs = root.findAll((n) => n.tagName === 'SVG');
+  assert.equal(mountSvgs.length, 1);
+  assert.match(root.textContent, /当前身体配置/);
+  assert.match(root.textContent, /75 kg \/ 170 cm/);
+  assert.match(root.textContent, /sess-adult-1/);
+  assert.match(root.textContent, /sess-adult-\*/);
+  const organChips = root.findAll((n) => n.className === 'vb-organ-chip');
+  const expectedPartCount = readManifest(join(repoRoot, 'body-modules.json')).scripts.length;
+  assert.equal(organChips.length, expectedPartCount);
+  // Click an organ chip -> navigates to Parts tab filtered to that organ
+  organChips[0].dispatch('click');
+  assert.equal(root.findAll((n) => n.classList.contains('vb-tab-active'))[0].textContent, '部位');
+
+  // Parts tab filter for stomach (works with both Chinese and English ID)
+  const searchInput = root.querySelector('input[data-vb-search="1"]');
+  assert.ok(searchInput);
+  searchInput.value = 'stomach';
+  searchInput.dispatch('input');
+  const matchedParts = root.findAll((n) => n.className === 'vb-part-card');
+  assert.equal(matchedParts.length >= 1, true);
+
+  // Switch to Timeline tab (tab index 3) and confirm applied drink action appears in Chinese
+  tabs[3].dispatch('click');
+  assert.match(root.textContent, /喝水/);
+  assert.match(root.textContent, /已结算/);
+
+  // Switch to Flows tab (tab index 4) and confirm 19 transfer edges render into SVG + table, then click a node
+  tabs[4].dispatch('click');
+  const transferSvgs = root.findAll((n) => n.tagName === 'SVG');
+  assert.equal(transferSvgs.length, 1);
+  const flowRows = root.findAll((n) => n.tagName === 'TR');
+  assert.equal(flowRows.length, 20); // 1 header + 19 transfer edges
+  const clickableNode = transferSvgs[0].findAll((n) => n.tagName === 'G')[0];
+  clickableNode.dispatch('click');
+  assert.equal(root.findAll((n) => n.classList.contains('vb-tab-active'))[0].textContent, '部位');
+
+  controller.updateHostOptions({ colorScheme: 'light' });
+  assert.equal(root.dataset.colorScheme, 'light');
+});
+
+test('Spec 1: body-map degrades to non-human trait matrix, skips interoception/brainNotify in vital fallback, layers field roles, and builds causal deltas', () => {
+  // Responsive @container rules present
+  assert.match(CORE_CSS, /@container vb \(max-width: 520px\)/);
+  assert.match(CORE_CSS, /@container vb \(min-width: 960px\)/);
+
+  // Non-human body with interoception + brainNotify + dragonWings + frozen unloaded part
+  const schema = {
+    schemaVersion: 1,
+    bodyId: 'dragon',
+    active: true,
+    loaded: true,
+    modules: [
+      {
+        id: 'interoception',
+        actionTypes: [],
+        fields: { fatigueMm: { unit: 'mm', mode: 'absolute' } },
+      },
+      {
+        id: 'brainNotify',
+        actionTypes: [],
+        fields: { lastNotifiedAt: { unit: 's', mode: 'absolute' } },
+      },
+      {
+        id: 'dragonWings',
+        actionTypes: ['flap'],
+        display: { label: '龙翼肌群', group: '异构性状' },
+        fields: {
+          stamina: { unit: 'pct', mode: 'absolute', display: { label: '翼肌耐力' } },
+          fatigueRate: { unit: 'pct/min', mode: 'absolute' },
+          lastFlapAt: { unit: 's', mode: 'absolute' },
+        },
+      },
+    ],
+    transfers: [],
+  };
+  const state = {
+    simulatedSeconds: 120,
+    parts: {
+      interoception: { fatigueMm: 12 },
+      brainNotify: { lastNotifiedAt: 60 },
+      dragonWings: { stamina: 76, fatigueRate: 2.5, lastFlapAt: 120 },
+      legacyTail: { tempC: 39.2 }, // uninstalled frozen part in checkpoint
+    },
+  };
+  const history = [
+    {
+      simulatedSeconds: 60,
+      wallTimeMs: 1000,
+      reason: 'boot',
+      actionIds: [],
+      changedParts: { dragonWings: { stamina: 100, fatigueRate: 0, lastFlapAt: 0 } },
+    },
+    {
+      simulatedSeconds: 120,
+      wallTimeMs: 2000,
+      reason: 'heartbeat',
+      actionIds: ['act-flap-1'],
+      changedParts: { dragonWings: { stamina: 76, fatigueRate: 2.5, lastFlapAt: 120 } },
+    },
+  ];
+  const actions = [
+    { id: 'act-flap-1', type: 'flap', status: 'applied', appliedAtSimulatedSeconds: 120, queuedAtSimulatedSeconds: 60 },
+  ];
+
+  const timeline = buildHistoryTimeline(history, state);
+  const catalog = buildPartsCatalog(schema, state, timeline, { includeFrozen: true });
+
+  // Frozen part surfaced cleanly
+  const frozenPart = catalog.find((p) => p.id === 'legacyTail');
+  assert.ok(frozenPart);
+  assert.equal(frozenPart.frozen, true);
+
+  // Field role layering
+  assert.equal(inferFieldRole('dragonWings', 'stamina', schema.modules[2].fields.stamina), 'stock');
+  assert.equal(inferFieldRole('dragonWings', 'fatigueRate', schema.modules[2].fields.fatigueRate), 'flux');
+  assert.equal(inferFieldRole('dragonWings', 'lastFlapAt', schema.modules[2].fields.lastFlapAt), 'meta');
+  assert.equal(inferFieldRole('brainNotify', 'lastNotifiedAt', null), 'meta');
+
+  // Non-human vital fallback skips interoception, brainNotify, frozen & meta fields
+  const vitals = collectVitalCards(catalog, state, timeline);
+  assert.equal(vitals.some((v) => v.partId === 'interoception'), false);
+  assert.equal(vitals.some((v) => v.partId === 'brainNotify'), false);
+  assert.equal(vitals.some((v) => v.partId === 'legacyTail'), false);
+  assert.equal(vitals[0].partId, 'dragonWings');
+  assert.equal(vitals[0].fieldName, 'stamina');
+  assert.equal(vitals[0].deltaInfo.delta, -24);
+
+  // Non-human body-map automatically degrades to trait matrix without drawing a humanoid SVG
+  const { doc } = createMiniDom();
+  const summary = summarizeBodyRegions(catalog, []);
+  assert.equal(summary.isHumanoid, false);
+  const { element } = renderBodyRegionMap(doc, { partsCatalog: catalog, sensations: [] });
+  assert.equal(element.findAll((n) => n.className === 'vb-trait-matrix').length, 1);
+  assert.equal(element.findAll((n) => n.className === 'vb-body-map-svg').length, 0);
+
+  // Causal delta links action to dragonWings.stamina (-24) and excludes lastFlapAt (meta)
+  const causal = buildCausalEvents(actions, history, schema);
+  const deltas = causal.actionDeltas.get('act-flap-1');
+  assert.ok(deltas && deltas.length >= 1);
+  assert.equal(deltas[0].partId, 'dragonWings');
+  assert.equal(deltas[0].fieldName, 'stamina');
+  assert.equal(deltas.some((d) => d.fieldName === 'lastFlapAt'), false);
+});
+
+test('mountBodyMonitor exposes admin sub-tabs only when editable=true and skips DOM rebuild when poll fingerprint matches', async (t) => {
+  const baseOverview = {
+    bodyId: 'main',
+    resolvedBy: 'default',
+    editable: true,
+    fingerprint: 'fp-stable-1',
+    serverTimeMs: 1_700_000_000_000,
+    bodies: { bodies: [{ id: 'main', online: true, active: true, dormant: false }] },
+    topology: {
+      host: { platform: 'standalone', label: 'Standalone' },
+      defaultBodyId: 'main',
+      agents: [{ id: 'standalone', platform: 'standalone', label: 'Standalone', bodyIds: ['main'], sessionIds: [] }],
+      sessions: [],
+      bodies: [{
+        id: 'main',
+        online: true,
+        active: true,
+        dormant: false,
+        partCount: 1,
+        assemblyKind: 'v3-checkpoint',
+        organs: [{ id: 'heart', fieldCount: 1, actionTypes: [], origin: 'builtin-organ' }],
+      }],
+      edges: [],
+    },
+    health: { active: true, dormant: false, simulatedSeconds: 60, status: 'ok', moduleIds: ['heart'] },
+    schema: {
+      schemaVersion: 1,
+      bodyId: 'main',
+      active: true,
+      loaded: true,
+      modules: [{ id: 'heart', actionTypes: [], fields: { heartRatePerMin: { unit: 'bpm', mode: 'absolute' } } }],
+      transfers: [],
+    },
+    config: {
+      sourceKind: 'v3-checkpoint',
+      active: true,
+      profile: { weightKg: 70, heightCm: 175, bodyFatPercent: null, timezoneOffsetMin: null, lactating: false },
+      parameters: {},
+      thermalDefaults: {},
+      nsfwSexual: false,
+      nsfwLactation: false,
+    },
+    state: { simulatedSeconds: 60, parts: { heart: { heartRatePerMin: 68 } } },
+    history: [],
+    actions: [],
+    notifications: { pending: [], history: [] },
+  };
+
+  let overviewCalls = 0;
+  const mockTransport = {
+    async getOverview() {
+      overviewCalls += 1;
+      return { ...baseOverview, serverTimeMs: 1_700_000_000_000 + overviewCalls * 1000 };
+    },
+    async getCapabilitiesMeta() {
+      return { editable: true, presets: [], nsfwPackPresent: false, availableModules: [], parametersCatalog: [] };
+    },
+  };
+
+  const { container } = createMiniDom();
+  const ctrl = mountBodyMonitor(container, {
+    transport: mockTransport,
+    hostOptions: { visible: false },
+  });
+  t.after(() => ctrl.destroy());
+
+  await ctrl.refresh({ forceRender: true });
+  const root = container.children[0];
+  const mainBody = root.children[2];
+  const beforeFirstChild = mainBody.children[0];
+
+  // Background poll with identical fingerprint must NOT tear down mainBody DOM
+  await ctrl.refresh({ fromPoll: true });
+  assert.equal(mainBody.children[0], beforeFirstChild);
+
+  // Switch to Mounting & Config tab -> admin edit sub-tabs visible when editable=true
+  const tabs = root.findAll((n) => n.classList.contains('vb-tab'));
+  tabs[1].dispatch('click');
+  assert.match(root.textContent, /编辑体型与参数/);
+  assert.match(root.textContent, /调整器官挂载/);
+  assert.match(root.textContent, /新建身体 \/ 会话路由/);
+
+  // Flip editable to false -> admin edit sub-tabs hidden
+  baseOverview.editable = false;
+  baseOverview.fingerprint = 'fp-readonly-2';
+  await ctrl.refresh({ forceRender: true });
+  assert.equal(root.textContent.includes('编辑体型与参数'), false);
+  assert.match(root.textContent, /只读/);
+});

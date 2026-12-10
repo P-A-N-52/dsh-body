@@ -1,0 +1,108 @@
+{
+  "id": "dsh-body",
+  "name": "DSH Virtual Body",
+  "description": "Virtual body physiological simulation gateway, qualitative sensation tools (body_bind, body_state, body_act), sleep anti-sleepwalking guards, and bodily notifications.",
+  "version": "0.2.0",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "body_act",
+      "body_state",
+      "body_bind"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "statePath": {
+        "type": "string",
+        "description": "Absolute or OpenClaw-resolved path to body-state.json (defaults to <stateDir>/dsh-body/body-state.json)."
+      },
+      "manifestPath": {
+        "type": "string",
+        "description": "Optional organ manifest JSON path (e.g. body-modules.female.json)."
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535,
+        "description": "Loopback HTTP port for the body Gateway (defaults to 3210; use 0 for ephemeral)."
+      },
+      "nsfw": {
+        "type": "boolean",
+        "description": "Legacy whole-body NSFW fallback switch when category switches are omitted."
+      },
+      "nsfwSexual": {
+        "type": "boolean",
+        "description": "Enable intimate/sexual response actions (sex, orgasm) and keyword cues when DLC is installed."
+      },
+      "nsfwLactation": {
+        "type": "boolean",
+        "description": "Enable lactation actions (express_milk, breastfeed) when female mammary module is loaded."
+      },
+      "autoBindSessionKey": {
+        "type": "string",
+        "description": "Optional OpenClaw sessionKey (e.g. agent:main:main) to bind automatically on startup when the body is unbound."
+      },
+      "defaultAgentId": {
+        "type": "string",
+        "description": "Fallback OpenClaw agentId when a sessionKey does not embed agent:<id>:..."
+      },
+      "bootTimeoutMs": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Body gateway readiness timeout in milliseconds (defaults to 30000)."
+      },
+      "notificationIntervalMs": {
+        "type": "integer",
+        "minimum": 100,
+        "description": "Notification pump polling interval in milliseconds (defaults to 1000)."
+      },
+      "promptInjectionMode": {
+        "type": "string",
+        "enum": ["prependContext", "systemContext"],
+        "description": "How cognition and bodily feelings are injected on before_prompt_build (default prependContext for system-prompt-owner compatibility)."
+      },
+      "translator": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Optional provider/model ref override for action translation; defaults to the active agent primary model."
+          },
+          "reasoning": {
+            "type": "string",
+            "description": "Optional reasoning level for action translation."
+          },
+          "temperature": {
+            "type": "number",
+            "description": "Sampling temperature for action translation (default 0.1)."
+          },
+          "maxTokens": {
+            "type": "integer",
+            "minimum": 64,
+            "description": "Max output tokens for action translation (default 512)."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "description": "Action translation timeout in milliseconds (default 20000)."
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Max validation retry attempts (default 2)."
+          },
+          "historyPath": {
+            "type": "string",
+            "description": "Optional single-body translation history file path override."
+          }
+        }
+      }
+    }
+  }
+}

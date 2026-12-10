@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createOpenClawBodyPlugin, createOpenClawActionTranslator, extractJsonObject } from '../openclaw/index.js';
+import { startGateway } from '../gateway.js';
+
+function createTempDir(prefix = 'dsh-body-openclaw-') {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function createFakeOpenClawApi({
+  pluginConfig = {},
+  registrationMode = 'full',
+  stateDir,
+  llmComplete,
+  systemEvents = [],
+  sessionEvents = [],
+} = {}) {
+  const toolRegistrations = [];
+  const hooks = new Map();
+  const services = [];
+
+  const api = {
+    id: 'dsh-body',
+    name: 'DSH Virtual Body',
+    registrationMode,
+    pluginConfig,
+    logger: {
+      info() {},
+      warn() {},
+      error() {},
+    },
+    resolvePath: (p) => p,
+    runtime: {
+      state: {
+        resolveStateDir: () => stateDir,
+      },
+      llm: {
+        complete: llmComplete,
+      },
+      system: {
+        enqueueSystemEvent(text, options) {
+          systemEvents.push({ text, options });
+          return true;
+        },
+        enqueueSessionEvent(text, options) {
+          sessionEvents.push({ text, options });
+          return {
+            id: `evt-${sessionEvents.length}`,
+            cancel: () => false,
+            accepted: Promise.resolve({ ok: true }),
+            settled: Promise.resolve({ ok: true }),
+          };
+        },
+      },
+    },
+    registerTool(factory, opts) {
+      toolRegistrations.push({ factory, opts });
+    },
+    on(hookName, handler) {
+      if (!hooks.has(hookName)) hooks.set(hookName, []);
+      hooks.get(hookName).push(handler);
+    },
+    registerService(service) {
+      services.push(service);
+    },
+  };
+
+  return {
+    api,
+    toolRegistrations,
+    hooks,
+    services,
+    getTools(ctx = {}) {
+      const list = [];
+      for (const reg of toolRegistrations) {
+        const created = typeof reg.factory === 'function' ? reg.factory(ctx) : reg.factory;
+        if (Array.isArray(created)) list.push(...created);
+        else if (created) list.push(created);
+      }
+      return Object.fromEntries(list.map((tool) => [tool.name, tool]));
+    },
+    async emit(hookName, event, ctx) {
+      const handlers = hooks.get(hookName) ?? [];
+      let last;
+      for (const handler of handlers) {
+        last = await handler(event, ctx);
+      }
+      return last;
+    },
+  };
+}
+
+test('openclaw manifest and package.json declare openclaw extension cleanly', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.id, 'dsh-body');
+  assert.equal(manifest.activation?.onStartup, true);
+  assert.deepEqual(manifest.contracts?.tools, ['body_act', 'body_state', 'body_bind']);
+  assert.deepEqual(pkg.openclaw?.extensions, ['./openclaw/index.js']);
+  assert.ok(pkg.files.includes('openclaw/'));
+  assert.ok(pkg.files.includes('openclaw.plugin.json'));
+});
+
+test('extractJsonObject parses plain JSON, fenced JSON, and rejects invalid output', () => {
+  assert.deepEqual(extractJsonObject('{"actions":[{"type":"drink","volumeMl":120}]}'), {
+    value: { actions: [{ type: 'drink', volumeMl: 120 }] },
+  });
+  assert.deepEqual(
+    extractJsonObject('```json\n{"actions":[{"type":"drink","volumeMl":150}],"tasteFeedback":"清爽温润"}\n```'),
+    { value: { actions: [{ type: 'drink', volumeMl: 150 }], tasteFeedback: '清爽温润' } },
+  );
+  assert.ok(extractJsonObject('not json').error);
+});
+
+test('tool-discovery registrationMode registers tools without services or hooks', () => {
+  const dir = createTempDir();
+  try {
+    const harness = createFakeOpenClawApi({ registrationMode: 'tool-discovery', stateDir: dir });
+    const plugin = createOpenClawBodyPlugin({ autoTick: false });
+    plugin.register(harness.api);
+
+    assert.equal(harness.services.length, 0);
+    assert.equal(harness.hooks.size, 0);
+    const tools = harness.getTools({ sessionKey: 'agent:main:main' });
+    assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_state']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OpenClaw plugin integrates real gateway: autoBind, tools, translator, prompt build, and sleep guards', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  const llmCalls = [];
+  let gatewayRef = null;
+
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      nsfwLactation: false,
+      nsfwSexual: false,
+      notificationIntervalMs: 5000,
+    },
+    async llmComplete(params) {
+      llmCalls.push(params);
+      if (llmCalls.length === 1) {
+        // 首次故意返回缺字段，验证自动重试
+        return { text: '{"actions":[{"type":"drink"}]}' };
+      }
+      return {
+        text: '```json\n{"actions":[{"type":"drink","volumeMl":180,"energyKcal":0,"durationMin":1}],"tasteFeedback":"温水顺喉，润口清爽"}\n```',
+      };
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({
+    autoTick: false,
+    startGatewayImpl(opts) {
+      gatewayRef = startGateway(opts);
+      return gatewayRef;
+    },
+  });
+
+  plugin.register(harness.api);
+  assert.equal(harness.services.length, 1);
+
+  try {
+    await harness.services[0].start();
+    assert.ok(gatewayRef);
+    assert.equal(gatewayRef.getBoundSessionId(), 'agent:main:main');
+    assert.equal(gatewayRef.getHealth().host.platform, 'openclaw');
+
+    // 1. 工具调用：body_state 返回纯定性感受
+    const tools = harness.getTools({ sessionKey: 'agent:main:main', agentId: 'main' });
+    assert.ok(Array.isArray(tools.body_act.parameters.properties.type.enum));
+    assert.ok(tools.body_act.parameters.properties.type.enum.includes('drink'));
+
+    const stateRes = await tools.body_state.execute('call-state-1', { focus: 'all' });
+    assert.equal(stateRes.details.status, 'active');
+    assert.ok(typeof stateRes.details.summary === 'string' && stateRes.details.summary.length > 0);
+    assert.doesNotMatch(stateRes.details.summary, /\d/);
+
+    // 2. before_prompt_build 注入 prependContext（兼容 system-prompt-owner，不改 systemPrompt）
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'msg-1',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+    assert.equal(promptRes.systemPrompt, undefined);
+    assert.ok(promptRes.prependContext.includes('身体认知与纯感觉交互准则'));
+    assert.ok(promptRes.prependContext.includes('[身体背景感受]'));
+
+    // 3. body_act 自然语言翻译官（走 runtime.llm.complete，含校验重试与味觉反馈）
+    const actRes = await tools.body_act.execute('call-drink-1', {
+      type: 'drink',
+      description: '喝了一小杯温水',
+    });
+    assert.equal(actRes.details.ok, true);
+    assert.equal(actRes.details.statusCode, 202);
+    assert.equal(actRes.details.tasteFeedback, '温水顺喉，润口清爽');
+    assert.equal(llmCalls.length, 2);
+    assert.equal(llmCalls[0].agentId, undefined); // 不覆盖 OpenClaw 绑定目标 agent，避免权限拒绝
+    assert.equal(llmCalls[0].model, undefined); // 默认复用主模型
+    assert.equal(llmCalls[0].reasoning, 'off');
+
+    // 4. 睡眠防梦游 Hook：先让身体入睡并 tick 一轮进入睡眠态
+    const sleepRes = await tools.body_act.execute('call-sleep-1', { type: 'sleep' });
+    assert.equal(sleepRes.details.ok, true);
+    await gatewayRef.tick();
+    assert.equal(gatewayRef.getState().parts.sleep.sleeping, true);
+
+    // 4a. 睡眠中调用豁免工具 body_state 不触发 wake_up
+    await harness.emit('before_tool_call', {
+      toolName: 'body_state',
+      params: {},
+    }, { sessionKey: 'agent:main:main' });
+    await gatewayRef.tick();
+    assert.equal(gatewayRef.getState().parts.sleep.sleeping, true);
+
+    // 4b. 睡眠中调用非豁免工具触发 wake_up(reason: 'action')
+    await harness.emit('before_tool_call', {
+      toolName: 'read_file',
+      params: { path: 'a.txt' },
+    }, { sessionKey: 'agent:main:main' });
+    await gatewayRef.tick();
+    assert.equal(gatewayRef.getState().parts.sleep.sleeping, false);
+
+    // 4c. 再次入睡，AI 输出文本时触发 wake_up(reason: 'speech')
+    await tools.body_act.execute('call-sleep-2', { type: 'sleep' });
+    await gatewayRef.tick();
+    assert.equal(gatewayRef.getState().parts.sleep.sleeping, true);
+
+    await harness.emit('llm_output', {
+      assistantTexts: ['嗯，我醒着呢'],
+    }, { sessionKey: 'agent:main:main' });
+    await gatewayRef.tick();
+    assert.equal(gatewayRef.getState().parts.sleep.sleeping, false);
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OpenClaw notification pump routes context to enqueueSystemEvent and wake to enqueueSessionEvent', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  const scriptPath = join(dir, 'notify-organ.mjs');
+  const manifestPath = join(dir, 'manifest.json');
+
+  writeFileSync(scriptPath, `
+export const id = 'notifyProbe';
+export const actionTypes = ['trigger_ctx', 'trigger_wake'];
+export const initialState = Object.freeze({ count: 0 });
+export const fields = { count: { unit: '1', mode: 'absolute' } };
+export function heartbeat(io) {
+  let count = io.read('notifyProbe').count;
+  for (const action of io.actions) {
+    if (action.type === 'trigger_ctx') {
+      count += 1;
+      io.notify({ mode: 'context', sessionId: action.sessionId, text: '胃里微微发空' });
+    }
+    if (action.type === 'trigger_wake') {
+      count += 1;
+      io.notify({ mode: 'wake', sessionId: action.sessionId, text: '尿意明显，需要去洗手间' });
+    }
+  }
+  io.write({ count });
+}
+`, 'utf8');
+  writeFileSync(manifestPath, JSON.stringify({
+    schemaVersion: 1,
+    scripts: ['./notify-organ.mjs'],
+  }), 'utf8');
+
+  const systemEvents = [];
+  const sessionEvents = [];
+  let gatewayRef = null;
+
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    systemEvents,
+    sessionEvents,
+    pluginConfig: {
+      statePath,
+      manifestPath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      notificationIntervalMs: 100,
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({
+    autoTick: false,
+    startGatewayImpl(opts) {
+      gatewayRef = startGateway(opts);
+      return gatewayRef;
+    },
+  });
+
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+    const tools = harness.getTools({ sessionKey: 'agent:main:main', agentId: 'main' });
+
+    const r1 = await tools.body_act.execute('c1', { type: 'trigger_ctx' });
+    const r2 = await tools.body_act.execute('c2', { type: 'trigger_wake' });
+    assert.equal(r1.details.ok, true);
+    assert.equal(r2.details.ok, true);
+    await gatewayRef.tick();
+
+    // 等轮询泵投递完成
+    const deadline = Date.now() + 2000;
+    while ((systemEvents.length < 1 || sessionEvents.length < 1) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    assert.equal(systemEvents.length, 1);
+    assert.ok(systemEvents[0].text.includes('[身体通知 / body-notify]'));
+    assert.ok(systemEvents[0].text.includes('胃里微微发空'));
+    assert.equal(systemEvents[0].options.sessionKey, 'agent:main:main');
+    assert.equal(systemEvents[0].options.agentId, 'main');
+
+    assert.equal(sessionEvents.length, 1);
+    assert.ok(sessionEvents[0].text.includes('[身体通知 / body-notify]'));
+    assert.ok(sessionEvents[0].text.includes('尿意明显'));
+    assert.equal(sessionEvents[0].options.sessionKey, 'agent:main:main');
+    assert.equal(sessionEvents[0].options.agentId, 'main');
+
+    // 确认通知均已被 ack
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(gatewayRef.getNotifications().length, 0);
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createOpenClawActionTranslator returns 503 when runtime.llm.complete is missing', async () => {
+  const dir = createTempDir();
+  try {
+    const translator = createOpenClawActionTranslator({
+      api: { runtime: {} },
+      gateway: {},
+      historyPath: join(dir, 'history.json'),
+    });
+    const res = await translator.translate({ type: 'drink', description: '喝口水' }, {});
+    assert.equal(res.ok, false);
+    assert.equal(res.statusCode, 503);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
