@@ -32,6 +32,7 @@
 | [`source-index.csv`](./source-index.csv) | 一行一个来源：标识、队列、设计、总体、刺激、测量、取数权限、定位、用途。只登记来源，不复制结果表。 | 一人维护，取数者共用同一版本 |
 | [`notes/`](../stomach/references/notes/) | 一篇论文一份：实验条件、明确报告的值、不能推出的量、原文定位、许可。 | 取数者 |
 | [`notes/_template.md`](../stomach/references/notes/_template.md) | 逐篇笔记模板。 | 维护人 |
+| [`fulltext-verification.csv`](./fulltext-verification.csv) | 逐篇全文核验账簿：题名/DOI 核对结果、OA 状态、本地归档路径或未归档原因（快照见 `docs/2026-12-11-fulltext-verification-and-archive.md`）。PDF 本体在 `papers/`（gitignore，不入库）。 | 一人维护，重新核对时整表覆盖 |
 | 本文件 | 字段字典、规则、证据卡模板、试录、检索记录。 | 维护人 |
 
 其他系统的笔记只放链接和来源 ID，不复制数据。跨系统共用的研究（如 Camps 2016 同时有胃排空与饱感）归消化。笔记里的 `归属系统`（消化、内分泌、感觉器等）是写笔记时的历史分类标签，不是仿真目录；仿真单元一律是 `organs/human-organs/<organ>/`。

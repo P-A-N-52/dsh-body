@@ -7,7 +7,7 @@
 | 原文链接 | <https://pmc.ncbi.nlm.nih.gov/articles/PMC439739/> |
 | 归属系统 | 肾（GFR/肾血流昼夜节律的开创性经典） |
 | 取数 / 核对 | M66 worker 核对 PubMed 题录与 PMC 页面 / 扫描版全文未能提取正文 |
-| 获取状态 | 题录（无摘要；PMC 扫描 PDF 受反爬验证保护无法提取文本） |
+| 获取状态 | 扫描版 PDF 已归档 `organs/human-organs/references/papers/SRC-SIROTA-1950.pdf`（JCI 官网直链，2026-12-11）；正文为图像无 OCR，数值仍未提取 |
 | 取数日期 | `2026-12-10` |
 | 许可 | 只登记可核实的事实与链接；无任何结果数据转录 |
 
