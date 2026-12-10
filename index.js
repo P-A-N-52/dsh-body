@@ -1,15 +1,99 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { startGateway } from './gateway.js';
-import { createBodyFacade, resolveBodySpecs } from './multibody.js';
+import { createManagedBodyRegistry, syncSpecConfigBeforeBoot } from './gateway/body-admin.js';
+import { createBodyViewService, createViewRpcDispatcher } from './gateway/view-service.js';
+import { createBodyHotReloader } from './gateway/watcher.js';
+import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
 import { formatBodyFeelingsContext, registerBodyTools } from './tools.js';
 
 export const name = 'dsh-body';
 export const inject = ['tools', 'agents'];
 
-const notificationIntervalMs = 1000;
+const defaultNotificationIntervalMs = 1000;
 const defaultBootTimeoutMs = 30_000;
+const defaultGatewayPort = 3210;
+const PENDING_SHUTDOWNS_KEY = Symbol.for('dsh-body.pendingShutdowns');
+const pendingShutdowns = globalThis[PENDING_SHUTDOWNS_KEY] ?? (globalThis[PENDING_SHUTDOWNS_KEY] = new Set());
+
+function normalizeStateKey(statePath) {
+  return `state:${resolve(statePath)}`;
+}
+
+function effectiveFixedPort(port) {
+  if (port === 0) return null;
+  if (Number.isInteger(port) && port > 0) return port;
+  const envPort = process.env.DSH_BODY_PORT;
+  if (envPort !== undefined && envPort !== '') {
+    const parsed = Number(envPort);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    if (parsed === 0) return null;
+  }
+  return defaultGatewayPort;
+}
+
+function buildClaimKeys({ rootStatePath, specs = [], entries = [] }) {
+  const keys = new Set();
+  if (rootStatePath) keys.add(normalizeStateKey(rootStatePath));
+  for (const spec of specs) {
+    if (spec?.statePath) keys.add(normalizeStateKey(spec.statePath));
+    const fixedPort = effectiveFixedPort(spec?.port);
+    if (fixedPort !== null) keys.add(`port:${fixedPort}`);
+  }
+  for (const entry of entries) {
+    const sp = entry?.gateway?.getStatePath?.();
+    if (sp) keys.add(normalizeStateKey(sp));
+    const livePort = entry?.gateway?.port;
+    if (Number.isInteger(livePort) && livePort > 0) keys.add(`port:${livePort}`);
+  }
+  return keys;
+}
+
+function hasKeyOverlap(left, right) {
+  for (const key of left) {
+    if (right.has(key)) return true;
+  }
+  return false;
+}
+
+async function waitForConflictingShutdowns(claimKeys) {
+  while (true) {
+    const blocking = [];
+    for (const record of pendingShutdowns) {
+      if (hasKeyOverlap(claimKeys, record.keys)) {
+        blocking.push(record.promise);
+      }
+    }
+    if (blocking.length === 0) return;
+    await Promise.allSettled(blocking);
+  }
+}
+
+function resolveNotificationIntervalMs(value) {
+  if (value === undefined || value === null || value === '') return defaultNotificationIntervalMs;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new TypeError('notificationIntervalMs must be a positive integer');
+  }
+  return parsed;
+}
+
+function resolveWatchOptions(rawWatch) {
+  const value = rawWatch === undefined ? process.env.DSH_BODY_WATCH : rawWatch;
+  if (value === true || value === '1' || value === 'true') {
+    return { enabled: true };
+  }
+  if (value && typeof value === 'object') {
+    if (value.enabled === false) return { enabled: false };
+    return {
+      enabled: true,
+      debounceMs: value.debounceMs,
+      refreshParameters: value.refreshParameters === true,
+    };
+  }
+  return { enabled: false };
+}
 
 function buildBodyCognitionPrompt() {
   const lines = [
@@ -162,10 +246,23 @@ async function awaitBodyReady(entry, timeoutMs) {
 }
 
 export async function apply(ctx, config = {}) {
-  const { manifestPath, statePath, port, nsfw, nsfwSexual, nsfwLactation, translator, bootTimeoutMs } = config ?? {};
+  const {
+    manifestPath,
+    statePath,
+    port,
+    nsfw,
+    nsfwSexual,
+    nsfwLactation,
+    translator,
+    bootTimeoutMs,
+    notificationIntervalMs,
+    watch,
+  } = config ?? {};
   const resolvedStatePath = statePath ?? join(resolveBodyHome(ctx), 'dsh-body', 'body-state.json');
   const resolvedPort = port === undefined || port === '' ? undefined : Number(port);
   const resolvedBootTimeoutMs = resolveBootTimeoutMs(bootTimeoutMs);
+  const resolvedNotificationIntervalMs = resolveNotificationIntervalMs(notificationIntervalMs);
+  const watchOptions = resolveWatchOptions(watch);
   const { defaultId, hasBodiesConfig, sessions, specs } = resolveBodySpecs({
     resolvedStatePath,
     resolvedPort,
@@ -178,14 +275,74 @@ export async function apply(ctx, config = {}) {
     throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
   }
 
+  let disposed = false;
+  let teardownPromise = null;
+  let registry = null;
+  let hotReloader = null;
+  let activePumpRun = null;
+  let pumpTimer = null;
   const startedEntries = [];
+
+  function teardown() {
+    disposed = true;
+    if (teardownPromise) return teardownPromise;
+    if (pumpTimer) {
+      clearInterval(pumpTimer);
+      pumpTimer = null;
+    }
+    const claimKeys = buildClaimKeys({
+      rootStatePath: resolvedStatePath,
+      specs,
+      entries: registry ? registry.getEntries() : startedEntries,
+    });
+    const currentReloader = hotReloader;
+    hotReloader = null;
+    const reloaderClosed = currentReloader?.close?.();
+    let record;
+    teardownPromise = (async () => {
+      const tasks = [];
+      if (reloaderClosed) tasks.push(reloaderClosed);
+      if (activePumpRun) tasks.push(activePumpRun.catch(() => undefined));
+      if (registry) {
+        tasks.push(registry.stop());
+      } else {
+        for (const entry of startedEntries) {
+          tasks.push(entry.gateway.stop?.());
+        }
+      }
+      await Promise.allSettled(tasks);
+    })().finally(() => {
+      if (record) pendingShutdowns.delete(record);
+    });
+    record = { keys: claimKeys, promise: teardownPromise };
+    pendingShutdowns.add(record);
+    return teardownPromise;
+  }
+
+  // 在首个 await 前同步绑定总卸载钩子：既覆盖启动中途提前 dispose，也保证快速重载时立刻占位等待清理完成。
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => teardown());
+  }
+
+  await waitForConflictingShutdowns(buildClaimKeys({ rootStatePath: resolvedStatePath, specs }));
+  if (disposed) return;
+
   const startFailures = [];
   let coordinateBodyBind;
   for (const spec of specs) {
     try {
+      if (spec.config) {
+        await syncSpecConfigBeforeBoot(spec);
+        if (disposed) {
+          await teardown();
+          return;
+        }
+      }
       startedEntries.push({
         id: spec.id,
         gateway: startGateway({
+          bodyId: spec.id,
+          host: { platform: 'dsh', label: 'DSH' },
           manifestPath: spec.manifestPath,
           statePath: spec.statePath,
           port: spec.port,
@@ -210,14 +367,14 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  if (startedEntries.length > 0) {
-    // 必须返回清理函数：Cordis 会在注册 ctx.effect 时同步执行外层回调。
-    ctx.effect(() => () => Promise.allSettled(startedEntries.map((entry) => entry.gateway.stop?.())));
-  }
-
   const readinessResults = await Promise.all(
     startedEntries.map((entry) => awaitBodyReady(entry, resolvedBootTimeoutMs)),
   );
+  if (disposed) {
+    await teardown();
+    return;
+  }
+
   const readyEntries = [];
   for (const result of readinessResults) {
     if (result.ok) {
@@ -235,30 +392,137 @@ export async function apply(ctx, config = {}) {
     throw startFailures[0]?.error ?? new Error('No body gateways became ready');
   }
 
-  const gateway = createBodyFacade({
+  const agents = tryGetService(ctx, 'agents');
+  const pumpsByBodyId = new Map();
+  let pumps = [];
+  function syncPumps(entriesList) {
+    const nextIds = new Set();
+    for (const entry of entriesList) {
+      nextIds.add(entry.id);
+      const existing = pumpsByBodyId.get(entry.id);
+      if (existing && existing.gateway === entry.gateway) continue;
+      pumpsByBodyId.set(entry.id, {
+        gateway: entry.gateway,
+        pump: createNotificationPump({
+          gateway: entry.gateway,
+          retryBaseMs: 2000,
+          retryMaxMs: 60_000,
+          agentFor: (sessionId) => (
+            entry.gateway.getBoundSessionId?.() === sessionId
+              ? agents?.get?.(sessionId)
+              : undefined
+          ),
+        }),
+      });
+    }
+    for (const id of [...pumpsByBodyId.keys()]) {
+      if (!nextIds.has(id)) pumpsByBodyId.delete(id);
+    }
+    pumps = [...pumpsByBodyId.values()].map((item) => item.pump);
+  }
+
+  registry = createManagedBodyRegistry({
     entries: readyEntries,
+    specs,
+    rootStatePath: resolvedStatePath,
+    specDefaults: {
+      resolvedPort,
+      manifestPath,
+      nsfw,
+      nsfwSexual,
+      nsfwLactation,
+    },
     defaultId,
     hasBodiesConfig,
     sessions,
+    host: { platform: 'dsh', label: 'DSH' },
+    requireBinding: true,
+    autoTick: true,
+    onFacadeChanged(_nextFacade, nextEntries) {
+      syncPumps(nextEntries);
+      hotReloader?.refresh?.();
+    },
   });
+  const gateway = registry.facade;
 
-  const agents = tryGetService(ctx, 'agents');
   const claimedSessions = new Map();
   for (const entry of readyEntries) {
+    if (disposed) {
+      await teardown();
+      return;
+    }
     const initialBoundId = entry.gateway.getBoundSessionId?.();
     if (!initialBoundId) continue;
     const mappedTarget = gateway.resolveSessionTarget?.(initialBoundId);
     const conflictsExplicitMapping = mappedTarget?.explicitlyMapped && mappedTarget.id !== entry.id;
     const duplicateOwner = claimedSessions.has(initialBoundId);
     if (conflictsExplicitMapping || duplicateOwner) {
-      await entry.gateway.unbindSession(initialBoundId);
+      try {
+        await entry.gateway.unbindSession(initialBoundId);
+      } catch (error) {
+        if (disposed) {
+          await teardown();
+          return;
+        }
+        throw error;
+      }
     } else {
       claimedSessions.set(initialBoundId, entry.id);
     }
   }
-  coordinateBodyBind = gateway.coordinateBodyBind;
+  if (disposed) {
+    await teardown();
+    return;
+  }
+  coordinateBodyBind = (...args) => gateway.coordinateBodyBind(...args);
 
   registerBodyTools(ctx, gateway, { translator });
+
+  const viewService = createBodyViewService(gateway, {
+    host: { platform: 'dsh', label: 'DSH' },
+    admin: registry,
+    resolveSessionMeta(sessionId) {
+      const liveAgent = agents?.get?.(sessionId);
+      if (!liveAgent) return null;
+      const sessionTitle = liveAgent.session?.title ?? liveAgent.title ?? liveAgent.name ?? null;
+      const agentLabel = liveAgent.agentName ?? liveAgent.profileName ?? liveAgent.name ?? 'DSH Agent';
+      return {
+        agentId: typeof liveAgent.agentId === 'string' && liveAgent.agentId ? liveAgent.agentId : 'dsh',
+        agentLabel: typeof agentLabel === 'string' && agentLabel ? agentLabel : 'DSH',
+        sessionLabel: typeof sessionTitle === 'string' && sessionTitle ? sessionTitle : null,
+        online: true,
+      };
+    },
+  });
+  const dispatchViewRpc = createViewRpcDispatcher(viewService);
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection', 'webServer'], (webCtx) => {
+      if (disposed) return;
+      const connection = tryGetService(webCtx, 'connection') ?? webCtx?.connection;
+      if (typeof connection?.rpc?.handle !== 'function') return;
+      const unregister = connection.rpc.handle('/dsh-body', async (endpoint, payload, _signal, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          return {
+            ok: false,
+            error: {
+              code: 'dsh-body/forbidden',
+              message: 'Owner principal is required',
+              details: {},
+            },
+          };
+        }
+        return dispatchViewRpc(endpoint, payload);
+      });
+      if (typeof unregister === 'function' && typeof webCtx.effect === 'function') {
+        let rpcDisposed = false;
+        webCtx.effect(() => () => {
+          if (rpcDisposed) return undefined;
+          rpcDisposed = true;
+          return unregister();
+        });
+      }
+    });
+  }
 
   function findBoundGateway(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return null;
@@ -288,7 +552,7 @@ export async function apply(ctx, config = {}) {
   }
 
   async function wakeBoundSession(sessionId, reason) {
-    if (!isBoundSleepingSession(sessionId)) return;
+    if (disposed || !isBoundSleepingSession(sessionId)) return;
     const scoped = findBoundGateway(sessionId);
     if (!scoped || typeof scoped.submitAction !== 'function') return;
     const state = getWakeState(scoped);
@@ -322,82 +586,99 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  const pumps = readyEntries.map((entry) => createNotificationPump({
-    gateway: entry.gateway,
-    agentFor: (sessionId) => (
-      entry.gateway.getBoundSessionId?.() === sessionId
-        ? agents?.get?.(sessionId)
-        : undefined
-    ),
-  }));
-  async function runAllPumps() {
-    await Promise.allSettled(pumps.map((pump) => pump.run().catch(reportDeliveryError)));
+  syncPumps(registry.getEntries());
+  function runAllPumps() {
+    if (disposed) return Promise.resolve();
+    const runPromise = Promise.allSettled(
+      pumps.map((pump) => pump.run().catch(reportDeliveryError)),
+    ).finally(() => {
+      if (activePumpRun === runPromise) activePumpRun = null;
+    });
+    activePumpRun = runPromise;
+    return runPromise;
   }
 
   if (typeof ctx.on === 'function') {
-    const disposers = [];
-    disposers.push(ctx.on('agent/disposed', (event) => {
-      const disposedSessionId = extractSessionId(event);
-      if (!disposedSessionId) return;
-      for (const entry of readyEntries) {
-        if (entry.gateway.getBoundSessionId?.() === disposedSessionId) {
-          entry.gateway.unbindSession(disposedSessionId).catch(reportUnbindError);
-        }
-      }
-    }));
-
-    disposers.push(ctx.on('tools/pre-execute', async (exec, next) => {
-      const callerSessionId = extractSessionId(exec);
-      if (isBoundSleepingSession(callerSessionId) && !isSleepExemptTool(exec)) {
-        wakeBoundSession(callerSessionId, 'action').catch(reportWakeError);
-      }
-      if (typeof next === 'function') {
-        return next();
-      }
-      return { kind: 'allow' };
-    }));
-
-    disposers.push(ctx.on('session/event', (session, event) => {
-      const sessionId = extractSessionId(session);
-      if (event?.type === 'user/message') {
-        const scoped = findBoundGateway(sessionId);
-        const message = scoped && readUserMessage(event.data);
-        if (message) {
-          try {
-            scoped.recordSexualCue({ sessionId, ...message });
-          } catch (error) {
-            console.error('Failed to record body keyword cue', error);
+    const registerListeners = () => {
+      const disposers = [];
+      disposers.push(ctx.on('agent/disposed', (event) => {
+        if (disposed) return;
+        const disposedSessionId = extractSessionId(event);
+        if (!disposedSessionId) return;
+        for (const entry of registry.getEntries()) {
+          if (entry.gateway.getBoundSessionId?.() === disposedSessionId) {
+            entry.gateway.unbindSession(disposedSessionId).catch(reportUnbindError);
           }
         }
-        return;
-      }
-      if (event?.type !== 'assistant/message') return;
-      if (!isBoundSleepingSession(sessionId)) return;
-      if (!hasAssistantText(event?.data)) return;
-      wakeBoundSession(sessionId, 'speech').catch(reportWakeError);
-    }));
+      }));
 
-    disposers.push(ctx.on('agent/inbox/inserted', (eventOrSession, maybeEvent) => {
-      const payload = maybeEvent ?? eventOrSession;
-      try {
-        for (const pump of pumps) {
-          const result = pump.handleInboxInserted?.(payload);
-          if (result && typeof result.then === 'function') {
-            result.catch(reportDeliveryError);
-          } else if (result?.matched) {
-            break;
+      disposers.push(ctx.on('tools/pre-execute', async (exec, next) => {
+        if (!disposed) {
+          const callerSessionId = extractSessionId(exec);
+          if (isBoundSleepingSession(callerSessionId) && !isSleepExemptTool(exec)) {
+            wakeBoundSession(callerSessionId, 'action').catch(reportWakeError);
           }
         }
-      } catch (error) {
-        reportDeliveryError(error);
-      }
-    }));
+        if (typeof next === 'function') {
+          return next();
+        }
+        return { kind: 'allow' };
+      }));
 
-    ctx.on('dispose', () => {
-      for (const dispose of disposers) {
-        if (typeof dispose === 'function') dispose();
-      }
-    });
+      disposers.push(ctx.on('session/event', (session, event) => {
+        if (disposed) return;
+        const sessionId = extractSessionId(session);
+        if (event?.type === 'user/message') {
+          const scoped = findBoundGateway(sessionId);
+          const message = scoped && readUserMessage(event.data);
+          if (message) {
+            try {
+              scoped.recordSexualCue({ sessionId, ...message });
+            } catch (error) {
+              console.error('Failed to record body keyword cue', error);
+            }
+          }
+          return;
+        }
+        if (event?.type !== 'assistant/message') return;
+        if (!isBoundSleepingSession(sessionId)) return;
+        if (!hasAssistantText(event?.data)) return;
+        wakeBoundSession(sessionId, 'speech').catch(reportWakeError);
+      }));
+
+      disposers.push(ctx.on('agent/inbox/inserted', (eventOrSession, maybeEvent) => {
+        if (disposed) return;
+        const payload = maybeEvent ?? eventOrSession;
+        try {
+          for (const pump of pumps) {
+            const result = pump.handleInboxInserted?.(payload);
+            if (result && typeof result.then === 'function') {
+              result.catch(reportDeliveryError);
+            } else if (result?.matched) {
+              break;
+            }
+          }
+        } catch (error) {
+          reportDeliveryError(error);
+        }
+      }));
+
+      let listenersDisposed = false;
+      return () => {
+        if (listenersDisposed) return;
+        listenersDisposed = true;
+        for (const dispose of disposers) {
+          if (typeof dispose === 'function') dispose();
+        }
+      };
+    };
+
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(registerListeners);
+    } else {
+      const cleanupListeners = registerListeners();
+      ctx.on('dispose', cleanupListeners);
+    }
   }
 
   const systemPrompt = tryGetService(ctx, 'systemPrompt');
@@ -414,6 +695,7 @@ export async function apply(ctx, config = {}) {
       order: 120,
       text: (ctxArg) => {
         try {
+          if (disposed) return '';
           const requestSessionId = ctxArg?.agent?.session?.id
             ?? ctxArg?.agent?.id
             ?? ctxArg?.sessionId
@@ -454,11 +736,38 @@ export async function apply(ctx, config = {}) {
     }));
   }
 
-  const timer = setInterval(() => {
-    runAllPumps().catch(reportDeliveryError);
-  }, notificationIntervalMs);
-  timer.unref?.();
-  ctx.effect(() => () => clearInterval(timer));
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => {
+      pumpTimer = setInterval(() => {
+        runAllPumps().catch(reportDeliveryError);
+      }, resolvedNotificationIntervalMs);
+      pumpTimer.unref?.();
+      return () => {
+        if (pumpTimer) {
+          clearInterval(pumpTimer);
+          pumpTimer = null;
+        }
+      };
+    });
+  } else {
+    pumpTimer = setInterval(() => {
+      runAllPumps().catch(reportDeliveryError);
+    }, resolvedNotificationIntervalMs);
+    pumpTimer.unref?.();
+  }
+
+  if (watchOptions.enabled) {
+    hotReloader = createBodyHotReloader({
+      registry,
+      debounceMs: watchOptions.debounceMs,
+      refreshParameters: watchOptions.refreshParameters,
+    });
+  }
+
+  // 在逆序 dispose 时最先同步触发 teardown（幂等），确保非 await 卸载后立刻进入 pendingShutdowns 串行队列。
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => teardown());
+  }
 
   runAllPumps().catch(reportDeliveryError);
 }

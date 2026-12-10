@@ -152,6 +152,15 @@ export function resolveBodySpecs({
       fallbackIndex += 1;
     }
 
+    for (const flagKey of ['nsfw', 'nsfwSexual', 'nsfwLactation']) {
+      if (spec[flagKey] !== undefined && typeof spec[flagKey] !== 'boolean') {
+        throw new Error(`Invalid bodies.json at ${bodiesConfig.file}: body "${id}" ${flagKey} must be a boolean`);
+      }
+    }
+    if (spec.config !== undefined && !isPlainRecord(spec.config)) {
+      throw new Error(`Invalid bodies.json at ${bodiesConfig.file}: body "${id}" config must be a plain object`);
+    }
+
     const bodyManifestPath = spec.manifestPath === null || (typeof spec.manifestPath === 'string' && spec.manifestPath !== '')
       ? spec.manifestPath
       : manifestPath;
@@ -164,6 +173,7 @@ export function resolveBodySpecs({
       nsfw: Boolean(spec.nsfw ?? nsfw),
       nsfwSexual: Boolean(spec.nsfwSexual ?? spec.nsfw ?? nsfwSexual ?? nsfw),
       nsfwLactation: Boolean(spec.nsfwLactation ?? spec.nsfw ?? nsfwLactation ?? nsfw),
+      ...(spec.config !== undefined ? { config: structuredClone(spec.config) } : {}),
     };
   });
 
@@ -299,11 +309,15 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
     coordinateBodyBind,
     resolveId,
     resolveSessionTarget,
+    gatewayById(bodyId) {
+      return typeof bodyId === 'string' ? (byId.get(bodyId) ?? null) : null;
+    },
     gatewayFor,
     findBoundGateway,
     gatewayForSession,
     ids: entries.map((entry) => entry.id),
     gateways: entries,
+    sessions: { ...sessions },
     defaultId,
     hasBodiesConfig: requireExplicitMapping,
     getHealth(sessionId) {
@@ -311,6 +325,15 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
     },
     getState(sessionId) {
       return requireGateway(sessionId).getState?.();
+    },
+    getSchema(sessionId) {
+      return requireGateway(sessionId).getSchema?.();
+    },
+    getConfig(sessionId) {
+      return requireGateway(sessionId).getConfig?.();
+    },
+    listActions(options, sessionId) {
+      return requireGateway(sessionId).listActions?.(options);
     },
     getCapabilities(sessionId) {
       if (typeof sessionId === 'string' && sessionId.trim()) {
@@ -355,7 +378,8 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
       return requireGateway(sessionId).unbindSession?.(sessionId);
     },
     getAction(id, sessionId) {
-      return requireGateway(sessionId).getAction?.(id);
+      const scoped = requireGateway(sessionId);
+      return (scoped.getAction ?? scoped.getReceipt)?.(id);
     },
     getReceipt(id, sessionId) {
       return requireGateway(sessionId).getReceipt?.(id);
