@@ -606,12 +606,7 @@ test('skin sweat parameters keep the design defaults and units', () => {
   assert.equal(byId['skin.sweat.maxRateMlPerMin'].unit, 'mL/min');
   for (const parameter of data.parameters) {
     assert.equal(parameter.status, 'design', `${parameter.id}: status`);
-    const expectedSource = (
-      parameter.id === 'skin.interthresholdOffsetC' || parameter.id === 'skin.nocturnalDeadbandOffsetC'
-    )
-      ? 'SRC-WENGER-1976'
-      : null;
-    assert.equal(parameter.source, expectedSource, `${parameter.id}: source`);
+    assert.equal(parameter.source, null, `${parameter.id}: source`);
   }
 });
 

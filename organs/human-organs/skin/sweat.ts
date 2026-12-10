@@ -8,8 +8,10 @@
  * 原昼夜/睡眠设定点选阈值，再加本次运行已采用的发热增量；阈值的静态参照是本体基线
  * `baselineCoreC`（不再固定 37 °C），夜间死区按动态目标是否低于本体基线选择，空气舒适带
  * 不进入出汗请求。湿度与衣层限制的是体温脚本的蒸发量，不改本脚本的请求曲线。不建皮温、
- * 湿润度或蒸发残余。参数见 `sweat.parameters.json`
- * （design）；`SRC-WENGER-1976`（脑体温证据笔记）只作阈间带机制参考。
+ * 湿润度或蒸发残余。参数见 `sweat.parameters.json`（全部 `design`、`source: null`）。
+ * 注意：Wenger 1976（`SRC-WENGER-1976`）记载的是夜间出汗与血管舒张阈值随调定点整体
+ * **下移**（-0.57/-0.63 °C），不是阈间带加宽，不支持本脚本的死区偏置取值；两项死区
+ * 偏置均为无登记来源的工程占位。
  */
 import { getThermalProfile, loadParameters, requireParameter, scaleByBodyWeight } from '../../../lib/parameters.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';

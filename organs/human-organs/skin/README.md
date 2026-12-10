@@ -75,7 +75,7 @@ sweatRequestMl     = rate × dtMin
 write.sweatVolumeMl = 0
 ```
 
-核心温度采用**运动与静息（含阈间死区）区分的热致出汗**：非运动静息与运动停止后的压力反射卸荷期（参考 `SRC-KENNY-2008` 与 `SRC-WENGER-1976` / 夜间阈间带展宽机制），热汗阈值相对动态 `setpointC` 增加 `skin.interthresholdOffsetC = 0.25 °C`（动态目标低于静态参照 `S` 时改用 `skin.nocturnalDeadbandOffsetC = 0.45 °C`）。运动用 `max(S, setpointC)`；空气舒适带与核心正常带不改变这些分支、蒸发或实际汗液支付。速率与上限依旧按体重缩放。`thermoregulation` 已加载但 `coreTemperatureC` 缺失或非有限时抛错，本轮不写状态。
+核心温度采用**运动与静息（含阈间死区）区分的热致出汗**：非运动静息与运动停止后的压力反射卸荷期（`SRC-KENNY-2008` 支撑运动后非热性抑汗机制方向），热汗阈值相对动态 `setpointC` 增加 `skin.interthresholdOffsetC = 0.25 °C`（动态目标低于静态参照 `S` 时改用 `skin.nocturnalDeadbandOffsetC = 0.45 °C`）。运动用 `max(S, setpointC)`；空气舒适带与核心正常带不改变这些分支、蒸发或实际汗液支付。速率与上限依旧按体重缩放。`thermoregulation` 已加载但 `coreTemperatureC` 缺失或非有限时抛错，本轮不写状态。
 
 `R = 0` 且未越过 `thermalThresholdC`（或未加载 `thermoregulation`）时请求为 0；`I = 0` 的合法活动且未越阈时请求也为 0。温度因子在 0 处截断；上限只作用于总速率（默认 75 kg 为 15 mL/min，随体重缩放），请求量仍按 `dtMin` 缩放。
 
@@ -87,8 +87,8 @@ write.sweatVolumeMl = 0
 | `skin.sweat.ambientGainPerC` | 0.04 | `1/°C` | `design` | `source: null`；环境温度每偏离 25°C 1°C 的工程线性斜率 |
 | `skin.sweat.maxRateMlPerMin` | 15 | `mL/min` | `design` | `source: null`；75 kg 基准工程速率上限（按体重缩放） |
 | `skin.heatGain` | 5 | `mL/(min·°C)` | `design` | `source: null`；越过热汗阈值后每升高 1°C 叠加的热致出汗率增益（按体重缩放） |
-| `skin.interthresholdOffsetC` | 0.25 | `°C` | `design` | `SRC-WENGER-1976`（工程占位，参考日间阈间带 ~0.2 °C 与停运后非热抑汗）：非运动静息态相对动态设定点的热汗死区偏置 |
-| `skin.nocturnalDeadbandOffsetC` | 0.45 | `°C` | `design` | `SRC-WENGER-1976`（工程占位，参考夜间 03:00–05:00 阈间带加宽）：`setpointC < S`（相对模式 `S = B`，legacy `S = 37 °C`）时静息死区展宽 |
+| `skin.interthresholdOffsetC` | 0.25 | `°C` | `design` | `source: null`（工程占位；阈间带数值出处 Tayefeh 1998 未登记，`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向）：非运动静息态相对动态设定点的热汗死区偏置 |
+| `skin.nocturnalDeadbandOffsetC` | 0.45 | `°C` | `design` | `source: null`（工程占位；凌晨阈间带加宽出处 Tayefeh 1998 未登记）：`setpointC < S`（相对模式 `S = B`，legacy `S = 37 °C`）时静息死区展宽 |
 
 参数全部标为 `design`，没有独立人体验证；`range` 只是工程调参范围。25 °C 仍是出汗温度因子的参考温度，原 `skin.sweat.ambientTemperatureC` 仅供旧档缺气温时迁移，不再是运行参数。
 
@@ -160,7 +160,7 @@ transfer bodyFluid → skin: U_sweat
 
 ## 7. 证据与未建模边界
 
-- 六项参数全部标为 `design`（死区偏置以 `SRC-WENGER-1976` 与 `SRC-KENNY-2008` 为机制参考、具体数值为工程占位），没有独立人体验证；参数含义详见 §3。文献笔记见 [`references/notes/gagnon-2011.md`](references/notes/gagnon-2011.md)、[`references/notes/kenny-2008.md`](references/notes/kenny-2008.md)、[`references/notes/cramer-2019.md`](references/notes/cramer-2019.md)、[`references/notes/candas-1979.md`](references/notes/candas-1979.md) 与 [`references/notes/alber-wallerstrom-1985.md`](references/notes/alber-wallerstrom-1985.md)；[`references/notes/gagge-1967.md`](references/notes/gagge-1967.md) 与 [`references/notes/fukazawa-2009.md`](references/notes/fukazawa-2009.md) 供 `interoception.sweatDampMm` 对标。
+- 六项参数全部标为 `design`、`source: null`（`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向；死区偏置的具体数值为无登记来源的工程占位——Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，方向相反，不构成死区展宽的证据），没有独立人体验证；参数含义详见 §3。文献笔记见 [`references/notes/gagnon-2011.md`](references/notes/gagnon-2011.md)、[`references/notes/kenny-2008.md`](references/notes/kenny-2008.md)、[`references/notes/cramer-2019.md`](references/notes/cramer-2019.md)、[`references/notes/candas-1979.md`](references/notes/candas-1979.md) 与 [`references/notes/alber-wallerstrom-1985.md`](references/notes/alber-wallerstrom-1985.md)；[`references/notes/gagge-1967.md`](references/notes/gagge-1967.md) 与 [`references/notes/fukazawa-2009.md`](references/notes/fukazawa-2009.md) 供 `interoception.sweatDampMm` 对标。
 - `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水（`SRC-MITCHELL-1972`）、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区、汗液电解质或疾病。
 - 不声称真实 DSH 会话验收或临床验证；离线算例不能外推为人体出汗测量或临床结论。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §4–§8；活动侧见 [`physicalActivity`](../skeletal-muscle/README.md)；肺侧见 [`lungs`](../lungs/README.md)；共享来源登记簿见 [`source-index.csv`](../references/source-index.csv)（本切片未新增来源行）。

@@ -122,8 +122,8 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     ['skin.sweat.ambientGainPerC', 0.04, '1/°C', null],
     ['skin.sweat.maxRateMlPerMin', 15, 'mL/min', null],
     ['skin.heatGain', 5, 'mL/(min·°C)', null],
-    ['skin.interthresholdOffsetC', 0.25, '°C', 'SRC-WENGER-1976'],
-    ['skin.nocturnalDeadbandOffsetC', 0.45, '°C', 'SRC-WENGER-1976'],
+    ['skin.interthresholdOffsetC', 0.25, '°C', null],
+    ['skin.nocturnalDeadbandOffsetC', 0.45, '°C', null],
   ];
   for (const [parameterId, value, unit, expectedSource] of expected) {
     assert.equal(byId[parameterId].value, value, parameterId);

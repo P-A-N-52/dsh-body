@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "m1-liquid-meal-levine-355",
-  "source": "pending:levine-2015",
+  "source": "SRC-LEVINE-2015",
   "protocol": {
     "preMeal": [
       { "atMin": -120, "description": "118 mL 苹果汁 + 1 片白吐司" }
