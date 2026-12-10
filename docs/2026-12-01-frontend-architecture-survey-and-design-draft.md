@@ -1,7 +1,13 @@
 # 虚拟身体前端架构调研与解耦设计草案
 
-日期：2026-12-01  
-状态：**调研与架构草案（尚未批准实现，非已交付能力）**
+日期：2026-12-01（2026-12-04 已按本文 MVP 落地实现，详见 `docs/gateway-and-scripts.md`）  
+状态：**MVP 已实现（已通过单元测试与真实 Gateway 联测；尚未在真实 DSH Web/Electron 画面中实机联调；暂缓项仍未实现）**
+
+> 2026-12-04 实机契约核对补充（基于容器内 `@deepseek-ai/dsh@0.2.1-rc.2` 源码只读核实，落地代码已按此校正）：
+> - `window.__ModuleLoader__.load({ id, factory })` 不存在 `meta().stylesheets`，样式改为在 `factory(require)` 中向 `document.head` 注入 `<style data-plugin="dsh-body" data-plugin-css="dsh-body/core.css">`（支持宿主 HMR 回收）。
+> - Host 侧 `ctx.connection.rpc.handle` 内部会调用 `owner.webServer.register`，条件注入必须写作 `ctx.inject(['connection', 'webServer'], ...)`，返回体严格遵循 `{ ok: true, value }` / `{ ok: false, error: { code, message, details: {} } }`。
+> - 客户端主题经 `ctx.theme.getTheme()` 与 `ctx.on('theme/change', ...)` 订阅（缺失时回退 `body[data-ds-dark-theme]`），不依赖独立的 `useTheme` 导出。
+> - §6 待决已确定按零依赖 ESM + `tools/build-client.mjs` 预构建 `lib/client.js`、模块可选导出 `display` / `fields[k].display`、首期右侧边栏 + 顶栏按钮 + 独立多身体聚合服务 `tools/view-server.mjs`（默认只读 Attach 模式防双写）落地。
 
 > 事实基准与核查边界：
 > - `dsh-body` 代码事实基于当前仓库 `HEAD = bdcb615` 静态源码核对（未运行实机服务或测试）。

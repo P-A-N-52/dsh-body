@@ -40,7 +40,7 @@
 - **宿主延迟加载核对结论**：核对 [tools.js](../tools.js) 与 [index.js](../index.js)，DSH `ctx.tools.register(definition)` 仅接受同步全量工具定义，不提供延迟/按需加载工具 schema 的宿主能力。
 - 因此采用简短显式只读查询入口 `body_intake`：
   - 模型默认仅看到 `body_intake` 工具名、简短用途与 4 个轻量字段（`action` / `name` / `query` / `input`），**不展示完整子函数表与示例**。
-  - 模型按需调用 `body_intake({})`（`action: "list"`）获取简短函数索引，调用 `body_intake({ name: "<fn>" })`（`action: "describe"`）获取单个函数名、完整参数 schema 与 1 个调用示例，或 `action: "invoke"` 执行只读查询（`list_food_presets` / `get_food_preset` / `resolve_meal_preset`）。
+  - 模型按需调用 `body_intake({})`（`action: "list"`）**一次性获取全部子函数的完整规格**（含各自参数 schema 与 1 个调用示例），或传 `query` 按名字过滤（此时只回轻量摘要，可再 `body_intake({ name: "<fn>" })` 取单条），或 `action: "invoke"` 执行只读查询（`list_food_presets` / `get_food_preset` / `resolve_meal_preset`）。
   - 未知函数明确返回 `404`（含 `unknownFunction` 与 `availableFunctions`）；写操作函数（`submit_preset_intake`）禁止经 `body_intake` 执行（返回 `403`）并明确引导调用 `body_act`。
   - `body_act` / `body_state` / `body_bind` 旧调用名、参数兼容与全部会话/绑定/休眠/NSFW 权限均保持不变。
 

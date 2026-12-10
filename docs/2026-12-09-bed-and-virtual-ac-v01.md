@@ -23,7 +23,7 @@
   - 空调行：`空调：……`（仅 `ac.on === true` 时输出，关闭省略）。
 - **按需详情与渐进式披露**：
   - 定性详情：`body_state({ focus: "bed" })`、`body_state({ focus: "ac" })`、`body_state({ focus: "clothing" })`（零数字）；
-  - 子操作参数发现：`body_act({ type: "set_environment", op: "describe", name? })` 与 `body_act({ type: "wardrobe", op: "describe", name? })`（只读返回操作列表或单操作 `parameters` + 1 条示例，未知操作返 `404`，不入队、不改状态）；
+  - 子操作参数发现：`body_act({ type: "set_environment", op: "describe", name? })` 与 `body_act({ type: "wardrobe", op: "describe", name? })`（只读；**不带 `name` 时一次性返回该类别全部操作的完整规格**（含各自 `parameters` 与 1 条示例），带 `name` 返回单操作规格，未知操作返 `404`；不入队、不改状态）；
   - 精确结构化查看：`body_act({ type: "set_environment", op: "inspect" })` 与 `body_act({ type: "wardrobe", op: "inspect" })`（只读返回当前床品/空调/衣柜精确字段，遵守会话绑定门控且不唤醒睡眠中的身体）。
 
 ## 2. 留给下一批的限制（尚未实现）

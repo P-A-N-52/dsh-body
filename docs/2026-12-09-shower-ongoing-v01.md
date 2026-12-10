@@ -13,7 +13,7 @@
   - 持续期间无需另调 `continue`，每轮仅按 `io.dt` 累加 `elapsedMin` 并将淋浴中新增体表汗直接冲入 `sweatClearedG`；后台挂晾衣物干燥照常并行。
   - 显式 `end_shower` 或合理打断（`sleep` / `enter_bed` / 切室外 `set_exposure` / 合法 `exercise` / 穿衣 `wear`/`wear_layer`）均只结算一次，保留已发生的冲洗与湿态，不自动擦干或穿衣；重复 `end_shower` 为空操作。重启与离线补算持续保持洗澡状态且不重复扣时或重冲水量。
 - **渐进式披露与顺手修复**：
-  - `body_act.description` 保持精简，不提前铺开子操作表；通过 `wardrobe` 的 `op: "describe"`（含 `start_shower` / `end_shower` / `wipe_skin` / `rinse_skin` / `wear` / `remove` / `inspect`）与 `op: "inspect"`（只读返回衣柜、`shower`、`skinSurface`，绝不改变状态）按需披露。
+  - `body_act.description` 保持精简，不提前铺开子操作表；通过 `wardrobe` 的 `op: "describe"`（**不带 `name` 时一次性返回全部子操作完整规格**，含 `start_shower` / `end_shower` / `wipe_skin` / `rinse_skin` / `wear` / `remove` 的参数与示例）与 `op: "inspect"`（只读返回衣柜、`shower`、`skinSurface`，绝不改变状态）披露。
   - `body_state`（含 `focus: "shower"`）与 `formatBodyFeelingsContext` 输出零数字简短定性状态（进行中显示 `洗澡：正在洗澡` 与 `水流持续淋在身上，皮肤湿润着`；结束未擦干显示 `皮肤还湿着，留着冲洗后的清水湿意`；`wipe_skin` 后清除）。
   - 顺手修复 [`tools.js`](../tools.js) 两处已确认误报：在穿衣物纯 `otherG`（外部水气）不再落入汗湿分支；皮肤同时存在 `sweatG` 与 `rinseG` 时不再吞掉清水湿意。
 
