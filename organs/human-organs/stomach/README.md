@@ -168,6 +168,7 @@ transfer stomach → smallIntestine: Ec
 | `stomach.emptying.baselineMl` | 0 | `mL` | `design` | `SRC-MUDIE-2014` |
 | `stomach.emptying.energyDensityGainMinPerKcalPerMl` | 53.75 | `min/(kcal/mL)` | `fitted_dev` | `SRC-CAMPS-2016` |
 | `stomach.emptying.solidHalfTimeMin` | 68.7 | `min` | `design` | `SRC-VASAVID-2014` |
+| `stomach.gastricInhibitionGain` | 0.5 | `1` | `design` | — |
 | `stomach.emptying.capacityGain` | 0.5 | `1` | `design` | — |
 | `stomach.emptying.capacityOnsetMl` | 600 | `mL` | `design` | — |
 | `stomach.emptying.capacityReferenceMl` | 1500 | `mL` | `design` | — |

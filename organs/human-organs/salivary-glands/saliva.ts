@@ -30,8 +30,8 @@
  *
  * 参数文件 `saliva.parameters.json` 的 `parameters` 数组只放四个 `salivaryGlands.*` 参数，
  * 由 `lib/parameters.js` 在 import 时按 owner 前缀校验并只读加载。
- * `duodenum.salivaryAmylaseGain = 0.05` 属于 `duodenum` 消费者；因为共享加载器要求参数 id 以
- * 文件 owner 开头，它保留原 id 放在同文件的 `consumerParameters` 数组，本脚本不读取。
+ * `duodenum.salivaryAmylaseGain = 0.05` 属于 `duodenum` 消费者：`duodenum` 现自行从其参数
+ * 文件读取该值，`consumerParameters` 数组中的同名条目仅为对照记录，本脚本不读取。
  */
 import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';

@@ -27,7 +27,7 @@
       "status": "prior",
       "range": [260, 305],
       "source": "SRC-HUGHES-2018",
-      "note": "Hughes et al. 2018 (PMID: 29344350, n=167) 荟萃成人渗透压口渴触发阈值 285.23 ± 1.29 mOsm/kg"
+      "note": "Hughes et al. 2018 (PMID: 29344350, n=167) 荟萃成人渗透压口渴触发阈值 285.23 ± 1.29 mOsm/kg（± 为 95% CI）"
     },
     {
       "id": "hypothalamusThirst.osmolalitySlopeMmPerMOsmKg",
@@ -36,7 +36,7 @@
       "status": "prior",
       "range": [0, 20],
       "source": "SRC-HUGHES-2018",
-      "note": "Hughes et al. 2018 (PMID: 29344350, n=167) 越阈后 0–100 mm 等效口渴 VAS 线性斜率 0.54 ± 0.07 cm/(mOsm/kg) = 5.4 mm/(mOsm/kg)"
+      "note": "Hughes et al. 2018 (PMID: 29344350, n=167) 越阈后 0–100 mm 等效口渴 VAS 线性斜率 0.54 ± 0.07 cm/(mOsm/kg)（± 为 SEM）= 5.4 mm/(mOsm/kg)"
     },
     {
       "id": "hypothalamusThirst.osmoticPoolReferenceMl",

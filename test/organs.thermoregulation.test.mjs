@@ -105,9 +105,7 @@ test('thermoregulation parameters are design defaults with no source', () => {
     assert.equal(parameter.status, value === null ? 'unset' : 'design', `${parameterId}: status`);
     const expectedSource = parameterId === 'thermoregulation.vasodilationGain'
       ? 'SRC-KRAUCHI-1994'
-      : parameterId === 'thermoregulation.maxVasodilationKcalMin'
-        ? 'SRC-CRAMER-2019'
-        : null;
+      : null;
     assert.equal(parameter.source, expectedSource, `${parameterId}: source`);
   }
 

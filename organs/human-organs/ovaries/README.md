@@ -58,5 +58,5 @@
 - `uterus` 在下一轮轮初读取 `cycleDay`、`phase`、`estradiolPmolL` 与 `progesteroneNmolL`（不再使用无量纲 `estradiolRelative` / `progesteroneRelative`）。
 - `interoception` 仅女性身体读取 `estradiolPmolL` 与 `progesteroneNmolL` 计算周期驱动的 `libidoMm`（排卵期上调、黄体高孕酮回落，方向参考 `SRC-RONEY-2013`）。
 - `sexualResponse` 与 `uterus` 通过无 `testes` + 有 `ovaries` 识别女性档案（启用女性 2 min 防连跳短停顿，取消固定 20 min 绝对不应期；排卵期/高频 E2 窗口温和增幅性唤醒）。
-- 文献笔记：[`bull-2019.md`](references/notes/bull-2019.md)、[`stricker-2006.md`](references/notes/stricker-2006.md)、[`hoskova-2022.md`](references/notes/hoskova-2022.md)、[`roney-2013.md`](references/notes/roney-2013.md) 与 [`page-wilson-2007.md`](../mammary-glands/references/notes/page-wilson-2007.md)。
+- 文献笔记：[`bull-2019.md`](references/notes/bull-2019.md)、[`stricker-2006.md`](references/notes/stricker-2006.md)、[`hoskova-2022.md`](references/notes/hoskova-2022.md)、[`roney-2013.md`](references/notes/roney-2013.md)、[`jones-2018.md`](references/notes/jones-2018.md)（`SRC-JONES-2018`，`interoception.libidoMm` 方向参考）与 [`page-wilson-2007.md`](../mammary-glands/references/notes/page-wilson-2007.md)。
 - 未建模完整下丘脑 GnRH 脉冲动力学、卵泡发育超声数目、个体月经异常疾病与受孕妊娠；未做真实 DSH 会话或临床验证。

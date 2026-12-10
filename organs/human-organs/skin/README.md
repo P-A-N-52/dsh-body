@@ -161,6 +161,6 @@ transfer bodyFluid → skin: U_sweat
 ## 7. 证据与未建模边界
 
 - 六项参数全部标为 `design`、`source: null`（`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向；死区偏置的具体数值为无登记来源的工程占位——Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，方向相反，不构成死区展宽的证据），没有独立人体验证；参数含义详见 §3。文献笔记见 [`references/notes/gagnon-2011.md`](references/notes/gagnon-2011.md)、[`references/notes/kenny-2008.md`](references/notes/kenny-2008.md)、[`references/notes/cramer-2019.md`](references/notes/cramer-2019.md)、[`references/notes/candas-1979.md`](references/notes/candas-1979.md) 与 [`references/notes/alber-wallerstrom-1985.md`](references/notes/alber-wallerstrom-1985.md)；[`references/notes/gagge-1967.md`](references/notes/gagge-1967.md) 与 [`references/notes/fukazawa-2009.md`](references/notes/fukazawa-2009.md) 供 `interoception.sweatDampMm` 对标。
-- `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水（`SRC-MITCHELL-1972`）、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区、汗液电解质或疾病。
+- `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区、汗液电解质或疾病。
 - 不声称真实 DSH 会话验收或临床验证；离线算例不能外推为人体出汗测量或临床结论。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §4–§8；活动侧见 [`physicalActivity`](../skeletal-muscle/README.md)；肺侧见 [`lungs`](../lungs/README.md)；共享来源登记簿见 [`source-index.csv`](../references/source-index.csv)（本切片未新增来源行）。

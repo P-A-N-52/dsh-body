@@ -1,6 +1,12 @@
 /*
  * 肾上腺皮质总皮质醇动力学脚本；部位 `adrenal` 的唯一写者。
  *
+ * 证据要素：SRC-KEENAN-2004 / keenan-2004（笔记
+ * `organs/human-organs/adrenal/references/notes/keenan-2004.md`，原文 Abstract 与
+ * deconvolution 分析结果段；PMID 见 `source-index.csv`）支撑总皮质醇消除半衰期 49 min
+ * 与 ACTH—皮质醇 Hill 分泌响应（EC50 26 pg/mL、饱和分泌 10 nmol/(L·min)）两项 `prior`
+ * 参数；静息平衡浓度 180 nmol/L 为 design。
+ *
  * 物理浓度与实证动力学（nmol/L）：
  * - 清除半衰期 `49 min`（SRC-KEENAN-2004，`prior`），k = ln(2) / 49 min^-1。
  * - ACTH (`pituitary.acthPgMl`, pg/mL) 通过 Hill/Sigmoid 响应驱动皮质醇分泌，

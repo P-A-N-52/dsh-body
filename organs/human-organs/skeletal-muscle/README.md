@@ -114,7 +114,7 @@ write({ remainingExerciseMin, intensity })
 
 “先按 `io.dt` 递减，再处理本轮动作”是轮初快照策略：本轮新动作从自己的完整 `durationMin` 开始，不从被本轮 `dt` 扣过的余量开始。这是动作策略（`design`/`policy`），不是运动生理规律。
 
-`body_act` 的载荷是 `{ type: "exercise", intensity, durationMin }` 或 `{ type: "sex", intensity, durationMin, exertion? }`，不需要 `volumeMl`、`energyKcal`、`mealKind` 或 `carbohydrateG`。两类动作共用核心范围校验；文献参考 `SRC-BOHLEN-1984`（实验室性行为代谢负荷约 1.7–3.3 MET）与 `SRC-FRAPPIER-2013`（年轻成人约 3.2–4.2 kcal/min ≈ 中低等步行），但具体 `exertion` 映射区间仍属 `design` 近似，不按姿势或心率实时反推能耗。
+`body_act` 的载荷是 `{ type: "exercise", intensity, durationMin }` 或 `{ type: "sex", intensity, durationMin, exertion? }`，不需要 `volumeMl`、`energyKcal`、`mealKind` 或 `carbohydrateG`。两类动作共用核心范围校验；文献参考 `SRC-BOHLEN-1984`（男上位性交峰值摄氧量约 `3.3 MET`、女上位约 `2.5 MET`，非性交刺激显著更低但摘录未给数值）与 `SRC-FRAPPIER-2013`（年轻成人约 3.2–4.2 kcal/min ≈ 中低等步行），但具体 `exertion` 映射区间仍属 `design` 近似，不按姿势或心率实时反推能耗。
 
 ## 4. 活动模块的读写边界与旧档
 

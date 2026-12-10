@@ -37,7 +37,7 @@
 
 | quantity | arm | time_origin | time | value | statistic | uncertainty | n | locator |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| plasma glucose bsAUC | placebo (intact GIP + GLP-1) | meal start (`t=0`) | `0–270 min` | `116` mmol/L·min | mean | 检索片段未列 placebo 离散度 | 12 | PubMed / Research summary (`PMID: 32077470`) |
+| plasma glucose bsAUC | placebo (intact GIP + GLP-1) | meal start (`t=0`) | `0–270 min` | `116` mmol/L·min | mean | `± 154` (`mean ± SD`，摘要原文) | 12 | PubMed / Research summary (`PMID: 32077470`) |
 | plasma glucose bsAUC | GLP-1 blockade alone | meal start (`t=0`) | `0–270 min` | `171` mmol/L·min (`P = 0.046` vs dual) | mean | `± 114` (`reported_unlabelled`) | 12 | PubMed / Research summary (`PMID: 32077470`) |
 | plasma glucose bsAUC | GIP blockade alone | meal start (`t=0`) | `0–270 min` | `180` mmol/L·min (`P = 0.048` vs dual) | mean | `± 141` (`reported_unlabelled`) | 12 | PubMed / Research summary (`PMID: 32077470`) |
 | plasma glucose bsAUC | dual GIP + GLP-1 blockade | meal start (`t=0`) | `0–270 min` | `261` mmol/L·min (`P = 0.015` vs placebo) | mean | `± 142` (`reported_unlabelled`) | 12 | PubMed / Research summary (`PMID: 32077470`) |

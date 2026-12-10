@@ -24,8 +24,10 @@
  * 睡眠期间心率生理性下调至 ~55–60 bpm；遭遇紧急惊醒时同轮感知危机并拉高心率与心输出。
  * 不再借用 `adrenal.cortisolRelative` 充当交感代理。
  *
- * 证据与未验证：无直接人体来源。全部参数与增益均标 `design`、`source: null`；不建模心电、
- * 瓣膜、心律、后负荷、运动性高血压或心衰。输出只含四个有限数字段（含 `maxCardiacOutputMlMin`），JSON-safe；无 transfer、动作或通知。
+ * 证据与未验证：全部参数标 `design`；三项睡眠底盘增益（`lightSleepDriveBase` /
+ * `deepSleepDriveBase` / `remSleepDriveBase`）带 `source: SRC-SOMERS-1993`（仅借睡眠期心率/交感
+ * 下调方向，数值本身是 design，笔记见 heart/references/notes/somers-1993.md），其余参数 `source: null`。
+ * 不建模心电、瓣膜、心律、后负荷、运动性高血压或心衰。输出只含四个有限数字段（含 `maxCardiacOutputMlMin`），JSON-safe；无 transfer、动作或通知。
  */
 import {
   getNumericParameterOverride,

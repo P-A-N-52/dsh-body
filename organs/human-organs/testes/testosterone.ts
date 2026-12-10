@@ -1,7 +1,7 @@
 /*
  * 部位 `testes`：睾酮相对信号与多日睡眠债追踪脚本；本部位唯一写者。
  *
- * 动力学（design，对齐 SRC-LEPROULT-2011 与 SRC-KEENAN-2004）：
+ * 动力学（design；睡眠债抑制幅度仅方向参考 SRC-LEPROULT-2011，见同目录笔记 leproult-2011.md）：
  * - 引入跨日睡眠债 `sleepDebtDays`（d）：清醒期间当睡眠压力 > 60 mm 时缓慢累积，
  *   充分睡眠期间按 36 h 半衰期恢复；单日偶发晚睡不会骤降，连续多日限睡压低 10%–15%；
  * - 软读 `adrenal.cortisolNmolL`（> 1.5×180 nmol/L 应激抑制）与 `pituitary.prolactinNgMl`

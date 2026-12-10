@@ -140,7 +140,7 @@
       "status": "design",
       "range": [0, 3],
       "source": "SRC-KRAUCHI-1994",
-      "note": "工程假定/占位（机制源自 SRC-KRAUCHI-1994 / SRC-WENGER-1976；量级受 25°C 干散热体表升温上限约束并使恢复半衰期 ~68 min 接近 Vargas 2020）：核心温度高于动态调定点时开放外周远端血管舒张的额外散热斜率（按体重缩放）"
+      "note": "工程假定/占位（机制方向源自 SRC-KRAUCHI-1994 / SRC-WENGER-1976 的外周血管舒张散热机制；量级受 25°C 干散热体表升温上限约束）：核心温度高于动态调定点时开放外周远端血管舒张的额外散热斜率（按体重缩放）"
     },
     {
       "id": "thermoregulation.maxVasodilationKcalMin",
@@ -148,8 +148,8 @@
       "value": 0.55,
       "status": "design",
       "range": [0, 2],
-      "source": "SRC-CRAMER-2019",
-      "note": "沿用旧工程上限并按体重缩放；这是仅在 12°C 参考梯度、无附加衣层下的舒张干损率上限，除以 12°C 后成为导度上限。"
+      "source": null,
+      "note": "沿用旧工程上限并按体重缩放；这是仅在 12°C 参考梯度、无附加衣层下的舒张干损率上限，除以 12°C 后成为导度上限。SRC-CRAMER-2019 不提供该值，不作为来源归属。"
     }
   ]
 }

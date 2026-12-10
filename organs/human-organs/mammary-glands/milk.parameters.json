@@ -9,7 +9,7 @@
       "status": "prior",
       "range": [0, 5],
       "source": "SRC-KENT-2006",
-      "note": "Kent 2006（n=71 健康纯母乳母亲 24 h 产奶均值 788 ± 169 g/24h；满空稳态参考合成为 ~778 mL/day ≈ 0.54 mL/min）"
+      "note": "Kent 2006（n=71 健康纯母乳母亲 24 h 产奶均值 788 ± 169 g/24h；g≈mL 直折为 0.547 ≈ 0.54 mL/min，向下取舍）"
     },
     {
       "id": "mammaryGlands.storageCapacityMl",

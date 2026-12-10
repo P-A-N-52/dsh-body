@@ -2,7 +2,7 @@
  * 甲状腺（thyroid）：TSH 驱动的 T4 相对信号；部位 `thyroid` 的唯一写者。
  *
  * 消费者：`bloodOxygen` 用 `thyroxineRelative` 缩放基础氧耗
- * （`basalMlMin × (0.8 + 0.4 × thyroxineRelative)`）；T4 还经
+ * （`basalMlMin × max(0.2, 0.6 + 0.4 × thyroxineRelative)`）；T4 还经
  * `hypothalamusEndocrine` 与 `pituitary` 反向抑制 TRH/TSH，负反馈闭环由上游轴脚本读取。
  *
  * 公式（design，`dtMin = io.dt / 60`）：
@@ -10,7 +10,7 @@
  *     + (prevT4 − tshRelative) × 2^(−dtMin / thyroxineHalfTimeMin)
  * `prevT4` 是本部位轮初读数（旧档缺字段按 1），`tshRelative` 是轮初
  * `pituitary.tshRelative`（未加载按 1）。表观代谢/脱碘调节池半时默认 `1440 min`（24 h，
- * `SRC-NICOLOFF-1972` / `nicoloff-1972.md` 报道游离 T3 清除均值 ~24.0 h，标 `prior`；替代旧 `60 min`
+ * `SRC-NICOLOFF-1972` / `nicoloff-1972.md` 报道 T3 清除均值 ~24.0 h（摘要未区分游离/总），标 `prior`；替代旧 `60 min`
  * 瞬时占位），来自同目录 `thyroid.parameters.json` 的 `thyroid.thyroxineHalfTimeMin`。
  *
  * `thyroxineRelative` 是 0–3 的无量纲相对量，`1` 表示基线；它不是 T4/T3 浓度、游离

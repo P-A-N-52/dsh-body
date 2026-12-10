@@ -3,7 +3,9 @@
  * 只读取上轮已支付的皮肤汗液，本轮不扣水；空气温湿度/衣层改变交换速率，不直接改温度。
  * SRC-CRAMER-2019 / cramer-2019（skin/references/notes，§§2–3）支持热量分账和压差上限；
  * SRC-ALBERWALLERSTROM-1985 / alber-wallerstrom-1985（同目录，§§2–3、原文摘要）支持湿热下
- * 汗液实际分泌量不等于蒸发量。这不是量热法复刻：参考面温度、传导系数与衣层倍率均为 design。
+ * 汗液实际分泌量不等于蒸发量；SRC-KRAUCHI-1994 与 SRC-WENGER-1976 经
+ * `thermoregulation.vasodilationGain` 的 source/机制方向仅支撑外周血管舒张散热方向，
+ * 数值本身为 design。这不是量热法复刻：参考面温度、传导系数与衣层倍率均为 design。
  *
  * `thermoregulation.setpointC` 配置静态正常基线，可经清单预设与个体参数覆盖；正常核心带与
  * 空气舒适带不进入热账。轮末写出的 `setpointC` 是含昼夜/睡眠调整的动态目标，不含发热；

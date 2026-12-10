@@ -40,7 +40,10 @@
  * `thermoregulation` 已加载但 `coreTemperatureC` 缺失、非有限或非对象时同样抛错，不写
  * 状态。只读轮初快照，所以需氧、核心温度变化与通气反应之间有一轮滞后，与既有反馈链一致。
  *
- * 参数全部来自同目录 `ventilation.parameters.json`，状态 `design`、`source: null`；
+ * 参数全部来自同目录 `ventilation.parameters.json`，状态全部 `design`；其中 4 项带
+ * source 但仅借方向或量级、数值本身仍是 design 标定：`maxTidalVolumeMl`（SRC-LOE-2014）、
+ * `tidalScaleVentilationMlMin`（SRC-NEDER-2003）、`restThermalThresholdOffsetC` 与
+ * `exercisePantingFactor`（SRC-TSUJI-2012），其余 `source: null`；
  * 500 mL / 12 次/min / 40 次/min / 6000 mL/min / 60000 mL/min / 0.058333 / 1.4 与喘息增益
  * 1500 mL/(min·°C) 都是工程默认值，不是人体测量、不是实测最大通气量或体温—通气斜率，
  * 也没有独立数据验证，不能称 validated。本切片不建血气分压、氧合曲线、血红蛋白、

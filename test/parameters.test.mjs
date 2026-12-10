@@ -349,8 +349,6 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
         assert.ok(parameter.source === null || parameter.source === 'SRC-SOMERS-1993', `${parameterId}: source`);
       } else if (parameterId === 'thermoregulation.vasodilationGain') {
         assert.equal(parameter.source, 'SRC-KRAUCHI-1994', `${parameterId}: source`);
-      } else if (parameterId === 'thermoregulation.maxVasodilationKcalMin') {
-        assert.equal(parameter.source, 'SRC-CRAMER-2019', `${parameterId}: source`);
       } else {
         assert.equal(parameter.source, null, `${parameterId}: source`);
       }

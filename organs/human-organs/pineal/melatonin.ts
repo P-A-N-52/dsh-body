@@ -6,11 +6,12 @@
  * - `SRC-ZEITZER-2000` (Zeitzer et al., 2000, J Physiol 526 Pt 3:695–702, 摘要 Results)：
  *   夜间光照对血浆褪黑素的急性抑制呈 logistic 剂量-反应关系，仅约 ~100 lx 昏暗室内光即可
  *   产生 ~9000 lx 强光约一半的最大抑制效应。
- * - `SRC-DIJK-1995` (Dijk et al., 1995) 与 `responseHalfTimeMin = 39.4 min`（`design`）：未加载
+ * - `responseHalfTimeMin = 39.4 min`（`design`，`source: null`）：未加载
  *   `sleep` 时以纯时钟 SCN 余弦曲线为目标；加载 `sleep` 时结合清醒/入睡状态推导环境入眼照度
  *   （夜间清醒维持室内光 `120 lx` 部分抑制褪黑素，闭眼入睡撤除室内人工光照），并受
  *   `autonomic.sympatheticMm` 高交感轻微抑控；上一轮 `melatoninRelative` 存在时始终按 `39.4 min`
- *   半衰期一阶平滑趋近目标（首次无历史直接落到目标）。
+ *   半衰期一阶平滑趋近目标（首次无历史直接落到目标）。39.4 min 是工程占位，
+ *   无已登记来源支撑（审计 2026-12-10 曾误挂 SRC-DIJK-1995，该研究不含褪黑素内容，已更正）。
  *
  * design / 未建模（不是人体血浆 pg/mL 实测、光史拟合或独立验证）
  * - 曲线形状、照度代理与半衰期均为工程 design 参数，具体见同目录 `melatonin.parameters.json`。

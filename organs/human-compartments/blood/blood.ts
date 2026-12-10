@@ -9,18 +9,20 @@
  *   dtMin 不使用；全部按轮初快照计算
  *   referenceCardiacOutputMlMin = 4900（脚本内 design 常量，与 heart 静息 70×70 一致）
  *   cardiacOutputMlMin = heart.cardiacOutputMlMin（heart 未加载时回退 4900）
- *   bloodVolumeMl = bodyFluid 存在时按 clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl / 30000, 2500, 6000)
- *                   耦合；未加载时原样带出轮初自身状态（缺字段回退 referenceBloodVolumeMl）
+ *   bloodVolumeMl = bodyFluid 存在时按 clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl / referenceBodyWaterMl, 2500, 6000)
+ *                   耦合；referenceBodyWaterMl 默认 scaleByBodyWeight(30000)，个体覆盖
+ *                   `bodyFluid.referenceVolumeMl` 时跟随该覆盖值；2500/6000 钳位边界按体重缩放。
+ *                   bodyFluid 未加载时原样带出轮初自身状态（缺字段回退 referenceBloodVolumeMl）
  *   arterialContent = bloodOxygen.spo2Percent × oxygenContentPerPercentMlPerL
  *   oxygenDeliveryMlMin = cardiacOutputMlMin × arterialContent / 1000（读数）
  *   maxCardiacOutput = heart?.maxCardiacOutputMlMin ?? blood.referenceMaxCardiacOutputMlMin（未加载 heart 时回退）
  *   maxOxygenDeliveryMlPerMin = maxCardiacOutput × arterialContent / 1000
  *   systolicMmHg = clamp(baselineSystolicMmHg
  *                        × (cardiacOutputMlMin / referenceCardiacOutputMlMin) ^ 0.5
- *                        + sympatheticSystolicGain × sympatheticMm, 80, 200)
+ *                        × (1 + sympatheticSystolicGain × sympatheticMm), 80, 200)
  *   diastolicMmHg = clamp(baselineDiastolicMmHg
  *                         × (cardiacOutputMlMin / referenceCardiacOutputMlMin) ^ 0.3
- *                         + sympatheticDiastolicGain × sympatheticMm, 40, 120)
+ *                         × (1 + sympatheticDiastolicGain × sympatheticMm), 40, 120)
  *   gfrMlMin = baselineGfrMlMin
  *              × clamp(bloodVolumeMl / referenceBloodVolumeMl, 0.5, 1.2)
  *

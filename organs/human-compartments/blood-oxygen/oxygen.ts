@@ -2,8 +2,8 @@
  * 血氧池（bloodOxygen）：供—需平衡代理，不是可耗空的氧气账本；部位 `bloodOxygen` 的唯一写者。
  * 本脚本每轮按轮初快照合成需氧，并读取轮初通气能力上限：
  *
- *   basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × thyroxineRelative)
- *               （thyroid 未加载时 basalDemand = basalMlMin）
+ *   basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × thyroxineRelative) × sleepMetabolicFactor
+ *               （thyroid 未加载时 T4 缩放为 1；sleepMetabolicFactor：醒 1 / 深睡 0.85 / 其他睡眠 0.9）
  *   demand = basalDemand
  *          + activityGainMlMin × intensity（轮初 remainingExerciseMin > 0 时）
  *          + digestionGain × nutrientExposure × basalMlMin
@@ -32,8 +32,10 @@
  *
  * 证据：无直接人体来源。250 mL/min 静息氧耗量级、intensity=1 时 1000 mL/min 的附加氧耗、
  * 0.1 的餐后产热占基础氧耗比例、0.6 + 0.4 × T4 的缩放曲线与 97% 基线 SpO2 全部是 `design`、
- * `source: null`（同目录 `oxygen.parameters.json`），不是人体测量、血气、血红蛋白或心肺功能
- * 模型。不建 PaO2/PaCO2、氧合曲线、CO2、高原/病理缺氧、通气动作或气促通知；心输出与氧
+ * `source: null`（同目录 `oxygen.parameters.json`）；睡眠代谢因子（醒 1 / 深睡 0.85 / 浅睡或
+ * REM 0.9）是脚本内联 `design` 值，不在参数文件中，同样不是人体测量。这些值不是人体测量、
+ * 血气、血红蛋白或心肺功能模型。不建 PaO2/PaCO2、氧合曲线、CO2、高原/病理缺氧、通气动作或
+ * 气促通知；心输出与氧
  * 输送由 `blood` 以 `design` 常数给出，本脚本不据此声明循环生理。不能称 validated。
  */
 import {

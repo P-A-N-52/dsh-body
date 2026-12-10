@@ -1,3 +1,22 @@
+/*
+ * 衣物部位（clothing）：单件衣物实例的穿脱、分区含水、晾晒干燥与洗衣状态管理；部位
+ * `clothing` 的唯一写者。动作 `wear_layer` / `remove_layer` / `wardrobe` 见
+ * `docs/gateway-and-scripts.md`；面料模板与含水账本在 `lib/wardrobe.js`。
+ *
+ * 证据块（详见 `organs/body-inputs/references/notes/`）：
+ * - SRC-MUNK-2001 / munk-2001（摘要与 DTU Orbit 书目）支撑把潮湿时长拆分为
+ *   `wetDurationMin`、`sweatyWetDurationMin`（待洗汗湿）与 `rinseWetDurationMin`（洗后清水湿）
+ *   三类分别记录，以及 `odor` 字段保持 `null`（未知）的边界：潮湿只是异味风险条件，
+ *   不存在统一发臭阈值或可登记的异味增长曲线，本脚本不据此建模气味或微生物。
+ * - SRC-ISO-9920-2007 / iso-9920-2007 仅作保暖层兼容接口与术语参考；本仓未持有标准附表，
+ *   单件 `I_clu` / `R_e` 数值不取自该标准，衣物热阻经由 `lib/wardrobe-templates.json`
+ *   的 design 模板进入热账。
+ * - SRC-RACCUGLIA-2018 / raccuglia-2018（Table 1、Fig. 5–7、Table 2–3 转述摘录）仅作
+ *   棉/涤分区留汗与全身失汗的独立对照目标，不支撑任何写入参数：不分母混算（BSA vs 布
+ *   面积）、不外推通用材质留汗比例、不做混纺插值；晾晒干燥速率凡无标定来源时按
+ *   `uncalibrated_unknown` 处理，不虚构干燥时长、湿度倍率或异味阈值。
+ * 其余衣物模板、分区分配与洗护参数均为 design / policy。
+ */
 import { validateBedAcEnvironmentAction } from '../../lib/bed-ac.js';
 import { loadParameters, requireParameter } from '../../lib/parameters.js';
 import {

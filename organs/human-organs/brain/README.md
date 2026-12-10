@@ -777,15 +777,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ### `sleep.parameters.json`
 
-| 参数 ID | 值 | 单位 | 状态 | 来源 |
-| --- | --- | --- | --- | --- |
-| `sleep.wakePressureRateMmMin` | 0.08 | `mm/min` | `design` | — |
-| `sleep.sleepRecoveryHalfTimeMin` | 150 | `min` | `design` | — |
-| `sleep.naturalWakePressureThresholdMm` | 10 | `mm` | `design` | — |
-| `sleep.naturalWakeMinDurationMin` | 360 | `min` | `design` | — |
-| `sleep.naturalWakeMelatoninCeilingRelative` | 0.9 | `1` | `design` | — |
-
-五项全部 `status: "design"`、`source: null`：0.08 mm/min 约对应清醒 16 小时升至 76.8 mm，150 min 半衰期对应入睡 8 小时降至原值的约 10.9%；均属工程稳态睡眠代理，不是人类 PSG / EEG 实测值。
+共 23 项参数（完整列表见文首自动生成的参数表）：清醒压力累积 0.08 mm/min、入睡恢复半衰期 150 min、自然醒门槛/最短时长/褪黑素上限（`naturalWakeMelatoninCeilingRelative = 1.45`）、饱睡门槛、90 min 周期与深浅睡分期、入睡惰性分级（`inertiaNaturalWakeMm = 15` / `inertiaLightWakeMm = 40` / `inertiaDeepWakeMm = 65` / `inertiaStartleWakeMm = 25`，半衰期 20 min）与高危唤醒阈值。除 `sleep.dyspneaCrisisMm` 标 `policy` 外全部 `status: "design"`、`source: null`：均属工程稳态睡眠代理，不是人类 PSG / EEG 实测值。
 
 ### `notify.parameters.json`（提醒策略）
 

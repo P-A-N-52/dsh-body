@@ -7,7 +7,7 @@
  * 来源与边界：
  * - SRC-MUDIE-2014 / mudie-2014：笔记 organs/human-organs/stomach/references/notes/mudie-2014.md，
  *   摘要 Results（PMID 25115349）。空腹一次 240 mL 白水的胃排空 T50 13 min（n=12，± 类型未逐项
- *   标注）只支撑非固餐排空的时间尺度，参数复用 motility.parameters.json。边界：原文测的是胃内容量，
+ *   标注）只支撑非固餐排空的时间尺度，参数复用 motility.parameters.json。边界：原文测的是胃内水量，
  *   没有把胃内水拆成“水子集”，本脚本的水比例公式不来自该文，也不能外推到固餐或含能液餐。
  * - 其余排空参数与固餐分组证据见 motility-core.ts 头部；本脚本不新增参数、不新增来源。
  *

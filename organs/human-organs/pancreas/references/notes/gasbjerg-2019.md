@@ -35,15 +35,15 @@
 
 - 测的量与单位：血浆葡萄糖、血清胰岛素、C-肽、胰高血糖素、对乙酰氨基酚（胃排空代理）；胰岛素分泌以 C-肽/葡萄糖比值相对安慰剂的降幅（`%`）评价。
 - 时间原点与采样网格：`t = 0 min` 为口服 75 g 葡萄糖起点，从 `t = -20 min` 持续高频采血覆盖 `0–240 min` OGTT（精确采样分钟点表待全文核对）。
-- 统计量与离散度：均值 `±` 离散度（按保守口径注明 `±` 类型待全文确认）。
+- 统计量与离散度：均值 `±` SD（摘要原文明确标注 `mean ± SD`；2026-12-11 复核更正，原注"类型待全文确认"过时）。
 
 ## 5. 报告的结果
 
 | quantity | arm | time_origin | time | value | statistic | uncertainty | n | locator |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | combined GIP + GLP-1 blockade (A) | 75 g OGTT start (`t=0`) | `0–240 min` | `-37%` | mean | `± 16%` (`reported_unlabelled`) | 18 | PubMed Abstract (`PMID: 30626611`) |
-| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | GIP blockade alone (B) | 75 g OGTT start (`t=0`) | `0–240 min` | `-30%` | mean | `± 17%` (`reported_unlabelled`) | 18 | PubMed Abstract (`PMID: 30626611`) |
-| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | GLP-1 blockade alone (C) | 75 g OGTT start (`t=0`) | `0–240 min` | `-8.6%` | mean | `± 16%` (`reported_unlabelled`) | 18 | PubMed Abstract (`PMID: 30626611`) |
+| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | combined GIP + GLP-1 blockade (A) | 75 g OGTT start (`t=0`) | `0–240 min` | `-37%` | mean | `± 16%` (`SD`) | 18 | PubMed Abstract (`PMID: 30626611`) |
+| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | GIP blockade alone (B) | 75 g OGTT start (`t=0`) | `0–240 min` | `-30%` | mean | `± 17%` (`SD`) | 18 | PubMed Abstract (`PMID: 30626611`) |
+| insulin secretion reduction (C-peptide/glucose ratio vs placebo) | GLP-1 blockade alone (C) | 75 g OGTT start (`t=0`) | `0–240 min` | `-8.6%` | mean | `± 16%` (`SD`) | 18 | PubMed Abstract (`PMID: 30626611`) |
 | postprandial glucose excursion | A vs B vs C vs D | 75 g OGTT start (`t=0`) | `0–240 min` | 联合阻断 > 单阻断 GIP > 单阻断 GLP-1 > 安慰剂 | 组间顺序与显著检验 | — | 18 | PubMed Abstract (`PMID: 30626611`) |
 | glucagon & gastric emptying | GLP-1 blockade (A, C) | 75 g OGTT start (`t=0`) | `0–240 min` | 阻断 GLP-1 伴更高胰高血糖素与更快胃排空 | 定性/显著方向 | — | 18 | PubMed Abstract (`PMID: 30626611`) |
 

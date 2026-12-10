@@ -132,26 +132,28 @@ H_next = glucagonTarget + (H − glucagonTarget) × 2^(−dtMin / responseHalfTi
 )
 ```
 
-`glucose` 只保留自己的残余清除与结算：
+`glucose` 只保留自己的清除与结算，清除分两项（完整公式与质量守恒账见[葡萄糖 README](../../human-compartments/glucose/README.md) §3）：
 
 ```text
-D = E × (1 − 2^(−dtMin / glucose.residualDisposalHalfTimeMin))   （与 I 无关）
+basalDisposedG  = min(M_start, basalConsumptionGPerMin × dtMin × clamp(C_start / 50, 0, 1))
+                （非胰岛素依赖基础利用，脑/红细胞等；空腹稳态 0.12 g/min 与肝肾基础输出平衡）
+excessDisposedG = E × (1 − 2^(−dtMin / residualDisposalHalfTimeMin))   （与 I 无关）
+D = min(M_start, basalDisposedG + excessDisposedG)
 M_after = M_start − D
 X = min(max(0, kidneyGlucose.excretionRequestG), M_after)
 L_paid = min(liver.storageRequestG, M_after − X)
 U_paid = min(muscleGlucose.uptakeRequestG, M_after − X − L_paid)
-W = M_after + L_paid + U_paid
-write.glucoseMassG = W
+write.glucoseMassG = M_after     （不再把 paid 加回 write 值）
 write.disposedGlucoseG = D
 write.excessMassG = E
 ```
 
-Gateway 先应用 write，再把本轮 transfer 按 transfer 对键排序后逐笔应用（`gateway/operations.js:206`）：`glucose` 的三个出口等价于肾糖 `X` → 肝储存 `L_paid` → 肌摄糖 `U_paid` 的目标名顺序；余额不足时后结算者被钳位，质量守恒仍逐轮成立。总清除量是肌肉请求、肝请求与 `glucose` 自身残余清除的涌现结果，不再承诺与旧的中央分配模型逐位一致。完整公式与钳位见[葡萄糖 README](../../human-compartments/glucose/README.md) §3。
+Gateway 先应用 write，再把本轮 transfer 按 transfer 对键排序后逐笔应用（`gateway/operations.js`）：`glucose` 的三个出口等价于肾糖 `X` → 肝储存 `L_paid` → 肌摄糖 `U_paid` 的目标名顺序；余额不足时后结算者被钳位，质量守恒仍逐轮成立（`M_start = M_final + (D + Σ paid)`）。总清除量是肌肉请求、肝请求与 `glucose` 自身清除的涌现结果，不再承诺与旧的中央分配模型逐位一致。
 
 - `I = 1` 时两部位响应都为 1；`I = 2` 时肌肉响应 2、肝响应 1.5；`I = 0` 时肌肉响应 0、肝响应 0.5。敏感度差异让同样信号下肌肉摄糖增加多于肝，但不是“胰岛素依赖/非依赖组织”的实测分区。
 - `glucose.apparentDisposalHalfTimeMin` 已更名为 `glucose.residualDisposalHalfTimeMin`（值仍 60），只用于 `glucose` 自身残余清除（脑/红细胞等，与胰岛素无关）；肌肉与肝的摄糖效率由各自参数文件中的 `maxUptakeRateGPerMin`、`halfMaxExcessG` 与 `insulinSensitivity` 决定。
-- `disposedGlucoseG` 只是本轮 `glucose` 自身残余清除，不区分具体组织去向，也不表示胰岛素依赖或非依赖的组织分区。肌摄糖实际支付 `U_paid` 另记在 `muscleGlucose.uptakeG`，肝储存实际支付 `L_paid` 另记在 `liver.storageG`，肝释放另记在 `liver.outputG`。浓度仍用轮初质量计算；本轮清除与到账只改变轮末质量，下一轮浓度才反映。
-- `H = glucagonRelative` 只影响肝释放，不参与两部位的摄糖请求，也不缩放 `glucose` 的残余清除。肝读取轮初 `G = concentrationMgDl` 与 `H`，按 `G < 90 || H > 1` 释放 `min(liver.maxOutputRateGPerMin × H × dtMin, 肝糖原存量)`；完整存量和时序见[肝 README](../liver/README.md) §3–§4。肾糖排泄与肝释放是独立薄切片，不在本信号的质量账内。
+- `disposedGlucoseG` 是本轮 `glucose` 自身清除合计（非胰岛素依赖基础利用 + 超基线残余清除），不区分具体组织去向，也不表示胰岛素依赖或非依赖的组织分区。肌摄糖实际支付 `U_paid` 另记在 `muscleGlucose.uptakeG`，肝储存实际支付 `L_paid` 另记在 `liver.storageG`，肝释放另记在 `liver.outputG`。浓度仍用轮初质量计算；本轮清除与到账只改变轮末质量，下一轮浓度才反映。
+- `H = glucagonRelative` 只影响肝释放，不参与两部位的摄糖请求，也不缩放 `glucose` 的残余清除。肝读取轮初 `G = concentrationMgDl` 与 `H`，按连续抑制模型释放：基础输出率受高血糖/高胰岛素联合饱和项压低，另加低血糖缺口增益与胰高血糖素增益，再乘皮质醇与交感乘子后钳到 `maxOutputRateGPerMin` 并受糖原存量限制；完整存量和时序见[肝 README](../liver/README.md) §3–§4。肾糖排泄与肝释放是独立薄切片，不在本信号的质量账内。
 
 ## 5. 默认轮次时序
 

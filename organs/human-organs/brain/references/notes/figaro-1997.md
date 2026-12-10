@@ -58,7 +58,7 @@
 ## 6. 可用于本项目
 
 - 可支持：口咽与胃肠道前段刺激可在水分被吸收前快速抑制口渴（并伴随 AVP 下降）的定性方向；短暂解渴与随后的持续补液可以分开。
-- 只可用于探索：`hypothalamus-thirst.ts` 只按体液亏缺给出稳态口渴、首段不建口咽缓解支路的取舍背景。
+- 只可用于探索：`hypothalamus-thirst.ts` 只按体液亏缺给出稳态口渴、不建口咽缓解支路；`interoception` 已实现独立的 `oralThirstReliefFraction` 口咽快缓解支路（`interoception.thirst.oralReliefHalfTimeMin` / `oralReliefHalfDoseMl` 均为 `design` 参数），本研究是其取舍方向背景而非数值来源。
 - 不可用于：通用增益、半衰期或时间常数；把 cm VAS 与 0–100 mm 互换；把本研究的 AVP 变化率移植到模型；把 5 min 抑制当作模型参数；把摘要的“15% more”当定量增益或可引用参数（与 31.3/20.0 复算的 +56.5% 不一致，见 §5、§7）。
 
 ## 7. 不能推出 / 未报告

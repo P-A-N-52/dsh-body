@@ -61,7 +61,8 @@
 设轮初活动剩余分钟 `R`、相对强度 `I`、营养暴露 `N`（`kcal/min`）、甲状腺相对量 `T4`：
 
 ```text
-basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × T4)   （未加载 thyroid 时 = basalMlMin）
+basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × T4) × sleepMetabolicFactor
+              （未加载 thyroid 时 T4 缩放为 1；醒 1 / 深睡 0.85 / 浅睡或 REM 0.9，design 内联值）
 demand = basalDemand
        + activityGainMlMin × I                （R > 0 时）
        + digestionGain × N × basalMlMin
@@ -73,7 +74,7 @@ spo2Percent = baselineSpo2Percent × (1 − deficit)
 write { oxygenConsumptionMlMin: demand, oxygenSupplyMlMin: supply, spo2Percent, oxygenDeficit: deficit }
 ```
 
-- `T4 = 1` 时基础项正好等于 `1.0 × basalMlMin = 250 mL/min`（与静息参考和热平衡对齐）；`T4 = 0` 时为 `0.6 × basalMlMin = 150 mL/min`（下限钳在 `0.2 × basalMlMin = 50 mL/min`），`T4 = 2` 时为 `1.4 × basalMlMin = 350 mL/min`。`0.6 + 0.4 × T4` 是 `design` 常量，不是代谢率或甲状腺功能测量；活动附加项与消化项仍按 `basalMlMin` 计，不随 T4 缩放。
+- `T4 = 1` 时基础项正好等于 `1.0 × basalMlMin = 250 mL/min`（与静息参考和热平衡对齐）；`T4 = 0` 时为 `0.6 × basalMlMin = 150 mL/min`（下限钳在 `0.2 × basalMlMin = 50 mL/min`），`T4 = 2` 时为 `1.4 × basalMlMin = 350 mL/min`。`0.6 + 0.4 × T4` 是 `design` 常量，不是代谢率或甲状腺功能测量；睡眠代谢因子（醒 1 / 深睡 0.85 / 浅睡或 REM 0.9）是 `oxygen.ts` 内联 `design` 值、不在参数文件中，同样不是人体测量；活动附加项与消化项仍按 `basalMlMin` 计，不随 T4 或睡眠缩放。
 - `R = 0` 时活动项为 0，即使 `I` 仍是旧值；`I = 0` 或 `N = 0` 时对应项也为 0。
 - `demand = 0` 是合法边界：缺口按 0 处理，不产生 `NaN`；正常参数下不会出现。
 - `supply ≥ demand` 时 `deficit = 0`、`spo2Percent = 97`；`supply < demand` 时缺口按比例放大，`deficit = 1` 时 SpO2 为 0。

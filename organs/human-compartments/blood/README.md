@@ -82,19 +82,19 @@
 
 ```text
 bloodVolumeMl = bodyFluid 存在
-  ? clamp(referenceBloodVolumeMl × W_fluid / 30000, 2500, 6000)
+  ? clamp(referenceBloodVolumeMl × W_fluid / referenceBodyWaterMl, 2500, 6000)
   : V_prev
 arterialContent = S × oxygenContentPerPercentMlPerL
 oxygenDeliveryMlMin = CO × arterialContent / 1000
-systolicMmHg = clamp(baselineSystolic × (CO / 4900) ^ 0.5 + sympatheticSystolicGain × sympatheticMm, 80, 200)
-diastolicMmHg = clamp(baselineDiastolic × (CO / 4900) ^ 0.3 + sympatheticDiastolicGain × sympatheticMm, 40, 120)
+systolicMmHg = clamp(baselineSystolic × (CO / 4900) ^ 0.5 × (1 + sympatheticSystolicGain × sympatheticMm), 80, 200)
+diastolicMmHg = clamp(baselineDiastolic × (CO / 4900) ^ 0.3 × (1 + sympatheticDiastolicGain × sympatheticMm), 40, 120)
 gfrMlMin = baselineGfr × clamp(bloodVolumeMl / referenceBloodVolumeMl, 0.5, 1.2)
 
 maxCardiacOutput = heart?.maxCardiacOutputMlMin ?? blood.referenceMaxCardiacOutputMlMin
 maxOxygenDeliveryMlPerMin = maxCardiacOutput × arterialContent / 1000
 ```
 
-- 脚本内 `referenceCardiacOutputMlMin = 4900`、`referenceBodyWaterMl = 30000`、`bloodVolumeRange = [2500, 6000]` 与血压/血容量钳位都是 `design` 常量；自主交感轻度收缩血管增益来自 `blood.sympatheticSystolicGain = 0.002 /mm` 与 `blood.sympatheticDiastolicGain = 0.001 /mm`（`design`）。
+- 脚本内 `referenceCardiacOutputMlMin = 4900`、`referenceBodyWaterMl = 30000`（按体重缩放；个体覆盖 `bodyFluid.referenceVolumeMl` 时血容量耦合的分母跟随该覆盖值）、`bloodVolumeRange = [2500, 6000]`（按体重缩放）与血压/血容量钳位都是 `design` 常量；自主交感增益为乘性形式 `× (1 + gain × sympatheticMm)`，来自 `blood.sympatheticSystolicGain = 0.002 /mm` 与 `blood.sympatheticDiastolicGain = 0.001 /mm`（`design`）。
 - `referenceCardiacOutputMlMin = 4900` 与 `heart` 静息态 `70 × 70 = 4900` 精确对齐，因此静息稳态血压精确为 `120 / 80 mmHg`（无论 `heart` 是否加载）。
 - 血容量只在 0.5–1.2 倍参考值内线性缩放 GFR；低于 2500 mL 或高于 6000 mL 后 GFR 不再变化。
 - `maxOxygenDeliveryMlPerMin` 随轮初 SpO2 缩放。它只用于“是否供氧受限”的能力判断；`bloodOxygen` 用它作为上限后，SpO2 下降会反过来降低下一轮上限。这是当前薄切片的工程近似，不是氧合曲线或负反馈模型。

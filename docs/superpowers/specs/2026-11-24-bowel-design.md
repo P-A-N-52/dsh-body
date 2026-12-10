@@ -46,6 +46,8 @@ bowelUrgencyMm = clamp(100 × stoolG / referenceStoolG, 0, 100)
 
 参数（`colon.parameters.json`，均 design/null）：`colon.reclamationRatePerMin = 0.001`、`stoolFormationGPerMin = 0.01`、`referenceStoolG = 200`。
 
+> **勘误注（2026-12-11）：** 当前实现的水回收不是本节的 `0.001` 线性速率，而是 `colon.reclamationRatePerMin = 0.01 /min` 的指数回收（`reclaimed = residueWaterMl × (1 − exp(−rate × dtMin))`，见 `organs/human-organs/colon/colon.ts` 与同目录参数文件）；数值以实现为准。
+
 `bodyFluid.waterVolumeMl.transferIn` 增加 `colon.reclaimedWaterMl`（在小肠之后）。`defecate` 与 `urinate` 同类，是少数允许 LLM 主动触发的输出之一；`interoception` 新增 `bowelUrgencyMm` 读数（软读，暂不接 `brainNotify`）。
 
 ## 清单与计数

@@ -4,7 +4,7 @@
 
 `pineal/` 目前只有一个部位 `pineal`，脚本为 [`melatonin.ts`](melatonin.ts)，没有动作、通知或 `transfer`。它通过 `lib/circadian.js` 按本地时钟 `io.wallTimeMs`（未传入时回退 `io.simulatedSeconds`）计算内源 SCN 生物夜昼夜曲线（当地 02:00 峰值 1.8、14:00 谷值 0.2），并在加载 `sleep` 部位时结合当前清醒/闭眼入睡状态与日光/室内人工光照代理施加 Zeitzer 2000 方向（`SRC-ZEITZER-2000`）的 logistic 光照抑制及 `autonomic.sympatheticMm` 高交感压低；若 Body 未加载 `sleep`（纯孤立测试），则以纯时钟 SCN 曲线为平滑目标。消费者是 `interoception.sleepinessMm` 与 `sleep` 自然转醒门控及分期深睡参考。
 
-实现状态：脚本、参数与模块契约测试已落地；根清单为 43 部位、39 份唯一参数文件，女性清单为 46 部位、42 份，男性清单为 45 部位、41 份；本切片不新增 `transfer`，硬闭包为根/男性 15 / 女性 17 个部位。10 项参数中 `pineal.responseHalfTimeMin = 39.4 min`（参考 `SRC-DIJK-1995` 清醒光照/遮蔽后褪黑素变化速率尺度）与 `pineal.photicHalfMaxLux = 100 lx`（`SRC-ZEITZER-2000` 方向锚点）均保留 `design` 口径；无历史（单元测试隔离首轮）时直接取当前目标，存在 `prev.melatoninRelative` 时无论是否加载 `sleep` 都按 `39.4 min` 半衰期一阶平滑趋近目标。本文只描述离线模型与契约，未做真实 DSH 会话、褪黑素实测或睡眠验证。
+实现状态：脚本、参数与模块契约测试已落地；根清单为 43 部位、39 份唯一参数文件，女性清单为 46 部位、42 份，男性清单为 45 部位、41 份；本切片不新增 `transfer`，硬闭包为根/男性 15 / 女性 17 个部位。10 项参数中 `pineal.responseHalfTimeMin = 39.4 min`（`design`、`source: null` 工程占位，无已登记来源；审计 2026-12-10 前曾误注参考 `SRC-DIJK-1995`，该研究不含褪黑素内容，已更正）与 `pineal.photicHalfMaxLux = 100 lx`（`SRC-ZEITZER-2000` 方向锚点）均保留 `design` 口径；无历史（单元测试隔离首轮）时直接取当前目标，存在 `prev.melatoninRelative` 时无论是否加载 `sleep` 都按 `39.4 min` 半衰期一阶平滑趋近目标。本文只描述离线模型与契约，未做真实 DSH 会话、褪黑素实测或睡眠验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -87,7 +87,7 @@ melatoninRelative = prev?.melatoninRelative 有限
 | `pineal.awakeNightRoomLux` | 120 | `lx` | `design` | `source: null`；夜间清醒时默认室内人工照度代理 |
 | `pineal.daylightPeakLux` | 1000 | `lx` | `design` | `source: null`；正午自然日光环境照度代理峰值 |
 | `pineal.eyelidTransmittance` | 0.05 | `1` | `design` | `source: null`；闭眼睡眠眼睑透光比例 |
-| `pineal.responseHalfTimeMin` | 39.4 | `min` | `design` | `SRC-DIJK-1995`（方向参考 Dijk 1995 光暗切换时程，避免单轮阶跃；具体一阶形式仍为 `design`） |
+| `pineal.responseHalfTimeMin` | 39.4 | `min` | `design` | `source: null`（避免单轮阶跃的工程平滑常数；无已登记来源，曾误注参考 Dijk 1995，已更正） |
 
 ## 4. 消费者与读数
 
