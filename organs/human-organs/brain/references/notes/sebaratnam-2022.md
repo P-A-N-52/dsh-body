@@ -5,8 +5,8 @@
 | source_id | `SRC-SEBARATNAM-2022` |
 | PMID / DOI | `35156270` / `10.1111/nmo.14331` |
 | 原文链接 | <https://pmc.ncbi.nlm.nih.gov/articles/PMC9541247/> |
-| 归属系统 | 神经（D 的题项与量表来源） |
-| 取数 / 核对 | 待指定 / 待指定 |
+| 归属系统 | 脑 / 体感读出（`interoception` 撑感题项与量表方向参考；2026-12-11 自 legacy `systems/nervous` 迁入 brain） |
+| 取数 / 核对 | M1 症状量表调研（2026-11-20）/ 全文已读登记（见 csv `fulltext_read` 口径） |
 | 获取状态 | 全文（PMC 开放获取） |
 | 取数日期 | `2026-11-20` |
 | 许可 | 仅登记原文明确写出的事实与链接；未复制原图或整表 |

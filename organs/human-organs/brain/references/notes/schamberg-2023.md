@@ -5,8 +5,8 @@
 | source_id | `SRC-SCHAMBERG-2023` |
 | PMID / DOI | `37696955` / `10.1038/s41598-023-41645-w` |
 | 原文链接 | <https://pmc.ncbi.nlm.nih.gov/articles/PMC10495352/> |
-| 归属系统 | 神经（D 的时间分辨率与数据可得性边界） |
-| 取数 / 核对 | 待指定 / 待指定 |
+| 归属系统 | 脑 / 体感读出（`interoception` 撑感时间分辨率与数据可得性边界；2026-12-11 自 legacy `systems/nervous` 迁入 brain） |
+| 取数 / 核对 | M1 症状量表调研（2026-11-20）/ 全文已读登记（见 csv `fulltext_read` 口径） |
 | 获取状态 | 全文（Scientific Reports 开放获取） |
 | 取数日期 | `2026-11-20` |
 | 许可 | 仅登记原文明确写出的事实与链接；未复制原图或整表 |

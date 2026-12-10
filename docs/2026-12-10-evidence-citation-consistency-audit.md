@@ -277,7 +277,7 @@
 | 8 | 字典补 `prior` 定义与"design+借源"组合语义、exploratory/development 分工 | 跨器官口径，需所有者定夺 |
 | 9 | 脚本头部四要素的强制范围裁定（负引用/纯 design 脚本是否豁免）+ 23 个缺口脚本的补齐 | 先定口径再动手 |
 | 10 | 孤儿笔记用途登记（kannankeril-2004、sun-2002、kolterman×2、groop、basu/bock/singhal/polonsky/firth）在器官 README 证据节各加一行状态说明 | 低成本但面广 |
-| 11 | SEBARATNAM/SCHAMBERG 笔记迁入 brain/references/notes/ 或维持孤证 | 取决于 M1 症状量表消费点是否仍在路线图——**需用户决定** |
+| 11 | SEBARATNAM/SCHAMBERG 笔记迁入 brain/references/notes/ 或维持孤证 | 取决于 M1 症状量表消费点是否仍在路线图——**需用户决定**。**已于 2026-12-11 经用户裁决迁移实施**：`git mv` 两篇至 `organs/human-organs/brain/references/notes/`，csv note_path 更新，brain README §6 证据入口挂行，归属改为脑/体感读出；interoception 撑感增益仍为 design 只借方向 |
 | 12 | 未登记文献（Thorsteinsson-1985、Cryer、Fujii、Tayefeh、Vargas、Stephenson、Kuwabara、Exton、Hayashi、OpenStax）正式登记或统一清理措辞；教科书类引用是否入登记簿需定政策 | 需实际检索核对摘要，工作量中等 |
 | 13 | thirst 渗透池汗液路径高估 2–3 倍在 README 未建模清单补一句 | 等下次触碰该文件 |
 | 14 | stomach/README 参数表补 gastricInhibitionGain 行；exocrine/bile/gallbladder/clothing 参数补 range 元数据 | 纯一致性 |

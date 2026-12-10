@@ -846,6 +846,9 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
   - [`../kidney/references/notes/andersen-1990.md`](../kidney/references/notes/andersen-1990.md)（`SRC-ANDERSEN-1990`，摘要 Results）：AVP 输注后肾反应可延迟；剂量轴不是血浓度。
   - [`../bladder/references/notes/de-wachter-2003.md`](../bladder/references/notes/de-wachter-2003.md)（`SRC-DEWACHTER-2003`，摘要）：健康女学生 n=15；190/268/410 mL 是交接数值、原文表/图待核，410 只作尿意归一化锚点。
   - [`../bladder/references/notes/abrams-2002.md`](../bladder/references/notes/abrams-2002.md)（`SRC-ABRAMS-2002`，§3.2.4）：排前量 = 排出量 + 残余量的记账恒等式。
+- 撑感/症状量表逐篇笔记（2026-12-11 自 legacy `systems/nervous` 迁入）：
+  - `references/notes/sebaratnam-2022.md`（`SRC-SEBARATNAM-2022`，Methods 2.1–2.2、Results 3.1 与 Figure 4）：撑感题项格式（0–10 分、只问餐后、至少每 15 min、与腹胀/恶心/疼痛分开）的方向参考；患者量表验证，不能当健康人正常值，`overfullnessGainMmPerMm = 0.5` 等数值仍为 `design` 而无来源。
+  - `references/notes/schamberg-2023.md`（`SRC-SCHAMBERG-2023`，Methods、Figure 5、Supplementary Table S4）：撑感可作标准化 4 h 测试独立症状，症状—胃电相关即使显著也很弱（|r|<0.3）的方向边界；没有健康组逐时数据。
 - 子宫痉挛（第五路）：`uterus.crampMm` 由 [`uterus`](../uterus/README.md) 产出，本脚本不核对来源，也不把它当作疼痛测量；证据边界归 [`uterus` README](../uterus/README.md)。
 - 乳腺胀奶（第六路）：`mammaryGlands.fullnessMm` 由 [`mammaryGlands`](../mammary-glands/README.md) 按 14 项参数产出；本脚本在 `nsfwLactation` 开启时（未配置回退旧版 `nsfw`）暴露至 `mammaryFullnessMm` 与 `discomfort`，不把它当作乳腺压力、容量或胀痛测量。证据边界归 [`mammary-glands` README](../mammary-glands/README.md)。
 - 性唤醒与余韵软读：`sexualResponse.arousalMm` 与 `afterglowMm` 由 `sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）按其 6 项加共享 4 项 `design` 参数产出；本脚本只钳位/组合读出，不把它当作情绪或临床性功能测量，也不并入 `discomfort`。
