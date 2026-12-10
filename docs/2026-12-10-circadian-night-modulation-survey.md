@@ -5,6 +5,8 @@
 基线：survey 分支 `feat/c1-circadian-night-modulation-survey`（wt-62），内容对应 base `main` + 快照 d994759 的当前实现
 关联：Beads `dsh-ojb` 的宽泛化版本；`docs/superpowers/specs/2026-11-25-circadian-sleep-autonomic-design.md`（已实现部分的已批准设计）
 
+> **转写编校说明（M69，2026-12-10）**：本文原件由 survey 任务 M62（C1 昼夜与夜间调制宽查，后 abandoned）产出，见原分支 `feat/c1-circadian-night-modulation-survey` 提交 `2d42515`；现经 cherry-pick 转写落盘。审计基线为 `main@2e816dc` + 基检未提交快照 `d994759`（M62 当时的 base HEAD）；核对基线 `9decccf` 与 `d994759` 树内容逐字节相同，全文 file:line 引用无需漂移标注。已抽查 13 处引用（lib/circadian.js、gateway/simulation.js、hypothalamus-adh.ts、urine-production-core.ts、saliva.ts、oxygen.ts、heart.ts、ventilation.ts、respiratory-water-loss.ts、water-core.ts、sweat.ts、wake-evaluation.ts、melatonin.ts），行号与所述内容均与实际一致。除本说明外，正文内容、数据与文件:行号引用一律未改动。
+
 > 用户原始问题：『知道 ADH 没有夜间行为，那么，现在知道目前哪些该做夜间还没做？』本文对整具虚拟身体做宽泛排查：哪些生理量/过程按人体证据应当有昼夜节律或睡眠/觉醒依赖调制，但当前 HEAD 没有实现。
 >
 > 证据纪律：本文区分**当前实现**（代码核实，附文件:行号）、**设计目标**（已批准设计文档内容）与**尚未实现/证据缺口**。无来源推测一律标注 `design` 或「待验证线索」；「夜间尿量约为白天三分之一」是用户转述的**待验证线索**，本文不把它当作事实写死。survey 给出「做 / 暂缓 / 不做」建议，不等于批准实现。
