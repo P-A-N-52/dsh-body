@@ -17,3 +17,4 @@ body-state.json.tmp
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+/organs/body-inputs/references/*.pdf

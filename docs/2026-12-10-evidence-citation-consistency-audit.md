@@ -267,8 +267,8 @@
 
 | # | 事项 | 卡点 |
 | --- | --- | --- |
-| 1 | RACCUGLIA-2018 留汗 ± 类型核对；若不能核实，`lib/wardrobe-templates.json` 的 `sd` 键改 `reported_unlabelled` 口径，verify 工具判据改名 | 原文不在仓，需获取全文；±类型错则判据失效，优先级在暂缓类中最高 |
-| 2 | RACCUGLIA-2018 retrieval_status 裁定（升级 fulltext_read 或笔记降级） | 需回查当时取数记录 |
+| 1 | RACCUGLIA-2018 留汗 ± 类型核对；若不能核实，`lib/wardrobe-templates.json` 的 `sd` 键改 `reported_unlabelled` 口径，verify 工具判据改名 | **已于 2026-12-11 解决**：原文实为 CC 开放获取，全文核对确认 `mean ± SD`（Methods 明文声明），`sd` 键名与 verify 判据维持有效，无需降级 |
+| 2 | RACCUGLIA-2018 retrieval_status 裁定（升级 fulltext_read 或笔记降级） | **已于 2026-12-11 解决**：升级 `fulltext_read` / `free_fulltext`；同时更正 csv 误记标题（真标题 *Spatial and temporal migration of sweat: from skin to clothing*）与队列构成（涤 4 人为棉 8 人子集的重复测量交叉设计，非独立队列）；笔记补样衣总容量 305.5 g、50 min 饱和度 41% 与 9.3% 的绝对分母口径 |
 | 3 | KRAUCHI-1994 全文核对后改 fulltext_read 或笔记降格 | 需全文获取 |
 | 4 | LEVIN-1985 全文获取后核对潜伏期统计量与分母 | 订阅文献 |
 | 5 | DEWACHTER-2003 FSF/FDV/SDV=190/268/410 mL 全文核对 | Wiley 付费墙；410 是尿意归一化锚点 |
@@ -305,7 +305,7 @@
 
 1. **LEVIN-1985 潜伏期 7.8±6.2/5.8/0.75–25 min 的真实性、分母与统计口径**——摘要中不存在，全文为订阅文献未获取。
 2. **KRAUCHI-1994 直肠温谷/峰钟点与掩蔽幅度**——摘要不含，未能获取全文；Europe PMC/PubMed 反爬限制。
-3. **RACCUGLIA-2018 留汗 ± 类型（SD/SEM）、队列构成（棉 n=8 + 涤 n=4 是否同一批人交叉）、实际取数深度**——原文不在仓。
+3. ~~**RACCUGLIA-2018 留汗 ± 类型（SD/SEM）、队列构成（棉 n=8 + 涤 n=4 是否同一批人交叉）、实际取数深度**——原文不在仓。~~ **已核实（2026-12-11）**：± 为 mean ± SD；涤 4 人是棉 8 人子集的重复测量交叉设计；全文本地留存（gitignore）。
 4. **"Vargas 2020"是否存在及内容**——未登记，无法定位文献本体。
 5. **Thorsteinsson 1985 的 3.89 nmol/L 与 Cryer 阶梯钳夹 68 mg/dL**——经典值方向无误但未登记、无法核对原文。
 6. **DEWACHTER-2003 FSF/FDV/SDV=190/268/410 mL**——交接值，原文表/图从未复核（笔记/csv 如实登记）。
