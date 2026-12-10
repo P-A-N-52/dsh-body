@@ -6,6 +6,7 @@ import { heartbeatSeconds } from './config.js';
 const maxActionIdLength = 256;
 const maxActionTypeLength = 64;
 const maxPendingActions = 1000;
+const validActionStatuses = new Set(['queued', 'applied', 'failed']);
 
 export function digestAction(action) {
   return `sha256:${createHash('sha256').update(canonicalJson(action)).digest('hex')}`;
@@ -432,6 +433,41 @@ export function createActionQueue({
     return changed ? { ...current, pendingActionIds, actions, activeBatch } : current;
   }
 
+  function list({ limit = 100, status } = {}) {
+    let normalizedStatus = null;
+    if (status !== undefined && status !== null && status !== '') {
+      if (typeof status !== 'string' || !validActionStatuses.has(status)) {
+        const error = new Error('Expected status to be one of queued, applied, failed');
+        error.statusCode = 400;
+        throw error;
+      }
+      normalizedStatus = status;
+    }
+    let maxCount = 100;
+    if (limit !== undefined) {
+      if (!Number.isSafeInteger(limit) || limit < 1) {
+        const error = new Error('Expected limit to be a positive integer');
+        error.statusCode = 400;
+        throw error;
+      }
+      maxCount = limit;
+    }
+    const records = Object.values(store.current.actions);
+    const filtered = normalizedStatus
+      ? records.filter((record) => record?.status === normalizedStatus)
+      : records;
+    filtered.sort((left, right) => {
+      const rightStamp = right.appliedAtWallTimeMs ?? right.receivedAtWallTimeMs ?? 0;
+      const leftStamp = left.appliedAtWallTimeMs ?? left.receivedAtWallTimeMs ?? 0;
+      if (rightStamp !== leftStamp) return rightStamp - leftStamp;
+      const rightEffective = right.effectiveAt ?? 0;
+      const leftEffective = left.effectiveAt ?? 0;
+      if (rightEffective !== leftEffective) return rightEffective - leftEffective;
+      return String(left.id).localeCompare(String(right.id));
+    });
+    return structuredClone(filtered.slice(0, maxCount));
+  }
+
   return {
     register,
     getNsfwCategories: () => ({
@@ -439,6 +475,7 @@ export function createActionQueue({
       nsfwLactation: [...gate.categories.nsfwLactation].sort(),
     }),
     capabilities,
+    list,
     enqueue,
     enqueueTranslation,
     lookupTranslation,

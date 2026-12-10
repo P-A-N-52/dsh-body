@@ -31,6 +31,10 @@ export function createBodySimulation({
   actions,
   runner,
   logs = null,
+  bodyId = null,
+  host = null,
+  getAssemblyInfo = () => null,
+  getModuleIds = () => [],
   now,
   autoTick,
   heartbeatIntervalMs,
@@ -323,12 +327,20 @@ export function createBodySimulation({
     const degraded = lastHeartbeat.consecutiveFailures > 0
       || (checkpoint.activeBatch?.attempts ?? 0) > 0;
     const status = fatalFailure ? 'fatal' : degraded ? 'degraded' : 'ok';
+    const assembly = getAssemblyInfo();
     return {
       ok: status === 'ok',
       status,
+      bodyId,
+      host: host ? { ...host } : null,
+      checkpointVersion: checkpoint.schemaVersion ?? 2,
+      assemblyKind: assembly?.sourceKind ?? 'manifest',
+      manifestName: assembly?.manifestName ?? null,
       active: checkpoint.active,
       dormant: isDormant(checkpoint),
       boundSessionId: checkpoint.boundSessionId ?? null,
+      partCount: Object.keys(checkpoint.snapshot?.parts ?? {}).length,
+      moduleIds: [...getModuleIds()],
       nsfw: Boolean(getNsfw(checkpoint)),
       nsfwSexual: Boolean(getNsfwSexual(checkpoint)),
       nsfwLactation: Boolean(getNsfwLactation(checkpoint)),
@@ -498,6 +510,7 @@ export function createBodySimulation({
   async function bind(sessionId) {
     const pendingWork = stop();
     if (pendingWork) await pendingWork.catch(() => undefined);
+    if (isStopping()) throw new Error('Body Gateway is stopping');
     const current = store.current;
     if (!current) throw new Error('Body Gateway is not ready');
     const wasDormant = isDormant(current);
@@ -545,6 +558,7 @@ export function createBodySimulation({
 
     const pendingWork = stop();
     if (pendingWork) await pendingWork.catch(() => undefined);
+    if (isStopping()) throw new Error('Body Gateway is stopping');
     const current = store.current;
     try {
       if (!current.boundSessionId) return current;

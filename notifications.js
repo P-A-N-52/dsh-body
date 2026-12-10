@@ -18,13 +18,24 @@ export function createNotificationPump({
   now = Date.now,
   logger = console,
   deliveryWaitMs = 5000,
+  retryBaseMs = 0,
+  retryMaxMs = 60_000,
 }) {
   const delivered = new Map();
   const inFlightMessages = new Map();
   const inFlightDeliveries = new Map();
   const insertedTimestamps = new Map();
   const ackedMessages = new Map();
+  const retryState = new Map();
   let activeRun = null;
+
+  function recordDeliveryFailure(id) {
+    if (!(retryBaseMs > 0)) return;
+    const prev = retryState.get(id);
+    const failures = (prev?.failures ?? 0) + 1;
+    const delay = Math.min(retryMaxMs, retryBaseMs * (2 ** (failures - 1)));
+    retryState.set(id, { failures, nextRetryAt: now() + delay });
+  }
 
   function rememberAckedMessage(messageId, notificationId) {
     if (ackedMessages.has(messageId)) ackedMessages.delete(messageId);
@@ -121,10 +132,12 @@ export function createNotificationPump({
         inFlightMessages.delete(message.id);
         insertedTimestamps.delete(message.id);
       }
+      recordDeliveryFailure(id);
       logger.error?.(`Failed to deliver body notification ${id} to session ${sessionId}`, error);
       return 'failed';
     }
 
+    retryState.delete(id);
     delivered.set(id, message.id);
     return (await acknowledge(id)) ? 'delivered' : 'failed';
   }
@@ -158,6 +171,9 @@ export function createNotificationPump({
     for (const id of inFlightDeliveries.keys()) {
       if (!queuedIds.has(id)) inFlightDeliveries.delete(id);
     }
+    for (const id of retryState.keys()) {
+      if (!queuedIds.has(id)) retryState.delete(id);
+    }
     for (const [messageId, id] of inFlightMessages) {
       if (!queuedIds.has(id)) {
         inFlightMessages.delete(messageId);
@@ -180,6 +196,11 @@ export function createNotificationPump({
 
       if (inFlightDeliveries.has(id)) {
         results.push({ id, status: 'pending' });
+        continue;
+      }
+      const backoff = retryState.get(id);
+      if (backoff && now() < backoff.nextRetryAt) {
+        results.push({ id, status: 'waiting' });
         continue;
       }
       if (delivered.has(id)) {

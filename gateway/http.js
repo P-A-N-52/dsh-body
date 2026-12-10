@@ -30,7 +30,10 @@ function methodNotAllowed(response, allow) {
 export function createBodyHttpServer({
   store,
   getHealth,
+  getSchema,
+  getConfig,
   getCapabilities,
+  listActions,
   enqueue,
   ackNotification,
   confirmNotificationInserted,
@@ -267,6 +270,20 @@ export function createBodyHttpServer({
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
       return reply(response, 200, checkpoint.snapshot);
     }
+    if (pathname === '/schema') {
+      if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
+      if (typeof getSchema !== 'function') {
+        return reply(response, 501, { error: 'Schema is not supported' });
+      }
+      return reply(response, 200, getSchema());
+    }
+    if (pathname === '/config') {
+      if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
+      if (typeof getConfig !== 'function') {
+        return reply(response, 501, { error: 'Config is not supported' });
+      }
+      return reply(response, 200, getConfig());
+    }
     if (pathname === '/capabilities') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
       return reply(response, 200, getCapabilities());
@@ -306,8 +323,20 @@ export function createBodyHttpServer({
       }
     }
     if (pathname === '/actions') {
-      if (request.method !== 'POST') return methodNotAllowed(response, 'POST');
-      return handleActionPost(request, response);
+      if (request.method === 'GET') {
+        if (typeof listActions !== 'function') {
+          return reply(response, 501, { error: 'Action listing is not supported' });
+        }
+        try {
+          const limit = parseHistoryLimit(parsedUrl);
+          const status = parsedUrl.searchParams.get('status') ?? undefined;
+          return reply(response, 200, { entries: listActions({ limit, status }) });
+        } catch (error) {
+          return reply(response, error.statusCode ?? 400, { error: error.message });
+        }
+      }
+      if (request.method === 'POST') return handleActionPost(request, response);
+      return methodNotAllowed(response, 'GET, POST');
     }
     if (pathname.startsWith('/actions/')) {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
@@ -339,11 +368,18 @@ export function createBodyHttpServer({
     return server.address();
   }
 
+  let closingPromise = null;
+
   async function close() {
+    if (closingPromise) return closingPromise;
     if (!server.listening) return;
-    const closed = new Promise((resolve) => server.close(resolve));
+    closingPromise = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections();
-    await closed;
+    try {
+      await closingPromise;
+    } finally {
+      closingPromise = null;
+    }
   }
 
   return {

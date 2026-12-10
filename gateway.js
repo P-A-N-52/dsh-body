@@ -1,13 +1,15 @@
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createActionQueue } from './gateway/actions.js';
 import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVersion } from './gateway/checkpoint.js';
 import { readManifest, restoreBodyManifest } from './gateway/config.js';
-import { createBodyHttpServer, host } from './gateway/http.js';
+import { createBodyHttpServer, host as httpHost } from './gateway/http.js';
 import { createBodyLogStore, jsonValuesEqual } from './gateway/logs.js';
 import { createBodyRunner, formatError } from './gateway/runner.js';
 import { createSexualCueMatcher, recordSexualCue } from './gateway/sexual-cues.js';
 import { createBodySimulation } from './gateway/simulation.js';
+import { isPlainObject as isRecord } from './json-safe.js';
+import { bodyFileReference } from './lib/body-files.js';
 
 const defaultHeartbeatIntervalMs = 60_000;
 const defaultPort = 3210;
@@ -24,7 +26,159 @@ function resolveDefaultPort() {
   return Number(configured);
 }
 
+function normalizeHostMeta(rawHost) {
+  if (rawHost === null || rawHost === undefined) return null;
+  if (!isRecord(rawHost)) {
+    throw new TypeError('host must be an object or null');
+  }
+  const platform = typeof rawHost.platform === 'string' && rawHost.platform.trim()
+    ? rawHost.platform.trim()
+    : 'standalone';
+  const label = typeof rawHost.label === 'string' && rawHost.label.trim()
+    ? rawHost.label.trim()
+    : platform;
+  return { platform, label };
+}
+
+function classifyModuleSource(mod) {
+  let scriptRef = null;
+  let origin = 'external';
+  if (typeof mod.url === 'string' && mod.url) {
+    try {
+      const ref = bodyFileReference(mod.url);
+      if (ref.startsWith('file:')) {
+        scriptRef = `external:${basename(fileURLToPath(mod.url))}`;
+        origin = 'external';
+      } else {
+        scriptRef = ref;
+        if (ref.startsWith('organs/human-organs/sexual-response/')) {
+          origin = 'nsfw-dlc';
+        } else if (ref.startsWith('organs/human-organs/')) {
+          origin = 'builtin-organ';
+        } else if (ref.startsWith('organs/human-compartments/')) {
+          origin = 'builtin-compartment';
+        } else if (ref.startsWith('organs/body-inputs/')) {
+          origin = 'builtin-input';
+        } else if (ref.startsWith('organs/presets/')) {
+          origin = 'builtin-preset';
+        } else if (ref.startsWith('experiments/')) {
+          origin = 'experiment';
+        } else {
+          origin = 'package';
+        }
+      }
+    } catch {
+      scriptRef = null;
+      origin = 'external';
+    }
+  }
+  if (origin !== 'nsfw-dlc' && mod.nsfwActionCategories && Object.keys(mod.nsfwActionCategories).length > 0
+    && (origin === 'external' || scriptRef?.includes('sexual-response'))) {
+    origin = 'nsfw-dlc';
+  }
+  return { origin, scriptRef };
+}
+
+function buildPublicConfig({
+  checkpoint,
+  bodyDefinition,
+  manifest,
+  absoluteManifestPath,
+  bodyId,
+  host,
+  requireBinding,
+  nsfw,
+  nsfwSexual,
+  nsfwLactation,
+}) {
+  const settings = bodyDefinition ?? checkpoint ?? {};
+  const rawProfile = isRecord(settings?.profile) ? settings.profile : null;
+  const profile = {
+    weightKg: typeof rawProfile?.weightKg === 'number' && Number.isFinite(rawProfile.weightKg)
+      ? rawProfile.weightKg
+      : 75,
+    heightCm: typeof rawProfile?.heightCm === 'number' && Number.isFinite(rawProfile.heightCm)
+      ? rawProfile.heightCm
+      : 170,
+    bodyFatPercent: typeof rawProfile?.bodyFatPercent === 'number' && Number.isFinite(rawProfile.bodyFatPercent)
+      ? rawProfile.bodyFatPercent
+      : null,
+    timezoneOffsetMin: typeof rawProfile?.timezoneOffsetMin === 'number' && Number.isFinite(rawProfile.timezoneOffsetMin)
+      ? rawProfile.timezoneOffsetMin
+      : null,
+    lactating: Boolean(rawProfile?.lactating),
+    isDefault: rawProfile === null,
+  };
+  const parameters = isRecord(settings?.parameters) ? structuredClone(settings.parameters) : {};
+  const thermalDefaults = isRecord(manifest?.thermalDefaults) ? structuredClone(manifest.thermalDefaults) : {};
+  return {
+    bodyId: bodyId ?? null,
+    host: host ? { ...host } : null,
+    checkpointVersion: checkpoint?.schemaVersion ?? (bodyDefinition ? preparedCheckpointVersion : 2),
+    sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+    manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+    active: Boolean(checkpoint?.active),
+    requireBinding: Boolean(requireBinding),
+    catchUpMinutes: typeof manifest?.catchUpMinutes === 'number' ? manifest.catchUpMinutes : null,
+    scriptTimeoutMs: typeof manifest?.scriptTimeoutMs === 'number' ? manifest.scriptTimeoutMs : null,
+    profile,
+    parameters,
+    parameterOverrideCount: Object.keys(parameters).length,
+    thermalDefaults,
+    nsfw: Boolean(nsfw),
+    nsfwSexual: Boolean(nsfwSexual),
+    nsfwLactation: Boolean(nsfwLactation),
+  };
+}
+
+function buildPublicSchema({ bodyId, active, loaded, modules, assembly }) {
+  const sanitizedModules = modules.map((mod) => {
+    const { origin, scriptRef } = classifyModuleSource(mod);
+    return {
+      id: mod.id,
+      origin,
+      ...(scriptRef ? { scriptRef } : {}),
+      actionTypes: [...(mod.actionTypes ?? [])],
+      fields: structuredClone(mod.fields ?? {}),
+      ...(mod.display !== undefined ? { display: structuredClone(mod.display) } : {}),
+      ...(Array.isArray(mod.resetOnStart) && mod.resetOnStart.length > 0
+        ? { resetOnStart: [...mod.resetOnStart] }
+        : {}),
+      ...(mod.nsfwActionCategories ? { nsfwActionCategories: structuredClone(mod.nsfwActionCategories) } : {}),
+    };
+  });
+  const transfers = [];
+  for (const mod of sanitizedModules) {
+    for (const [fromField, decl] of Object.entries(mod.fields)) {
+      if (!Array.isArray(decl?.transferOut)) continue;
+      for (const ref of decl.transferOut) {
+        if (typeof ref !== 'string') continue;
+        const dot = ref.indexOf('.');
+        if (dot <= 0 || dot === ref.length - 1) continue;
+        transfers.push({
+          fromPart: mod.id,
+          fromField,
+          toPart: ref.slice(0, dot),
+          toField: ref.slice(dot + 1),
+          unit: decl.unit ?? '',
+        });
+      }
+    }
+  }
+  return {
+    schemaVersion: 1,
+    bodyId: bodyId ?? null,
+    active: Boolean(active),
+    loaded: Boolean(loaded),
+    assembly: assembly ? structuredClone(assembly) : null,
+    modules: sanitizedModules,
+    transfers,
+  };
+}
+
 export function startGateway({
+  bodyId = null,
+  host = null,
   manifestPath = defaultManifestPath,
   statePath,
   port = resolveDefaultPort(),
@@ -44,6 +198,11 @@ export function startGateway({
   legacyStatePath,
   coordinateBind,
 } = {}) {
+  if (bodyId !== null && (typeof bodyId !== 'string' || !bodyId.trim())) {
+    throw new TypeError('bodyId must be a nonempty string or null');
+  }
+  const normalizedBodyId = bodyId === null ? null : bodyId.trim();
+  const normalizedHost = normalizeHostMeta(host);
   if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
   if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
   if (defaultNsfwSexual !== undefined && typeof defaultNsfwSexual !== 'boolean') {
@@ -134,11 +293,29 @@ export function startGateway({
   let stopping = false;
   let shutdown;
   let matchSexualCue;
+  let assemblyInfo = {
+    checkpointVersion: bodyDefinition ? preparedCheckpointVersion : (saved?.schemaVersion ?? 2),
+    sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+    manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+    host: normalizedHost,
+  };
+  let publicSchema = buildPublicSchema({
+    bodyId: normalizedBodyId,
+    active: false,
+    loaded: false,
+    modules: [],
+    assembly: assemblyInfo,
+  });
+  let loadedModuleIds = [];
   const simulation = createBodySimulation({
     store,
     actions,
     runner,
     logs: logStore,
+    bodyId: normalizedBodyId,
+    host: normalizedHost,
+    getAssemblyInfo: () => assemblyInfo,
+    getModuleIds: () => loadedModuleIds,
     now,
     autoTick,
     heartbeatIntervalMs,
@@ -186,7 +363,10 @@ export function startGateway({
   const http = createBodyHttpServer({
     store,
     getHealth: simulation.health,
+    getSchema,
+    getConfig,
     getCapabilities: actions.capabilities,
+    listActions,
     enqueue,
     ackNotification,
     confirmNotificationInserted,
@@ -199,6 +379,32 @@ export function startGateway({
   function requireReady() {
     if (!store.current) throw new Error('Body Gateway is not ready');
     return store.current;
+  }
+
+  function getSchema() {
+    requireReady();
+    return structuredClone(publicSchema);
+  }
+
+  function getConfig() {
+    const checkpoint = requireReady();
+    return buildPublicConfig({
+      checkpoint,
+      bodyDefinition,
+      manifest,
+      absoluteManifestPath,
+      bodyId: normalizedBodyId,
+      host: normalizedHost,
+      requireBinding,
+      nsfw: activeNsfw(checkpoint),
+      nsfwSexual: activeNsfwSexual(checkpoint),
+      nsfwLactation: activeNsfwLactation(checkpoint),
+    });
+  }
+
+  function listActions(options = {}) {
+    requireReady();
+    return actions.list(options);
   }
 
   function enqueue(payload) {
@@ -278,6 +484,21 @@ export function startGateway({
     const initial = await simulation.restore(saved, modules, manifest.initializers);
     if (stopping) return null;
 
+    loadedModuleIds = initial.active ? modules.map(({ id }) => id) : [];
+    assemblyInfo = {
+      checkpointVersion: initial.schemaVersion ?? (bodyDefinition ? preparedCheckpointVersion : 2),
+      sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+      manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+      host: normalizedHost,
+    };
+    publicSchema = buildPublicSchema({
+      bodyId: normalizedBodyId,
+      active: initial.active,
+      loaded: initial.active,
+      modules: initial.active ? modules : [],
+      assembly: assemblyInfo,
+    });
+
     const address = await http.listen(port);
     if (stopping) {
       await http.close();
@@ -298,9 +519,10 @@ export function startGateway({
       logStore.seedBaseline(store.current.snapshot);
     }
     const info = {
+      bodyId: normalizedBodyId,
       port: address.port,
-      host,
-      url: `http://${host}:${address.port}`,
+      host: httpHost,
+      url: `http://${httpHost}:${address.port}`,
       statePath: destination,
       active: initial.active,
     };
@@ -358,9 +580,16 @@ export function startGateway({
     getState() {
       return structuredClone(requireReady().snapshot);
     },
+    getSchema,
+    getConfig,
+    listActions,
+    getAction(id) {
+      const { actions: records } = requireReady();
+      return Object.hasOwn(records, id) ? structuredClone(records[id]) : null;
+    },
     getReceipt(id) {
-      const { actions } = requireReady();
-      return Object.hasOwn(actions, id) ? structuredClone(actions[id]) : null;
+      const { actions: records } = requireReady();
+      return Object.hasOwn(records, id) ? structuredClone(records[id]) : null;
     },
     getCapabilities() {
       requireReady();

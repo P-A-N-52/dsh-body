@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
@@ -15,6 +17,24 @@ import {
 import { maxNotificationTextLength } from './config.js';
 import { createFieldRegistry } from './operations.js';
 import { normalizeNsfwActionCategories } from './actions.js';
+
+// 当本包被宿主安装/打包在含 node_modules 的路径下时，Node 原生类型擦除默认拒绝加载
+// node_modules 下的 .ts 文件；在独立器官 Worker 内用 Node 内置 stripTypeScriptTypes 承接。
+if (typeof registerHooks === 'function' && typeof stripTypeScriptTypes === 'function') {
+  registerHooks({
+    load(url, context, nextLoad) {
+      if (url.startsWith('file://') && url.includes('/node_modules/') && url.endsWith('.ts')) {
+        const filePath = fileURLToPath(url);
+        const source = stripTypeScriptTypes(readFileSync(filePath, 'utf8'), {
+          mode: 'strip',
+          sourceUrl: url,
+        });
+        return { format: 'module', source, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
 
 setWorkerParameterConfig({
   profile: workerData.profile,
@@ -43,7 +63,7 @@ function freezeJson(value) {
 }
 
 function describe({
-  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, nsfwActionCategories, sexualCuePhrases,
+  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, display, nsfwActionCategories, sexualCuePhrases,
 }) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
@@ -81,6 +101,19 @@ function describe({
   assertJsonValue(initialStateCopy, 'initialState');
   const fieldsCopy = structuredClone(fields);
   assertJsonValue(fieldsCopy, 'fields');
+  for (const [fieldName, declaration] of Object.entries(fieldsCopy)) {
+    if (isRecord(declaration) && declaration.display !== undefined && !isRecord(declaration.display)) {
+      throw new Error(`Body module "${id}" field "${fieldName}" display must be a plain object`);
+    }
+  }
+  let displayCopy;
+  if (display !== undefined) {
+    if (!isRecord(display)) {
+      throw new Error(`Body module "${id}" display must be a plain object`);
+    }
+    displayCopy = structuredClone(display);
+    assertJsonValue(displayCopy, 'display');
+  }
   if (sexualCuePhrases !== undefined && (!Array.isArray(sexualCuePhrases)
     || sexualCuePhrases.some((phrase) => typeof phrase !== 'string' || !phrase.trim()))) {
     throw new Error('sexualCuePhrases must be an array of nonempty strings');
@@ -91,6 +124,7 @@ function describe({
     resetOnStart,
     actionTypes,
     fields: fieldsCopy,
+    ...(displayCopy === undefined ? {} : { display: displayCopy }),
     ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
     ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
   };
