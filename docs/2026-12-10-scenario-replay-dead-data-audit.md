@@ -2,6 +2,7 @@
 
 > **审计基准：** worktree wt-64 HEAD `d52b9dc`（main 快照 + 基线未提交改动），2026-12-10。已核对 `tools/replay.mjs`、场景文件、`docs/gateway-and-scripts.md`、`tools/verify-m6-insulin-response.mjs` 与主检出逐字节一致，无漂移。
 > **性质：** 只读审计（除本文档外零代码改动）。区分**当前实现**、**死数据事实**与**取舍建议**；建议不等于批准实现。
+> **落盘编校注记（M70 / C8，2026-12-10）：** 本报告源自已 abandoned 的 survey 任务 M64（C3，Beads dsh-inb 宽泛化），由 worker 提交于废弃分支 `feat/c3-scenario-replay-dead-data-audit` 的 commit `84203fc`，经 cherry-pick 落盘至本分支，审计正文未作任何内容、数据或引用改动。落盘基准 HEAD `1c1213f` 与上述审计基准 `d52b9dc` 逐字节一致（tree hash 相同），故文中全部 `file:line` 引用按原样适用；编校抽查其中 20 余处（覆盖 `tools/replay.mjs`、`tools/verify-m6-insulin-response.mjs`、场景文件、`test/organs.m6-insulin-response.test.mjs`、`levine-2015.md`、`source-index.csv`、`docs/gateway-and-scripts.md`、m1-scope plan、`README.md` 各来源），全部精确命中，无漂移。
 
 ## 1. 场景文件消费方全集（全仓 grep 确认，仅 4 类）
 
