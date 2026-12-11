@@ -1,13 +1,16 @@
 /**
  * 睡眠唤醒与紧急惊醒共享判据（纯函数，无副作用）。
  *
- * 供 `brain/sleep`、`brain/autonomic`、`heart/heart`、`brain/notify`、`brain/reward` 与
- * `brain/hypothalamusEndocrine` 在同一轮心跳内基于相同的轮初冻结快照判定：
+ * 供 `brain/sleep`、`brain/autonomic`、`brain/notify`、`brain/reward` 与
+ * `brain/hypothalamusEndocrine` 在同一轮心跳内基于相同的轮初冻结快照判定（`heart/heart`
+ * 不 import 本模块——它有自己的动作扫描循环与危机判据副本，独立直读 `startle` 载荷）：
  * - `emergencyTriggered`：高危生理危机（严重缺氧、高热、失温、严重低血糖、休克低血压、
  *   非自主漏尿或扩展 `urgent: true`），睡眠中触发同轮惊醒与交感活跃；
  * - `importantSleepTriggered`：一般强烈不适在睡眠期跨过抬高阈值（浅睡/REM 默认 92 mm，
  *   深睡默认 95 mm），触发常规唤醒脱离睡眠而不触发剧烈惊醒；
- * - 有序动作判定：`endsWithSleepAction` / `endsWithWakeAction` 按 `io.actions` 实际先后顺序判定；
+ * - 有序动作判定：`endsWithSleepAction` / `endsWithWakeAction` 按 `io.actions` 实际先后顺序判定
+ *   （例外：惊醒路径——`emergencyTriggered`/`explicitStartleRequested` 在 `settleSleepRound`
+ *   先于动作循环判定，无视同轮动作顺序，压过同轮 `sleep` 与 `reason`）；
  * - `settleSleepRound`：共享同轮动作、分期、压力恢复与自然醒的计算。
  *
  * 科学方向（均标 design / policy，具体阈值无独立 PSG 拟合）：

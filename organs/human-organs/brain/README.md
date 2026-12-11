@@ -528,8 +528,10 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 //    'sleep'：仅当当前 !sleeping 时置 sleeping = true, sleepDurationMin = 0（已在睡不重置时长）
 //    'wake_up'：置 sleeping = false, sleepDurationMin = 0
 //      可选载荷 reason（'speech'|'action'，缺省与非 'speech' 按 'action'）决定转醒时 wakeEvent 记 'speech' 还是 'action'；
-//      可选载荷 startle: true 仅在睡眠中生效，走惊醒路径（wakeEvent = 'startle'），清醒时携带被忽略；
-//      两者仅由 wake-evaluation.ts 单点读取，宿主内置生产者只有防梦游钩子（reason），startle 无任何内置生产者
+//      可选载荷 startle: true 仅在轮初睡眠中生效，惊醒判定先于同轮动作序列（压过同轮 sleep 与 reason），
+//      wakeEvent = 'startle'，清醒时携带被忽略；
+//      reason 仅由 wake-evaluation.ts 读取；startle 另由 heart/heart.ts 独立读取（惊醒当轮心率下限）；
+//      宿主内置生产者只有防梦游钩子（reason），startle 无任何内置生产者；两者不经翻译官，只能显式传参
 // 2. 步进更新（dtMin = max(0, io.dt / 60)）
 若 sleeping === true：
   sleepDurationMin += dtMin
@@ -545,7 +547,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
   sleepPressureMm  = clamp(sleepPressureMm + wakePressureRateMmMin × dtMin, 0, 100)
 ```
 
-`sleep.ts` 不建 EEG 睡眠分期（REM / NREM）、睡眠惯性（sleep inertia）或外源唤醒反射；它自身也不读 `brainNotify`——睡眠期间若出现 3 档或高危紧急体感，由 `brainNotify` 发出 `mode: 'wake'` 通知唤醒模型，由模型或用户显式提交 `wake_up`（或满足上述自然转醒条件时自动转醒）。`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
+`sleep.ts` 不建真实脑电波形级的睡眠分期与外源唤醒反射（`sleepStage`/`sleepInertiaMm`/`wakeEvent` 均为 `design` 代理量）；它自身也不读 `brainNotify`——睡眠期间若出现 3 档或高危紧急体感，由 `brainNotify` 发出 `mode: 'wake'` 通知唤醒模型，由模型或用户显式提交 `wake_up`（或满足上述自然转醒条件时自动转醒）。`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
 
 ### `hypothalamusAdh`
 

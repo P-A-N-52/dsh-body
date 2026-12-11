@@ -972,6 +972,15 @@ test('tool definitions expose JSON Schema and register through ctx.effect', () =
   assert.match(carbohydrateG.description, /gram|克/i);
   assert.match(carbohydrateG.description, /digestible|可消化/i);
   assert.match(carbohydrateG.description, /glucose|葡萄糖/i);
+  const wakeUpReason = tools.body_act.parameters.properties.reason;
+  assert.ok(wakeUpReason, 'body_act schema must expose wake_up reason');
+  assert.equal(wakeUpReason.type, 'string');
+  assert.match(wakeUpReason.description, /wake_up/);
+  assert.match(wakeUpReason.description, /speech/);
+  const wakeUpStartle = tools.body_act.parameters.properties.startle;
+  assert.ok(wakeUpStartle, 'body_act schema must expose wake_up startle');
+  assert.equal(wakeUpStartle.type, 'boolean');
+  assert.match(wakeUpStartle.description, /wake_up/);
   assert.match(tools.body_act.description, /urinate/);
   assert.match(tools.body_act.description, /defecate/);
   assert.equal(tools.body_act.parameters.additionalProperties, true);

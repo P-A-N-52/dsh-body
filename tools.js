@@ -1563,11 +1563,11 @@ export function createBodyTools(gateway, options = {}) {
         },
         reason: {
           type: 'string',
-          description: "Optional string for wake_up: 'speech' when speech output woke the body, 'action' when some action did. Only meaningful while asleep: on a sleep-exit transition 'speech' is recorded as the wakeEvent, anything else counts as 'action'.",
+          description: "Optional string for wake_up: 'speech' when speech output woke the body, 'action' when some action did. Only meaningful on a transition out of sleep: 'speech' is then recorded as the wakeEvent unless startle also fires, and anything else counts as 'action'.",
         },
         startle: {
           type: 'boolean',
-          description: 'Optional boolean for wake_up: true forces the startle wake path (sympathetic surge, wakeEvent startle) when waking from sleep. No effect while already awake.',
+          description: 'Optional boolean for wake_up: true forces the startle wake path when waking from sleep, overriding any same-round sleep action and the reason field (sympathetic surge, wakeEvent startle). No effect while already awake.',
         },
       },
       required: ['type'],
