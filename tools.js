@@ -1561,6 +1561,14 @@ export function createBodyTools(gateway, options = {}) {
           type: 'boolean',
           description: 'Optional explicit override for express_milk or breastfeed: true when both breasts are stimulated; omit when passing description.',
         },
+        reason: {
+          type: 'string',
+          description: "Optional string for wake_up: 'speech' when speech output woke the body, 'action' when some action did. Only meaningful while asleep: on a sleep-exit transition 'speech' is recorded as the wakeEvent, anything else counts as 'action'.",
+        },
+        startle: {
+          type: 'boolean',
+          description: 'Optional boolean for wake_up: true forces the startle wake path (sympathetic surge, wakeEvent startle) when waking from sleep. No effect while already awake.',
+        },
       },
       required: ['type'],
       additionalProperties: true,

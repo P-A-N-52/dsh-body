@@ -527,6 +527,9 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 // 1. 动作处理（按 io.actions 顺序）
 //    'sleep'：仅当当前 !sleeping 时置 sleeping = true, sleepDurationMin = 0（已在睡不重置时长）
 //    'wake_up'：置 sleeping = false, sleepDurationMin = 0
+//      可选载荷 reason（'speech'|'action'，缺省与非 'speech' 按 'action'）决定转醒时 wakeEvent 记 'speech' 还是 'action'；
+//      可选载荷 startle: true 仅在睡眠中生效，走惊醒路径（wakeEvent = 'startle'），清醒时携带被忽略；
+//      两者仅由 wake-evaluation.ts 单点读取，宿主内置生产者只有防梦游钩子（reason），startle 无任何内置生产者
 // 2. 步进更新（dtMin = max(0, io.dt / 60)）
 若 sleeping === true：
   sleepDurationMin += dtMin
