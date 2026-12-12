@@ -47,13 +47,13 @@ const snap = readBodySnapshot(good);
 assert.equal(snap.consistency + ':' + snap.checkpoint.schemaVersion, 'verified:3');
 assert.equal(readBodySnapshot(v1seed).checkpoint.schemaVersion, 2);         // v1 仅内存迁移
 // load() 返回 null（含文件不存在）→ missing；注入 stat 模拟 EACCES → permission（不用 chmod 防 root 假阳性）
-assert.equal(['missing', 'nullLoad', 'notJson', 'v99', 'tooBig'].map(f => readBodySnapshot(fixtures[f]).error?.kind).join(), 'missing,missing,corrupt,version-too-new,too-large');
+assert.equal(['missing', 'nullLoad', 'notJson', 'v99', 'tooBig', 'badPart', 'dupAction'].map(f => readBodySnapshot(fixtures[f]).error?.kind).join(), 'missing,missing,corrupt,version-too-new,too-large,corrupt,corrupt'); // 非 Unsupported 结构校验异常统一 corrupt
 assert.equal(readBodySnapshot(good, { stat: eaccesStat }).error.kind, 'permission');
-// racingStat 第二次调用返回不同 size（模拟写侧 rename 窗口）：重试后仍不一致 → unknown
+// racingStat 两轮复核（初次+重试）都返回不同 dev/ino（模拟写侧 rename 窗口持续）：两轮均不一致 → unknown
 assert.equal(readBodySnapshot(good, { stat: racingStat }).consistency, 'unknown');
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/snapshot-read.test.mjs`；Expected: 失败（模块不存在）。
-- [ ] **步骤 3：实现** `readBodySnapshot`：先 `stat` 记录 mtimeMs+sizeBytes → 调 `load()` → 再 stat 复核；不一致重试一次，仍不一致 `consistency:'unknown'`、内容照常可用但如实标注。`stat`/`load` 均为注入点（默认 `statSync` 与 `createCheckpointStore({ statePath }).load()`）。错误分类：`load()` 返回 null 或 stat ENOENT → missing；EACCES/EPERM → permission；`error.code === 'CHECKPOINT_TOO_LARGE'` → too-large；message 以 `Invalid` 起 → corrupt、以 `Unsupported` 起 → version-too-new。不建档、不写回、不传 `legacyStatePath`。
+- [ ] **步骤 3：实现** `readBodySnapshot`：先 `stat` 记录 `dev/ino/mtimeMs/sizeBytes` → 调 `load()` → 再 `stat` 复核四项；不一致重试一次（重新 stat+load+stat），两轮都出现 `dev`/`ino`（或大小/mtime）变动即 `consistency:'unknown'`、内容照常可用但如实标注，不得混用两半内容。`stat`/`load` 均为注入点（默认 `statSync` 与 `createCheckpointStore({ statePath }).load()`）。错误分类：`load()` 返回 null 或 stat ENOENT → missing；EACCES/EPERM → permission；`error.code === 'CHECKPOINT_TOO_LARGE'` → too-large；message 以 `Unsupported` 起 → version-too-new；**其余一切 load 结构校验异常统一 corrupt**（含 `Invalid …` 前缀与 `Body part … is not an object`、`Duplicate pending action …` 等无 `Invalid` 前缀的校验错误，见 `gateway/checkpoint.js`）。不建档、不写回、不传 `legacyStatePath`。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): read-only snapshot loader with consistency check"`
 ### Task 2: 通用定位 locate
 **Files:**
@@ -156,7 +156,7 @@ const pl = store.load('partial');
 assert.equal([store.load('broken').error.kind, pl.ok, pl.itemErrors.length].join(), 'corrupt,true,1'); // 整页非法 vs 单条非法
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/page-store.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`locked-write.js`——`writeFileLocked` 先 `openSync(lockPath, 'wx')` 取排他锁（锁冲突即返回 `locked`，不等待不抢占；锁文件遗留由用户手工清理），**锁内**依次：`lstat` 检查目标路径（存在时必须是非符号链接的普通文件，符号链接拒绝不跟随）→ 读当前文本（`ENOENT` 视为 `null`）→ **显式传入 `baseVersion` 时**校验一致性：版本对象与当前内容 sha256 摘要+sizeBytes 比对（不一致 → `conflict`）；`baseVersion` 显式为 `null` 表新建语义、要求目标不存在（已存在 → `conflict`）；不传 `baseVersion`（省略该键）则不做版本校验、仅锁保护原子写 → 调用同步 `makeContent(currentTextOrNull)` 算出新文本（返回值必须是字符串，否则 `invalid`）→ 写临时文件（`wx`）+ `rename` 原子替换，`finally` 只在自己持有锁时 `closeSync`+`rmSync` 锁文件；写失败清理临时文件、原文件不动。`page-store.js`——合法 id 限定 `^[a-z0-9][a-z0-9_-]*$`（`-` 置末位避免范围歧义），拒绝路径分隔符/`..`/空串/保留名；`save` 把「序列化页面 JSON」放进 `writeFileLocked` 的 `makeContent` 回调内完成（版本复核与序列化同锁），`baseVersion` 从 `save` 透传；`load` 三级错误定位（文件/页面/条目）进 message，单条非法并入 `itemErrors` 不否决整页；`save` 前 `validatePageConfig` 必须零错误（严格校验）。
+- [ ] **步骤 3：实现**：`locked-write.js`——`writeFileLocked` 先 `openSync(lockPath, 'wx')` 取排他锁（锁冲突即返回 `locked`，不等待不抢占；锁文件遗留由用户手工清理），**锁内**依次：`lstat` 检查目标路径（存在时必须是非符号链接的普通文件，符号链接拒绝不跟随）→ 读当前文本（`ENOENT` 视为 `null`）→ **显式传入 `baseVersion` 时**校验一致性：版本对象与当前内容 sha256 摘要+sizeBytes 比对（不一致 → `conflict`）；`baseVersion` 显式为 `null` 表新建语义、要求目标不存在（已存在 → `conflict`）；不传 `baseVersion`（省略该键）则不做版本校验、仅锁保护原子写 → 调用同步 `makeContent(currentTextOrNull)` 算出新文本（返回值必须是字符串，否则 `invalid`）→ 写临时文件（`wx`）+ `rename` 原子替换，`finally` 只在自己持有锁时 `closeSync`+`rmSync` 锁文件；写失败清理临时文件、原文件不动。`page-store.js`——合法 id 限定 `^[a-z0-9][a-z0-9_-]*$`（`-` 置末位避免范围歧义），拒绝路径分隔符/`..`/空串/保留名；**读写任何页面前先 `lstat` 检查私有 `pages/` 目录本身（取锁之前）：目录为符号链接即拒绝（realpath 越出 configDir 授权根更不放过），杜绝写越界**；`save` 把「序列化页面 JSON」放进 `writeFileLocked` 的 `makeContent` 回调内完成（版本复核与序列化同锁），`baseVersion` 从 `save` 透传；`load` 三级错误定位（文件/页面/条目）进 message，单条非法并入 `itemErrors` 不否决整页；`save` 前 `validatePageConfig` 必须零错误（严格校验）。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): locked atomic page store with content digest versioning"`
 ### Task 6: 命令面 commands
 **Files:**
@@ -170,9 +170,11 @@ assert.equal([store.load('broken').error.kind, pl.ok, pl.itemErrors.length].join
 assert.equal(parseCommandArgv(['status','--instance','a','--body','main']).pageId, 'overview');  // status 是 overview 别名
 assert.equal([cmdMissingBody, cmdMissingFile, cmdCorruptPage].map(c => runCommand(c, deps).exitCode).join(), '2,3,4'); // 参数/读档/配置
 // --json 命中 {found:true,value} / 缺失 {found:false} / 非法附 error；0/false/null 均属命中不冒充缺失
+assert.equal([parseCommandArgv(['--json', 'page', 'overview', '--instance', 'a', '--body', 'main']).json, parseCommandArgv(['page', 'overview', '--instance', 'a', '--body', 'main', '--json']).json].join(), 'true,true'); // 两种位置等价
 const out0 = JSON.parse(runCommand(cmdJson, deps).stdout);
 const pick = p => out0.items.find(i => i.pointer === p);
-assert.equal([pick('/active').found, pick('/active').value, pick('/zero').value].join(), 'true,true,0'); // 命中含 0/false/null
+assert.equal([pick('/active').found, pick('/active').value, pick('/zero').value].join(), 'true,true,0');
+assert.equal([pick('/off').value === false && pick('/off').found, pick('/nil').value === null && pick('/nil').found].join(), 'true,true'); // false/null 同属命中（found:true 且 value 原样）
 assert.equal([pick('/absent').found, 'value' in pick('/bad~2'), 'error' in pick('/bad~2')].join(), 'false,false,true'); // 缺失/非法分形
 assert.equal(out0.target.body, 'main');
 // 同名身体跨实例无静默回退：只给 --body 不辨实例 → 用法错误 2
@@ -183,7 +185,7 @@ assert.equal(bare.exitCode, 2);                               // 裸命令非 TT
 assert.equal([/main/.test(runCommand(cmdListBodies, deps).stdout), /dragonWings/.test(runCommand(cmdBrowse, deps).stdout)].join(), 'true,true');
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/commands.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`--json` 为全局旗标可放任意子命令后；输出 `{ target: { instance, body, statePath }, consistency, mtimeMs, page: id, items: [{ pointer, label?, found, value?, error?, visible?, group? }] }`——**投影规则**（钉死）：内部 `status:'found'` → `{found:true,value}`（`0`/`false`/`null` 照常携带 value）、`'missing'` → `{found:false}`（无 value 键）、`'error'` → `{found:false,error}`；value 原样 JSON 类型。文本输出走同一 `evaluatePage` 结果再 `renderEvaluatedPage`（宽度取 stdout columns 或 80）。`status`/`overview`/`notifications`/`actions` 归一为 `page` + 内置 id，`status` 是 `overview` 别名（`RESERVED_PAGE_IDS` 含它即防自定义页撞名）。`list instances` 不接实例参数、`list bodies` 只接 `--instance`、其余身体级命令 `--instance` 与 `--body` 同时显式指定，匹配多项或缺失即用法错误，**跨实例不回退**；`list instances` 输出登记来源路径、身体数（定位失败如实标注）、各身体存档状态摘要；`list bodies` 输出启停/mtime/仿真进度/部位数/schema 版本；单具身体读档失败只影响该身体条目，其余正常呈现，汇总退出码取最严重者。`browse` 输出部位 → 字段 → 嵌套键的缩进树（复用 tree 渲染器，无配置依赖，未知部位回退原始 id）。`add`/`remove` 只经注入的 registry 写注册表；裸命令 TTY 时返回 `enterInteractive: true` 由宿主调 `startTui`，非 TTY 退出码 2；`add` 的 `--map <宿主前缀>=<本机只读目录>` 解析为 `{ hostPrefix, localDir }` 二元组，两侧路径严格分离不混用。
+- [ ] **步骤 3：实现**：`--json` 为全局旗标，`page … --json` 与 `--json page …` 两种位置等价（均剥离后解析子命令）；输出 `{ target: { instance, body, statePath }, consistency, mtimeMs, page: id, items: [{ pointer, label?, found, value?, error?, visible?, group? }] }`——**投影规则**（钉死）：内部 `status:'found'` → `{found:true,value}`（`0`/`false`/`null` 照常携带 value）、`'missing'` → `{found:false}`（无 value 键）、`'error'` → `{found:false,error}`；value 原样 JSON 类型。文本输出走同一 `evaluatePage` 结果再 `renderEvaluatedPage`（宽度取 stdout columns 或 80）。`status`/`overview`/`notifications`/`actions` 归一为 `page` + 内置 id，`status` 是 `overview` 别名（`RESERVED_PAGE_IDS` 含它即防自定义页撞名）。`list instances` 不接实例参数、`list bodies` 只接 `--instance`、其余身体级命令 `--instance` 与 `--body` 同时显式指定，匹配多项或缺失即用法错误，**跨实例不回退**；`list instances` 输出登记来源路径、身体数（定位失败如实标注）、各身体存档状态摘要；`list bodies` 输出启停/mtime/仿真进度/部位数/schema 版本；单具身体读档失败只影响该身体条目，其余正常呈现，汇总退出码取最严重者。`browse` 输出部位 → 字段 → 嵌套键的缩进树（复用 tree 渲染器，无配置依赖，未知部位回退原始 id）。`add`/`remove` 只经注入的 registry 写注册表；裸命令 TTY 时返回 `enterInteractive: true` 由宿主调 `startTui`，非 TTY 退出码 2；`add` 的 `--map <宿主前缀>=<本机只读目录>` 解析为 `{ hostPrefix, localDir }` 二元组，两侧路径严格分离不混用。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): command surface on shared evaluation pipeline"`
 ### Task 7: 终端层与 TUI 导航
 **Files:**
@@ -206,7 +208,10 @@ assert.equal([startTui(depsSingle).state.screen, startTui(depsEmpty).state.scree
 startTui(depsSingle).handleKey({ key: 'char', char: 'r' });   // 刷新 = 重读档 + 重读配置
 assert.equal(readCountAfter - readCountBefore >= 2, true);
 browse.handleKey({ key: 'char', char: '/' });
+for (const ch of 'dragon') browse.handleKey({ key: 'char', char: ch });      // 搜索须实际输入查询词
 assert.match(browse.renderFrame().join('\n'), /dragonWings/);            // 浏览树搜索命中
+browse.handleKey({ key: 'char', char: '*' });                             // 收藏先选目标页：已有页或新建页二选一
+assert.equal([browse.state.modal.kind, browse.state.modal.choices.join()].join(), 'pick-page,existing,new');
 ed.handleKey({ key: 'char', char: 'x' });                     // 输入模式下字母进输入框、全局键挂起
 assert.equal([ed.state.inputMode, ed.state.screen].join(), 'text,editor');
 // Ctrl+C：脏草稿三选一默认继续；干净兑现 130
@@ -214,9 +219,19 @@ dirty.handleKey({ key: 'ctrl-c' });
 assert.equal([dirty.state.modal.kind, dirty.state.modal.defaultChoice].join(), 'unsaved,continue');
 clean.handleKey({ key: 'ctrl-c' });
 assert.equal(await clean.done, 130);                          // 干净时直接 130
-eofApp.handleKey({ key: 'eof' });                     // TUI 内 EOF：取消编辑、零写入、限时退出 130
-assert.equal([await eofApp.done, writeCount].join(), '130,0');
+eofApp.handleKey({ key: 'eof' });                     // TUI 内 EOF：取消编辑、零写入、限时退出 130，退出前尽力写出提示
+assert.equal([await eofApp.done, writeCount, /cancel|取消/.test(eofWritten)].join(), '130,0,true');
 assert.equal(eofApp.handleKey({ key: 'char', char: 'x' }).accepted, false); // EOF 后不再接受按键
+// 两实例同名身体：切实例后三元组与页面值来自新快照
+sw2.handleKey({ key: 'enter' });
+const frameB = sw2.renderFrame().join('\n');
+assert.equal([/inst-b/.test(frameB), /main/.test(frameB), /翼b/.test(frameB), /翼a/.test(frameB)].join(), 'true,true,true,false');
+// 保存失败（store 注入 conflict）：草稿保留、脏标记不消、不退出
+saveFail.handleKey({ key: 'ctrl-s' });
+assert.equal([saveFail.state.screen, saveFail.state.dirty, saveFail.state.modal.kind].join(), 'editor,true,save-error');
+// 顶层 q 退出码 0
+topq.handleKey({ key: 'char', char: 'q' });
+assert.equal(await topq.done, 0);
 // 帧输出与窄屏
 const frame = startTui(depsCsi).renderFrame().join('\n');
 assert.equal([/\x1b/.test(frame), /inst-a/.test(frame)].join(), 'false,true'); // 控制字符剥离 + 三元组
@@ -225,7 +240,7 @@ sw.handleKey({ key: 'escape' });                      // 切换即弃：快照�
 assert.notEqual(sw.state.snapshotToken, tokenBefore);
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/tui-app.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`terminal.js`——TTY 时 `setRawMode(true)` 进入、`restore()` 幂等；输入字节解析：方向键/回车/Esc 序列、`/ * e r q` 字符键、`0x03` → `ctrl-c`（raw 下不产生 SIGINT）、`Ctrl+S`、`0x04` 或流结束 → `eof`；`writeFrame` 前整体过 `stripControlSequences`，`flush()` 把残余输出写尽。`app.js`——读取同步进行（决策速查 1）；导航层级 onboarding/instances → bodies → pages → browse/editor，Esc/`q` 逐层返回、顶层 `q` 退出；唯一实例/身体自动直达；`/` 搜索当前身体部位/字段/在册动作记录；`*` 收藏进编辑器内存草稿（决策速查 2）；注册表为空时首屏引导录入根 statePath；浏览逐层展开整份快照（部位 → 字段 → 嵌套），未知部位显示原始 id，`catalog.js` 标签字典只作显示参考。未保存保护：脏草稿遇返回/切换/刷新/退出先出「保存/放弃/继续编辑」三选一，默认继续编辑；**保存失败不退出、保留草稿回报错误**。`ctrl-c` 干净时退出码 130 兑现 `done`；**TUI 内 EOF/断连属「无法再读取输入」：取消在途编辑、不自动写入，直接进入限时退出流程并以 130 兑现，此后忽略全部按键**（裸命令非 TTY 的退出码 2 属非交互路径，见 T6）。退出时序（宿主接线，`finishExit` 复用）：`restore()` 恢复终端 → `flush()` 写尽输出 → `stdin.pause()/destroy()` 释放输入 → `appExit(code)`，全程限时；窄屏宽度不足时编辑列表与预览上下分栏或单栏切换，帧行宽不超 `columns()`。
+- [ ] **步骤 3：实现**：`terminal.js`——TTY 时 `setRawMode(true)` 进入、`restore()` 幂等；输入字节解析：方向键/回车/Esc 序列、`/ * e r q` 字符键、`0x03` → `ctrl-c`（raw 下不产生 SIGINT）、`Ctrl+S`、`0x04` 或流结束 → `eof`；`writeFrame` 前整体过 `stripControlSequences`，`flush()` 把残余输出写尽。`app.js`——读取同步进行（决策速查 1）；导航层级 onboarding/instances → bodies → pages → browse/editor，Esc/`q` 逐层返回、顶层 `q` 退出；唯一实例/身体自动直达；`/` 搜索当前身体部位/字段/在册动作记录（进入输入模式、须实际键入查询词）；`*` 收藏先弹「选已有页或新建页」二选一，再把条目加进所选页的内存草稿（决策速查 2）；注册表为空时首屏引导录入根 statePath；浏览逐层展开整份快照（部位 → 字段 → 嵌套），未知部位显示原始 id，`catalog.js` 标签字典只作显示参考。未保存保护：脏草稿遇返回/切换/刷新/退出先出「保存/放弃/继续编辑」三选一，默认继续编辑；**保存失败不退出、保留草稿回报错误**。`ctrl-c` 干净时退出码 130 兑现 `done`；顶层 `q` 退出码 0；**TUI 内 EOF/断连属「无法再读取输入」：取消在途编辑、不自动写入，尽力写出取消提示后进入限时退出流程并以 130 兑现，此后忽略全部按键**（裸命令非 TTY 的退出码 2 属非交互路径，见 T6）。退出时序（宿主接线，`finishExit` 复用）：`restore()` 恢复终端 → `flush()` 写尽输出 → `stdin.pause()/destroy()` 释放输入 → `appExit(code)`，全程限时；窄屏宽度不足时编辑列表与预览上下分栏或单栏切换，帧行宽不超 `columns()`。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): terminal layer and tui navigation state machine"`
 ### Task 8: 交互式页面编辑 editor
 **Files:**
@@ -233,13 +248,14 @@ assert.notEqual(sw.state.snapshotToken, tokenBefore);
 - Test: `adapters/body-console/test/editor.test.mjs`
 **Interfaces:**
 - Consumes: `validatePageConfig`/`evaluatePage`（Task 3）、`renderEvaluatedPage`（Task 4）、`createPageStore`（Task 5，`load`/`save`/`copyOf`）。
-- Produces: `createEditorSession({ store, pageId, draft, baseVersion })` → `{ draft, isDirty(), ops, validate(), preview(checkpoint, { registry, width }), save(), discard() }`；`ops` = `setTitle/setLabel/setGroup/moveItem/setVisible/setRenderer/setUnit/setPrecision/setRange/removeItem/addItem(pointer)`，非法值当场拒绝返回 `{ ok: false, message }`；`save()` → `{ ok, version? } | { ok: false, error }`（成功更新内部 baseVersion 并重置 dirty，conflict 时草稿原样保留）；`discard()` 放弃草稿零写入。三个入口共用同一会话：新建（draft 为空白页、baseVersion null）、复制/另存（`copyOf` 草稿 + 新 id、baseVersion null）、编辑现有页（load 的 page 与 version）。
+- Produces: `createEditorSession({ store, pageId, draft, baseVersion })` → `{ draft, isDirty(), ops, validate(checkpoint?), preview(checkpoint, { registry, width }), save(), discard() }`；`ops` = `setTitle/setLabel/setGroup/moveItem/setVisible/setRenderer/setUnit/setPrecision/setRange/removeItem/addItem(pointer)`，非法值当场拒绝返回 `{ ok: false, message }`；`validate(checkpoint?)` → `{ ok, issues: [{ item, kind: 'invalid'|'missing', message }] }`——**与实现同签名**：不传 checkpoint 只查语法/结构（invalid），传入则另对快照求值区分「路径不存在」（missing）；`save()` → `{ ok, version? } | { ok: false, error }`（成功更新内部 baseVersion 并重置 dirty，conflict 时草稿原样保留）；`discard()` 放弃草稿零写入。三个入口共用同一会话：新建（draft 为空白页、baseVersion null）、复制/另存（`copyOf` 草稿 + 新 id、baseVersion null）、编辑现有页（load 的 page 与 version）。
 - [ ] **步骤 1：写失败测试** `editor draft validation preview consistency and conflict retention`：
 ```js
 const session = createEditorSession({ store, pageId: 'wing-care', draft, baseVersion });
 assert.equal(session.isDirty(), false);                            // 未编辑不脏
 assert.equal(session.ops.setPrecision(0, -1).ok, false);           // precision 必须非负整数
 assert.equal(session.ops.setRange(0, [100, 0]).ok, false);         // range 必须 min < max
+assert.equal([session.validate(checkpoint).ok, session.validate(checkpoint).issues.map(i => i.kind).sort().join()].join(), 'false,invalid,missing'); // 非法否决保存、missing 只标注
 assert.equal(session.ops.addItem('/snapshot/parts/dragonWings/fatigueMm').ok, true);  // 收藏 = 草稿加条目
 assert.equal([session.isDirty(), store.load('wing-care').page.items.length].join(), 'true,' + beforeLen); // 未保存磁盘不变
 session.discard();
@@ -264,7 +280,7 @@ copy.save();
 assert.equal([store.listIds().includes('overview'), BUILTIN_PAGES.overview.title === originalTitle].join(), 'false,true'); // 内置页不落盘、原定义不变
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/editor.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：草稿为页面 JSON 的内存深拷贝，`ops` 逐项即时校验（复用 `validatePageConfig` 条目规则，pointer 语法非法与求值失败在 `validate()` 中分列标出，不静默吞）；任何 ops/addItem 成功即置 dirty，`discard()` 恢复 baseVersion 内容并清零 dirty；`preview` 用传入的同一份 checkpoint 快照对**草稿**跑 `evaluatePage` → `renderEvaluatedPage`，与成品同代码路径；`save` 走 store 的写互斥复核，`baseVersion` 为打开或上次成功保存时的文件版本，成功后以返回 version 更新；`addItem(pointer)` 只接收合法 RFC 6901 串（特殊键 `~0`/`~1` 转义、数组数字下标），动作记录在册条目可寻址 `/actions/<id>/…` 与 `/pendingActionIds/<n>`。编辑产物与手写 `pages/<id>.json` 是同一文件模型，无第二存储；不把求值结果/快照值写进配置。
+- [ ] **步骤 3：实现**：草稿为页面 JSON 的内存深拷贝，`ops` 逐项即时校验（复用 `validatePageConfig` 条目规则）；`validate(checkpoint?)` 返回 `issues` 并把**语法/结构非法**（`invalid`）与**传入快照求值后路径不存在**（`missing`）分列标出，不静默吞——missing 只标注不否决，保存拦截只看 invalid（与 `validatePageConfig` 零错误的严格校验一致）；任何 ops/addItem 成功即置 dirty，`discard()` 恢复 baseVersion 内容并清零 dirty；`preview` 用传入的同一份 checkpoint 快照对**草稿**跑 `evaluatePage` → `renderEvaluatedPage`，与成品同代码路径；`save` 走 store 的写互斥复核，`baseVersion` 为打开或上次成功保存时的文件版本，成功后以返回 version 更新；`addItem(pointer)` 只接收合法 RFC 6901 串（特殊键 `~0`/`~1` 转义、数组数字下标），动作记录在册条目可寻址 `/actions/<id>/…` 与 `/pendingActionIds/<n>`。编辑产物与手写 `pages/<id>.json` 是同一文件模型，无第二存储；不把求值结果/快照值写进配置。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): interactive page editor draft sessions"`
 ### Task 9: dsh-cli 适配层与原生入口
 **Files:**
@@ -272,9 +288,9 @@ assert.equal([store.listIds().includes('overview'), BUILTIN_PAGES.overview.title
 - Test: `adapters/dsh-cli/test/registry.test.mjs`、`adapters/dsh-cli/test/entry.test.mjs`
 **Interfaces:**
 - Consumes: `parseCommandArgv`/`runCommand`/`startTui`/`createPageStore`/`writeFileLocked`（body-console）。
-- Produces: `createRegistry(configDir)` → `{ listInstances(), addInstance(entry), removeInstance(id) }`（满足 Task 6 注入接口；整个读改写经 `writeFileLocked` 同一把锁保护，重复 id/非绝对 statePath 拒绝）；`apply(ctx, config)`（`index.js`，导出 `name = 'dsh-body-cli'`、`inject = ['cmdlineArgs', 'appExit']`）；`finishExit({ appExit, stdin, restore, flush, code, timeoutMs, exitFn })`——`restore()` → `flush()` → `stdin.pause()`+`destroy()` → `appExit(code)`，超时兜底经注入的 `exitFn(code)`（默认 `process.exit`，计时器 `unref` 防吊住 runner）。
+- Produces: `createRegistry(configDir)` → `{ listInstances(), addInstance(entry), removeInstance(id) }`（满足 Task 6 注入接口；整个读改写经 `writeFileLocked` 同一把锁保护，重复 id/非绝对 statePath 拒绝）；`apply(ctx, config)`（`index.js`，导出 `name = 'dsh-body-cli'`、`inject = ['cmdlineArgs', 'appExit']`）；`finishExit({ appExit, stdin, restore, flush, code, timeoutMs, exitFn })`——async：`restore()` → **`await flush()`** → `stdin.pause()`+`destroy()` → `appExit(code)`，超时兜底经注入的 `exitFn(code)`（默认 `process.exit`，计时器 `unref` 防吊住 runner）。
 
-- [ ] **步骤 1：写失败测试** `registry permissions and exit contract ordering`（fakeCtx 为保存调用记录的对象，提供已登记实例、有效页面配置与注入的临时 configDir）：
+- [ ] **步骤 1：写失败测试** `registry permissions and exit contract ordering`（fakeCtx 为保存调用记录的对象：`ctx.get` 按名返回注入值、`ctx.calls` 记录全部调用；configDir 与假 IO/退出函数经 `apply` 第二参注入）：
 ```js
 const reg = createRegistry(dir);
 reg.addInstance({ id: 'a', statePath: '/abs/root/body-state.json' });
@@ -285,19 +301,21 @@ assert.equal([(statSync(dir).mode & 0o777).toString(8), (statSync(join(dir, 'ins
 assert.throws(() => createRegistry(dirCorrupt).listInstances(), /instances/);
 writeFileSync(join(dir, 'instances.json.lock'), '');
 assert.throws(() => reg.addInstance({ id: 'c', statePath: '/abs/x.json' }), /locked/);   // 锁冲突拒绝
-// 退出契约顺序：restore → flush → pause → destroy → appExit；超时走注入 exitFn、计时器 unref 不吊住 runner
-finishExit({ appExit: fakeAppExit, stdin: fakeStdin, restore: fakeRestore, flush: fakeFlush, code: 0, timeoutMs: 50, exitFn: fakeExit });
+// 退出契约顺序：restore → flush（异步写尽后）→ pause → destroy → appExit；超时走注入 exitFn、计时器 unref 不吊住 runner
+await finishExit({ appExit: fakeAppExit, stdin: fakeStdin, restore: fakeRestore, flush: fakeFlush, code: 0, timeoutMs: 50, exitFn: fakeExit });
 assert.deepEqual(calls, ['restore', 'flush', 'pause', 'destroy', 'appExit:0']);
-// apply 只经 ctx.get('cmdlineArgs')?.get() 取参、ctx.get('appExit')(code) 落地；缺失读档 → 3
-await apply(fakeCtx({ argv: ['page', 'wing-care', '--instance', 'a', '--body', 'main'], configDir: dir }));
-assert.equal(fakeCtx.calls.filter(c => c.startsWith('appExit')).at(-1), 'appExit:3');
+// apply(ctx, config) 第二参注入 configDir 与假 IO/退出（exitFn/appExit），只经 ctx.get('cmdlineArgs')?.get() 取参；缺失读档 → 3
+const ctx = fakeCtx({ argv: ['page', 'wing-care', '--instance', 'a', '--body', 'main'] });
+await apply(ctx, { configDir: dir, stdin: fakeStdin, stdout: fakeStdout, exitFn: fakeExit });
+assert.equal(ctx.calls.filter(c => c.startsWith('appExit')).at(-1), 'appExit:3');
+// exitCodeOf(argv, configDir) 为测试助手：内部同样构造 fakeCtx 并以 apply(ctx, {configDir, …假 IO/退出注入}) 驱动，返回记录到的退出码，绝不触达 process.exit 确保不退出 runner
 // 已有存档的清单命令成功 → 0；用法错误 → 2；页面配置非法 → 4
-assert.equal(await exitCodeOf(fakeCtx({ argv: ['list', 'bodies', '--instance', 'a'], configDir: dirWithCheckpoint })), 0);
-assert.equal(await exitCodeOf(fakeCtx({ argv: ['list', 'bodies'], configDir: dirWithCheckpoint })), 2);           // list bodies 缺 --instance → 用法码 2
-assert.equal(await exitCodeOf(fakeCtx({ argv: ['page', 'wing-care', '--instance', 'a', '--body', 'main'], configDir: dirWithBadPage })), 4); // pages/wing-care.json 结构非法 → 配置码 4
+assert.equal(await exitCodeOf(['list', 'bodies', '--instance', 'a'], dirWithCheckpoint), 0);
+assert.equal(await exitCodeOf(['list', 'bodies'], dirWithCheckpoint), 2);           // list bodies 缺 --instance → 用法码 2
+assert.equal(await exitCodeOf(['page', 'wing-care', '--instance', 'a', '--body', 'main'], dirWithBadPage), 4); // pages/wing-care.json 结构非法 → 配置码 4
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/dsh-cli/test/registry.test.mjs adapters/dsh-cli/test/entry.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`registry.js`——私有目录默认 `join(os.homedir(), '.config/dsh-body-cli')`（`apply` 接受注入的 configDir 供测试与容器），`instances.json` 用 `writeFileLocked` 原子写、模型 `instances[] = { id, statePath, hostCwd?, pathMappings }`；`addInstance`/`removeInstance` 的**解析现有 JSON、改动、序列化全部在 `writeFileLocked` 的 `makeContent` 回调内完成**（读改写同一把锁，锁外不做快照），`writeFileLocked` 返回 `locked`/`conflict` 原样向上抛错不吞；非法注册表报错不静默重建。`index.js`——**只**用 `ctx.get('cmdlineArgs')?.get()` 取原生 argv（缺失即用法错误退出码 2，**禁止回退 `process.argv`**），`runCommand` 执行后以 `ctx.get('appExit')(code)` 退出；`enterInteractive` 时装配 `startTui` 并接 `onInput`/`done` 循环（T7 接口）；所有出口统一 `finishExit`，限时默认 2000ms。`package.json`：`{ "name": "dsh-body-cli", "version": "0.1.0", "private": true, "type": "module", "main": "./index.js", "exports": { ".": "./index.js" }, "engines": { "node": ">=22.18" }, "dsh": { "bundle": { "patch": "./cordis.patch.yml" } } }`，零依赖不带 scripts。`cordis.patch.yml` 镜像根仓形态：`- insert:` 下 `- id: dsh-body-cli` / `name: dsh-body-cli`（name 用 npm 包名）。`README.md` 面向用户：link 安装进 body profile 的命令、`add/remove/list` 登记与 `--state/--host-cwd/--map` 语义、TUI 键位与编辑保存（Ctrl+S/放弃/冲突处置）、退出行为与退出码、只读边界与私有目录位置。
+- [ ] **步骤 3：实现**：`registry.js`——私有目录默认 `join(os.homedir(), '.config/dsh-body-cli')`（`apply` 接受注入的 configDir 供测试与容器），`instances.json` 用 `writeFileLocked` 原子写、模型 `instances[] = { id, statePath, hostCwd?, pathMappings }`；`addInstance`/`removeInstance` 的**解析现有 JSON、改动、序列化全部在 `writeFileLocked` 的 `makeContent` 回调内完成**（读改写同一把锁，锁外不做快照），`writeFileLocked` 返回 `locked`/`conflict` 原样向上抛错不吞；非法注册表报错不静默重建。`index.js`——**只**用 `ctx.get('cmdlineArgs')?.get()` 取原生 argv（缺失即用法错误退出码 2，**禁止回退 `process.argv`**），`runCommand` 执行后以 `ctx.get('appExit')(code)` 退出；`apply(ctx, config)` 的 `config` 接受注入 `configDir` 与测试/容器用假 IO（`stdin`/`stdout`）及 `exitFn`（生产默认真实 IO 与 `process.exit`），`enterInteractive` 时装配 `startTui` 并接 `onInput`/`done` 循环（T7 接口）；所有出口统一 async `finishExit`（`await flush()` 后再释放 stdin 与落地退出码），限时默认 2000ms。`package.json`：`{ "name": "dsh-body-cli", "version": "0.1.0", "private": true, "type": "module", "main": "./index.js", "exports": { ".": "./index.js" }, "engines": { "node": ">=22.18" }, "dsh": { "bundle": { "patch": "./cordis.patch.yml" } } }`，零依赖不带 scripts。`cordis.patch.yml` 镜像根仓形态：`- insert:` 下 `- id: dsh-body-cli` / `name: dsh-body-cli`（name 用 npm 包名）。`README.md` 面向用户：link 安装进 body profile 的命令、`add/remove/list` 登记与 `--state/--host-cwd/--map` 语义、TUI 键位与编辑保存（Ctrl+S/放弃/冲突处置）、退出行为与退出码、只读边界与私有目录位置。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/dsh-cli && git commit -m "feat(dsh-cli): native body profile entry, registry and exit contract"`
 ### Task 10: 反向验收与容器端到端验证
 **Files:**
