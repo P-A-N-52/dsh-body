@@ -593,3 +593,83 @@ test('bar renderer falls back to plain numeric text when the bar itself cannot f
   assertWidthInvariant([withLabel], 8);
   assert.match(withLabel, /60/);
 });
+
+// ---------- 复审 round 2 回归：能容纳的单位不得丢失，宽度递增不之字 ----------
+
+test('number renderer keeps the unit whenever it fits, ahead of any label', () => {
+  // 复审 P2-3 场景一：label 'x' width 7 时裸值+单位「32.5 mm」宽恰为 7，
+  // 旧候选序却输出 x：32.5（保标签丢单位）——能容纳的单位必须先于标签
+  const reg = createRendererRegistry();
+  for (const width of [7, 8, 9]) {
+    const line = reg.number(32.5, { label: 'x', unit: 'mm', precision: 1 }, width)[0];
+    assert.equal(line, '32.5 mm', `width ${width} 单位可容必须保单位`);
+  }
+  assert.equal(reg.number(32.5, { label: 'x', unit: 'mm', precision: 1 }, 8 + 1)[0], '32.5 mm');
+  // 标签随宽度回归：先短标签+单位，再完整标签+单位
+  assert.match(reg.number(32.5, { label: '翼疲劳', unit: 'mm', precision: 1 }, 13)[0], /32\.5 mm/);
+  for (const width of [10, 11, 12]) {
+    const line = reg.number(32.5, { label: '翼疲劳', unit: 'mm', precision: 1 }, width)[0];
+    assert.equal(line.includes('mm'), true, `width ${width} 单位必须存在`);
+    assertWidthInvariant([line], width);
+  }
+});
+
+test('bar numeric fallback keeps the unit whenever it fits and never zigzags', () => {
+  // 复审 P2-3 场景二：饱腹度 60 % 旧实现 w6-7 有单位 → w8-9 无 → w10+ 又有的之字；
+  // 单位一旦在某宽度出现，更宽处不得消失
+  const reg = createRendererRegistry();
+  const outputs = [];
+  for (const width of [4, 5, 6, 7, 8, 9, 10, 11, 12, 16]) {
+    const line = reg.bar(60, { label: '饱腹度', unit: '%', range: [0, 100] }, width)[0];
+    assertWidthInvariant([line], width);
+    const digits = line.replace(/[^0-9]/g, '');
+    assert.ok(digits === '60' || digits === '', `width ${width} 数字要么完整要么显式省略: ${JSON.stringify(line)}`);
+    outputs.push(line);
+  }
+  const withUnit = outputs.map((line) => line.includes('%'));
+  const firstUnit = withUnit.indexOf(true);
+  assert.ok(firstUnit !== -1, '宽度足够时单位应出现');
+  assert.equal(withUnit.slice(firstUnit).every(Boolean), true, '单位出现后不得在更宽处消失（之字）');
+  const labels = outputs.map((line) => line.includes('饱'));
+  const firstLabel = labels.indexOf(true);
+  if (firstLabel !== -1) {
+    assert.equal(labels.slice(firstLabel).every(Boolean), true, '标签出现后不得在更宽处消失');
+  }
+});
+
+test('numeric layout is monotone: wider widths never show less information', () => {
+  // 之字根因审查：候选按 (值形态, 标签形态) 字典序固定，宽度越大可选集单调不减
+  const reg = createRendererRegistry();
+  for (const [renderer, opts] of [
+    [(v, o, w) => reg.number(v, o, w), { label: '翼疲劳', unit: 'mm', precision: 1 }],
+    [(v, o, w) => reg.bar(v, o, w), { label: '饱腹度', unit: '%', range: [0, 100] }],
+  ]) {
+    const value = opts.range ? 60 : 32.5;
+    let unitSeen = false;
+    let unitVanished = false;
+    for (let width = 1; width <= 20; width += 1) {
+      const line = renderer(value, opts, width)[0];
+      assertWidthInvariant([line], width);
+      const hasUnit = line.includes(opts.unit);
+      if (unitSeen && !hasUnit) {
+        unitVanished = true;
+      }
+      if (hasUnit) {
+        unitSeen = true;
+      }
+    }
+    assert.equal(unitVanished, false, '单位随宽度递增不得消失');
+  }
+});
+
+test('number renderer width-40 real-link scenario keeps both unit and shortened label', () => {
+  // 复审小注补强：width 40 原例断言单位在场而非仅数值——完整链路（真实 evaluatePage）
+  const checkpoint325 = { ...checkpoint, snapshot: { ...checkpoint.snapshot, parts: { dragonWings: { fatigueMm: 32.5 } } } };
+  const narrow = evaluatePage({ items: [
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', renderer: 'number', unit: 'mm', precision: 1 },
+  ] }, checkpoint325);
+  const out40 = renderEvaluatedPage(narrow, { registry: createRendererRegistry(), width: 40, hideInvisible: false });
+  assert.match(out40.lines[0], /32\.5 mm/, 'width 40 数值与单位同时在场');
+  assert.match(out40.lines[0], /…：/, '标签缩短带省略号');
+  assertWidthInvariant(out40.lines, 40);
+});

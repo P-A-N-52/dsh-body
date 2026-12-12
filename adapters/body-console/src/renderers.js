@@ -62,45 +62,39 @@ function labelPrefix(label) {
   return typeof label === 'string' && label !== '' ? `${label}：` : '';
 }
 
-function fitShortenedLabel(label, valueText, width) {
-  // 标签缩短形态 `短…：值` 中标签可用宽度 = 总宽 − 值宽 − 省略号(2) − 冒号(2)
-  const room = width - displayWidth(valueText) - 4;
-  if (room < 1) {
-    return null;
-  }
-  const shortened = truncateToWidth(label, room);
-  return shortened === '' ? null : `${shortened}…：${valueText}`;
-}
-
 /**
- * 数值文本的宽度适配降级链：完整数值最优先，依次缩短标签、丢弃单位、
- * 再丢弃标签，连数字本身也放不下时只给明确省略标记——严禁截断数字位冒充真值。
+ * 数值文本的宽度适配：先按宽度选定带或不带单位的值——能容纳的单位永不丢
+ * （带单位的值在完整标签、缩短标签、无标签任一形态下可容，就不用裸值）；
+ * 再对选定的值依次试完整标签、缩短标签（截断带省略号）、无标签。
+ * 数字位本身永不截断；连数字也放不下时只给明确省略标记。
+ * 候选按 (值形态, 标签形态) 字典序固定，宽度越大可选集单调不减，输出不之字。
  */
 function fitNumericLine(label, withUnitText, bareText, width) {
   const prefix = labelPrefix(label);
-  const candidates = [];
-  if (prefix !== '') {
-    candidates.push(`${prefix}${withUnitText}`);
-    const shortWithUnit = fitShortenedLabel(label, withUnitText, width);
-    if (shortWithUnit !== null) {
-      candidates.push(shortWithUnit);
+  for (const valueText of [withUnitText, bareText]) {
+    const labelForms = [];
+    if (prefix !== '') {
+      labelForms.push(`${prefix}${valueText}`);
+      const room = width - displayWidth(valueText) - displayWidth('…') - displayWidth('：');
+      if (room >= 1) {
+        const shortened = truncateToWidth(label, room);
+        if (shortened !== '' && shortened !== label) {
+          labelForms.push(`${shortened}…：${valueText}`);
+        }
+      }
     }
-    candidates.push(`${prefix}${bareText}`);
-    const shortBare = fitShortenedLabel(label, bareText, width);
-    if (shortBare !== null) {
-      candidates.push(shortBare);
+    labelForms.push(valueText);
+    for (const candidate of labelForms) {
+      if (displayWidth(candidate) <= width) {
+        return candidate;
+      }
+    }
+    if (withUnitText === bareText) {
+      break;
     }
   }
-  candidates.push(withUnitText, bareText);
-  for (const candidate of candidates) {
-    if (displayWidth(candidate) <= width) {
-      return candidate;
-    }
-  }
-  if (width >= 2) {
-    return '…';
-  }
-  return width >= 1 ? '.' : '';
+  // '…' 在自有宽度模型下宽 1，但 CJK 终端常按 2 渲染——width 1 时用 ASCII '.' 保守不溢出
+  return width >= 2 ? '…' : width >= 1 ? '.' : '';
 }
 
 /** 数值渲染：precision 钳制 0–20 防 toFixed RangeError；unit 仅显示后缀；数值完整性优先。 */
@@ -111,7 +105,7 @@ function number(value, opts, width) {
 }
 
 /** 通用条形：按显式 range 归一化（与量纲无关）；纯 ASCII 填充，最小 4 列，
- *  放不下条形时降级为与 number 相同的数值文本（数值完整，条形与单位让位）。 */
+ *  放不下条形时降级为与 number 相同的数值文本（数值与能容纳的单位优先，条形让位）。 */
 function bar(value, opts, width) {
   const range = opts.range;
   if (!Array.isArray(range) || range.length !== 2
