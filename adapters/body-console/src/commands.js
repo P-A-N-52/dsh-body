@@ -15,13 +15,18 @@
  * - registry：宿主注入的实例登记（listInstances() → 数组、addInstance/removeInstance 抛错式）；
  * - pageStore：T5 页面存储；columns：() => 列宽，缺省 80；renderers：T4 注册表（可注入扩展）。
  *
- * 退出码：用法/目标参数错误 2（含裸命令非 TTY）、定位读档失败 3、配置错误
- * （注册表/页面配置非法）4、内部错误 1。清单类命令单身体失败只标注该条目，
- * 汇总退出码取最严重者；跨实例无静默回退。
+ * 退出码：用法/目标参数错误 2（含裸命令非 TTY、未登记实例/身体/页面、重复登记）；
+ * 读档失败 3（仅真正触碰存档文件的缺失/权限/损坏/版本过新/超限）；配置错误 4
+ * （注册表非法/重复 id/非数组、页面配置非法、定位阶段的登记错误——missing-host-cwd、
+ * 非法 bodies.json、映射未覆盖/越界/符号链接逃逸/存档路径冲突）；内部错误 1。
+ * 先定位读档再读页面配置：读档失败时页面配置错误不越位。清单类命令单身体失败只标注
+ * 该条目，汇总退出码取最严重者；跨实例无静默回退。
  *
- * 输出安全：文本与错误输出一律 stripControlSequences 并按列宽截断；--json 输出
- * 是机器可读通道，值原样保真（0/false/null/数组/对象保留类型），三态投影：
- * found → {found:true,value}、missing → {found:false}（无 value 键）、error → {found:false,error}。
+ * 输出安全：stdout 文本一律 stripControlSequences 并按列宽截断，stderr 一律剥离控制序列；
+ * --json 是机器可读通道，JSON.parse 往返保真（0/false/null/数组/对象保留类型），
+ * 序列化时 U+007F-U+009F 统一转为合法 Unicode 转义（8 位 CSI/OSC/ST 不以裸字节进终端）；
+ * 三态投影：found → {found:true,value}、missing → {found:false}（无 value 键）、
+ * error → {found:false,error}。
  */
 
 import { isAbsolute } from 'node:path';
@@ -257,7 +262,9 @@ function emitText(lines, width) {
 }
 
 function emitJson(data) {
-  return `${JSON.stringify(data, null, 2)}\n`;
+  // 合法 JSON 中 DEL/C1（U+007F-U+009F）只可能出现在字符串内：统一转为 Unicode 转义，
+  // 8 位 CSI/OSC/ST 不以裸字节进终端，JSON.parse 往返原值不变。
+  return `${JSON.stringify(data, null, 2).replace(/[\u007f-\u009f]/gu, (ch) => `\\u${ch.codePointAt(0).toString(16).padStart(4, '0')}`)}\n`;
 }
 
 function readInstances(deps) {
@@ -269,6 +276,17 @@ function readInstances(deps) {
   }
   if (!Array.isArray(instances)) {
     return { failure: fail(4, '实例注册表无法读取（配置错误）：listInstances 未返回数组') };
+  }
+  // 同 id 多条登记属非法注册表：不得 find 首个静默选错目标；条目的完整 schema 校验在注册表实现侧
+  const seen = new Set();
+  for (const entry of instances) {
+    const id = entry && typeof entry === 'object' ? entry.id : undefined;
+    if (typeof id === 'string') {
+      if (seen.has(id)) {
+        return { failure: fail(4, `实例注册表配置错误：id ${JSON.stringify(id)} 重复登记，先修正 instances.json`) };
+      }
+      seen.add(id);
+    }
   }
   return { instances };
 }
@@ -292,7 +310,9 @@ function locateBodyOrFail(instance, bodyId) {
   if (resolved.ok) {
     return { statePath: resolved.statePath };
   }
-  const exitCode = resolved.error.kind === 'not-found' ? 2 : 3;
+  // 退出码裁决：目标 not-found 为 2；真正触碰存档文件的读档失败才是 3（由 readBodySnapshot 产生）；
+  // 定位阶段的登记/配置错误（missing-host-cwd、非法 bodies.json、映射越界等）一律配置错误 4
+  const exitCode = resolved.error.kind === 'not-found' ? 2 : 4;
   return { failure: fail(exitCode, `无法定位身体 ${JSON.stringify(bodyId)}：${resolved.error.message}`) };
 }
 
@@ -397,7 +417,7 @@ function runAdd(cmd, deps) {
   } catch (error) {
     return fail(1, `登记实例失败：${messageOf(error)}`);
   }
-  return pass(`已登记实例 ${args.id}\n`);
+  return pass(emitText([`已登记实例 ${args.id}`], columnsOf(deps)));
 }
 
 function runRemove(cmd, deps) {
@@ -411,7 +431,7 @@ function runRemove(cmd, deps) {
   } catch (error) {
     return fail(1, `移除实例失败：${messageOf(error)}`);
   }
-  return pass(`已移除实例 ${cmd.instanceId}\n`);
+  return pass(emitText([`已移除实例 ${cmd.instanceId}`], columnsOf(deps)));
 }
 
 function runListBodies(cmd, deps) {
@@ -419,7 +439,7 @@ function runListBodies(cmd, deps) {
   if (found.failure) return found.failure;
   const listed = listBodies(found.instance);
   if (!listed.ok) {
-    return fail(3, `无法枚举实例 ${JSON.stringify(cmd.instanceId)} 的身体：${listed.error.message}`);
+    return fail(4, `无法枚举实例 ${JSON.stringify(cmd.instanceId)} 的身体（配置错误）：${listed.error.message}`);
   }
   const records = [];
   let worst = 0;
@@ -446,6 +466,7 @@ function runListInstances(cmd, deps) {
   for (const instance of read.instances) {
     const listed = listBodies(instance);
     if (!listed.ok) {
+      // 定位枚举失败属配置错误 4；逐身体读档失败为 3——二者并存时最严重者聚合
       rows.push({
         instance: instance.id,
         statePath: instance.statePath,
@@ -453,7 +474,7 @@ function runListInstances(cmd, deps) {
         bodies: [],
         readError: { kind: listed.error.kind, message: listed.error.message },
       });
-      worst = Math.max(worst, 3);
+      worst = Math.max(worst, 4);
       continue;
     }
     const bodies = [];
@@ -529,6 +550,7 @@ function runPage(cmd, deps) {
 
   let pageId = cmd.pageId;
   let page;
+  let itemErrors = null;
   const builtin = builtinPageId(pageId);
   if (builtin !== null) {
     pageId = builtin;
@@ -542,18 +564,24 @@ function runPage(cmd, deps) {
       return fail(4, `页面配置错误：${loaded.error.message}`);
     }
     page = loaded.page;
+    // 单条非法不阻断整页但不得静默：T5 分列的 itemErrors 原样透传给输出层
+    itemErrors = Array.isArray(loaded.itemErrors) && loaded.itemErrors.length > 0 ? loaded.itemErrors : null;
   }
 
   // 文本与 --json 共用同一份求值结果；隐藏条目照常求值输出
   const evaluated = evaluatePage(page, target.snap.checkpoint);
   if (cmd.json) {
-    return pass(emitJson({
+    const out = {
       target: { instance: cmd.instanceId, body: cmd.bodyId, statePath: target.statePath },
       consistency: target.snap.consistency,
       mtimeMs: target.snap.mtimeMs,
       page: pageId,
       items: projectItems(evaluated),
-    }));
+    };
+    if (itemErrors !== null) {
+      out.itemErrors = itemErrors;
+    }
+    return pass(emitJson(out));
   }
 
   const width = columnsOf(deps);
@@ -562,8 +590,13 @@ function runPage(cmd, deps) {
   const lines = [
     ...targetHeader(cmd.instanceId, cmd.bodyId, target.statePath, target.snap),
     `页面：${title}（${pageId}）`,
-    ...rendered.lines,
   ];
+  if (itemErrors !== null) {
+    for (const issue of itemErrors) {
+      lines.push(`配置警告 pages/${pageId}.json 条目 ${issue.item}：${issue.message}`);
+    }
+  }
+  lines.push(...rendered.lines);
   return pass(emitText(lines, width));
 }
 
@@ -591,7 +624,19 @@ function runBrowse(cmd, deps) {
       lines.push(`  ${id}：${BUILTIN_ORGAN_CATALOG[id].label}`);
     }
   }
-  lines.push(...registryOf(deps).tree(checkpoint, {}, width));
+  // 注入注册表缺 tree 时回退内置；tree 抛错如实归内部错误 1，不让异常冒出 runCommand
+  const renderers = registryOf(deps);
+  const treeRenderer = typeof renderers.tree === 'function' ? renderers.tree : createRendererRegistry().tree;
+  let treeLines;
+  try {
+    treeLines = treeRenderer(checkpoint, {}, width);
+  } catch (error) {
+    return fail(1, `内部错误：browse 渲染失败（${messageOf(error)}）`);
+  }
+  if (!Array.isArray(treeLines)) {
+    return fail(1, '内部错误：browse 渲染失败（tree 未返回文本行）');
+  }
+  lines.push(...treeLines);
   return pass(emitText(lines, width));
 }
 

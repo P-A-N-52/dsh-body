@@ -1,6 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommandArgv, runCommand } from '../src/commands.js';
 import { createPageStore } from '../src/page-store.js';
@@ -8,7 +9,9 @@ import { displayWidth } from '../src/text-safe.js';
 
 // 合成存档形状对齐 snapshot-read.test.mjs 的 v3 夹具：checkpoint 校验只认注册字段，
 // 探测用数据一律放进 snapshot.parts.probe 内，不新增顶层私有键。
-const CSI = 'csitext\x1b[31mred';
+// sensations.note 混入 ESC/CSI 与 8 位 C1（\x9b CSI、\x9d OSC、\x9c ST）控制字符：
+// 文本通道必须剥离，JSON 通道必须以合法转义保真往返。
+const CSI = 'csitext\x1b[31mred\x9bcsi8\x9dosc8\x9c';
 const ZERO = 0;
 
 function checkpointFor() {
@@ -84,8 +87,7 @@ function makeRegistry(entries) {
 }
 
 before(() => {
-  mkdirSync('/tmp/dsh-body', { recursive: true });
-  root = mkdtempSync(join('/tmp/dsh-body/', 'commands-'));
+  root = mkdtempSync(join(tmpdir(), 'dsh-body-commands-'));
 
   rootA = join(root, 'inst-a');
   mkdirSync(rootA);
@@ -131,6 +133,12 @@ before(() => {
       { pointer: '/active', label: '启停' },
       { pointer: '/bad~2', label: '坏指针' },
       { pointer: '/absent', label: '缺席' },
+    ],
+  });
+  writeJson(join(pagesDir, 'precision-bad.json'), {
+    title: '坏精度',
+    items: [
+      { pointer: '/active', label: '启停', precision: -3 },
     ],
   });
 
@@ -376,6 +384,28 @@ test('text output shares the same evaluation pipeline as json', () => {
   assert.match(result.stdout, /378720/);
 });
 
+test('json stdout escapes DEL and C1 controls while parse round-trips faithfully', () => {
+  // C0 由 JSON.stringify 转义保护；U+007F-U+009F（8 位 CSI/OSC/ST）必须以合法 Unicode 转义输出，
+  // stdout 无裸控制字符、JSON.parse 往返保真原值
+  for (const argv of [
+    ['status', '--instance', 'a', '--body', 'main', '--json'],
+    ['browse', '--instance', 'a', '--body', 'main', '--json'],
+    ['page', 'probe-page', '--instance', 'a', '--body', 'main', '--json'],
+  ]) {
+    const result = run(argv);
+    assert.equal(result.exitCode, 0, argv.join(' '));
+    assert.equal(result.stdout.includes('\x9b'), false, 'raw 8-bit CSI in stdout: ' + argv.join(' '));
+    assert.equal(result.stdout.includes('\x9d'), false, 'raw 8-bit OSC in stdout: ' + argv.join(' '));
+    assert.equal(result.stdout.includes('\x9c'), false, 'raw 8-bit ST in stdout: ' + argv.join(' '));
+    assert.equal(/[\x7f-\x9f]/.test(result.stdout), false, 'DEL/C1 in stdout: ' + argv.join(' '));
+  }
+  const overview = JSON.parse(run(['status', '--instance', 'a', '--body', 'main', '--json']).stdout);
+  const parts = overview.items.find((entry) => entry.pointer === '/snapshot/parts');
+  assert.equal(parts.value.dragonWings.sensations.note, CSI); // 含 C1 的原值保真往返
+  const browse = JSON.parse(run(['browse', '--instance', 'a', '--body', 'main', '--json']).stdout);
+  assert.equal(browse.checkpoint.snapshot.parts.dragonWings.sensations.note, CSI);
+});
+
 test('stderr is stripped of control sequences for read failures', () => {
   // 错误文案混入控制序列时 stderr 也必须剥离：缺失存档的路径含 CSI 目录名
   const csiDir = join(root, 'csi-\x1b[31mdir');
@@ -442,12 +472,13 @@ test('single body failure is isolated in list bodies and exit aggregates', () =>
   assert.equal(run(['list', 'bodies']).exitCode, 2);
   assert.equal(run(['list', 'bodies', '--instance', 'noinst']).exitCode, 2);
   assert.equal(run(['list', 'bodies', '--instance', 'gone']).exitCode, 3);
-  assert.equal(run(['list', 'bodies', '--instance', 'c']).exitCode, 3); // bodies.json 非法不回退
+  assert.equal(run(['list', 'bodies', '--instance', 'c']).exitCode, 4); // bodies.json 非法属配置错误，不回退
 });
 
 test('list instances reports registration source body counts and snapshot status', () => {
   const result = run(['list', 'instances']);
-  assert.equal(result.exitCode, 3); // gone 缺失 + c 定位失败 → 最严重者聚合
+  // c 定位配置错误（4）与 gone 存档缺失（3）并存：其余照常呈现，最严重者 4 聚合
+  assert.equal(result.exitCode, 4);
   assert.match(result.stdout, /a/);
   assert.match(result.stdout, /2 具身体/); // b 有两具身体
   assert.match(result.stdout, /存档缺失|无法读取|缺失/); // gone 如实标注
@@ -517,6 +548,22 @@ test('add and remove go through the injected registry only', () => {
   assert.equal(runCommand(cmd(['remove', 'newinst']), localDeps).exitCode, 2); // 目标不存在
 });
 
+test('add and remove success echo strips control sequences from user ids', () => {
+  const entries = [];
+  const registry = makeRegistry(entries);
+  const localDeps = { ...deps, registry };
+  const evilId = 'evil-\x1b[31m-\x9bc1';
+  const added = runCommand(cmd(['add', evilId, '--state', '/abs/root.json']), localDeps);
+  assert.equal(added.exitCode, 0);
+  assert.equal(/\x1b/.test(added.stdout), false);
+  assert.equal(/[\x7f-\x9f]/.test(added.stdout), false);
+  assert.equal(entries[0].id, evilId); // 登记数据本身原样保留，剥离只发生在终端输出
+
+  const removed = runCommand(cmd(['remove', evilId]), localDeps);
+  assert.equal(removed.exitCode, 0);
+  assert.equal(/[\x1b\x7f-\x9f]/.test(removed.stdout), false);
+});
+
 test('registry write failures are internal error exit 1 not silently swallowed', () => {
   const failing = {
     listInstances: () => [],
@@ -558,6 +605,27 @@ test('injected renderers are used when provided', () => {
   assert.match(result.stdout, /custom:/);
 });
 
+test('browse falls back to builtin tree when injected registry lacks it', () => {
+  // 不完整注入注册表不得让异常冒出 runCommand：tree 缺失回退内置渲染器
+  const renderers = { raw: (value) => [`custom:${JSON.stringify(value)}`] };
+  const result = run(['browse', '--instance', 'a', '--body', 'main'], { renderers });
+  assert.equal(result.exitCode, 0);
+  assert.match(result.stdout, /dragonWings/);
+  assert.match(result.stdout, /fatigueMm/);
+});
+
+test('injected tree throwing surfaces as internal error exit 1 with stripped stderr', () => {
+  const renderers = {
+    tree() {
+      throw new Error('boom-\x1b[31m');
+    },
+  };
+  const result = run(['browse', '--instance', 'a', '--body', 'main'], { renderers });
+  assert.equal(result.exitCode, 1);
+  assert.equal(/\x1b/.test(result.stderr), false);
+  assert.match(result.stderr, /boom/);
+});
+
 test('csi in page titles never reaches stdout', () => {
   const result = run(['page', 'csi-title', '--instance', 'a', '--body', 'main']);
   assert.equal(result.exitCode, 0);
@@ -586,8 +654,40 @@ test('page with item-level errors still evaluates the valid entries', () => {
   assert.match(text.stdout, /错误/);
 });
 
-test('relative statePath without registered hostCwd is a locate failure exit 3', () => {
-  // 登记错误（缺 hostCwd 而遇相对路径）属定位读档阶段，退出码 3，不得以终端 cwd 猜测
+test('page load itemErrors surface in json and text while valid items still evaluate', () => {
+  // precision:-3 是条目级配置错误：不否决整页，但必须分列标注，不静默吞掉
+  const result = run(['page', 'precision-bad', '--instance', 'a', '--body', 'main', '--json']);
+  assert.equal(result.exitCode, 0);
+  const out = JSON.parse(result.stdout);
+  assert.equal(Array.isArray(out.itemErrors), true);
+  assert.equal(out.itemErrors.length, 1);
+  assert.equal(out.itemErrors[0].item, 0); // T5 原 index/message 形态，0 基
+  assert.match(out.itemErrors[0].message, /precision/);
+  // 该条目照常求值：有效值不受非法显示声明影响
+  const item = out.items.find((entry) => entry.pointer === '/active');
+  assert.equal([item.found, item.value].join(), 'true,true');
+
+  const text = run(['page', 'precision-bad', '--instance', 'a', '--body', 'main']);
+  assert.equal(text.exitCode, 0);
+  assert.match(text.stdout, /precision-bad\.json/); // 标明配置文件
+  assert.match(text.stdout, /条目 0/); // 标明条目
+  assert.match(text.stdout, /precision/); // 标明原因
+  assert.match(text.stdout, /启停/); // 页面内容照常呈现
+  assert.equal(/\x1b/.test(text.stdout), false);
+
+  // 条目级非法（坏指针）同样分列：不静默
+  const mixed = JSON.parse(run(['page', 'mixed-items', '--instance', 'a', '--body', 'main', '--json']).stdout);
+  assert.equal(mixed.itemErrors.length, 1);
+  assert.equal(mixed.itemErrors[0].item, 1);
+
+  // 无条目错误的合法页按需不携带 itemErrors 键；整页非法仍是配置错误 4
+  const clean = JSON.parse(run(['page', 'csi-title', '--instance', 'a', '--body', 'main', '--json']).stdout);
+  assert.equal('itemErrors' in clean, false);
+  assert.equal(run(['page', 'bad-structure', '--instance', 'a', '--body', 'main']).exitCode, 4);
+});
+
+test('relative statePath without registered hostCwd is a config error exit 4', () => {
+  // 登记错误（缺 hostCwd 而遇相对路径）属配置错误 4：未触存档文件，不得以终端 cwd 猜测
   const hostRoot = join(root, 'rel-host');
   mkdirSync(hostRoot);
   writeJson(join(hostRoot, 'bodies.json'), {
@@ -599,9 +699,37 @@ test('relative statePath without registered hostCwd is a locate failure exit 3',
     registry: makeRegistry([{ id: 'rel', statePath: join(hostRoot, 'root.json') }]),
   };
   const result = runCommand(cmd(['page', 'probe-page', '--instance', 'rel', '--body', 'main']), relDeps);
-  assert.equal(result.exitCode, 3);
+  assert.equal(result.exitCode, 4);
   assert.match(result.stderr, /hostCwd/);
-  assert.equal(runCommand(cmd(['list', 'bodies', '--instance', 'rel']), relDeps).exitCode, 3);
+  assert.equal(runCommand(cmd(['list', 'bodies', '--instance', 'rel']), relDeps).exitCode, 4);
+  assert.equal(runCommand(cmd(['browse', '--instance', 'rel', '--body', 'main']), relDeps).exitCode, 4);
+});
+
+test('invalid registration entries are config error exit 4 not read failure', () => {
+  // 注册表条目本身非法（相对 statePath）是配置错误：连存档文件都未触碰，不得归读档 3
+  const invalidDeps = {
+    ...deps,
+    registry: makeRegistry([{ id: 'bad', statePath: 'relative/not-absolute.json' }]),
+  };
+  assert.equal(runCommand(cmd(['list', 'instances']), invalidDeps).exitCode, 4);
+  assert.equal(runCommand(cmd(['list', 'bodies', '--instance', 'bad']), invalidDeps).exitCode, 4);
+  assert.equal(runCommand(cmd(['page', 'probe-page', '--instance', 'bad', '--body', 'main']), invalidDeps).exitCode, 4);
+  // readError.kind 如实标注，不冒充缺失/损坏
+  const json = JSON.parse(runCommand(cmd(['list', 'instances', '--json']), invalidDeps).stdout);
+  assert.equal(json[0].readError.kind, 'invalid-config');
+});
+
+test('duplicate instance ids in registry are config error not silent first-match', () => {
+  // 同 id 多条登记属非法注册表：不得 find 首个静默选错目标
+  const dupEntries = [
+    { id: 'dup', statePath: join(rootA, 'body-state.json') },
+    { id: 'dup', statePath: join(rootB, 'body-state.json') },
+  ];
+  const dupDeps = { ...deps, registry: makeRegistry(dupEntries) };
+  assert.equal(runCommand(cmd(['page', 'probe-page', '--instance', 'dup', '--body', 'main']), dupDeps).exitCode, 4);
+  assert.match(runCommand(cmd(['page', 'probe-page', '--instance', 'dup', '--body', 'main']), dupDeps).stderr, /重复|duplicate/i);
+  assert.equal(runCommand(cmd(['list', 'instances']), dupDeps).exitCode, 4);
+  assert.equal(runCommand(cmd(['remove', 'dup']), dupDeps).exitCode, 4);
 });
 
 test('empty registry lists as empty without error', () => {
