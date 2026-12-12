@@ -16,7 +16,7 @@
 | 与根插件捆绑 | 污染 npm 打包面与宿主无关分层，违背「不捆入根发布包」 | 否决 |
 | 改上游 DSH launcher/bin | 上游不在本仓控制面，升级即丢，侵入宿主 | 否决 |
 
-**范围（用户要求）**：CLI 只管 DSH 实例；验收形态必须是**原生 `dsh body`：独立 `body` profile + 配套 bundle**，无第二入口、无降级形态；应用只连接**用户登记的本机或映射到本机的 DSH Web 服务**，用现有 owner 接入（`/dsh-body` RPC 仅 owner，`index.js:503-514`），凭据按实例隔离；CLI 的运行**不依赖、也不需要 DSH Web 侧栏**。
+**范围**：CLI 只管 DSH 实例；验收形态必须是**原生 `dsh body`：独立 `body` profile + 配套 bundle**，无第二入口、无降级形态；用现有 owner 接入（`/dsh-body` RPC 仅 owner，`index.js:503-514`），凭据按实例隔离；CLI 的运行**不依赖、也不需要 DSH Web 侧栏**（以上为用户要求）。应用只连接**用户登记的本机或映射到本机的 DSH Web 服务**（工程默认，待实证后复核）。
 
 **工程约束（工程默认，非用户要求）**：纯 Node ≥ 22.18 ESM、零新增第三方依赖；不触碰真实配置、凭据、正式容器与存档；不实际部署、不联网安装；全部实测在 §五隔离验证环境进行。本文只做设计，不含代码与实施计划。
 
@@ -24,9 +24,9 @@
 
 ## 二、当前实现与宿主证据
 
-**仓内事实**：View 协议 dispatcher（`gateway/view-service.js:959-977`）共 17 个端点：只读 `listBodies/resolveSession/getTopology/getSchema/getConfig/getCapabilitiesMeta/getOverview/getState/getHistory/getActions/getNotifications`，管理 `validateBodyChange/updateBodyConfig/updateBodyAssembly/createBody/updateSessionRoutes/reloadBody`。**没有提交动作（act）与绑定/解绑端点**，CLI 不提供这两类能力。`gateway/body-admin.js` 的 `reloadBody` 分单体与拓扑两种语义：传 `bodyId` 只重载该身体（其他身体不停）；省略或 `reloadTopology` 时全量停启并重读 `bodies.json`。流程为「临时 Worker 预检 → 互斥锁 → 停旧 Gateway → 原子写 → 启新 Worker」，但**不能泛说所有重载都写备份或一律启动全部 Worker**：存档无实际变更时 `applyReloadCheckpointUpdates` 直接返回 null、不备份不写盘（`body-admin.js:1704-1726`）；暂停体预检例外——`active` 为假时不拉起模块 Worker 即返回（`body-admin.js:811`）。停旧时在途未提交批次的结果可丢弃、动作记录保留并在重启后重放，**不可声称已排空结算**。`gateway/http.js` 回环面与 CLI 无关，不使用。
+**仓内事实**：View 协议 dispatcher（`gateway/view-service.js:959-977`）共 17 个端点：只读 `listBodies/resolveSession/getTopology/getSchema/getConfig/getCapabilitiesMeta/getOverview/getState/getHistory/getActions/getNotifications`，管理 `validateBodyChange/updateBodyConfig/updateBodyAssembly/createBody/updateSessionRoutes/reloadBody`。**没有提交动作（act）与绑定/解绑端点**，CLI 不提供这两类能力。`gateway/body-admin.js` 的 `reloadBody` 分单体与拓扑两种语义，内部步骤也不同：传 `bodyId` 走单体锁，只停启该身体（其他身体不停）；省略或 `reloadTopology` 走全局锁，全量停启并重读 `bodies.json`，且单体失败时从 `.bak` 还原并尽力重启旧体。两者都以「临时 Worker 预检 → 停旧 → 按需原子写 → 启新 Worker」为骨架，但**不能泛说所有重载都写备份或一律启动全部 Worker**：仅当存档有实际变更才 `.bak` 备份并原子写盘，无变更时 `applyReloadCheckpointUpdates` 直接返回 null（`body-admin.js:1704-1726`）；暂停体（`active` 为假）不拉起模块 Worker、不执行启动脚本，但显式 `refreshParameters` 的 v3 身体仍经 Worker 预检重采参数（`body-admin.js:811`）。停旧时在途未提交批次的结果可丢弃、动作记录保留并在重启后重放，**不可声称已排空结算**。`gateway/http.js` 回环面与 CLI 无关，不使用。
 
-**宿主侧前次只读证据**（未实机复测）：`@deepseek-ai/dsh/lib/bin.js:129` 将 `dsh body` 解析为 `--profile body`；应用插件用 `cmdlineArgs`；`@deepseek-ai/dsh-client-connection/lib/index.js:505-546、855-933` 暴露 `/connect` 与 RPC 客户端面；独立 `/api` 有 `pluginManager/listPlugins`、`setPluginEnabled` 与 `dsh-hmr.reconcileProfile`（有条件重载、可能 restart-required）。`listPlugins` 清单只含 entryId/阶段等信息，**没有可靠运行版本与物理目录，不能用于判定部署归属**。连接链路按「宿主令牌 → `/connect` → owner 会话 → RPC」理解，令牌来源与格式**待验证**；纯 HTTP 会话持续性、最小 profile 配置、符号链接安装与切换行为均**待验证**。
+**宿主侧前次只读证据**（未实机复测）：`@deepseek-ai/dsh/lib/bin.js:129` 将 `dsh body` 解析为 `--profile body`；应用插件用 `cmdlineArgs`；`@deepseek-ai/dsh-client-connection/lib/index.js:505-546、855-933` 暴露 `/connect` 与 RPC 客户端面；独立 `/api` 暴露插件管理面 `pluginManager/listPlugins` 与 `setPluginEnabled`（均为对外 API），`dsh-hmr.reconcileProfile` 则是宿主内部的重载协调机制（有条件重载、可能返回 restart-required，非同一层）。`listPlugins` 清单只含 entryId/阶段等信息，**没有可靠运行版本与物理目录，不能用于判定部署归属**。连接链路按「宿主令牌 → `/connect` → owner 会话 → RPC」理解，令牌来源与格式**待验证**；纯 HTTP 会话持续性、最小 profile 配置、符号链接安装与切换行为均**待验证**。
 
 ## 三、架构（设计目标，工程默认）
 
@@ -62,8 +62,8 @@ adapters/dsh-updater/        R2：独立可选 DSH 宿主插件包（更新协�
 ```text
 $ dsh body
 实例（2/3 在线）                       [dsh body]
-❯ dsh-web-a     在线   2 具身体 · 插件启用 · v0.2.0
-  dsh-web-b     在线   1 具身体 · RPC 不可用（插件未启用）
+❯ dsh-web-a     在线   2 具身体 · 插件启用 · 运行版本未知（待 R2 实证）
+  dsh-web-b     在线   插件未启用/RPC 不可用 · 身体数未知
   dsh-desktop   离线   上次在线 12-11 22:04
 
 > 选中 dsh-web-a → 身体（2 在线）
@@ -72,6 +72,8 @@ $ dsh body
 
 > 选中 main → 概览 / 通知 / 动作队列 / 切回实例
 ```
+
+示例口径：实例行只显示宿主实际暴露的信息；RPC 不可用时身体数标「未知」，不猜测；版本在 R2 实证可查询前一律标「未知」。
 
 **交互与边界（工程默认）**：
 
@@ -98,15 +100,16 @@ $ dsh body
 
 **构件供给：目标侧受控离线暂存（工程默认）**——维护者把版本化构件置入目标私有收件目录；协调者校验清单和摘要后按版本/摘要选用。CLI **不传任意路径、不负责上传**。**存量符号链接部署**先只读登记检测，另经显式授权的**一次性导入**进入私有版本目录：原件保留，验证本地配置/custom/DLC 双向链接与旧版基线可用后才登记；涉及共享项不做原地写。该导入路径与常规更新验收**分开验收**。
 
-**切换事务（工程默认，利用现有生命周期独占写者）**：
+**切换事务（工程默认，利用现有生命周期独占写者）**——严格按以下顺序，预检不通过时旧版本不停机：
 
-1. 进入实例级互斥并**拦写**：完整停旧并等待收尾，阻断 watch 热重载、动作入队与配置写入；候选初始化/补算**不得污染旧档**——建议先在隔离副本上试载，切换时保持旧版全套一致备份；持久批次按既有恢复语义续放。
-2. **拦写必须覆盖所有入口（含回环直连 `gateway/http.js` 的 `POST /actions`/`/bind`）并验证有效；现状无此保证，列为隔离验证门**。若需为此新增通用核心原语，**另案审定，不能静默改共享层**。
-3. 逐体离线预检（旧插件仍在跑）：对每具身体存档副本+新版本离线执行 `describe`/`createFieldRegistry`/参数快照核对；**只比对该身体实际加载的模块与其参数**。必需参数缺键或取值不可用、DLC 链接失效、在途动作将失去处理器，均**阻断切换**；经单独授权才允许「受控补缺」（仅补缺失键、不替换既有覆盖，`unset` 保持 `null`）后**重新全量预检**；`refreshParameters` 全量重采不得用作补缺手段，`initialState` 补缺是字段语义、不是参数迁移。
-4. 提交前**二次校验**（版本内容、存档自描述 `moduleIds` 与新 Worker `describe` 一致性）→ 原子切换 → 新 Worker 逐体启动 → **重开写前验证所有身体与运行版本**。
-5. **失败回退语义**：任一身体启动失败自动整体回退。若放行前新版本**已改写任一正式状态**（存档、配置），回退须同时恢复一致的旧档/配置/代码；若未写任何正式状态则沿用原档。重开写后**绝不能**用旧档覆盖已收动作。
-6. **断开恢复与幂等**：协调者状态（阶段、目标版本、备份位置、逐体结果）独立持久于实例内；CLI 断开不影响事务，重连后续查；操作以稳定 ID 幂等，重试安全；宿主响应丢失先查后判，不重复提交。**不能靠更新后再逐个 `reloadBody` 解决**——那是身体粒度机制，不满足实例级同生效/整体回退。无所需能力、共享安装、或 reconcile 返回 restart-required 时**拒绝更新或恢复旧部署**。
-7. **版本观测**：可查询当前运行版本与最近一次重载结果。**运行版本必须由已加载的 DSH 侧代码/构建标识实证**；登记或磁盘版本只能单列为「安装版本」，不能替代验收。另以更新前后逐体 `checkpointVersion/assemblyKind/moduleIds` 比对佐证。
+1. **旧版运行中取更新互斥**：先取得实例级更新互斥（防并发更新），随后在旧版本继续服务的前提下**逐体离线预检**：对每具身体存档副本+新版本离线执行 `describe`/`createFieldRegistry`/参数快照核对；**只比对该身体实际加载的模块与其参数**。必需参数缺键或取值不可用、DLC 链接失效、在途动作将失去处理器，均**阻断切换**；经单独授权才允许「受控补缺」（仅补缺失键、不替换既有覆盖，`unset` 保持 `null`）后**重新全量预检**；`refreshParameters` 全量重采不得用作补缺手段，`initialState` 补缺是字段语义、不是参数迁移。必要条件不足（无所需宿主能力、共享安装、reconcile 返回 restart-required）时**拒绝更新或恢复旧部署**。
+2. **拦写**：预检全部通过后阻断一切写入口——watch 热重载、动作入队、配置写入，**且必须覆盖回环直连 `gateway/http.js` 的 `POST /actions`/`/bind` 并验证有效；现状无此保证，列为隔离验证门**。若需为此新增通用核心原语，**另案审定，不能静默改共享层**。
+3. **停旧并等待收尾**：完整停止旧版各身体 Worker 并等待收尾；在途未提交批次结果可丢弃、动作记录保留重放（不声称已排空）；候选初始化/补算**不得污染旧档**——建议先在隔离副本上试载。
+4. **一致备份与再验**：全部身体完成**一致备份**；针对停写后的最新快照**再验**一次（防拦写前竞态漂移），随后原子切换代码。
+5. **启动与放行**：新 Worker 逐体启动，**重开写前验证所有身体与运行版本**；持久批次按既有恢复语义续放。任一身体启动失败自动整体回退（见下）。
+6. **失败回退语义**：二次校验失败立即停止、恢复一致旧版本并重开旧服务；若放行前新版本**已改写任一正式状态**（存档、配置），回退须同时恢复一致的旧档/配置/代码；若未写任何正式状态则沿用原档。重开写后**绝不能**用旧档覆盖已收动作。
+7. **断开恢复与幂等**：协调者状态（阶段、目标版本、备份位置、逐体结果）独立持久于实例内；CLI 断开不影响事务，重连后续查；操作以稳定 ID 幂等，重试安全；宿主响应丢失先查后判，不重复提交。**不能靠更新后再逐个 `reloadBody` 解决**——那是身体粒度机制，不满足实例级同生效/整体回退。
+8. **版本观测**：可查询当前运行版本与最近一次重载结果。**运行版本必须由已加载的 DSH 侧代码/构建标识实证**；登记或磁盘版本只能单列为「安装版本」，不能替代验收。另以更新前后逐体 `checkpointVersion/assemblyKind/moduleIds` 比对佐证。
 
 **尚需隔离实测**：拦写覆盖全入口的有效性、受控安装登记与归属验证链路、拦写/重开写与在途动作交错、restart-required 与共享安装拒绝路径、任一身体启动失败的整体回退、断开恢复续跑、重复提交幂等、运行版本实证口径。
 
