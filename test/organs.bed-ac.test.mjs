@@ -491,8 +491,14 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   // legacy alias, mixable within one data source) is required — nested weather takes precedence as the
   // sole data source when it is a plain object, flat keys are only constrained when no nested object
   // shadows them. Verified against the runtime sanitizer matrix below via a minimal Draft-7 subset.
-  assert.ok(weatherSchema.if && weatherSchema.then && weatherSchema.else, 'weather schema must select constraints per active data source');
+  assert.ok(weatherSchema.if && weatherSchema.else, 'weather schema must select flat constraints only when no nested object shadows them');
   assert.ok(!Array.isArray(weatherSchema.anyOf), 'top-level anyOf must not force canonical-only pairs (aliases are legal)');
+  assert.ok(Array.isArray(weatherSchema.else.allOf) && weatherSchema.else.allOf.length === 2, 'flat branch must carry per-field conditional pair clauses');
+  assert.ok(Array.isArray(weatherSchema.properties.weather.allOf) && weatherSchema.properties.weather.allOf.length === 2, 'nested weather must carry the same per-field conditional pair clauses');
+  for (const clause of weatherSchema.properties.weather.allOf) {
+    assert.ok(clause.if && clause.then && clause.else, 'each field pair must be a per-field ?? conditional');
+    assert.equal(clause.if.properties && Object.values(clause.if.properties)[0].type, 'null', 'the fallback condition must be canonical null-or-absent');
+  }
   assert.ok(/平铺/.test(weatherSchema.description));
   assert.ok(/airTemperatureC/.test(weatherSchema.description), 'legacy flat aliases must be disclosed');
   assert.ok(/coordinates/.test(weatherObj.properties.location.description), 'location must disclose coordinates-precision default');
@@ -538,8 +544,8 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   }
 
   // Matrix aligned with the runtime sanitizer contract (climate.ts action.weather ?? action; lib/weather.js
-  // nullish canonical->alias fallback). The schema must NEVER reject an input the runtime accepts
-  // (shadowed flat keys included), and must still reject empty/half pairs the runtime drops.
+  // nullish canonical->alias fallback PER FIELD). The schema must NEVER reject an input the runtime accepts
+  // (shadowed flat keys and shadowed aliases included), and must still reject what the runtime drops.
   const WEATHER_MATRIX = [
     // [label, actionFields, schemaValid]
     ['nested canonical pair', { weather: { temperature2mC: 8, relativeHumidity2mPct: 92 } }, true],
@@ -549,12 +555,22 @@ test('progressive disclosure covers every consumable set_environment and wardrob
     ['nested mixed canonical temp + alias rh', { weather: { temperature2mC: 8, relativeHumidityPct: 60 } }, true],
     ['nested mixed alias temp + canonical rh', { weather: { airTemperatureC: 8, relativeHumidity2mPct: 60 } }, true],
     ['flat mixed alias temp + canonical rh', { airTemperatureC: 7, relativeHumidity2mPct: 60 }, true],
+    ['flat mixed canonical temp + alias rh', { temperature2mC: 7, relativeHumidityPct: 60 }, true],
     ['weather null falls back to valid flat pair', { weather: null, temperature2mC: 8, relativeHumidity2mPct: 70 }, true],
     ['weather null falls back to valid flat alias pair', { weather: null, airTemperatureC: 8, relativeHumidityPct: 70 }, true],
     ['valid nested shadows out-of-range flat rh', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, relativeHumidity2mPct: 101 }, true],
     ['valid nested shadows non-number flat temp', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, temperature2mC: 'hot' }, true],
     ['valid nested shadows garbage flat pair', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, temperature2mC: 'x', relativeHumidity2mPct: -5 }, true],
     ['canonical null falls back to alias value', { temperature2mC: null, airTemperatureC: 7, relativeHumidity2mPct: 60 }, true],
+    // Bidirectional shadowing: a VALID canonical must never be invalidated by its shadowed alias,
+    // in either direction and in both data sources (runtime: canonical non-null wins, alias never read).
+    ['valid canonical shadows garbage flat alias', { temperature2mC: 8, relativeHumidity2mPct: 70, airTemperatureC: 'hot' }, true],
+    ['valid canonical shadows out-of-range flat alias rh', { temperature2mC: 8, relativeHumidity2mPct: 70, relativeHumidityPct: 101 }, true],
+    ['valid canonical shadows garbage nested alias', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70, airTemperatureC: 'hot' } }, true],
+    ['valid canonical shadows out-of-range nested alias rh', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70, relativeHumidityPct: 101 } }, true],
+    ['valid canonical shadows null alias', { temperature2mC: 8, relativeHumidity2mPct: 70, airTemperatureC: null }, true],
+    // Reverse direction: canonical null/absent genuinely falls back, but alias must then be a valid number.
+    ['canonical null + valid alias rh nested', { weather: { temperature2mC: 8, relativeHumidity2mPct: null, relativeHumidityPct: 55 } }, true],
     ['empty action rejected', {}, false],
     ['flat half pair temp only rejected', { temperature2mC: 5 }, false],
     ['flat half pair rh only rejected', { relativeHumidity2mPct: 50 }, false],
@@ -564,6 +580,17 @@ test('progressive disclosure covers every consumable set_environment and wardrob
     ['flat canonical out-of-range rh rejected despite valid alias', { temperature2mC: 8, relativeHumidity2mPct: 101, relativeHumidityPct: 50 }, false],
     ['non-number nested canonical temp rejected despite valid alias', { weather: { temperature2mC: 'hot', airTemperatureC: 8, relativeHumidity2mPct: 70 } }, false],
     ['weather null with missing flat pair rejected', { weather: null }, false],
+    // Canonical null without a valid alias is NOT a pair: null only enables fallback, it is not a value.
+    ['flat canonical null without alias rejected', { temperature2mC: null, relativeHumidity2mPct: 70 }, false],
+    ['nested canonical rh null without alias rejected', { weather: { temperature2mC: 8, relativeHumidity2mPct: null } }, false],
+    ['both forms null rejected', { temperature2mC: null, airTemperatureC: null, relativeHumidity2mPct: 70 }, false],
+    ['alias-only null rejected', { airTemperatureC: null, relativeHumidity2mPct: 70 }, false],
+    ['nested both rh forms null rejected', { weather: { temperature2mC: 8, relativeHumidity2mPct: null, relativeHumidityPct: null } }, false],
+    // Non-null non-object weather never falls back to flat fields: the whole action is invalid.
+    ['weather false with valid flat pair rejected', { weather: false, temperature2mC: 8, relativeHumidity2mPct: 70 }, false],
+    ['weather zero with valid flat pair rejected', { weather: 0, temperature2mC: 8, relativeHumidity2mPct: 70 }, false],
+    ['weather string with valid flat pair rejected', { weather: 'bad', temperature2mC: 8, relativeHumidity2mPct: 70 }, false],
+    ['weather array with valid flat pair rejected', { weather: [], temperature2mC: 8, relativeHumidity2mPct: 70 }, false],
   ];
   for (const [label, fields, expected] of WEATHER_MATRIX) {
     const action = { type: 'set_environment', op: 'set_outdoor_weather', ...fields };

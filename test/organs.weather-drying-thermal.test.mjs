@@ -764,6 +764,52 @@ test('weather action requires a complete pair in nested or flat form, location p
   assert.equal(outAfterNeg.temperature2mC, 11, 'nested objects missing half the pair must not fall back to flat fields (weather stays at previous snapshot)');
   assert.equal(outAfterNeg.relativeHumidity2mPct, 63);
 
+  // Non-null non-object weather never falls back to flat fields either: sanitize receives the non-object
+  // and rejects it, so the whole action is a no-op even with a complete valid flat pair alongside.
+  // Only absent/null weather reads the flat shape.
+  for (const act of [
+    { id: 'wx-false', type: 'set_environment', op: 'set_outdoor_weather', weather: false, temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-zero', type: 'set_environment', op: 'set_outdoor_weather', weather: 0, temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-str', type: 'set_environment', op: 'set_outdoor_weather', weather: 'bad', temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-arr', type: 'set_environment', op: 'set_outdoor_weather', weather: [], temperature2mC: 8, relativeHumidity2mPct: 70 },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+  const outAfterNonObj = gateway.getState().parts.climate.outdoor;
+  assert.equal(outAfterNonObj.temperature2mC, 11, 'weather false/0/string/array must not fall back to flat fields (only null/absent does)');
+  assert.equal(outAfterNonObj.relativeHumidity2mPct, 63);
+
+  // Canonical keys shadow their aliases bidirectionally: a valid canonical pair is written verbatim
+  // even when the aliases alongside are garbage, because the consumer never reads a shadowed alias.
+  assert.equal(gateway.submitAction({
+    id: 'wx-shadow-alias',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: 12,
+    relativeHumidity2mPct: 64,
+    airTemperatureC: 'hot',
+    relativeHumidityPct: 101,
+  }).statusCode, 202);
+  await gateway.tick();
+  const outShadow = gateway.getState().parts.climate.outdoor;
+  assert.equal(outShadow.temperature2mC, 12, 'valid canonical pair wins regardless of shadowed alias values');
+  assert.equal(outShadow.relativeHumidity2mPct, 64);
+  // Canonical null genuinely falls back to the alias per field.
+  assert.equal(gateway.submitAction({
+    id: 'wx-null-fallback',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: null,
+    airTemperatureC: 13,
+    relativeHumidity2mPct: null,
+    relativeHumidityPct: 65,
+  }).statusCode, 202);
+  await gateway.tick();
+  const outFallback = gateway.getState().parts.climate.outdoor;
+  assert.equal(outFallback.temperature2mC, 13, 'canonical null falls back to alias per field');
+  assert.equal(outFallback.relativeHumidity2mPct, 65);
+
   // --- Finding 2: location precision — omitted resolution keeps coordinates precision (~4 decimals), explicit city rounds to 2.
   assert.equal(gateway.submitAction({
     id: 'wx-coords',
@@ -833,6 +879,42 @@ test('weather action requires a complete pair in nested or flat form, location p
     null,
     'wrapped proportions are not design objects: without any other valid key the whole config falls back to null instead of half-applying',
   );
+
+  // --- Finding 3 (r3): zoneAreaM2 is a per-zone positive-area map, not a scalar; an invalid wrapped
+  // instance entry in a rate map is ignored WITHOUT killing the garment's rate — resolution continues
+  // instanceId -> templateId -> single-fiber. The cotton tshirt template is single-fiber cotton, so a
+  // wrapped instance entry falls through to the template rate.
+  assert.equal(gateway.submitAction({
+    id: 'cfg-area-shape',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: { coveredBodyAreaFraction: 0.3, zoneWeights: { chest: 1 }, zoneAreaM2: 0.1 },
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.moistureConfig.zoneAreaM2, null, 'scalar zoneAreaM2 must be dropped; only per-zone maps survive');
+
+  // Garment currently drying indoor at 30 - 8 = 22 g after the explicit dry_garment (no config rates so far).
+  const cottonBeforeRate = summarizeGarmentInstance(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonBeforeRate.totalRinseG - 22) < 1e-9, `expected 22 g before rate config, got ${cottonBeforeRate.totalRinseG}`);
+  assert.equal(gateway.submitAction({
+    id: 'cfg-rate-order',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: {
+      dryingRatesGPerMin: {
+        status: 'design',
+        indoor: {
+          'starter-cotton-tshirt': { status: 'design', value: 99 },
+          cotton_tshirt_raccuglia2018: 2,
+        },
+      },
+    },
+  }).statusCode, 202);
+  await gateway.tick(); // settles the config
+  await gateway.tick(); // first drying round under the new config
+  const cottonRated = summarizeGarmentInstance(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonRated.totalRinseG - 20) < 1e-9, `invalid wrapped instance entry must fall through to the template rate 2 (22 -> 20), got ${cottonRated.totalRinseG}`);
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate');
 });
 
 test('thermal layer interface preserves legacy tshirt/jacket heat balance identically and leaves 4 uncalibrated garments uncalibrated per ISO 9920', async (t) => {
