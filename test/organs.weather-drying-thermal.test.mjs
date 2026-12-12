@@ -566,6 +566,107 @@ test('mid-drying restart and offline recorded-weather replay are bit-for-bit rep
   assert.ok(fullWaterConservation(rep1.clothing).rinseAbsErrorG < 1e-9);
 });
 
+test('clear_outdoor_weather restores indoor climate while hanging garments keep their drying context, and remove/remove_layer honor explicit drying targetLocation+dryingContext', async (t) => {
+  const { gateway } = await startFullBody(t);
+
+  // Setup: warm rainy outdoor weather, stable indoor room, and outdoor-sheltered drying garment.
+  const rainySnap = createRecordedWeatherSnapshot({
+    temperature2mC: 10,
+    relativeHumidity2mPct: 95,
+    windSpeed10mMs: 8,
+    precipitationMm: 4,
+    source: 'recorded_snapshot',
+  });
+  for (const act of [
+    { id: 'seed', type: 'wardrobe', op: 'seed_starter' },
+    { id: 'room', type: 'set_environment', op: 'set_indoor', airTemperatureC: 22, relativeHumidityPct: 45 },
+    toOutdoorWeatherAction(rainySnap, { id: 'wx-in' }),
+    {
+      id: 'cfg-dry',
+      type: 'wardrobe',
+      op: 'configure_moisture',
+      config: {
+        dryingRatesGPerMin: { status: 'design', outdoor_sheltered: { cotton_tshirt_raccuglia2018: 4 } },
+        garmentEvaporationRateGPerMin: { cotton_tshirt_raccuglia2018: 1 },
+      },
+    },
+    // wash defaults wet laundry to location drying; explicit dryingContext: outdoor_sheltered is honored.
+    { id: 'wash-c', type: 'wardrobe', op: 'wash', instanceId: 'starter-cotton-tshirt', rinseWaterG: 20, dryingContext: 'outdoor_sheltered' },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+
+  let state = gateway.getState();
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].location, 'drying');
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingContext, 'outdoor_sheltered');
+
+  // Body outside in the rain: active climate mirrors outdoor snapshot.
+  assert.equal(gateway.submitAction({ id: 'go-out', type: 'set_environment', op: 'set_exposure', environment: 'outdoor_exposed' }).statusCode, 202);
+  await gateway.tick();
+  state = gateway.getState();
+  assert.equal(state.parts.climate.airTemperatureC, 10);
+  assert.equal(state.parts.climate.exposure.environment, 'outdoor_exposed');
+  assert.equal(state.parts.climate.exposure.rainSheltered, null);
+
+  // clear_outdoor_weather: outdoor snapshot gone, active climate restores indoor room values,
+  // and the garment's recorded drying context is NOT rewritten by the weather change.
+  assert.equal(gateway.submitAction({ id: 'wx-clear', type: 'set_environment', op: 'clear_outdoor_weather' }).statusCode, 202);
+  await gateway.tick();
+  state = gateway.getState();
+  assert.equal(state.parts.climate.outdoor, null);
+  assert.equal(state.parts.climate.airTemperatureC, 22);
+  assert.equal(state.parts.climate.relativeHumidityPct, 45);
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingContext, 'outdoor_sheltered');
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate', 'environment-independent garmentEvaporationRateGPerMin fallback still applies once outdoor weather is gone (it is not indoor-gated by design)');
+  const cottonAfterClear = summarizeGarmentInstance(state.parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(cottonAfterClear.totalRinseG < 20 && cottonAfterClear.totalRinseG >= 10, `drying should keep progressing at slower rates, got ${cottonAfterClear.totalRinseG}`);
+
+  // wardrobe(remove) with explicit targetLocation=drying + dryingContext=indoor.
+  assert.equal(gateway.submitAction({ id: 'wear-poly', type: 'wardrobe', op: 'wear', instanceId: 'starter-polyester-shirt' }).statusCode, 202);
+  assert.equal(gateway.submitAction({ id: 'wear-hoodie', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.submitAction({
+    id: 'rm-poly',
+    type: 'wardrobe',
+    op: 'remove',
+    instanceId: 'starter-polyester-shirt',
+    targetLocation: 'drying',
+    dryingContext: 'indoor',
+  }).statusCode, 202);
+  // Independent remove_layer action type honors the same instanceId/targetLocation/dryingContext payload.
+  assert.equal(gateway.submitAction({
+    id: 'rm-hoodie',
+    type: 'remove_layer',
+    instanceId: 'starter-hoodie',
+    targetLocation: 'drying',
+    dryingContext: 'outdoor_exposed',
+  }).statusCode, 202);
+  await gateway.tick();
+
+  state = gateway.getState();
+  const poly = state.parts.clothing.wardrobe['starter-polyester-shirt'];
+  assert.equal(poly.location, 'drying');
+  assert.equal(poly.dryingContext, 'indoor');
+  const hoodie = state.parts.clothing.wardrobe['starter-hoodie'];
+  assert.equal(hoodie.location, 'drying');
+  assert.equal(hoodie.dryingContext, 'outdoor_exposed');
+
+  // Invalid dryingContext sanitizes to null (never coerced into a fabricated context).
+  assert.equal(gateway.submitAction({ id: 'wear-blend', type: 'wardrobe', op: 'wear', instanceId: 'starter-blend-long-sleeve' }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.submitAction({
+    id: 'rm-blend',
+    type: 'remove_layer',
+    instanceId: 'starter-blend-long-sleeve',
+    targetLocation: 'drying',
+    dryingContext: 'balcony',
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-blend-long-sleeve'].location, 'drying');
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-blend-long-sleeve'].dryingContext, null);
+});
+
 test('thermal layer interface preserves legacy tshirt/jacket heat balance identically and leaves 4 uncalibrated garments uncalibrated per ISO 9920', async (t) => {
   assert.equal(ISO_9920_REFERENCE.standard, 'ISO 9920:2007');
   assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.tshirt.dryExchangeMultiplier, 0.85);

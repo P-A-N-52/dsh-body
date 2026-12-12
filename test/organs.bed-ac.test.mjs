@@ -446,3 +446,131 @@ test('real HTTP Gateway (/actions and /state) and sleeping-body kick_off_duvet/i
   httpState = await (await fetch(`${baseUrl}/state`)).json();
   assert.equal(httpState.parts.sleep.sleeping, true, 'explicit kick_off_duvet and inspect must not unexpectedly alter sleep');
 });
+
+test('progressive disclosure covers every consumable set_environment and wardrobe op (weather/indoor/exposure four, wardrobe management seven) with dryingContext, single-op lookup, query filter, unknown 404, and zero side effects', async (t) => {
+  const { gateway, tools, statePath } = await startBody(t);
+  const act = (args, callId) => tools.body_act.execute(args, fakeExec({ callId }));
+
+  // 1. set_environment full list must disclose ALL 13 consumable op entries
+  //    (bed/AC 8 with change_duvet as select_duvet alias + weather/indoor/exposure 4 + inspect).
+  const EXPECTED_ENV_OPS = [
+    'enter_bed', 'leave_bed', 'select_duvet', 'cover_duvet', 'pull_back_duvet',
+    'uncover_duvet', 'kick_off_duvet', 'set_ac',
+    'set_outdoor_weather', 'clear_outdoor_weather', 'set_indoor', 'set_exposure',
+    'inspect',
+  ];
+  const envListed = await act({ type: 'set_environment', op: 'describe' }, 'disc-env-list');
+  assert.equal(envListed.ok, true);
+  assert.equal(envListed.statusCode, 200);
+  const envNames = envListed.receipt.ops.map((o) => o.name);
+  for (const name of EXPECTED_ENV_OPS) {
+    assert.ok(envNames.includes(name), `set_environment disclosure missing op "${name}"`);
+  }
+  for (const op of envListed.receipt.ops) {
+    assert.equal(Object.hasOwn(op, 'parameters'), true, `env op ${op.name} must expose parameters in full list`);
+    assert.equal(Object.hasOwn(op, 'example'), true, `env op ${op.name} must expose example in full list`);
+  }
+
+  // Weather/indoor/exposure four: schemas match real climate.ts consumption exactly.
+  const setIndoor = await act({ type: 'set_environment', op: 'describe', name: 'set_indoor' }, 'disc-set-indoor');
+  assert.equal(setIndoor.ok, true, 'set_indoor must be discoverable (previously 404)');
+  assert.equal(setIndoor.statusCode, 200);
+  assert.deepEqual(setIndoor.receipt.parameters.required, ['type', 'op', 'airTemperatureC', 'relativeHumidityPct']);
+  assert.deepEqual(setIndoor.receipt.parameters.properties.relativeHumidityPct.minimum, 0);
+  assert.deepEqual(setIndoor.receipt.parameters.properties.relativeHumidityPct.maximum, 100);
+
+  const weatherSpec = await act({ type: 'set_environment', op: 'describe', name: 'set_outdoor_weather' }, 'disc-weather');
+  assert.equal(weatherSpec.ok, true, 'set_outdoor_weather must be discoverable (previously 404)');
+  const weatherObj = weatherSpec.receipt.parameters.properties.weather;
+  assert.equal(weatherObj.type, 'object');
+  for (const key of ['temperature2mC', 'relativeHumidity2mPct']) {
+    assert.ok(Object.hasOwn(weatherObj.properties, key), `weather object schema missing ${key}`);
+  }
+
+  const clearSpec = await act({ type: 'set_environment', op: 'describe', name: 'clear_outdoor_weather' }, 'disc-clear');
+  assert.equal(clearSpec.ok, true, 'clear_outdoor_weather must be discoverable (previously 404)');
+  assert.deepEqual(clearSpec.receipt.parameters.required, ['type', 'op'], 'clear_outdoor_weather takes no fields');
+
+  const exposureSpec = await act({ type: 'set_environment', op: 'describe', name: 'set_exposure' }, 'disc-exposure');
+  assert.equal(exposureSpec.ok, true, 'set_exposure must be discoverable (previously 404)');
+  assert.deepEqual(exposureSpec.receipt.parameters.properties.environment.enum, ['indoor', 'outdoor_sheltered', 'outdoor_exposed']);
+  assert.equal(exposureSpec.receipt.parameters.properties.rainSheltered.type, 'boolean');
+
+  // 2. wardrobe full list must disclose ALL 14 consumable ops (management 9 + shower/skin 4 + inspect).
+  const EXPECTED_WARDROBE_OPS = [
+    'seed_starter', 'add', 'wear', 'remove', 'hang', 'move', 'wash', 'dry_garment', 'configure_moisture',
+    'start_shower', 'end_shower', 'wipe_skin', 'rinse_skin',
+    'inspect',
+  ];
+  const wardrobeListed = await act({ type: 'wardrobe', op: 'describe' }, 'disc-wardrobe-list');
+  assert.equal(wardrobeListed.ok, true);
+  assert.equal(wardrobeListed.statusCode, 200);
+  const wardrobeNames = wardrobeListed.receipt.ops.map((o) => o.name);
+  for (const name of EXPECTED_WARDROBE_OPS) {
+    assert.ok(wardrobeNames.includes(name), `wardrobe disclosure missing op "${name}"`);
+  }
+
+  // All seven previously-404 wardrobe management ops answer 200 with consumption-accurate schemas.
+  const specByOp = {};
+  for (const name of ['seed_starter', 'add', 'hang', 'move', 'wash', 'dry_garment', 'configure_moisture']) {
+    const desc = await act({ type: 'wardrobe', op: 'describe', name }, `disc-w-${name}`);
+    assert.equal(desc.ok, true, `wardrobe op "${name}" must be discoverable (previously 404)`);
+    assert.equal(desc.statusCode, 200);
+    specByOp[name] = desc.receipt;
+  }
+  assert.deepEqual(specByOp.seed_starter.parameters.properties.pack.enum, ['starter', 'feminine', 'all']);
+  assert.deepEqual(specByOp.add.parameters.required, ['type', 'op', 'instanceId', 'templateId']);
+  assert.deepEqual(specByOp.hang.parameters.required, ['type', 'op', 'instanceId']);
+  assert.deepEqual(specByOp.move.parameters.required, ['type', 'op', 'instanceId', 'location']);
+  assert.deepEqual(specByOp.move.parameters.properties.location.enum, ['stored', 'laundry', 'drying']);
+  assert.deepEqual(specByOp.wash.parameters.required, ['type', 'op', 'instanceId']);
+  assert.deepEqual(specByOp.dry_garment.parameters.required, ['type', 'op', 'instanceId', 'evaporateG']);
+  assert.equal(specByOp.configure_moisture.parameters.required.includes('config'), true);
+
+  // dryingContext is consumable on remove/wash/move/hang/add whenever the target location is drying:
+  // it MUST be disclosed on every one of them.
+  const DRYING_CONTEXT_ENUM = ['indoor', 'outdoor_sheltered', 'outdoor_exposed'];
+  for (const name of ['remove', 'wash', 'move', 'hang', 'add']) {
+    const desc = specByOp[name]
+      ?? (await act({ type: 'wardrobe', op: 'describe', name }, `disc-dc-${name}`)).receipt;
+    const dc = desc.parameters.properties.dryingContext;
+    assert.ok(dc, `wardrobe op "${name}" must disclose consumable dryingContext`);
+    assert.deepEqual(dc.enum, DRYING_CONTEXT_ENUM, `wardrobe op "${name}" dryingContext enum mismatch`);
+  }
+
+  // remove spec now carries the honest default-target contract (washed_wet -> drying, sweaty/soiled -> laundry, else stored).
+  const removeSpec = specByOp.remove ?? (await act({ type: 'wardrobe', op: 'describe', name: 'remove' }, 'disc-remove')).receipt;
+  assert.deepEqual(removeSpec.parameters.properties.targetLocation.enum, ['stored', 'laundry', 'drying']);
+  assert.ok(/washed_wet/.test(removeSpec.summary));
+
+  // 3. Non-empty query returns the light summary shape for both domains.
+  const envQuery = await act({ type: 'set_environment', op: 'describe', query: 'bed' }, 'disc-env-query');
+  assert.equal(envQuery.ok, true);
+  assert.ok(envQuery.receipt.ops.length > 0);
+  for (const op of envQuery.receipt.ops) {
+    assert.equal(Object.hasOwn(op, 'parameters'), false, 'filtered query must return light summaries only');
+    assert.equal(Object.hasOwn(op, 'example'), false);
+  }
+  const wardrobeQuery = await act({ type: 'wardrobe', op: 'describe', query: 'shower' }, 'disc-wardrobe-query');
+  assert.equal(wardrobeQuery.ok, true);
+  assert.ok(wardrobeQuery.receipt.ops.some((o) => o.name === 'start_shower'));
+  assert.equal(Object.hasOwn(wardrobeQuery.receipt.ops[0], 'parameters'), false);
+
+  // 4. Unknown ops still answer 404 with availableOps covering the full list; wear_layer is an independent action type, not a wardrobe op.
+  const envUnknown = await act({ type: 'set_environment', op: 'describe', name: 'definitely_not_an_op' }, 'disc-env-404');
+  assert.equal(envUnknown.ok, false);
+  assert.equal(envUnknown.statusCode, 404);
+  for (const name of EXPECTED_ENV_OPS) {
+    assert.ok(envUnknown.receipt.availableOps.includes(name), `availableOps must include ${name}`);
+  }
+  const wardrobeUnknown = await act({ type: 'wardrobe', op: 'describe', name: 'wear_layer' }, 'disc-wear-layer-404');
+  assert.equal(wardrobeUnknown.ok, false);
+  assert.equal(wardrobeUnknown.statusCode, 404);
+  assert.equal(wardrobeUnknown.receipt.availableOps.includes('wear_layer'), false, 'wear_layer is an independent action type, not a wardrobe op');
+
+  // 5. Every describe call above is read-only: nothing enqueued, nothing mutated.
+  assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')).pendingActionIds, []);
+  assert.deepEqual(gateway.getState().parts.clothing.wardrobe, {});
+  assert.equal(gateway.getState().parts.climate.outdoor, null);
+  assert.equal(gateway.getState().parts.climate.indoor, null);
+});
