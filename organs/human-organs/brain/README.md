@@ -524,7 +524,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 | `sleepInertiaMm` | `mm` | 醒后睡眠惯性（昏沉）代理 0–100 mm，初值 `0`；按 20 min 半衰期消退，不是认知测验或实测困倦 |
 | `wakeEvent` | `1` | 同轮醒因 `'none' / 'natural' / 'action' / 'important' / 'startle' / 'speech'`，初值 `'none'`；只在轮初睡眠中脱离睡眠的当轮非 `'none'` |
 
-稳态与唤醒判据由共享模块 [`wake-evaluation.ts`](wake-evaluation.ts)（`settleSleepRound`）统一结算，`sleep.ts` 只在其上叠加睡眠惯性；`autonomic` / `reward` / `notify` / `hypothalamusEndocrine` 读同一判据，`heart/heart.ts` 持独立副本（一致性与保留分歧见文末对照注记）。动作处理、分期、恢复与自然醒（除 `sleep.dyspneaCrisisMm` 为 `policy` 外全部 `design`、`source: null`）：
+稳态与唤醒判据由共享模块 [`wake-evaluation.ts`](wake-evaluation.ts)（`settleSleepRound`）统一结算，`sleep.ts` 只在其上叠加睡眠惯性；`autonomic` / `reward` / `notify` / `hypothalamusEndocrine` 读同一判据，`heart/heart.ts` 持独立副本（一致性与保留分歧见文末对照注记）。动作处理、分期、恢复与自然醒的数值中，`sleep.*` 参数除 `sleep.dyspneaCrisisMm` 为 `policy` 外全部 `design`、`source: null`；危机与重要阈值另引用 `brainNotify.default.strong`（85 mm）与 `brainNotify.sleepImportantThresholdMm` / `deepSleepImportantThresholdMm`（92 / 95 mm）三项 `policy` 提醒策略值：
 
 ```text
 // 0. 惊醒判定（先于动作循环，无视同轮动作顺序，压过同轮 sleep 与 wake_up 的 reason）
@@ -536,8 +536,9 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 //    startle 严格 === true：truthy 非 true（1、'true'）只是普通 wake_up；挂在非 wake_up
 //      动作上被忽略；轮初已清醒时危机与 startle 都不触发惊醒（无惯性注入、heart 无交感下限）
 // 1. 动作循环（按 io.actions 先后顺序，后到覆盖先到；惊醒命中时整段跳过）
-//    'sleep'：置 sleeping = true、wakeEvent = 'none'；仅当轮初 !sleeping 时 sleepDurationMin = 0
-//      （已在睡不重置时长）
+//    'sleep'：置 sleeping = true、wakeEvent = 'none'；执行到该动作时若当前不处于睡眠
+//      （轮初清醒，或同轮已被 wake_up / 主动动作打断），sleepDurationMin 重置为 0；
+//      已在睡时重复 sleep 不重置时长
 //    'wake_up' 或主动动作（eat / drink / urinate / defecate / exercise / sex / orgasm /
 //      express_milk / breastfeed，与 heart.ts 副本逐项一致）：仅当 sleeping 时
 //      置 sleeping = false、sleepDurationMin = 0，wakeEvent = 'speech'
@@ -578,7 +579,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 - 注入只在轮初睡眠中脱离睡眠的当轮：`'natural'` → `15 mm`；`'startle'` → `25 mm`；其余醒因按轮初分期 `'deep'` → `65 mm`、`'light'` / `'rem'` → `40 mm`。优先级 `natural` > `startle` > 分期档——自然醒与惊醒不被深睡高惯性覆盖，惊醒因交感冲量压过睡意而残留低于普通打断。
 - 轮初清醒无注入：持续清醒按 `0.5^(dtMin / 20)` 指数消退；同轮入睡又被唤醒（`sleep` 后接 `wake_up` 或主动动作）同样只消退不注入。持续睡眠的轮次写 `0`。
 
-`sleep.ts` 的分期与唤醒全部为工程代理，不建真实脑电 PSG/EEG 波形与外源唤醒反射；它自身也不读 `brainNotify`——睡眠期间若出现 3 档或高危紧急体感，由 `brainNotify` 发出 `mode: 'wake'` 通知唤醒模型，由模型或用户显式提交 `wake_up`（或满足上述自然转醒条件时自动转醒）。`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
+`sleep.ts` 的分期与唤醒全部为工程代理，不建真实脑电 PSG/EEG 波形与外源唤醒反射。**转醒由共享判据自动结算，不以通知或显式 `wake_up` 为前提**：睡眠中紧急危机同轮直接惊醒（`wakeEvent: 'startle'`）、体感跨过抬高阈值（92/95 mm）同轮常规唤醒（`'important'`）、满足自然醒条件同轮转醒（`'natural'`），都不需要任何动作输入；`wake_up` 与主动动作只是额外的唤醒路径。`brainNotify` 只负责把已发生的转醒告知会话——非紧急脱离睡眠当轮强制 `mode: 'wake'` 告知已醒并集中补发 `sleepBacklog`，紧急危机按紧急通道发送 `mode: 'wake'` 并压制普通与重要两级暂存；未跨过睡眠抬高门槛的信号（例如深睡口渴 90 mm）不唤醒也不投递，只转入 `sleepBacklog` 待醒后补发。`sleep.ts` 自身不读 `brainNotify`；`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
 
 **与 `heart/heart.ts` 的睡眠契约对照（dsh-iax 钉桩，[`test/organs.wake-parity.test.mjs`](../../../test/organs.wake-parity.test.mjs)）：** `heart` 不 import 共享模块，持独立的动作扫描循环与危机判据副本。两侧已钉住一致：主动唤醒动作九项集合与同轮末尾覆盖顺序、危机数值边界（含严格小于的 `systolicMmHg < 78`）、严格布尔 `startle`、惊醒压过同轮 `sleep` 动作、惊醒当轮交感下限 `85 mm`（心率约 `141.4 bpm`，绕过 `autonomic` 的一轮滞后；非惊醒的同轮唤醒只回到清醒底盘 `70 bpm`）与睡眠心率底盘乘数（`light 0.86 / deep 0.78 / rem 0.94`）。明确保留的分歧（按 dsh-iax 选项 b 不对齐，测试锁定防漂移）：① 扩展感受 `urgent: true`——本侧任意有限强度即判紧急，`heart` 另要求 `intensityMm >= 65 mm`；② 扩展感受的 NSFW 可见性过滤只在本侧生效，`heart` 不过滤；③ `natural` / `important` 唤醒 `heart` 不参与判据——唤醒当轮仍按轮初睡眠底盘算心率，滞后一轮才回清醒底盘（`action` / `speech` / `startle` 唤醒无此滞后，两侧同轮一致）。
 

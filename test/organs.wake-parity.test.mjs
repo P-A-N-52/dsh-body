@@ -22,6 +22,11 @@ import {
 } from '../organs/human-organs/brain/wake-evaluation.ts';
 import { heartbeat as heartHeartbeat } from '../organs/human-organs/heart/heart.ts';
 import { heartbeat as sleepHeartbeat } from '../organs/human-organs/brain/sleep.ts';
+import {
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
+  setWorkerParameterConfig,
+} from '../lib/parameters.js';
 
 // 数值锚点（与 heart.parameters.json / sleep.parameters.json / notify.parameters.json 当前值对应）：
 // resting 70 bpm、deep 底盘 0.78、惊醒交感下限 85 mm、sympatheticDriveGain 0.012/mm。
@@ -43,6 +48,12 @@ function evalSignals(parts, actions = [], sleepStage = 'deep', nsfw = true) {
   });
 }
 
+// 不传显式 NSFW 选项，让评估回退到 worker 配置（getNsfwSexualSetting()/getNsfwLactationSetting()），
+// 与线上模块（sleep/autonomic/reward/notify/hypothalamusEndocrine）的运行路径一致。
+function evalSignalsWithDefaults(parts, actions = [], sleepStage = 'deep') {
+  return evaluateSleepWakeSignals(wakeIo(parts, actions), { sleepStage });
+}
+
 function settle(parts, actions = [], options = {}) {
   return settleSleepRound(wakeIo(parts, actions), {
     prevSleeping: true,
@@ -57,6 +68,8 @@ function settle(parts, actions = [], options = {}) {
 }
 
 function runHeart(parts = {}, actions = []) {
+  // heart.heartbeat 不消费 io.dt（心率/搏出量是按轮结算的速率读数，非积分量）；
+  // 本轮/下一轮的对照用同一份完整轮初快照（含 dt=60 的 sleep.ts 结算链）串联。
   let written;
   heartHeartbeat({
     read: (partId) => parts[partId],
@@ -87,17 +100,35 @@ function heartRound(parts = {}, actions = []) {
   }, actions).heartRatePerMin;
 }
 
-test('shared active waking action set: identical membership and identical behavioral wake intent', () => {
+test('shared active waking action set: identical membership and identical behavioral wake intent', async () => {
   assert.deepEqual([...ACTIVE_WAKING_ACTION_TYPES].sort(), [
     'breastfeed', 'defecate', 'drink', 'eat', 'exercise', 'express_milk', 'orgasm', 'sex', 'urinate',
   ]);
+
+  // 负例覆盖现有已注册动作全集：从三份主清单动态枚举各脚本声明的 actionTypes
+  // （orgasm 来自 NSFW 内容仓的 sexual-response，属九项正例；inject_fluid 是 Gateway
+  // 层注册的管理动作，不属任何器官脚本，单独补上）。凡今后新增注册动作都会自动进入
+  // 负例或暴露为正例缺口，heart 单侧把既有动作加入 ACTIVE_WAKING_ACTIONS 会立刻失败。
+  const registered = new Set(['inject_fluid']);
+  for (const manifestFile of ['body-modules.json', 'body-modules.female.json', 'body-modules.male.json']) {
+    const manifest = JSON.parse(readFileSync(new URL(`../${manifestFile}`, import.meta.url), 'utf8'));
+    for (const script of manifest.scripts) {
+      const mod = await import(`../${script.replace(/^\.\//, '')}`);
+      for (const type of mod.actionTypes ?? []) registered.add(type);
+    }
+  }
+  for (const expectedNegative of ['remove_layer', 'wardrobe', 'set_environment', 'inject_fluid', 'stop_exercise']) {
+    assert.ok(registered.has(expectedNegative), `${expectedNegative} must be registered (test harness assumption)`);
+  }
+  const wakeIntents = new Set(['wake_up', ...ACTIVE_WAKING_ACTION_TYPES]);
+  const negativeTypes = [...registered].filter((type) => !wakeIntents.has(type));
+  assert.ok(negativeTypes.length >= 4, 'the registered action inventory must yield real negative probes');
 
   const probeTypes = [
     ...ACTIVE_WAKING_ACTION_TYPES,
     'wake_up',
     'sleep',
-    'wear_layer',
-    'stop_exercise',
+    ...negativeTypes,
     'some_future_action',
   ];
   for (const type of probeTypes) {
@@ -111,6 +142,7 @@ test('shared active waking action set: identical membership and identical behavi
       assert.equal(hr, AWAKE_BASE_HR, `${type}: heart follows the same wake intent same round`);
     } else {
       assert.equal(signals.endsWithWakeAction, false, `${type}: no wake intent`);
+      assert.equal(signals.hasActiveWakingAction, false, `${type}: not an active waking action`);
       assert.equal(settled.sleeping, true, `${type}: sleep continues`);
       assert.equal(settled.wakeEvent, 'none', `${type}: no wake event`);
       assert.equal(hr, DEEP_SLEEP_HR, `${type}: heart stays on the deep-sleep baseline`);
@@ -300,18 +332,47 @@ test('documented divergence 1: urgent sensations below 65 mm startle the brain b
 });
 
 test('documented divergence 2: heart ignores NSFW visibility flags that wake-evaluation honors', () => {
-  // wake-evaluation 经 readExtensibleSensation 过滤 nsfw 感受（开关关闭时不可见，不紧急也不重要）；
-  // heart 的独立副本不做可见性过滤。两侧语义均保留。
+  // 在同一 worker 配置下对照两侧：两个类别开关都关闭时，wake-evaluation 经
+  // readExtensibleSensation 过滤 nsfw 感受（不紧急也不重要）；heart 的独立副本不读
+  // 任何 NSFW 配置、不做可见性过滤，两次都是 141.4 bpm。开关全部开启时两侧重新一致
+  // （脑可见即紧急、心率同轮拉升）。测试结束恢复未配置基线（null !== false 视为开启）。
   const nsfwUrgent = {
     interoception: { sensations: { pelvicThrob: { intensityMm: 90, urgent: true, nsfw: true } } },
   };
-  const filtered = evalSignals(nsfwUrgent, [], 'deep', false);
-  assert.equal(filtered.emergencyTriggered, false, 'nsfw-gated evaluation filters the sensation');
-  assert.equal(filtered.importantSleepTriggered, false);
-  assert.equal(
-    heartRound(nsfwUrgent), STARTLE_HR,
-    'heart reacts to the urgent high-intensity sensation regardless of the flag (documented divergence)',
-  );
+  const evalWithWorkerConfig = () => evalSignalsWithDefaults(nsfwUrgent);
+  try {
+    setWorkerParameterConfig({ nsfwSexual: false, nsfwLactation: false });
+    const filtered = evalWithWorkerConfig();
+    assert.equal(filtered.emergencyTriggered, false, 'both switches off: evaluation filters the sensation');
+    assert.equal(filtered.importantSleepTriggered, false);
+    assert.equal(settleSleepRound(
+      wakeIo(nsfwUrgent, []),
+      {
+        prevSleeping: true, sleepStage: 'deep', sleepPressureMm: 60, sleepDurationMin: 30,
+        pinealMelatoninRelative: 1.8, hasPineal: true, dtMin: 1,
+      },
+    ).wakeEvent, 'none', 'both switches off: no startle on the brain side');
+    assert.equal(
+      heartRound(nsfwUrgent), STARTLE_HR,
+      'both switches off: heart still reacts regardless of the flag (documented divergence)',
+    );
+
+    setWorkerParameterConfig({ nsfwSexual: true, nsfwLactation: true });
+    const visible = evalWithWorkerConfig();
+    assert.equal(visible.emergencyTriggered, true, 'both switches on: evaluation sees the urgent sensation');
+    assert.equal(
+      heartRound(nsfwUrgent), STARTLE_HR,
+      'both switches on: heart reacts identically (no behavioral difference across configurations)',
+    );
+  } finally {
+    setWorkerParameterConfig({});
+  }
+  assert.equal(getNsfwSexualSetting(), null, 'worker config restored to the unconfigured baseline');
+  assert.equal(getNsfwLactationSetting(), null);
+
+  // 显式 false/true 选项优先于 worker 配置（单元测试惯用路径），heart 不受影响。
+  assert.equal(evalSignals(nsfwUrgent, [], 'deep', false).emergencyTriggered, false);
+  assert.equal(evalSignals(nsfwUrgent, [], 'deep', true).emergencyTriggered, true);
 
   // 非 plain-object 或缺强度的条目两侧一致忽略。
   const malformed = { interoception: { sensations: { a: 'oops', b: { urgent: true }, c: null } } };
@@ -320,34 +381,78 @@ test('documented divergence 2: heart ignores NSFW visibility flags that wake-eva
 });
 
 test('documented divergence 3: natural and important wakes reach the heart one round later', () => {
-  // natural：脑在同轮压力恢复后判定转醒；heart 只读轮初快照，本轮仍按睡眠底盘计算，
-  // 下一轮读到 sleeping: false 才回到清醒底盘。时序差是轮初快照架构的既有语义。
-  const naturalSettle = settle(
-    {},
-    [],
-    { sleepStage: 'rem', sleepPressureMm: 8, sleepDurationMin: 359, pinealMelatoninRelative: 1 },
-  );
-  assert.equal(naturalSettle.sleeping, false);
-  assert.equal(naturalSettle.wakeEvent, 'natural');
-  assert.equal(
-    heartRound({ sleep: { sleeping: true, sleepStage: 'rem' } }),
-    70 * 0.94,
-    'heart still applies the REM baseline in the natural-wake round (documented one-round lag)',
-  );
-  const heartNextRound = runHeart({
-    sleep: { sleeping: false, sleepStage: 'awake' },
+  // 串联两轮真实结算：两模块共用同一份完整轮初快照与 dt=60，脑侧跑真实 sleep.ts，
+  // heart 读同一份轮初快照；第二轮 heart 读第一轮 sleep.ts 实际写出的结算结果。
+  // natural 链：轮初 rem 睡眠、压力 8、时长 359、褪黑素 1（昼夜路全部条件齐备）。
+  const naturalSleepState = {
+    sleeping: true, sleepPressureMm: 8, sleepDurationMin: 359, sleepStage: 'rem', sleepInertiaMm: 0, wakeEvent: 'none',
+  };
+  const naturalRoundStart = {
+    sleep: naturalSleepState,
+    pineal: { melatoninRelative: 1 },
     autonomic: { sympatheticMm: 0 },
-  }).heartRatePerMin;
-  assert.equal(heartNextRound, AWAKE_BASE_HR, 'heart catches up the round after');
+  };
+  const naturalSettled = runSleep(naturalSleepState, naturalRoundStart, [], 60);
+  assert.equal(naturalSettled.sleeping, false);
+  assert.equal(naturalSettled.wakeEvent, 'natural');
+  assert.equal(naturalSettled.sleepStage, 'awake');
+  assert.equal(naturalSettled.sleepInertiaMm, 15);
 
-  // important：脑跨过抬高阈值（浅睡/REM 92、深睡 95 mm）常规唤醒；heart 完全不读该判据，同样滞后一轮。
-  const importantSettle = settle({ interoception: { thirst: 96 } }, [], { sleepStage: 'light' });
-  assert.equal(importantSettle.sleeping, false);
-  assert.equal(importantSettle.wakeEvent, 'important');
+  // 同一份轮初快照下，heart 本轮仍按轮初 rem 底盘计算（不参与自然醒判据，滞后一轮）；
+  // 下一轮读到 sleep.ts 实际结算的 sleeping: false 才回清醒底盘 70。
   assert.equal(
-    heartRound({ interoception: { thirst: 96 }, sleep: { sleeping: true, sleepStage: 'light' } }),
+    runHeart(naturalRoundStart).heartRatePerMin,
+    70 * 0.94,
+    'heart applies the REM baseline in the natural-wake round (documented one-round lag)',
+  );
+  const naturalRound2 = { ...naturalRoundStart, sleep: naturalSettled };
+  assert.equal(
+    runHeart(naturalRound2).heartRatePerMin,
+    AWAKE_BASE_HR,
+    'heart catches up the round after, reading the actual settled state',
+  );
+
+  // important 链同样串联两轮：轮初浅睡、口渴 96 mm 跨过 92 mm 抬高阈值。
+  const importantSleepState = {
+    sleeping: true, sleepPressureMm: 50, sleepDurationMin: 30, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none',
+  };
+  const importantRoundStart = {
+    sleep: importantSleepState,
+    interoception: { thirst: 96 },
+    pineal: { melatoninRelative: 1.8 },
+    autonomic: { sympatheticMm: 0 },
+  };
+  const importantSettled = runSleep(importantSleepState, importantRoundStart, [], 60);
+  assert.equal(importantSettled.sleeping, false);
+  assert.equal(importantSettled.wakeEvent, 'important');
+  assert.equal(importantSettled.sleepInertiaMm, 40);
+  assert.equal(
+    runHeart(importantRoundStart).heartRatePerMin,
     70 * 0.86,
-    'heart still applies the light-sleep baseline in the important-wake round (documented one-round lag)',
+    'heart applies the light-sleep baseline in the important-wake round (documented one-round lag)',
+  );
+  const importantRound2 = { ...importantRoundStart, sleep: importantSettled };
+  assert.equal(
+    runHeart(importantRound2).heartRatePerMin,
+    AWAKE_BASE_HR,
+    'heart catches up the round after, reading the actual settled state',
+  );
+
+  // 对照：若 sleep 未醒（快照不满足唤醒条件），两轮心率都停留在睡眠底盘，链条不自欺。
+  const stayingAsleep = runSleep(importantSleepState, {
+    interoception: { thirst: 90 },
+    pineal: { melatoninRelative: 1.8 },
+    autonomic: { sympatheticMm: 0 },
+  }, [], 60);
+  assert.equal(stayingAsleep.sleeping, true, 'thirst 90 stays below the 92 mm sleep threshold');
+  assert.equal(stayingAsleep.wakeEvent, 'none');
+  assert.equal(
+    runHeart({
+      sleep: importantSleepState,
+      interoception: { thirst: 90 },
+      autonomic: { sympatheticMm: 0 },
+    }).heartRatePerMin,
+    70 * 0.86,
   );
 
   // important 的阈值按轮初分期（92/95）判定，而 awakening 动作与惊醒没有这条滞后（同轮一致）。
