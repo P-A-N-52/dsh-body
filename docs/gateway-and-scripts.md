@@ -36,7 +36,7 @@
 
 | 路径 | 负责什么 |
 | --- | --- |
-| [`index.js`](../index.js) | DSH 插件入口，负责串行化启动和卸载实例（支持无 `EADDRINUSE` 热重载）、注册工具、接收宿主事件、挂载可选开发态监听（`watch` / `DSH_BODY_WATCH=1`）并注入身体上下文。 |
+| [`index.js`](../index.js) | DSH 插件入口，负责串行化启动和卸载实例（宿主重载插件时协调关停、避免 `EADDRINUSE`）、注册工具、接收宿主事件、挂载可选开发态监听（`watch` / `DSH_BODY_WATCH=1`）并注入身体上下文。 |
 | [`openclaw/index.js`](../openclaw/index.js) · [`openclaw/plugin.js`](../openclaw/plugin.js) · [`openclaw/translator.js`](../openclaw/translator.js) · [`openclaw.plugin.json`](../openclaw.plugin.json) | OpenClaw 原生插件入口、服务生命周期、工具工厂、防梦游/提示词钩子、通知泵与基于 `runtime.llm.complete` 的动作翻译官。 |
 | [`multibody.js`](../multibody.js) | 读取多身体部署，生成每具身体的清单、存档和端口配置，解析会话路由并协调独占绑定。 |
 | [`tools.js`](../tools.js) | 定义宿主工具及参数，处理会话权限，把提交快照转成可查询的定性体感。 |
@@ -142,7 +142,7 @@ node tools/create-body.mjs docs/examples/body-create.example.json /path/to/new/b
 | 建档时，脚本列入 `optionalScripts` | 跳过缺失脚本，在命令结果的 `missingScripts` 中列出路径。今后装好该包需要用更新后的装配另行建档。 |
 | 启动一个已挂载该脚本的 v3 身体 | 启用该身体时会因缺少模块代码而启动失败，原存档保留。恢复包代码后可以从原档续跑，或用省略该模块的创建 JSON 建新档。 `nsfwSexual` 只控制类别门控，已挂载模块仍由启动流程加载。 |
 
-在插件配置或 `bodies.json` 的对应身体条目中指定新 `statePath`。可再设 `manifestPath: null` 要求该路径已经有 v3 存档，缺档时提示显式创建。既有 v1/v2 流程仍可指定外部清单运行。调整 v3 基础参数时改创建 JSON，再用新路径创建；原存档可以切回。多身体部署仍按原设置路由和绑定。
+在插件配置或 `bodies.json` 的对应身体条目中指定新 `statePath`。可再设 `manifestPath: null` 要求该路径已经有 v3 存档，缺档时提示显式创建。既有 v1/v2 流程仍可指定外部清单运行。调整 v3 基础参数时改创建 JSON，再用新路径创建；原存档可以切回。多身体部署仍按原设置路由和绑定。已接入管理面的宿主（DSH 与 Standalone direct）也可以不用命令行、改用在线 `createBody` 直接建档并挂载，两种路径的衔接见[前端观测与受控配置层](#前端观测与受控配置层当前实现)。
 
 状态、通知和翻译历史继续分别按事件和上限保存。恢复器官、参数及运行进度所需的数据都在主存档里。
 
@@ -835,7 +835,7 @@ try {
 - **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`bootTimeoutMs`（身体 Gateway 就绪超时毫秒数，正整数，默认 `30000`）、`notificationIntervalMs`（通知泵轮询间隔毫秒数，正整数，默认 `1000`；schema 约束 `>= 100`）、`promptInjectionMode` 及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
 - **`promptInjectionMode` 只认两个字面值**（见 [`openclaw/plugin.js`](../openclaw/plugin.js) 的 `before_prompt_build` 钩子）：缺省或任何其他取值（如 `system-prompt-owner`——它不是合法值）都静默回落为 `"prependContext"`。`"prependContext"`（默认）把静态认知准则与动态体感、NSFW/睡眠提示合并为同一段 `prependContext` 注入，`systemPrompt` 不被改动；`"systemContext"` 把认知准则单独经 `appendSystemContext` 注入，动态体感与提示仍走 `prependContext`（当会话未绑定身体或身体休眠/暂停时，两种模式下都只有认知准则，没有动态部分）。
 - **行为映射**：`api.registerService` 托管单体/多体 Gateway 启停；`api.registerTool` 复用 [`tools.js`](../tools.js) 暴露 3 个零数值工具并按 `sessionKey` 隔离；[`openclaw/translator.js`](../openclaw/translator.js) 通过 `api.runtime.llm.complete` 翻译自然语言动作描述并复用 [`action-translator.js`](../action-translator.js) 校验与历史存储；`before_prompt_build` 注入认知准则、动态体感与关键词性欲信号；`before_tool_call` 与 `llm_output` 实现睡眠防梦游自动唤醒（与 DSH 入口同型：`before_tool_call` 提交 `reason: 'action'`、`llm_output` 提交 `reason: 'speech'`，但豁免清单更窄——只豁免 `body_state`/`body_bind` 与 `body_act(sleep/wake_up)`，不含 `describe`/`inspect`/`kick_off_duvet`）；通知泵将 `context` 投递到 `runtime.system.enqueueSystemEvent`、将 `wake` 投递到 `runtime.system.enqueueSessionEvent`。
-- **按需观测**：插件默认仅启动回环 Gateway（如 `127.0.0.1:3210`），需要查看生理面板时可随时执行 `node tools/view-server.mjs --url http://127.0.0.1:3210` 只读挂载。
+- **按需观测**：插件默认仅启动回环 Gateway（如 `127.0.0.1:3210`），需要查看生理面板时可在**源码仓库**执行 `node tools/view-server.mjs --url http://127.0.0.1:3210` 只读挂载——同步导出的 OpenClaw 安装副本只含运行时文件，不含 `tools/` 与 `ui/`，该工具不可用；OpenClaw 下也不提供管理写入口，各宿主的管理面差异见[前端观测与受控配置层](#前端观测与受控配置层当前实现)。
 
 ### 前端观测与受控配置层（当前实现）
 
@@ -849,7 +849,7 @@ try {
   - **挂载与配置 / 部位 / 时间轴 / 流向**：通过 CSS `@container` 双视口自适应（1440px 宽屏主从分栏与四栏 SVG 拓扑 / 360px DSH 窄侧栏 2×4 体征卡与纵向折叠树、流向卡片）；「部位」按 `stock/signal` → `flux` → 可折叠 `meta` 分层（`meta`/时间戳不画趋势线）并显式标出 `[已卸载 · 冻结历史]`；自动轮询按 `fingerprint` 跳过无变化重绘并在表单编辑期避免打断输入。
   - 严格保留原始单位，增量日志缺基线时留空不反向回填，`catch-up` 跳变以虚线区分。
 - **DSH Web / Electron 面板（[`index.js`](../index.js) + [`lib/client.js`](../lib/client.js)）**：
-  - 服务端将 `readyEntries` 包装为 `createManagedBodyRegistry`（重启单个身体时自动同步动态 Facade、通知泵与 `agent/disposed` 清理），并通过嵌套条件注入 `ctx.inject(['connection', 'webServer'], ...)` 挂载 `/dsh-body` RPC（顶层 `inject` 保持 `['tools', 'agents']`，不影响 `headless`/`acp` profile），显式拒绝非 `owner` principal。
+  - 服务端将 `readyEntries` 包装为 `createManagedBodyRegistry`（重启单个身体时自动同步动态 Facade、通知泵与 `agent/disposed` 清理），并通过嵌套条件注入 `ctx.inject(['connection', 'webServer'], ...)` 挂载 `/dsh-body` RPC（顶层 `inject` 保持 `['tools', 'agents']`，不影响 `headless`/`acp` profile；宿主不提供这两个服务时安全跳过、不挂载管理面），显式拒绝非 `owner` principal。
   - 客户端产物 [`lib/client.js`](../lib/client.js) 由零依赖脚本 `npm run build:client`（[`tools/build-client.mjs`](../tools/build-client.mjs)）预构建生成，零 `prepare` 依赖；通过 `package.json` 的 `exports["./client"]` 与 `dsh.client` 接入 DSH 右侧边栏与会话顶栏快捷按钮。修改 `ui/` 后需重新执行 `npm run build:client`。
 - **Standalone 多身体观测与本地控制服务（[`tools/view-server.mjs`](../tools/view-server.mjs) + [`ui/standalone/`](../ui/standalone/)）**：
   - 默认采用 **Attach 只读 HTTP 代理模式**（`editable: false`，绝不触碰运行中身体的 `body-state.json`，避免双写竞争）：
@@ -859,6 +859,15 @@ try {
     node tools/view-server.mjs --state ~/.dsh/dsh-body/body-state.json --port 3310
     ```
   - 无宿主调试或需要本地配置/挂载管理时，可显式加 `--start` 启动受控 `direct` 模式（`node tools/view-server.mjs --start --state /tmp/.../body-state.json`）。
+- **管理面差异与受控重载入口**：
+  - **两组接口分层。** Gateway 回环 HTTP（`/actions`、`/bind` / `/unbind`、`/state`、`/health` 等，见第 1 节）是动作、绑定与只读查询接口；`validateBodyChange` / `updateBodyConfig` / `updateBodyAssembly` / `createBody` / `updateSessionRoutes` / `reloadBody` 是**管理端点**，不在 Gateway HTTP 上暴露，只能经各宿主的管理面调用统一 RPC 派发器，执行上文所述的停旧备份写回事务，不热改运行中 Worker、也不绕过动作队列；暂停（`active: false`）的身体同样可经管理面改配置后重启生效。
+  - **DSH 插件**的管理面是 owner-only `/dsh-body` RPC：经 `ctx.inject(['connection', 'webServer'], ...)` 条件挂载，`peer.principal.kind` 非 `owner` 一律拒绝，DSH Web / Electron 右侧边栏与顶栏按钮（`lib/client.js`）与该 RPC 是同一控制面。**宿主不提供 `connection` + `webServer` 服务时不挂载**，此时没有管理面，工具、通知泵等其余功能不受影响。
+  - **Standalone `tools/view-server.mjs`** 默认 **Attach 只读**（`editable: false`）：写端点一律 `403`（`dsh-body/read-only`），只经回环 HTTP 观测运行中身体，绝不触碰存档、无双写竞争；显式 `--start` 的 `direct` 模式自行启动身体并挂载控制面，经本机回环 `POST /rpc/<endpoint>` 开放全部管理端点，**无令牌鉴权**，仅靠回环监听与 Host/Origin 头校验，请勿转发到公网。
+  - **OpenClaw 插件不提供 DSH 专属管理面**：只注册工具与 Gateway HTTP，管理端点没有任何入口，开发态 `watch` 也不接入。调整 `active` / `nsfwSexual` / `nsfwLactation` 等按[暂停身体](#创建后按单一存档启动)的「停机改存档顶层」流程；建档用源码仓库的离线 `node tools/create-body.mjs`（见[OpenClaw 接入](#openclaw-原生插件接入当前实现)与本节末「离线建档与在线 `createBody` 相互衔接」）。
+  - **受控重载 `reloadBody` 与开发态 `watch`（仅 DSH 与 Standalone direct 可触发）。** 器官脚本与参数只在 Worker 启动时加载，运行中直接改文件对当前 Worker 无效，也不做原地热替换。`reloadBody` 先在**独立临时 Worker** 预检（失败则原身体继续运行、不中断），通过后停旧启新：传 `bodyId` 重载单具身体；不传（或 `all` / `reloadTopology: true`）重读 `bodies.json`，全量同步增删身体、端口与会话路由。**器官与共享库脚本**重载即重新 import，立即生效；**v3 存档参数默认保持建档时冻结的 `parameterFiles` 快照**，仅显式 `refreshParameters: true` 才备份重采磁盘参数文件（见[参数文件是只读输入](#参数文件是只读输入)）；旧清单流程的参数本来就在每次 Worker import 时读盘，重载自然生效。
+  - DSH 侧另有可选开发态文件监听：插件配置 `watch: true`（或对象形 `watch: { debounceMs, refreshParameters }`）或环境变量 `DSH_BODY_WATCH=1` 开启后，监听 `bodies.json`、清单文件、器官/启动脚本目录与同目录 `*.parameters.json`（脚本触及本仓时另加 `lib/`），防抖后自动调用 `reloadBody`；预检失败只告警，运行中的身体不中断。**严禁**把运行态 `body-state*.json` 加入监听（存档写盘会触发自激循环）；宿主侧插件自身代码不在监听范围内。
+  - **宿主插件代码的更新不属于受控重载。** `reloadBody` 与 `watch` 都不重载 `index.js`、`multibody.js`、`openclaw/` 等宿主层文件：DSH 下更新插件后是否需要重启宿主，由所用 DSH 版本的插件装载机制决定，本插件不作统一保证——插件已按 `pendingShutdowns` 串行协调自身关停，配合宿主热重载时避免端口占用冲突（`EADDRINUSE`），但不要求也无法保证所有版本免重启；OpenClaw 的同步安装副本自包含，更新插件需重新执行 `node tools/sync-openclaw-plugin.mjs` 后由 OpenClaw 按自身生命周期重载。
+  - **离线建档与在线 `createBody` 相互衔接。** 离线建档 `node tools/create-body.mjs`（见[创建后按单一存档启动](#创建后按单一存档启动)）在任意指定路径生成 v3 存档，需自行在插件配置或 `bodies.json` 指向它；管理端点 `createBody`（仅 DSH 管理面或 Standalone direct 可达）则在 `<主存档目录>/bodies/<bodyId>/body-state.json` 新建 v3 存档并**立即启动挂载**，同时写入 `bodies.json` 与可选会话路由。两条路径产出的都是 v3 存档：在线建档可用 `updateBodyAssembly` 继续调整挂载，离线建档可随时通过切换 `statePath` 启用。
 - **当前前端验收边界与后续暂缓项**：
   - **已实现并验证**：Gateway `/schema` & `/config` & `/actions`、多身体 `view-service`、`body-admin` 控制面（Dry-run、`.bak` 备份、v3 装配切换、冻结保留/清理、新建身体与路由更新、Attach 只读 403 阻断）、46 部位与异构非人脚本自描述渲染、`lib/client.js` DSH 槽位注册均已通过单元测试与真实 Gateway 联测（`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`），并在本地无头 Chrome 完成 1440×900 与 360×800 双视口零溢出/零报错验证。
   - **尚未验证 / 仍为 Phase 2 暂缓**：尚未在运行中的 DSH Web / Electron Desktop 容器页面内完成真机端到端交互联调；Phase 2 拖拽式器官节点/连线编辑器、`inject` 路径映射编辑、自动依赖补齐求解器、运行期无重启热插拔、第三方未受信任脚本文件浏览及 24h+ 长时程时序存储均仍处于暂缓状态。
