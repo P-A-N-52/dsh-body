@@ -64,7 +64,7 @@
       "promptInjectionMode": {
         "type": "string",
         "enum": ["prependContext", "systemContext"],
-        "description": "How cognition and bodily feelings are injected on before_prompt_build (default prependContext for system-prompt-owner compatibility)."
+        "description": "How cognition and bodily feelings are injected on before_prompt_build. \"prependContext\" (default) merges cognition guidelines and dynamic feelings into one prependContext block; \"systemContext\" places the cognition guidelines in appendSystemContext and keeps dynamic feelings in prependContext. Unknown values silently fall back to prependContext; only the two literals are valid."
       },
       "translator": {
         "type": "object",
