@@ -1,0 +1,513 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { stripControlSequences, displayWidth, truncateToWidth } from '../src/text-safe.js';
+import { createRendererRegistry } from '../src/renderers.js';
+import { renderEvaluatedPage } from '../src/page-render.js';
+import { evaluatePage } from '../src/projection.js';
+
+// 手工合成 checkpoint（镜像 T3 projection.test.mjs 形状），驱动真实 evaluatePage 求值后再渲染。
+// 渲染层不直接接触存档：测试刻意先 evaluatePage 再 renderEvaluatedPage，验证两层衔接。
+const checkpoint = {
+  schemaVersion: 2,
+  wallTimeMs: 1700000000000,
+  active: true,
+  boundSessionId: 'session-abc',
+  snapshot: {
+    simulatedSeconds: 3600,
+    parts: {
+      dragonWings: { fatigueMm: 42.35, folded: false, sensations: { left: ['warm'], right: ['numb'] } },
+      stomach: { contentsMassG: 0 },
+    },
+  },
+  pendingActionIds: ['act-1'],
+  actions: {
+    'act-1': { id: 'act-1', status: 'queued', type: 'eat', attempts: 0, effectiveAt: 60 },
+  },
+  activeBatch: null,
+  notifications: [
+    { kind: 'hunger', text: '有些饿了', atSimulatedSeconds: 3000 },
+  ],
+  zero: 0,
+  off: false,
+  nil: null,
+};
+
+function evaluate(items) {
+  return evaluatePage({ items }, checkpoint);
+}
+
+function render(items, { width = 60, hideInvisible = true, registry } = {}) {
+  return renderEvaluatedPage(evaluate(items), {
+    registry: registry ?? createRendererRegistry(),
+    width,
+    hideInvisible,
+  });
+}
+
+function assertWidthInvariant(lines, width) {
+  // 窄屏不横向溢出：每一行剥离控制序列后的显示宽度不得超过 width
+  for (const line of lines) {
+    assert.ok(displayWidth(stripControlSequences(line)) <= width, `行宽溢出: ${JSON.stringify(line)}`);
+  }
+}
+
+// ---------- stripControlSequences ----------
+
+test('stripControlSequences strips CSI, OSC and C0/C1 control characters', () => {
+  // 变异点：漏掉任一类序列，混入存档值/标签的终端控制注入就会原样到达终端
+  assert.equal(stripControlSequences('a\x1b[31mb\x1b]8;;x\x07c'), 'abc');
+  assert.equal(stripControlSequences('\x1b[1;31m红色\x1b[0m'), '红色');
+  assert.equal(stripControlSequences('x\x1b[?25ly'), 'xy');                       // 私有 CSI
+  assert.equal(stripControlSequences('pre\x1b]8;;http://evil\x1b\\link\x1b]8;;\x1b\\post'), 'prelinkpost'); // OSC 超链接 ST 终止
+  assert.equal(stripControlSequences('pre\x1b]0;unterminated'), 'pre');           // 未终止 OSC 吞到行尾
+  assert.equal(stripControlSequences('a\x00b\x07c\x1fd'), 'abcd');                // 裸 C0
+  assert.equal(stripControlSequences('a\x80b\x9fc'), 'abc');                      // 裸 C1
+  assert.equal(stripControlSequences('x\x1by'), 'x');                             // 两字节 ESC 序列（ECMA-48 终字节一并剥离）
+  assert.equal(stripControlSequences('x\x1b(B'), 'x');                            // 三字节 ESC 序列
+  assert.equal(stripControlSequences('x\x1b'), 'x');                              // 行尾孤立 ESC
+});
+
+test('stripControlSequences strips 8-bit C1 CSI/OSC sequences with their payloads', () => {
+  // 变异点：只剥 \x9b 单字符而留下参数字节时，剥离后文本里会残留 "31m" 之类的碎片
+  assert.equal(stripControlSequences('a\x9b31mb'), 'ab');                         // 8 位 CSI
+  assert.equal(stripControlSequences('a\x9d0;title\x07b'), 'ab');                 // 8 位 OSC
+  assert.equal(stripControlSequences('a\x9d0;unterminated'), 'a');                // 未终止 8 位 OSC
+});
+
+test('stripControlSequences preserves normal text including CJK and tabs-as-stripped', () => {
+  // 普通文本逐字保留；TAB 属 C0 一律剥离（输出整行化，不承担制表语义）
+  assert.equal(stripControlSequences('普通文本 abc 123'), '普通文本 abc 123');
+  assert.equal(stripControlSequences(''), '');
+  assert.equal(stripControlSequences('a\tb'), 'ab');
+});
+
+// ---------- displayWidth / truncateToWidth ----------
+
+test('displayWidth counts ASCII as 1 and wide/fullwidth characters as 2', () => {
+  // 变异点：宽字符按 1 计会让中文行在终端折行溢出；按码元（而非 UTF-16 单元）计
+  assert.equal(displayWidth('abc'), 3);
+  assert.equal(displayWidth('中文'), 4);
+  assert.equal(displayWidth('a中b'), 4);
+  assert.equal(displayWidth('，。！'), 6);                                        // 全角标点
+  assert.equal(displayWidth('ａｂｃ'), 6);                                        // 全角字母
+  assert.equal(displayWidth(''), 0);
+  assert.equal(displayWidth('🙂'), 2);                                            // 增补平面 emoji 按一个码元宽 2
+});
+
+test('truncateToWidth never exceeds width and never halves a wide character', () => {
+  // 变异点：按 UTF-16 单元截断会把宽字符切半；截断结果宽度必须 ≤ width
+  assert.equal(truncateToWidth('abc', 5), 'abc');                                 // 不足原样
+  assert.equal(truncateToWidth('abc', 3), 'abc');                                 // 恰好原样
+  assert.equal(truncateToWidth('abcd', 3), 'abc');
+  assert.equal(truncateToWidth('中文ab', 3), '中');                              // 截断按序累积：'文' 放不下即停止，不跳取 'a'
+  assert.equal(truncateToWidth('中ab', 3), '中a');                                // 宽 2 + 宽 1
+  assert.equal(truncateToWidth('中文ab', 2), '中');
+  assert.equal(truncateToWidth('中文ab', 1), '');                                 // 宽字符放不下不截半
+  assert.equal(truncateToWidth('abc', 0), '');
+  assert.equal(truncateToWidth('abc', -2), '');
+});
+
+// ---------- createRendererRegistry 与内置渲染器 ----------
+
+test('createRendererRegistry provides seven named renderers and independent instances', () => {
+  // 变异点：共享内部状态会让一个注册表的扩展污染另一个；按名解析是扩展验收场景的前提
+  const reg = createRendererRegistry();
+  assert.deepEqual(Object.keys(reg).sort(), ['badge', 'bar', 'list', 'number', 'raw', 'table', 'tree']);
+  assert.equal(typeof reg.number, 'function');
+  reg.custom = () => ['x'];
+  assert.equal('custom' in createRendererRegistry(), false);
+  assert.equal(reg.constructor, undefined);                                       // null 原型：原型链同名不冒充已注册渲染器
+});
+
+test('number renderer formats precision, unit and raw values honestly', () => {
+  const reg = createRendererRegistry();
+  assert.match(reg.number(3.456, { precision: 1, unit: 'mm' }, 40)[0], /3\.5\s*mm/);
+  assert.equal(reg.number(42, {}, 40)[0], '42');                                  // 未声明 precision 直显
+  assert.equal(reg.number(42, { precision: 0 }, 40)[0], '42');
+  assert.equal(reg.number(2.675, { precision: 2 }, 40)[0], '2.67');               // toFixed 二进制舍入事实
+  assert.equal(reg.number(0, {}, 40)[0], '0');                                    // 0 是正常值不是缺失
+  assert.equal(reg.number(1.5, { precision: 9999 }, 40)[0], '1.50000000000000000000'); // precision 钳制 20
+  assert.equal(reg.number(1.5, { precision: -99 }, 40)[0], '2');                  // 钳制下界 0（1.5→2 四舍五入事实）
+});
+
+test('number renderer rejects non-numbers and non-finite numbers', () => {
+  // 变异点：不适配类型若不抛错，page-render 无法触发 raw 降级；0/false/null 不能冒充缺失也不许静默格式化
+  const reg = createRendererRegistry();
+  assert.throws(() => reg.number('42', {}, 40));
+  assert.throws(() => reg.number(null, {}, 40));
+  assert.throws(() => reg.number(Number.NaN, {}, 40));
+  assert.throws(() => reg.number(Number.POSITIVE_INFINITY, {}, 40));
+  assert.doesNotThrow(() => reg.number(1.5, { precision: 9999 }, 40));            // 钳制防 toFixed RangeError
+});
+
+test('bar renderer normalizes by explicit range and stays within width', () => {
+  const reg = createRendererRegistry();
+  assert.deepEqual(reg.bar(50, { range: [0, 100] }, 20).length, 1);               // 按 range 归一化与单位无关
+  for (const [value, width] of [[50, 20], [0, 12], [100, 30], [-5, 10], [150, 8], [42.35, 60]]) {
+    const lines = reg.bar(value, { range: [0, 100], unit: 'mm' }, width);
+    assert.equal(lines.length, 1);
+    assertWidthInvariant(lines, width);
+  }
+  const half = reg.bar(50, { range: [0, 100] }, 20)[0];
+  assert.match(half, /[#-]{4,}/);                                                 // 条形本体存在
+  const idxFill = half.indexOf('#');
+  const idxEmpty = half.indexOf('-');
+  assert.ok(idxFill !== -1 && idxEmpty !== -1 && idxFill < idxEmpty, '半满条应先实后空');
+  assert.equal(reg.bar(50, { range: [0, 100] }, 20)[0].includes('█'), false);     // 纯 ASCII 无宽度歧义
+  assert.equal(reg.bar(0, { range: [0, 100] }, 20)[0].includes('#'), false);      // 0% 全空
+  assert.equal(reg.bar(100, { range: [0, 100] }, 20)[0].includes('-'), false);    // 100% 全满
+  assert.match(reg.bar(150, { range: [0, 100] }, 30)[0], /150/);                  // 超界数值如实显示
+  assert.equal(reg.bar(150, { range: [0, 100] }, 30)[0].includes('-'), false);    // 填充钳制满格
+  assert.equal(reg.bar(-5, { range: [0, 100] }, 30)[0].includes('#'), false);     // 填充钳制空格
+});
+
+test('bar renderer requires range and a finite numeric value', () => {
+  // 变异点：缺 range 或值非有限数字若静默猜测量纲，确定性降级契约失效
+  const reg = createRendererRegistry();
+  assert.throws(() => reg.bar(50, {}, 20));
+  assert.throws(() => reg.bar(50, { range: null }, 20));
+  assert.throws(() => reg.bar(50, { range: [0] }, 20));
+  assert.throws(() => reg.bar(50, { range: [100, 0] }, 20));
+  assert.throws(() => reg.bar(50, { range: [0, Number.POSITIVE_INFINITY] }, 20));
+  assert.throws(() => reg.bar('50', { range: [0, 100] }, 20));
+  assert.throws(() => reg.bar(Number.NaN, { range: [0, 100] }, 20));
+});
+
+test('badge renderer renders booleans and rejects other types', () => {
+  const reg = createRendererRegistry();
+  const truthy = reg.badge(true, {}, 40);
+  const falsy = reg.badge(false, {}, 40);
+  assert.equal(truthy.length, 1);
+  assert.equal(falsy.length, 1);
+  assert.notEqual(truthy[0], falsy[0]);                                           // 两态可区分
+  assert.equal(truthy[0].includes('开'), true);
+  assert.equal(falsy[0].includes('关'), true);
+  assert.throws(() => reg.badge(0, {}, 40));                                      // 0 不是布尔
+  assert.throws(() => reg.badge('true', {}, 40));
+  assert.throws(() => reg.badge(null, {}, 40));
+});
+
+test('list renderer renders arrays of primitives and rejects non-arrays', () => {
+  const reg = createRendererRegistry();
+  const line = reg.list(['act-1', 'act-2'], {}, 40)[0];
+  assert.match(line, /act-1/);
+  assert.match(line, /act-2/);
+  assert.equal(reg.list([], {}, 40).length, 1);                                   // 空数组单行占位
+  assertWidthInvariant(reg.list(['act-1', 'act-2'], {}, 6), 6);
+  assert.throws(() => reg.list('act-1', {}, 40));
+  assert.throws(() => reg.list({ 0: 'a' }, {}, 40));
+  assert.throws(() => reg.list([{}], {}, 40));                                    // 嵌套结构超出行内列表职责
+  assert.throws(() => reg.list([null], {}, 40));
+});
+
+test('table renderer distributes column widths and truncates overflow', () => {
+  // 变异点：列宽不按内容分配或超长不截断，窄屏表格横向溢出
+  const reg = createRendererRegistry();
+  const rows = [
+    { kind: 'hunger', text: '有些饿了' },
+    { kind: 'thirst', text: '口渴' },
+  ];
+  const lines = reg.table(rows, {}, 60);
+  assert.ok(lines.length >= 3, '表头行 + 两行数据');
+  assertWidthInvariant(lines, 60);
+  const head = lines.find((l) => l.includes('kind'));
+  assert.ok(head !== undefined && head.includes('text'), '表头含全部列名');
+  assert.ok(lines.some((l) => l.includes('hunger')));
+  const narrow = reg.table(rows, {}, 14);
+  assertWidthInvariant(narrow, 14);
+  for (const width of [4, 5, 9, 30]) {
+    assertWidthInvariant(reg.table(rows, {}, width), width);
+  }
+});
+
+test('table renderer renders plain objects as key-value rows', () => {
+  const reg = createRendererRegistry();
+  const lines = reg.table({ a: 1, bb: 2 }, {}, 60);
+  assertWidthInvariant(lines, 60);
+  assert.ok(lines.some((l) => l.includes('a') && l.includes('1')));
+  assert.ok(lines.some((l) => l.includes('bb') && l.includes('2')));
+  assert.throws(() => reg.table(42, {}, 60));
+  assert.throws(() => reg.table('str', {}, 60));
+  assert.throws(() => reg.table([1, 2], {}, 60));                                 // 原始值数组不适配表格
+});
+
+test('tree renderer expands nested structures and collapses when width is insufficient', () => {
+  // 变异点：宽度不足时不折叠计数摘要，深层结构撑爆窄屏
+  const reg = createRendererRegistry();
+  const value = { left: ['warm'], right: { deep: 1 } };
+  const wide = reg.tree(value, {}, 60);
+  assert.ok(wide.length >= 4, '递归展开多行');
+  assert.ok(wide.some((l) => l.includes('left')));
+  assert.ok(wide.some((l) => l.includes('warm')));
+  assert.ok(wide.some((l) => l.includes('deep')));
+  assertWidthInvariant(wide, 60);
+  const narrow = reg.tree({ aVeryLongKeyNameThatWontFit: { b: 1 } }, {}, 8);
+  assertWidthInvariant(narrow, 8);
+  assert.equal(narrow.some((l) => l.includes('aVeryLongKeyNameThatWontFit:')), false, '放不下的键名不展开');
+  assert.equal(narrow.length, 1, '宽度不足折叠为单行计数摘要');
+  assertWidthInvariant(reg.tree(value, {}, 5), 5);
+  assert.equal(reg.tree(42, {}, 60).length, 1);                                   // 原始叶子单行
+  assert.match(reg.tree(42, {}, 60)[0], /42/);
+});
+
+test('raw renderer serializes JSON truncated to width', () => {
+  const reg = createRendererRegistry();
+  assert.deepEqual(reg.raw(3.14, {}, 40), ['3.14']);
+  assert.deepEqual(reg.raw(null, {}, 40), ['null']);                              // null 是正常命中值
+  assert.deepEqual(reg.raw('x', {}, 40), ['"x"']);
+  const lines = reg.raw({ a: 1 }, {}, 40);
+  assert.ok(lines.length >= 3, 'pretty JSON 多行');
+  assert.equal(lines[0], '{');
+  assertWidthInvariant(reg.raw({ longKey: '长文本长文本长文本长文本' }, {}, 10), 10);
+});
+
+// ---------- renderEvaluatedPage ----------
+
+test('renderEvaluatedPage renders found, missing and error items with three distinct states', () => {
+  // 三态分明：found 走渲染器、missing 渲染未命中、error 只渲染错误行不回退整份 raw
+  const out = render([
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number' },
+    { pointer: '/absent', label: '不在册' },
+    { pointer: '/bad~2', label: '坏指针' },
+  ]);
+  assert.equal(out.errors.length, 0, '求值层 error 不重复记入渲染 errors（行内已渲染错误行）');
+  const text = out.lines.join('\n');
+  assert.match(text, /仿真秒/);
+  assert.match(text, /3600/);
+  assert.match(text, /不在册/);
+  assert.match(text, /未命中/);
+  assert.match(text, /坏指针/);
+  assert.match(text, /错误/);
+  // missing 行不含冒充值；error 行不含 raw JSON 片段
+  const missingLine = out.lines.find((l) => l.includes('未命中'));
+  assert.equal(missingLine.includes('null'), false);
+  assert.equal(missingLine.includes('0'), false);
+});
+
+test('renderEvaluatedPage preserves falsy hit values 0, false and null distinctly', () => {
+  // 变异点：0/false/null 若被当成缺失或空值跳过，三态契约在渲染层失守
+  const out = render([
+    { pointer: '/zero', label: '零值', renderer: 'number' },
+    { pointer: '/off', label: '开关', renderer: 'badge' },
+    { pointer: '/nil', label: '空值' },
+    { pointer: '/activeBatch', label: '批次' },
+  ]);
+  assert.equal(out.errors.length, 0);
+  const zeroLine = out.lines.find((l) => l.includes('零值'));
+  assert.match(zeroLine, /(^|[^0-9])0([^0-9]|$)/, 'number 0 照常渲染');
+  const offLine = out.lines.find((l) => l.includes('开关'));
+  assert.equal(offLine.includes('关'), true, 'badge false 照常渲染');
+  const nilLine = out.lines.find((l) => l.includes('空值'));
+  assert.match(nilLine, /null/, 'null 命中按 raw 直显，不是未命中');
+  assert.equal(nilLine.includes('未命中'), false);
+});
+
+test('renderEvaluatedPage degrades unknown renderer names to raw with one error entry', () => {
+  // 设计 §三④：renderer 名未知 → 该值 raw 直显并附错误徽记，同页其余条目不受影响
+  const reg = createRendererRegistry();
+  const out = render([
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '翼疲劳', renderer: 'sparkline' },
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number' },
+  ], { registry: reg });
+  const text = out.lines.join('\n');
+  assert.equal([/翼疲劳/.test(text), out.errors.length].join(), 'true,1');
+  assert.equal(out.errors[0].item, 0, '错误定位到 0 基声明下标');
+  assert.match(out.errors[0].message, /sparkline/);
+  assert.match(text, /42\.35/, 'raw 降级照常显示原值');
+  assert.match(text, /3600/, '其余条目正常渲染');
+  assertWidthInvariant(out.lines, 60);
+});
+
+test('renderEvaluatedPage resolves prototype-chain names as unknown renderers', () => {
+  // 变异点：用 in 或属性直接读注册表时 constructor/toString 会被误认为已注册渲染器
+  const out = render([
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'constructor' },
+    { pointer: '/zero', label: '零值', renderer: 'toString' },
+  ]);
+  assert.equal(out.errors.length, 2, '两个原型同名都按未知渲染器降级');
+  assert.ok(out.errors.every((e) => /constructor|toString/.test(e.message)));
+  const text = out.lines.join('\n');
+  assert.match(text, /3600/, 'raw 降级显示原值');
+});
+
+test('registered custom renderers take effect by name with zero changes to other layers', () => {
+  // 扩展验收场景 2：注册表新增渲染器按名引用即生效，其余层零改动
+  const reg = createRendererRegistry();
+  reg.sparkline = (value) => [`spark:${JSON.stringify(value)}`];
+  const evaluated = evaluate([
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'sparkline' },
+  ]);
+  const out = renderEvaluatedPage(evaluated, { registry: reg, width: 40, hideInvisible: false });
+  assert.match(out.lines.join('\n'), /^spark:/m);
+  assert.equal(out.errors.length, 0);
+  assert.match(out.lines.join('\n'), /spark:3600/, '原始值原样穿过自定义渲染器');
+});
+
+test('renderEvaluatedPage degrades missing range and type-mismatched values per item only', () => {
+  // bar 缺 range、number 收到非数字 → 确定性降级 raw 并记 error；单项失败不污染整页
+  const noRange = render([
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '翼疲劳', renderer: 'bar', unit: 'mm' },
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number' },
+  ]);
+  assert.equal(noRange.errors.length, 1);
+  assert.equal(noRange.errors[0].item, 0);
+  assert.match(noRange.lines.join('\n'), /42\.35/, '值照常 raw 直显');
+  assert.match(noRange.lines.join('\n'), /3600/, '同页其余条目不受影响');
+  const mismatch = render([
+    { pointer: '/boundSessionId', label: '会话', renderer: 'number' },
+  ]);
+  assert.equal(mismatch.errors.length, 1);
+  assert.match(mismatch.lines.join('\n'), /session-abc/, '非数字值 raw 直显');
+  assert.equal(
+    [noRange.errors.length, mismatch.errors.length].join(),
+    '1,1',
+  );
+});
+
+test('renderEvaluatedPage survives corrupt entries without throwing', () => {
+  // 损坏条目（非对象、缺 pointer）经 evaluatePage 三态为 error，渲染层只渲染错误行不炸整页
+  const out = render([
+    null,
+    { label: '无指针条目' },
+    { pointer: '/zero', label: '零值', renderer: 'number' },
+  ]);
+  assert.equal(out.lines.some((l) => l.includes('错误')), true);
+  assert.match(out.lines.join('\n'), /零值/);
+  const zeroLine = out.lines.find((l) => l.includes('零值'));
+  assert.match(zeroLine, /(^|[^0-9])0([^0-9]|$)/);
+});
+
+test('renderEvaluatedPage filters invisible items when hideInvisible is set', () => {
+  // visible:false 是否显示取决于 hideInvisible；求值照常（T3 契约），隐藏只是渲染层行为
+  const items = [
+    { pointer: '/zero', label: '隐藏项', renderer: 'number', visible: false },
+    { pointer: '/snapshot/simulatedSeconds', label: '可见项', renderer: 'number' },
+  ];
+  const hidden = render(items, { hideInvisible: true });
+  assert.equal(hidden.lines.some((l) => l.includes('隐藏项')), false);
+  assert.equal(hidden.lines.some((l) => l.includes('可见项')), true);
+  const shown = render(items, { hideInvisible: false });
+  assert.equal(shown.lines.some((l) => l.includes('隐藏项')), true);
+});
+
+test('renderEvaluatedPage groups by group and sorts stably by order then declaration order', () => {
+  // 决策速查 3：order 缺省 0，按 group 分组（无 group 入未命名组），组内与组序按 (order, 声明序) 稳定排序
+  const items = [
+    { pointer: '/zero', label: '甲', renderer: 'number', order: 5 },
+    { pointer: '/zero', label: '乙', renderer: 'number', group: 'g2', order: 1 },
+    { pointer: '/zero', label: '丙', renderer: 'number', group: 'g1' },
+    { pointer: '/zero', label: '丁', renderer: 'number', order: 2 },
+    { pointer: '/zero', label: '戊', renderer: 'number', group: 'g1', order: -1 },
+    { pointer: '/zero', label: '己', renderer: 'number', group: 'g2' },
+  ];
+  const out = render(items, { width: 80 });
+  const labelLines = out.lines.filter((l) => /[甲乙丙丁戊己]/.test(l));
+  const sequence = labelLines.map((l) => l.match(/[甲乙丙丁戊己]/)[0]).join('');
+  // 组序：g1(min order -1) → g2(min 0) → 未命名(min 2)；组内 (order,声明序)：
+  // g1 内 戊(-1) 先于 丙(0)；g2 内 己(缺省 0) 先于 乙(1)；未命名内 丁(2) 先于 甲(5)
+  assert.equal(sequence, '戊丙己乙丁甲');
+  assert.equal(out.errors.length, 0);
+});
+
+test('renderEvaluatedPage places the unnamed group by the same ordering rule', () => {
+  // 未命名组不固定置顶/置底：与命名组同规则按 (order, 声明序) 参与组序
+  const items = [
+    { pointer: '/zero', label: '晚组', renderer: 'number', group: 'late', order: 9 },
+    { pointer: '/zero', label: '早散', renderer: 'number', order: -3 },
+  ];
+  const out = render(items, { width: 80 });
+  const labelLines = out.lines.filter((l) => /晚组|早散/.test(l));
+  assert.equal(labelLines[0].includes('早散'), true);
+  assert.equal(labelLines[1].includes('晚组'), true);
+});
+
+test('renderEvaluatedPage strips control sequences from labels, values and group names', () => {
+  // §三④渲染安全：配置文本、存档快照值混入的 CSI/OSC 一律过滤后再输出
+  const evilCheckpoint = {
+    ...checkpoint,
+    evil: 'x\x1b[31my',
+  };
+  const evaluated = evaluatePage({
+    items: [
+      { pointer: '/evil', label: 'lab\x1b[31mel', renderer: 'raw' },
+      { pointer: '/evil', label: 'osc\x1b]8;;http://evil\x07link' },
+    ],
+  }, evilCheckpoint);
+  const out = renderEvaluatedPage(evaluated, { registry: createRendererRegistry(), width: 60, hideInvisible: false });
+  for (const line of out.lines) {
+    assert.equal(line.includes('\x1b'), false, `控制字符泄漏: ${JSON.stringify(line)}`);
+  }
+  const text = out.lines.join('\n');
+  assert.match(text, /label/, '剥离后标签可读部分保留');
+  assert.match(text, /osclink/, 'OSC 注入剥除后文本保留');
+});
+
+test('renderEvaluatedPage keeps every line within width even on narrow screens', () => {
+  // 窄屏不横向溢出：完整页面在极窄宽度下逐行受宽
+  const items = [
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '翼疲劳', renderer: 'bar', unit: 'mm', range: [0, 100], precision: 1, order: 1 },
+    { pointer: '/snapshot/parts/dragonWings/folded', label: '收翼', renderer: 'badge', order: 2 },
+    { pointer: '/snapshot/parts/dragonWings/sensations', label: '翼部感受', renderer: 'tree', order: 3 },
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number', order: 4 },
+    { pointer: '/pendingActionIds', label: '待结算动作', renderer: 'list', order: 5 },
+    { pointer: '/notifications', label: '通知', renderer: 'table', order: 6 },
+  ];
+  for (const width of [1, 2, 3, 8, 20, 40]) {
+    const out = render(items, { width, hideInvisible: false });
+    assertWidthInvariant(out.lines, width);
+    for (const line of out.lines) {
+      assert.equal(line.includes('\x1b'), false);
+    }
+  }
+});
+
+test('renderEvaluatedPage renders the design-doc wing-care page end to end without errors', () => {
+  // §三示例配置全链路：真实 evaluatePage → 渲染管线，翼疲劳 bar 按 range 归一化
+  const out = render([
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '翼疲劳', renderer: 'bar', unit: 'mm', range: [0, 100], precision: 1, order: 1 },
+    { pointer: '/snapshot/parts/dragonWings/folded', label: '收翼', renderer: 'badge', order: 2 },
+    { pointer: '/snapshot/parts/dragonWings/sensations', label: '翼部感受', renderer: 'tree', order: 3 },
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number', order: 4 },
+    { pointer: '/pendingActionIds', label: '待结算动作', renderer: 'list', order: 5 },
+  ], { width: 60 });
+  assert.equal(out.errors.length, 0);
+  const text = out.lines.join('\n');
+  for (const label of ['翼疲劳', '收翼', '翼部感受', '仿真秒', '待结算动作']) {
+    assert.equal(text.includes(label), true, `标签 ${label} 应出现在输出`);
+  }
+  assert.match(text, /42\.4/, 'precision 1 格式化');
+  assert.match(text, /mm/, 'unit 显示声明');
+  assert.match(text, /关/, 'folded:false 徽标');
+  assert.match(text, /warm/, 'tree 展开翼部感受');
+  assert.match(text, /3600/);
+  assert.match(text, /act-1/);
+  assertWidthInvariant(out.lines, 60);
+});
+
+test('renderEvaluatedPage passes label, unit, precision and range as display declarations only', () => {
+  // unit/precision/range 只影响格式化不改值：求值值与渲染解耦（precision 不改存档原值）
+  const evaluated = evaluate([
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '翼疲劳', renderer: 'number', precision: 0, unit: 'mm' },
+  ]);
+  assert.equal(evaluated.items[0].value, 42.35, '求值原值不受显示声明影响');
+  const out = renderEvaluatedPage(evaluated, { registry: createRendererRegistry(), width: 60, hideInvisible: false });
+  const line = out.lines.find((l) => l.includes('翼疲劳'));
+  assert.match(line, /42\s*mm/, 'precision 0 取整 + 单位后缀');
+  assert.equal(line.includes('42.35'), false, '显示精度生效于格式化层');
+});
+
+test('renderer exceptions degrade only that value and the page keeps rendering', () => {
+  // 单项失败不污染整页：自定义渲染器抛错同样确定性降级 raw + 记 error
+  const reg = createRendererRegistry();
+  reg.boom = () => { throw new Error('炸了'); };
+  const out = render([
+    { pointer: '/zero', label: '爆裂', renderer: 'boom' },
+    { pointer: '/snapshot/simulatedSeconds', label: '仿真秒', renderer: 'number' },
+  ], { registry: reg });
+  assert.equal(out.errors.length, 1);
+  assert.equal(out.errors[0].item, 0);
+  assert.match(out.errors[0].message, /boom/);
+  const text = out.lines.join('\n');
+  assert.match(text, /爆裂/);
+  assert.match(text, /3600/, '同页其余条目照常渲染');
+});
