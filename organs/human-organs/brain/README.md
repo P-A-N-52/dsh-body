@@ -520,34 +520,67 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 | `sleeping` | `1` | 布尔睡眠状态，初值 `false` |
 | `sleepPressureMm` | `mm` | Process S 睡眠压力代理 0–100 mm，初值 `0`；不是 EEG 慢波活动或实测困倦 |
 | `sleepDurationMin` | `min` | 本次连续睡眠分钟数，初值 `0`；清醒时归 `0` |
+| `sleepStage` | `1` | 工程睡眠分期 `'awake' / 'light' / 'deep' / 'rem'`，初值 `'awake'`；不是 PSG/EEG 分期 |
+| `sleepInertiaMm` | `mm` | 醒后睡眠惯性（昏沉）代理 0–100 mm，初值 `0`；按 20 min 半衰期消退，不是认知测验或实测困倦 |
+| `wakeEvent` | `1` | 同轮醒因 `'none' / 'natural' / 'action' / 'important' / 'startle' / 'speech'`，初值 `'none'`；只在轮初睡眠中脱离睡眠的当轮非 `'none'` |
 
-动作与稳态逻辑（全部为 `design`、`source: null`）：
+稳态与唤醒判据由共享模块 [`wake-evaluation.ts`](wake-evaluation.ts)（`settleSleepRound`）统一结算，`sleep.ts` 只在其上叠加睡眠惯性；`autonomic` / `reward` / `notify` / `hypothalamusEndocrine` 读同一判据，`heart/heart.ts` 持独立副本（一致性与保留分歧见文末对照注记）。动作处理、分期、恢复与自然醒（除 `sleep.dyspneaCrisisMm` 为 `policy` 外全部 `design`、`source: null`）：
 
 ```text
-// 1. 动作处理（按 io.actions 顺序）
-//    'sleep'：仅当当前 !sleeping 时置 sleeping = true, sleepDurationMin = 0（已在睡不重置时长）
-//    'wake_up'：置 sleeping = false, sleepDurationMin = 0
-//      可选载荷 reason（'speech'|'action'，缺省与非 'speech' 按 'action'）决定转醒时 wakeEvent 记 'speech' 还是 'action'；
-//      可选载荷 startle: true 仅在轮初睡眠中生效，惊醒判定先于同轮动作序列（压过同轮 sleep 与 reason），
-//      wakeEvent = 'startle'，清醒时携带被忽略；
-//      reason 仅由 wake-evaluation.ts 读取；startle 另由 heart/heart.ts 独立读取（惊醒当轮心率下限）；
-//      宿主内置生产者只有防梦游钩子（reason），startle 无任何内置生产者；两者不经翻译官，只能显式传参
-// 2. 步进更新（dtMin = max(0, io.dt / 60)）
-若 sleeping === true：
-  sleepDurationMin += dtMin
-  sleepPressureMm   = clamp(sleepPressureMm × 0.5^(dtMin / sleepRecoveryHalfTimeMin), 0, 100)
-  melatoninClear    = (pineal 未加载) || (pineal.melatoninRelative <= naturalWakeMelatoninCeilingRelative)
-  若 sleepPressureMm < naturalWakePressureThresholdMm
-     && sleepDurationMin >= naturalWakeMinDurationMin
-     && melatoninClear：
-    sleeping = false
-    sleepDurationMin = 0
-否则（sleeping === false）：
+// 0. 惊醒判定（先于动作循环，无视同轮动作顺序，压过同轮 sleep 与 wake_up 的 reason）
+//    轮初 sleeping === true 且（命中紧急危机 或 任一 wake_up 严格携带 startle: true）：
+//      sleeping = false, wakeEvent = 'startle'
+//    紧急危机判据：bladder.involuntaryVoidedMl > 0；dyspneaMm >= 90（policy）；
+//      blood.systolicMmHg < 78（严格小于）；hypoglycemiaMm / heatMm / coldMm >= 85
+//      （brainNotify.default.strong）；可见扩展感受 urgent: true（不看强度大小）
+//    startle 严格 === true：truthy 非 true（1、'true'）只是普通 wake_up；挂在非 wake_up
+//      动作上被忽略；轮初已清醒时危机与 startle 都不触发惊醒（无惯性注入、heart 无交感下限）
+// 1. 动作循环（按 io.actions 先后顺序，后到覆盖先到；惊醒命中时整段跳过）
+//    'sleep'：置 sleeping = true、wakeEvent = 'none'；仅当轮初 !sleeping 时 sleepDurationMin = 0
+//      （已在睡不重置时长）
+//    'wake_up' 或主动动作（eat / drink / urinate / defecate / exercise / sex / orgasm /
+//      express_milk / breastfeed，与 heart.ts 副本逐项一致）：仅当 sleeping 时
+//      置 sleeping = false、sleepDurationMin = 0，wakeEvent = 'speech'
+//      （wake_up 且 reason === 'speech'，缺省与其他取值按 'action'）否则 'action'；
+//      轮初清醒时整轮 wakeEvent 记 'none'。
+//      reason 仅由 wake-evaluation.ts 读取；startle 另由 heart/heart.ts 独立读取；
+//      宿主内置生产者只有防梦游钩子（reason），startle 无任何内置生产者；
+//      两者不经翻译官，只能显式传参
+// 2. 常规重要唤醒（动作循环之后）：仍在睡 && 末尾意图不是 'sleep' && 任一重要体感 >=
+//    抬高阈值（浅睡/REM 92 mm、深睡 95 mm，按轮初分期取档）：sleeping = false, wakeEvent = 'important'
+//    重要候选：尿意 / 口渴 / 饱满 / 饥饿 / 便意 / 口干 / 气促 / 心悸 / 低血糖 / 低钙 / 高钙 /
+//      热 / 冷 / 子宫痉挛 / 肌肉疲乏 / 汗湿 / 压力（+ NSFW 门控的胀奶 / 性唤起 / 性欲）与
+//      可见扩展感受强度；本轮 urinate / defecate 动作或已排空结果把尿意 / 便意候选按 0
+// 3. 步进更新（dtMin = max(0, io.dt / 60)；轮初压力 P 先 clamp 到 [0, 100]）
+若 sleeping === false：
   sleepDurationMin = 0
-  sleepPressureMm  = clamp(sleepPressureMm + wakePressureRateMmMin × dtMin, 0, 100)
+  sleepPressureMm  = clamp(P + 0.08 × dtMin, 0, 100)   // 惊醒/动作/重要唤醒当轮按清醒整轮累积
+  sleepStage       = 'awake'
+否则：
+  sleepDurationMin += dtMin
+  // 分期：90 min 周期，按本轮结束时刻时长取周期位置 pos = (sleepDurationMin mod 90) / 90；
+  //   高压档（轮初压力 >= 40 mm，或时长 < 240 min 且生物夜相）深睡占比 0.45，低占比档 0.2；
+  //   生物夜相判定：pineal 未加载，或轮初 melatoninRelative >= 0.8
+  //   （pineal 已加载但读数缺失/非有限按 0，即不算生物夜）：
+  //   pos < 0.15 → light；< 0.15 + 深睡占比 → deep；< 0.30 + 深睡占比 → light；其余 → rem
+  //   交感降级：算出 deep 且轮初 autonomic.sympatheticMm >= 35 mm 时本轮降为 light
+  // 恢复：半衰期 150 min 按本轮新分期加权（deep ×1.3 ≈ 115.4 min、rem ×0.9 ≈ 166.7 min、light ×1）：
+  sleepPressureMm  = clamp(P × 0.5^(dtMin × multiplier / 150), 0, 100)
+  // 自然醒（压力恢复之后判定，只在仍 sleeping 时）：
+  //   昼夜路：压力 < 10 && 时长 >= 360 min &&（pineal 未加载或 melatoninRelative <= 1.45）
+  //   饱睡路：压力 < 4 && 时长 >= 420 min（绕过褪黑素上限，午夜高褪黑素期仍可睡饱自醒）
+  //   命中：sleeping = false, wakeEvent = 'natural', sleepDurationMin = 0, sleepStage = 'awake'；
+  //         sleepPressureMm 保留恢复后余压（不归零也不叠加清醒累积，下一轮起再按 0.08 mm/min 累积）
 ```
 
-`sleep.ts` 不建真实脑电波形级的睡眠分期与外源唤醒反射（`sleepStage`/`sleepInertiaMm`/`wakeEvent` 均为 `design` 代理量）；它自身也不读 `brainNotify`——睡眠期间若出现 3 档或高危紧急体感，由 `brainNotify` 发出 `mode: 'wake'` 通知唤醒模型，由模型或用户显式提交 `wake_up`（或满足上述自然转醒条件时自动转醒）。`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
+睡眠惯性由 `sleep.ts` 在共享结算之上叠加，分级只看**轮初**分期而非本轮新分期：
+
+- 注入只在轮初睡眠中脱离睡眠的当轮：`'natural'` → `15 mm`；`'startle'` → `25 mm`；其余醒因按轮初分期 `'deep'` → `65 mm`、`'light'` / `'rem'` → `40 mm`。优先级 `natural` > `startle` > 分期档——自然醒与惊醒不被深睡高惯性覆盖，惊醒因交感冲量压过睡意而残留低于普通打断。
+- 轮初清醒无注入：持续清醒按 `0.5^(dtMin / 20)` 指数消退；同轮入睡又被唤醒（`sleep` 后接 `wake_up` 或主动动作）同样只消退不注入。持续睡眠的轮次写 `0`。
+
+`sleep.ts` 的分期与唤醒全部为工程代理，不建真实脑电 PSG/EEG 波形与外源唤醒反射；它自身也不读 `brainNotify`——睡眠期间若出现 3 档或高危紧急体感，由 `brainNotify` 发出 `mode: 'wake'` 通知唤醒模型，由模型或用户显式提交 `wake_up`（或满足上述自然转醒条件时自动转醒）。`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
+
+**与 `heart/heart.ts` 的睡眠契约对照（dsh-iax 钉桩，[`test/organs.wake-parity.test.mjs`](../../../test/organs.wake-parity.test.mjs)）：** `heart` 不 import 共享模块，持独立的动作扫描循环与危机判据副本。两侧已钉住一致：主动唤醒动作九项集合与同轮末尾覆盖顺序、危机数值边界（含严格小于的 `systolicMmHg < 78`）、严格布尔 `startle`、惊醒压过同轮 `sleep` 动作、惊醒当轮交感下限 `85 mm`（心率约 `141.4 bpm`，绕过 `autonomic` 的一轮滞后；非惊醒的同轮唤醒只回到清醒底盘 `70 bpm`）与睡眠心率底盘乘数（`light 0.86 / deep 0.78 / rem 0.94`）。明确保留的分歧（按 dsh-iax 选项 b 不对齐，测试锁定防漂移）：① 扩展感受 `urgent: true`——本侧任意有限强度即判紧急，`heart` 另要求 `intensityMm >= 65 mm`；② 扩展感受的 NSFW 可见性过滤只在本侧生效，`heart` 不过滤；③ `natural` / `important` 唤醒 `heart` 不参与判据——唤醒当轮仍按轮初睡眠底盘算心率，滞后一轮才回清醒底盘（`action` / `speech` / `startle` 唤醒无此滞后，两侧同轮一致）。
 
 ### `hypothalamusAdh`
 
@@ -819,7 +852,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ## 5. 调节方式
 
-`interoception` 汇聚来自胃、十二指肠、下丘脑、膀胱、子宫、乳腺、食管、结肠、性反应、血氧、肾上腺、松果体、睡眠节律、唾液腺、睾丸、体温调节、血钙、血糖、心率/血压、体力活动、皮肤与三分区肌糖原及非标扩展 `sensations` 的读数（`sweatDampMm`、`muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 从自身轮初状态接续）；`sleep` 维护清醒/睡眠双稳态与 Process S 睡眠压力，`sleep` 动作同时清零 `physicalActivity`；`hypothalamusThirst` 只读轮初体液缺水；`hypothalamusAdh` 读同一水量亏缺与轮初 `blood.bloodVolumeMl`；`thermoregulation` 读轮初氧耗、汗液、温湿度、衣层与设定点信号写核心温度；内分泌下丘脑与垂体脚本只读轮初快照和外周激素。以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
+`interoception` 汇聚来自胃、十二指肠、下丘脑、膀胱、子宫、乳腺、食管、结肠、性反应、血氧、肾上腺、松果体、睡眠节律、唾液腺、睾丸、体温调节、血钙、血糖、心率/血压、体力活动、皮肤与三分区肌糖原及非标扩展 `sensations` 的读数（`sweatDampMm`、`muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 从自身轮初状态接续）；`sleep` 维护清醒/睡眠双稳态、90 min 工程分期、Process S 睡眠压力、睡眠惯性与同轮醒因（`wakeEvent`），`sleep` 动作同时清零 `physicalActivity`；`hypothalamusThirst` 只读轮初体液缺水；`hypothalamusAdh` 读同一水量亏缺与轮初 `blood.bloodVolumeMl`；`thermoregulation` 读轮初氧耗、汗液、温湿度、衣层与设定点信号写核心温度；内分泌下丘脑与垂体脚本只读轮初快照和外周激素。以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
 
 - 恶心、腹胀、疼痛、过度饱满（撑感）等独立症状；`discomfort` 只是七个内置感受（含子宫痉挛、乳腺胀奶、食管呛咳）及非标扩展贡献超出 70 mm 舒适区后的最大强度代理，不是其中任何一项的独立测量或评分；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出字段也不触发 `brainNotify`；
 - 餐食成分（脂肪 / 蛋白 / 碳水比例）、黏度、能量密度、温度、碳酸与甜味剂；
@@ -880,7 +913,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 - **不是生理测量**：23 个 `interoception` 输出、3 个 `reward` 输出与 6 个 `sleep` 字段都是主观评分或工程代理，不能当作物理长度、神经放电、激素浓度、胃容积、膀胱压力、血气、血糖、PSG/EEG 分期或残余尿诊断。过充盈胀感（M49）与排空容量因子都是 `design` 工程代理：GLP-1/CCK 浓度不建模，胃容量硬上限截断与溢出拒绝不建模（胃体积可以超过任何参考量，只按容量因子减速排空）。
 - **通知不自动产生进食/饮水/排泄/入睡动作**：提醒只发纯定性体感文本；`drink` / `eat` / `urinate` / `defecate` / `sleep` / `wake_up` / `stop_exercise` 仍由会话通过 `body_act` 显式触发。
 - **尿意没有生理阈值**：`urinaryUrgency` 只按膀胱体积归一化，并在 410 mL 处饱和；65/85 mm 只是提醒 policy，不是排尿阈值；600 mL 非自主排空是工程兜底，发生时会发出一次漏尿 `wake` 感知文本。
-- **不适、血钙提醒与食管呛咳边界**：`discomfort` 只取各分量超出 70 mm 的最大值；`esophagus.chokingMm` 只留在 `discomfort` 第七路，不单独输出字段也不发通知；`hypocalcemiaMm` 与 `hypercalcemiaMm` 现已同步接入 `interoception`、`brainNotify`（作为第 16/17 项标准扩展体感，`>= 65 / 85 mm`，达标时 `mode: 'wake'`）、`wake-evaluation`（睡眠期超重要阈值触发 `wakeReason: 'important'`）与 `body_state`（`>= 85 mm` 均标为 `urgent`）。
+- **不适、血钙提醒与食管呛咳边界**：`discomfort` 只取各分量超出 70 mm 的最大值；`esophagus.chokingMm` 只留在 `discomfort` 第七路，不单独输出字段也不发通知；`hypocalcemiaMm` 与 `hypercalcemiaMm` 现已同步接入 `interoception`、`brainNotify`（作为第 16/17 项标准扩展体感，`>= 65 / 85 mm`，达标时 `mode: 'wake'`）、`wake-evaluation`（睡眠期超重要阈值触发 `wakeEvent: 'important'`）与 `body_state`（`>= 85 mm` 均标为 `urgent`）。
 - **没有餐时表与餐前预期**：不能按钟点预测下一餐；饥饿素现由胃脚本按空腹时长做工程上升，是 `design`。
 - **没有渗透压、EEG 实测或个体化**：两个下丘脑脚本不读血浆/尿渗透压或 RAAS；`sleep` 仅以 `light/deep/rem` 90 分钟工程周期与 20 min 睡眠惯性代理分期，不建真实脑电 PSG/EEG 波形；年龄、性别、BMI 与膀胱容量差异不自动进入脑内参数。
 
