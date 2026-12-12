@@ -121,7 +121,7 @@ export function listParameterCatalog() {
           unit: typeof item.unit === 'string' ? item.unit : '',
           status: typeof item.status === 'string' ? item.status : 'design',
           range: Array.isArray(item.range) && item.range.length === 2 ? item.range : null,
-          notes: typeof item.notes === 'string' ? item.notes : '',
+          notes: typeof item.note === 'string' ? item.note : '',
         });
       }
     } catch {
