@@ -14,7 +14,7 @@
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
 | `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态、原始潮湿时长与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json`，可选入门分组（`starter` / `feminine` / `all`）仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
 | `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
-| `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本（未配置 `moistureConfig` 时保持全 `0`） |
+| `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本。初值全零；汗液转移、皮肤蒸发与自然晾干等自动湿度流仅在配置 `moistureConfig` 后记账，未配置时这些自动项保持全 `0`；`wash`/`dry_garment`/`rinse_skin`/`wipe_skin`/`start_shower` 等显式动作的水量记账与配置无关、始终入账 |
 | `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |
 | `clothing.shower` | `wardrobe(start_shower/end_shower)` | `{ active: false, startedAtSimSec: null, endedAtSimSec: null, elapsedMin: 0, endReason: null, skinWet: false, wetZones: [] }` | 最小淋浴持续过程状态（仅室内、离床、清醒且已显式脱衣可开始；不设时长/倒计时/自动停止，经 `io.dt` 推进，`end_shower` 或合理打断只结算一次，擦干复用 `wipe_skin`） |
 

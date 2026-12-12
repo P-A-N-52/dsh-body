@@ -486,6 +486,15 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   for (const key of ['temperature2mC', 'relativeHumidity2mPct']) {
     assert.ok(Object.hasOwn(weatherObj.properties, key), `weather object schema missing ${key}`);
   }
+  // Schema must express the real contract: a complete temperature/RH pair is required either nested
+  // (weather, takes precedence) or flat — never an empty action. Legacy aliases are documented, and
+  // location precision distinguishes coordinates default from explicit city rounding.
+  assert.ok(Array.isArray(weatherSpec.receipt.parameters.anyOf), 'weather schema must require a complete pair in nested or flat form');
+  assert.deepEqual(weatherSpec.receipt.parameters.anyOf.map((b) => b.required), [['weather'], ['temperature2mC', 'relativeHumidity2mPct']]);
+  assert.ok(/平铺/.test(weatherSpec.receipt.parameters.description));
+  assert.ok(/airTemperatureC/.test(weatherSpec.receipt.parameters.description), 'legacy flat aliases must be disclosed');
+  assert.ok(/coordinates/.test(weatherObj.properties.location.description), 'location must disclose coordinates-precision default');
+  assert.ok(/resolution:"city"|resolution\s*:\s*'city'|resolution .city./.test(weatherObj.properties.location.description), 'location must disclose explicit city rounding');
 
   const clearSpec = await act({ type: 'set_environment', op: 'describe', name: 'clear_outdoor_weather' }, 'disc-clear');
   assert.equal(clearSpec.ok, true, 'clear_outdoor_weather must be discoverable (previously 404)');
@@ -526,6 +535,14 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.deepEqual(specByOp.wash.parameters.required, ['type', 'op', 'instanceId']);
   assert.deepEqual(specByOp.dry_garment.parameters.required, ['type', 'op', 'instanceId', 'evaporateG']);
   assert.equal(specByOp.configure_moisture.parameters.required.includes('config'), true);
+  // configure_moisture disclosure must not mislead callers into wrapping bare numbers in design objects:
+  // only the two drying/rain sub-objects carry status:"design"; the sweat pair must stay valid together; null clears.
+  const cfgDesc = specByOp.configure_moisture.parameters.properties.config.description;
+  assert.ok(/裸数值/.test(cfgDesc), 'config description must disclose bare-number form for proportion/rate fields');
+  assert.ok(/仅 dryingRatesGPerMin 与 outdoorRainCatchGPerMmPerMin/.test(cfgDesc), 'design-status marking must be scoped to exactly the two sub-objects');
+  assert.ok(!/均须/.test(cfgDesc), 'config description must not claim every field needs a design wrapper');
+  assert.ok(/成对有效/.test(cfgDesc), 'config description must disclose the coveredBodyAreaFraction+zoneWeights pairing requirement');
+  assert.ok(/null 清空/.test(cfgDesc), 'config description must disclose null clears the config');
 
   // dryingContext is consumable on remove/wash/move/hang/add whenever the target location is drying:
   // it MUST be disclosed on every one of them.
