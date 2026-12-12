@@ -9,9 +9,11 @@
  * - ops = setTitle/setLabel/setGroup/setVisible/setRenderer/setUnit/setPrecision/setRange/
  *   moveItem/removeItem/addItem(pointer)，非法值或越界下标当场拒绝返回 { ok:false, message }；
  *   可选声明键（title 与条目 label/group/visible/renderer/unit/precision/range）传 null 清除。
- * - moveItem(fromIndex, toIndex) 零基移动到目标位置：数组重排后若存在显式 order 键，
- *   全量按数组序重写 order，保证移动实际改变渲染顺序（分组排序 = order + 声明序，
- *   组内跨组都受此归一；编辑器不设 setOrder，order 值只能由移动归一表达）。
+ * - moveItem(fromIndex, toIndex) 零基声明序移动到目标位置：原位移动（from == to）完整
+ *   保留配置与预览；实际移动只在显式排序妨碍移动方向时，让被移那一项与目标位条目
+ *   同 rank（复制其 order 值，目标无 order 则删除被移项的该键），利用声明序打破平局，
+ *   其余条目与其 order 原值一律不碰；跨组移动对渲染是空操作，零改写（组归属只能经
+ *   setGroup 变更，moveItem 不自动改组）。
  * - validate(checkpoint?) 复用 validatePageConfig/evaluatePage：不传快照只查语法/结构
  *   （kind 'invalid'），传入则另对快照求值把「路径不存在」分列（kind 'missing'）；
  *   missing 只标注不否决，ok 仅由 invalid 决定（与 store 保存严格校验同口径）。
@@ -137,18 +139,47 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
     if (!isIndex(fromIndex, list.length) || !isIndex(toIndex, list.length)) {
       return fail(`移动下标越界：${fromIndex} → ${toIndex}（共 ${list.length} 条）`);
     }
+    if (fromIndex === toIndex) {
+      // 原位移动完整保留配置与预览，只做 dirty 记录（成功操作依简报置 dirty）。
+      return touch();
+    }
     const [moved] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, moved);
-    // 显式 order 键存在时按数组序归一，移动才实际改变渲染顺序
-    // （组内与组序均按 order + 声明序排序；order 缺省 0 的页不凭空写入该键）。
-    if (list.some((entry) => isRecord(entry) && Object.hasOwn(entry, 'order'))) {
-      list.forEach((entry, index) => {
-        if (isRecord(entry)) {
-          entry.order = index;
-        }
-      });
-    }
+    adjustMovedOrder(list, moved, toIndex, toIndex > fromIndex);
     return touch();
+  }
+
+  // order 缺省按 0 参与排序比较（与渲染层 orderOf 同口径），非有限/非数值不修复沿用 0。
+  function rankOf(entry) {
+    return typeof entry.order === 'number' && Number.isFinite(entry.order) ? entry.order : 0;
+  }
+
+  // 实际移动只在显式排序妨碍移动方向时调整被移那一项的 order：依移动方向与原目标
+  // 位置条目（移动后的紧邻项）比较，让它与目标同 rank，利用声明序打破平局。
+  // 目标无显式 order 时删除被移项的 order 键达成同 rank，无显式 order 的被移项
+  // 不凭空添加。跨组移动对渲染是空操作，不做任何改写。
+  // 其余条目与其 order 原值一律不碰（全量归一会翻转未触碰条目/整组的渲染顺序）。
+  function adjustMovedOrder(list, moved, index, forward) {
+    const neighbor = forward ? list[index - 1] : list[index + 1];
+    if (!isRecord(moved) || !isRecord(neighbor)) {
+      return;
+    }
+    const movedGroup = typeof moved.group === 'string' ? moved.group : null;
+    const neighborGroup = typeof neighbor.group === 'string' ? neighbor.group : null;
+    if (movedGroup !== neighborGroup) {
+      return; // 分组排序强制同组相邻，跨组移动是渲染空操作，零改写
+    }
+    const mine = rankOf(moved);
+    const theirs = rankOf(neighbor);
+    const obstructed = forward ? mine < theirs : mine > theirs;
+    if (!obstructed) {
+      return;
+    }
+    if (Object.hasOwn(neighbor, 'order')) {
+      moved.order = neighbor.order;
+    } else {
+      delete moved.order;
+    }
   }
 
   function removeItem(index) {

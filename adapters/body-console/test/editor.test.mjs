@@ -103,6 +103,11 @@ test('editor draft validation preview consistency and conflict retention', (t) =
   assert.equal(session.ops.setLabel(99, '越界').ok, false, '下标越界拒绝');
   assert.equal(session.isDirty(), false, '被拒绝的 op 不置 dirty');
 
+  // 收藏前先验证非法指针拒绝路径：草稿与 dirty 均不受影响
+  assert.equal(session.ops.addItem('/bad~2escape').ok, false, '非法转义指针拒绝');
+  assert.equal(session.ops.addItem(42).ok, false, '非字符串指针拒绝');
+  assert.equal(session.isDirty(), false, '被拒 addItem 不置 dirty');
+
   // 收藏 = 草稿加条目；未保存磁盘不变
   assert.equal(session.ops.addItem('/snapshot/parts/dragonWings/fatigueMm').ok, true);
   assert.equal(session.draft.items.length, beforeLen + 1);
@@ -274,9 +279,9 @@ test('copying a builtin page saves as new id without touching the builtin defini
   assert.equal(store.load('my-overview').page.title, '我的概览', '已存页不被覆盖');
 });
 
-test('moveItem repositions entries and normalizes explicit order so render order changes', (t) => {
-  // 变异点：只挪数组位置不归一显式 order 时，渲染仍按旧 order 排序——移动形同虚设；
-  // 无显式 order 的页凭空写入 order 键属于无谓改动
+test('moveItem repositions entries and changes render order with minimal order adjustment', (t) => {
+  // 变异点：只挪数组位置不做任何 order 调整时，显式 order 会压过移动意图——
+  // 渲染仍按旧 order 排序，移动形同虚设；无显式 order 的页凭空写入 order 键属于无谓改动
   const dir = fixtureDir(t);
   const store = createPageStore(dir);
   const ranked = {
@@ -293,14 +298,34 @@ test('moveItem repositions entries and normalizes explicit order so render order
   const before = session.preview(checkpoint, { registry, width: 40 });
   assert.ok(labelPosition(before, '甲') < labelPosition(before, '丙'), '移动前甲在丙前');
 
+  // 后移（向数组前部移动）：显式排序妨碍方向时，被移项与目标位条目同 rank，声明序打破平局
   assert.equal(session.ops.moveItem(2, 0).ok, true, '零基移动到目标位置');
   assert.deepEqual(session.draft.items.map((item) => item.label), ['丙', '甲', '乙']);
-  assert.deepEqual(session.draft.items.map((item) => item.order), [0, 1, 2], '显式 order 归一为数组序');
+  assert.equal(session.draft.items[0].order, 10, '被移项丙与目标位甲同 rank');
+  assert.equal(session.draft.items[1].order, 10, '未触碰条目甲的 order 原值保留');
+  assert.equal(session.draft.items[2].order, 20, '未触碰条目乙的 order 原值保留');
   const after = session.preview(checkpoint, { registry, width: 40 });
   assert.ok(
     labelPosition(after, '丙') < labelPosition(after, '甲') && labelPosition(after, '甲') < labelPosition(after, '乙'),
     '渲染顺序随移动实际改变',
   );
+
+  // 目标位无显式 order 时删除被移项 order 键达成同 rank（声明序打破平局）
+  const negative = {
+    title: '负序',
+    items: [
+      { pointer: '/active', label: '负', renderer: 'badge', order: -5 },
+      { pointer: '/active', label: '邻', renderer: 'badge' },
+    ],
+  };
+  seedValid(store, 'neg-order', negative);
+  const negSession = openSession(store, 'neg-order');
+  const negBefore = negSession.preview(checkpoint, { registry, width: 40 });
+  assert.ok(labelPosition(negBefore, '负') < labelPosition(negBefore, '邻'), '夹具前置：负 order 先渲染');
+  assert.equal(negSession.ops.moveItem(0, 1).ok, true);
+  assert.ok(!Object.hasOwn(negSession.draft.items[1], 'order'), '目标无显式 order 时删除被移项该键');
+  const negAfter = negSession.preview(checkpoint, { registry, width: 40 });
+  assert.ok(labelPosition(negAfter, '邻') < labelPosition(negAfter, '负'), '删除 order 后渲染顺序随移动颠倒');
 
   // 下标越界与非整数拒绝
   for (const [from, to] of [[-1, 0], [0, 3], [0, -1], [1.5, 0], [0, 'x']]) {
@@ -329,7 +354,7 @@ test('moveItem repositions entries and normalizes explicit order so render order
     '无 order 时数组序即渲染序',
   );
 
-  // 分组条目：同组内移动生效（分组排序 = order + 声明序，归一后组内按数组序）
+  // 分组条目：同组内移动生效（分组排序 = order + 声明序，调整后组内按数组序）
   const grouped = {
     title: '分组',
     items: [
@@ -345,6 +370,100 @@ test('moveItem repositions entries and normalizes explicit order so render order
   assert.equal(groupedSession.ops.moveItem(0, 1).ok, true);
   const groupedAfter = groupedSession.preview(checkpoint, { registry, width: 40 });
   assert.ok(labelPosition(groupedAfter, '组乙') < labelPosition(groupedAfter, '组甲'), '同组移动后渲染顺序实际颠倒');
+});
+
+test('moveItem in-place is config-preserving and real moves never reorder untouched entries or groups', (t) => {
+  // 变异点：全量归一 order 会让无操作移动改变页面外观、翻转未触碰条目乃至整组的
+  // 相对渲染顺序——编辑一个条目不得重写与它无关的显示声明
+  const dir = fixtureDir(t);
+  const store = createPageStore(dir);
+  const nonMonotonic = () => ({
+    title: '非单调',
+    items: [
+      { pointer: '/active', label: 'A', renderer: 'badge', order: 5 },
+      { pointer: '/active', label: 'B', renderer: 'badge' },
+      { pointer: '/active', label: 'C', renderer: 'badge' },
+    ],
+  });
+  seedValid(store, 'nonmono', nonMonotonic());
+
+  const position = (session) => {
+    const lines = session.preview(checkpoint, { registry, width: 40 });
+    const pos = {};
+    for (const [i, line] of lines.entries()) {
+      const match = line.match(/^(.+?)：/u);
+      if (match && !(match[1] in pos)) {
+        pos[match[1]] = i;
+      }
+    }
+    return pos;
+  };
+  const relativeOrder = (pos) => ['A', 'B', 'C'].sort((x, y) => pos[x] - pos[y]).join(',');
+
+  // 原位移动（from == to）：配置逐字节不变、预览逐行不变；成功操作依简报置 dirty
+  const inPlace = openSession(store, 'nonmono');
+  assert.equal(relativeOrder(position(inPlace)), 'B,C,A', '夹具前置：缺省 order 0 的 B/C 先于 order 5 的 A');
+  const snapshotBefore = JSON.stringify(inPlace.draft);
+  const linesBefore = inPlace.preview(checkpoint, { registry, width: 40 });
+  assert.equal(inPlace.ops.moveItem(1, 1).ok, true);
+  assert.equal(JSON.stringify(inPlace.draft), snapshotBefore, '原位移动完整保留配置');
+  assert.deepEqual(inPlace.preview(checkpoint, { registry, width: 40 }), linesBefore, '原位移动预览逐行不变');
+  assert.equal(inPlace.isDirty(), true, '成功操作依简报置 dirty');
+  assert.deepEqual(position(inPlace), position(openSession(store, 'nonmono')), '原位移动渲染序不变');
+
+  // 真实移动 B 到最前：B 本已渲染最前，未触碰的 C 与 A 相对序不得翻转
+  const moved = openSession(store, 'nonmono');
+  assert.equal(moved.ops.moveItem(1, 0).ok, true);
+  assert.deepEqual(moved.draft.items.map((item) => item.label), ['B', 'A', 'C'], '声明序移至目标位置');
+  assert.equal(relativeOrder(position(moved)), 'B,C,A', '未触碰条目相对渲染序不翻转');
+  assert.equal(moved.draft.items[1].order, 5, '未触碰条目 A 的 order 原值保留');
+  assert.ok(!Object.hasOwn(moved.draft.items[0], 'order'), '被移项 B 无 order 键不凭空添加');
+  assert.ok(!Object.hasOwn(moved.draft.items[2], 'order'), '未触碰条目 C 保持无 order 键');
+
+  // 显式排序不妨碍方向时不做任何改写：A(order 5) 前移本就渲染最后，数组位置移动渲染不变
+  const visualVacuous = openSession(store, 'nonmono');
+  assert.equal(visualVacuous.ops.moveItem(0, 2).ok, true);
+  assert.ok(!Object.hasOwn(visualVacuous.draft.items[0], 'order') && !Object.hasOwn(visualVacuous.draft.items[1], 'order'), '未触碰条目不凭空添加 order');
+  assert.equal(visualVacuous.draft.items[2].order, 5, '被移项 A 的 order 原值保留');
+  assert.equal(relativeOrder(position(visualVacuous)), 'B,C,A', '显式 order 主导时渲染不随数组移动变化（声明事实）');
+
+  // 组序保真：无操作移动不翻转与本次移动无关的整组顺序
+  const grouped = () => ({
+    title: '组序',
+    items: [
+      { pointer: '/active', label: 'X1', renderer: 'badge', group: 'x', order: 5 },
+      { pointer: '/active', label: 'Y1', renderer: 'badge', group: 'y', order: 1 },
+      { pointer: '/active', label: 'X2', renderer: 'badge', group: 'x', order: 6 },
+    ],
+  });
+  seedValid(store, 'groups', grouped());
+  const groupSession = openSession(store, 'groups');
+  const groupPos = position(groupSession);
+  assert.ok(groupPos.Y1 < groupPos.X1, '夹具前置：y 组（order 1）先于 x 组');
+  const groupSnapshot = JSON.stringify(groupSession.draft);
+  assert.equal(groupSession.ops.moveItem(2, 2).ok, true);
+  assert.equal(JSON.stringify(groupSession.draft), groupSnapshot, '组内原位移动完整保留配置');
+  assert.deepEqual(position(groupSession), groupPos, '整组相对顺序保持');
+
+  // 跨组移动语义上是空操作：渲染逐行不变、组归属不自动改、其他组相对顺序保持
+  const crossGrouped = {
+    title: '跨组',
+    items: [
+      { pointer: '/active', label: 'X1', renderer: 'badge', group: 'x', order: 5 },
+      { pointer: '/active', label: 'Y1', renderer: 'badge', group: 'y', order: 1 },
+    ],
+  };
+  seedValid(store, 'cross-groups', crossGrouped);
+  const crossSession = openSession(store, 'cross-groups');
+  const crossLinesBefore = crossSession.preview(checkpoint, { registry, width: 40 });
+  assert.equal(crossSession.ops.moveItem(0, 1).ok, true);
+  assert.deepEqual(crossSession.draft.items.map((item) => item.label), ['Y1', 'X1'], '数组声明序照常移动');
+  assert.equal(crossSession.draft.items[1].group, 'x', '被移项组归属保留不自动改组');
+  assert.deepEqual(
+    crossSession.preview(checkpoint, { registry, width: 40 }),
+    crossLinesBefore,
+    '跨组移动渲染逐行不变（组归属不变故为空操作）',
+  );
 });
 
 test('ops validate values immediately and preserve unknown configuration keys', (t) => {
