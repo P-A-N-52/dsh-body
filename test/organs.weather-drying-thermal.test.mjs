@@ -566,6 +566,357 @@ test('mid-drying restart and offline recorded-weather replay are bit-for-bit rep
   assert.ok(fullWaterConservation(rep1.clothing).rinseAbsErrorG < 1e-9);
 });
 
+test('clear_outdoor_weather restores indoor climate while hanging garments keep their drying context, and remove/remove_layer honor explicit drying targetLocation+dryingContext', async (t) => {
+  const { gateway } = await startFullBody(t);
+
+  // Setup: warm rainy outdoor weather, stable indoor room, and outdoor-sheltered drying garment.
+  const rainySnap = createRecordedWeatherSnapshot({
+    temperature2mC: 10,
+    relativeHumidity2mPct: 95,
+    windSpeed10mMs: 8,
+    precipitationMm: 4,
+    source: 'recorded_snapshot',
+  });
+  for (const act of [
+    { id: 'seed', type: 'wardrobe', op: 'seed_starter' },
+    { id: 'room', type: 'set_environment', op: 'set_indoor', airTemperatureC: 22, relativeHumidityPct: 45 },
+    toOutdoorWeatherAction(rainySnap, { id: 'wx-in' }),
+    {
+      id: 'cfg-dry',
+      type: 'wardrobe',
+      op: 'configure_moisture',
+      config: {
+        dryingRatesGPerMin: { status: 'design', outdoor_sheltered: { cotton_tshirt_raccuglia2018: 4 } },
+        garmentEvaporationRateGPerMin: { cotton_tshirt_raccuglia2018: 1 },
+      },
+    },
+    // wash defaults wet laundry to location drying; explicit dryingContext: outdoor_sheltered is honored.
+    { id: 'wash-c', type: 'wardrobe', op: 'wash', instanceId: 'starter-cotton-tshirt', rinseWaterG: 20, dryingContext: 'outdoor_sheltered' },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+
+  let state = gateway.getState();
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].location, 'drying');
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingContext, 'outdoor_sheltered');
+
+  // Body outside in the rain: active climate mirrors outdoor snapshot.
+  assert.equal(gateway.submitAction({ id: 'go-out', type: 'set_environment', op: 'set_exposure', environment: 'outdoor_exposed' }).statusCode, 202);
+  await gateway.tick();
+  state = gateway.getState();
+  assert.equal(state.parts.climate.airTemperatureC, 10);
+  assert.equal(state.parts.climate.exposure.environment, 'outdoor_exposed');
+  assert.equal(state.parts.climate.exposure.rainSheltered, null);
+
+  // clear_outdoor_weather: outdoor snapshot gone, active climate restores indoor room values,
+  // and the garment's recorded drying context is NOT rewritten by the weather change.
+  // Tick accounting so far: wash tick -> 20 g (drying pass precedes actions); go-out tick -> 16 g (sheltered 4 g/min).
+  assert.equal(gateway.submitAction({ id: 'wx-clear', type: 'set_environment', op: 'clear_outdoor_weather' }).statusCode, 202);
+  await gateway.tick();
+  state = gateway.getState();
+  assert.equal(state.parts.climate.outdoor, null);
+  assert.equal(state.parts.climate.airTemperatureC, 22);
+  assert.equal(state.parts.climate.relativeHumidityPct, 45);
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingContext, 'outdoor_sheltered');
+  // Round-start snapshot lag: clothing reads the PRE-clear climate on this round, so one last sheltered
+  // deduction (16 -> 12 g) and explicit_design_rate are expected HERE — this is pipeline ordering,
+  // not the generic fallback rate applying without weather.
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate', 'pre-clear round-start snapshot still applies for exactly this one round');
+  const cottonAfterClear = summarizeGarmentInstance(state.parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonAfterClear.totalRinseG - 12) < 1e-9, `one lagged sheltered deduction should leave exactly 12 g, got ${cottonAfterClear.totalRinseG}`);
+
+  // Next tick: the cleared snapshot reaches clothing. Both the context rate AND the generic
+  // garmentEvaporationRateGPerMin fallback are environment-gated (envKnown false for outdoor contexts
+  // without valid weather), so water must NOT keep evaporating and status must fall to uncalibrated_unknown.
+  await gateway.tick();
+  state = gateway.getState();
+  const cottonAfterLag = summarizeGarmentInstance(state.parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonAfterLag.totalRinseG - 12) < 1e-9, `no drying without valid outdoor weather even with a generic fallback rate configured, got ${cottonAfterLag.totalRinseG}`);
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'uncalibrated_unknown');
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].dryingContext, 'outdoor_sheltered', 'drying context is never rewritten by weather changes');
+  assert.equal(state.parts.clothing.wardrobe['starter-cotton-tshirt'].location, 'drying');
+
+  // wardrobe(remove) with explicit targetLocation=drying + dryingContext=indoor.
+  assert.equal(gateway.submitAction({ id: 'wear-poly', type: 'wardrobe', op: 'wear', instanceId: 'starter-polyester-shirt' }).statusCode, 202);
+  assert.equal(gateway.submitAction({ id: 'wear-hoodie', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.submitAction({
+    id: 'rm-poly',
+    type: 'wardrobe',
+    op: 'remove',
+    instanceId: 'starter-polyester-shirt',
+    targetLocation: 'drying',
+    dryingContext: 'indoor',
+  }).statusCode, 202);
+  // Independent remove_layer action type honors the same instanceId/targetLocation/dryingContext payload.
+  assert.equal(gateway.submitAction({
+    id: 'rm-hoodie',
+    type: 'remove_layer',
+    instanceId: 'starter-hoodie',
+    targetLocation: 'drying',
+    dryingContext: 'outdoor_exposed',
+  }).statusCode, 202);
+  await gateway.tick();
+
+  state = gateway.getState();
+  const poly = state.parts.clothing.wardrobe['starter-polyester-shirt'];
+  assert.equal(poly.location, 'drying');
+  assert.equal(poly.dryingContext, 'indoor');
+  const hoodie = state.parts.clothing.wardrobe['starter-hoodie'];
+  assert.equal(hoodie.location, 'drying');
+  assert.equal(hoodie.dryingContext, 'outdoor_exposed');
+
+  // Invalid dryingContext sanitizes to null (never coerced into a fabricated context).
+  assert.equal(gateway.submitAction({ id: 'wear-blend', type: 'wardrobe', op: 'wear', instanceId: 'starter-blend-long-sleeve' }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.submitAction({
+    id: 'rm-blend',
+    type: 'remove_layer',
+    instanceId: 'starter-blend-long-sleeve',
+    targetLocation: 'drying',
+    dryingContext: 'balcony',
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-blend-long-sleeve'].location, 'drying');
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-blend-long-sleeve'].dryingContext, null);
+});
+
+test('weather action requires a complete pair in nested or flat form, location precision follows resolution, configure_moisture bare-number contract, and explicit wash/dry ledger writes are config-independent', async (t) => {
+  const { gateway } = await startFullBody(t);
+
+  // --- Finding 3: set_outdoor_weather without any pair, or with only half a pair, is silently ineffective (202 but no state).
+  for (const act of [
+    { id: 'wx-empty', type: 'set_environment', op: 'set_outdoor_weather' },
+    { id: 'wx-half', type: 'set_environment', op: 'set_outdoor_weather', temperature2mC: 5 },
+    { id: 'wx-half-nested', type: 'set_environment', op: 'set_outdoor_weather', weather: { relativeHumidity2mPct: 70 } },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.climate.outdoor, null, 'missing or half temperature/RH pair must never fabricate outdoor weather');
+
+  // Flat form (no nested weather object) works with the canonical field names.
+  assert.equal(gateway.submitAction({
+    id: 'wx-flat',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: 6,
+    relativeHumidity2mPct: 55,
+    precipitationMm: 0,
+  }).statusCode, 202);
+  await gateway.tick();
+  let outdoor = gateway.getState().parts.climate.outdoor;
+  assert.equal(outdoor.temperature2mC, 6);
+  assert.equal(outdoor.relativeHumidity2mPct, 55);
+
+  // Flat form also accepts the legacy airTemperatureC/relativeHumidityPct aliases.
+  assert.equal(gateway.submitAction({
+    id: 'wx-alias',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    airTemperatureC: 7.5,
+    relativeHumidityPct: 60,
+  }).statusCode, 202);
+  await gateway.tick();
+  outdoor = gateway.getState().parts.climate.outdoor;
+  assert.equal(outdoor.temperature2mC, 7.5, 'flat legacy aliases map onto canonical 2m fields');
+  assert.equal(outdoor.relativeHumidity2mPct, 60);
+
+  // Nested weather object takes precedence over flat fields in the same action — even when the flat
+  // values are invalid (they are shadowed and never validated by the consumer).
+  assert.equal(gateway.submitAction({
+    id: 'wx-precedence',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: 'hot',
+    relativeHumidity2mPct: 101,
+    weather: { temperature2mC: 8, relativeHumidity2mPct: 70 },
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.climate.outdoor.temperature2mC, 8, 'nested weather must win over flat fields');
+  assert.equal(gateway.getState().parts.climate.outdoor.relativeHumidity2mPct, 70);
+
+  // Mixed canonical/alias shapes are legal within one data source; nested non-empty weather missing
+  // half its pair can NOT be completed by flat fields (the nested object is the sole data source);
+  // weather:null explicitly falls back to flat fields.
+  const shapeCases = [
+    { id: 'wx-mixed', payload: { temperature2mC: 9, relativeHumidityPct: 61 }, expectTemp: 9, expectRh: 61 },
+    { id: 'wx-nested-alias', payload: { weather: { airTemperatureC: 10, relativeHumidity2mPct: 62 } }, expectTemp: 10, expectRh: 62 },
+    { id: 'wx-null-flat', payload: { weather: null, temperature2mC: 11, relativeHumidity2mPct: 63 }, expectTemp: 11, expectRh: 63 },
+  ];
+  for (const { id, payload, expectTemp, expectRh } of shapeCases) {
+    assert.equal(gateway.submitAction({ id, type: 'set_environment', op: 'set_outdoor_weather', ...payload }).statusCode, 202);
+    await gateway.tick();
+    const out = gateway.getState().parts.climate.outdoor;
+    assert.equal(out.temperature2mC, expectTemp, `${id} temperature`);
+    assert.equal(out.relativeHumidity2mPct, expectRh, `${id} humidity`);
+  }
+  // Negative shapes: nested object missing half the pair invalidates the whole action even with a valid flat pair present.
+  for (const act of [
+    { id: 'wx-half-nested-shadow', type: 'set_environment', op: 'set_outdoor_weather', weather: { temperature2mC: 12 }, temperature2mC: 20, relativeHumidity2mPct: 60 },
+    { id: 'wx-nested-empty', type: 'set_environment', op: 'set_outdoor_weather', weather: {}, temperature2mC: 20, relativeHumidity2mPct: 60 },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+  const outAfterNeg = gateway.getState().parts.climate.outdoor;
+  assert.equal(outAfterNeg.temperature2mC, 11, 'nested objects missing half the pair must not fall back to flat fields (weather stays at previous snapshot)');
+  assert.equal(outAfterNeg.relativeHumidity2mPct, 63);
+
+  // Non-null non-object weather never falls back to flat fields either: sanitize receives the non-object
+  // and rejects it, so the whole action is a no-op even with a complete valid flat pair alongside.
+  // Only absent/null weather reads the flat shape.
+  for (const act of [
+    { id: 'wx-false', type: 'set_environment', op: 'set_outdoor_weather', weather: false, temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-zero', type: 'set_environment', op: 'set_outdoor_weather', weather: 0, temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-str', type: 'set_environment', op: 'set_outdoor_weather', weather: 'bad', temperature2mC: 8, relativeHumidity2mPct: 70 },
+    { id: 'wx-arr', type: 'set_environment', op: 'set_outdoor_weather', weather: [], temperature2mC: 8, relativeHumidity2mPct: 70 },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+  const outAfterNonObj = gateway.getState().parts.climate.outdoor;
+  assert.equal(outAfterNonObj.temperature2mC, 11, 'weather false/0/string/array must not fall back to flat fields (only null/absent does)');
+  assert.equal(outAfterNonObj.relativeHumidity2mPct, 63);
+
+  // Canonical keys shadow their aliases bidirectionally: a valid canonical pair is written verbatim
+  // even when the aliases alongside are garbage, because the consumer never reads a shadowed alias.
+  assert.equal(gateway.submitAction({
+    id: 'wx-shadow-alias',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: 12,
+    relativeHumidity2mPct: 64,
+    airTemperatureC: 'hot',
+    relativeHumidityPct: 101,
+  }).statusCode, 202);
+  await gateway.tick();
+  const outShadow = gateway.getState().parts.climate.outdoor;
+  assert.equal(outShadow.temperature2mC, 12, 'valid canonical pair wins regardless of shadowed alias values');
+  assert.equal(outShadow.relativeHumidity2mPct, 64);
+  // Canonical null genuinely falls back to the alias per field.
+  assert.equal(gateway.submitAction({
+    id: 'wx-null-fallback',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    temperature2mC: null,
+    airTemperatureC: 13,
+    relativeHumidity2mPct: null,
+    relativeHumidityPct: 65,
+  }).statusCode, 202);
+  await gateway.tick();
+  const outFallback = gateway.getState().parts.climate.outdoor;
+  assert.equal(outFallback.temperature2mC, 13, 'canonical null falls back to alias per field');
+  assert.equal(outFallback.relativeHumidity2mPct, 65);
+
+  // --- Finding 2: location precision — omitted resolution keeps coordinates precision (~4 decimals), explicit city rounds to 2.
+  assert.equal(gateway.submitAction({
+    id: 'wx-coords',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    weather: {
+      temperature2mC: 9,
+      relativeHumidity2mPct: 65,
+      location: { label: 'Xuhui', latitude: 31.23456, longitude: 121.47891 },
+    },
+  }).statusCode, 202);
+  await gateway.tick();
+  let loc = gateway.getState().parts.climate.outdoor.location;
+  assert.equal(loc.resolution, 'coordinates', 'omitted resolution defaults to coordinates precision');
+  assert.equal(loc.latitude, 31.2346, 'coordinates resolution keeps ~4-decimal precision, not city-level rounding');
+  assert.equal(loc.longitude, 121.4789);
+
+  assert.equal(gateway.submitAction({
+    id: 'wx-city',
+    type: 'set_environment',
+    op: 'set_outdoor_weather',
+    weather: {
+      temperature2mC: 9,
+      relativeHumidity2mPct: 65,
+      location: { label: 'Shanghai', latitude: 31.23456, longitude: 121.47891, resolution: 'city' },
+    },
+  }).statusCode, 202);
+  await gateway.tick();
+  loc = gateway.getState().parts.climate.outdoor.location;
+  assert.equal(loc.resolution, 'city');
+  assert.equal(loc.latitude, 31.23, 'explicit city resolution rounds to 2 decimals');
+  assert.equal(loc.longitude, 121.48);
+
+  // --- Finding 5: explicit wash/dry_garment ledger writes happen with moistureConfig entirely null.
+  assert.equal(gateway.getState().parts.clothing.moistureConfig, null);
+  assert.equal(gateway.submitAction({ id: 'seed', type: 'wardrobe', op: 'seed_starter' }).statusCode, 202);
+  assert.equal(gateway.submitAction({ id: 'wash-c', type: 'wardrobe', op: 'wash', instanceId: 'starter-cotton-tshirt', rinseWaterG: 30, dryingContext: 'indoor' }).statusCode, 202);
+  assert.equal(gateway.submitAction({ id: 'dry-c', type: 'wardrobe', op: 'dry_garment', instanceId: 'starter-cotton-tshirt', evaporateG: 8 }).statusCode, 202);
+  await gateway.tick();
+  let clothing = gateway.getState().parts.clothing;
+  assert.equal(clothing.moistureConfig, null);
+  assert.ok(Math.abs(clothing.moistureLedger.rinseAddedToGarmentG - 30) < 1e-9, 'wash bookkeeping does not require moistureConfig');
+  assert.ok(Math.abs(clothing.moistureLedger.garmentRinseEvaporatedG - 8) < 1e-9, 'dry_garment bookkeeping does not require moistureConfig');
+
+  // --- Finding 1: bare numbers are the valid form; wrapping them in {status:"design",...} silently drops the input.
+  assert.equal(gateway.submitAction({
+    id: 'cfg-bare',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: { coveredBodyAreaFraction: 0.3, zoneWeights: { chest: 1 } },
+  }).statusCode, 202);
+  await gateway.tick();
+  clothing = gateway.getState().parts.clothing;
+  assert.ok(clothing.moistureConfig !== null, 'bare numeric sweat config must be accepted');
+  assert.equal(clothing.moistureConfig.coveredBodyAreaFraction, 0.3);
+  assert.equal(clothing.moistureConfig.zoneWeights.chest, 1);
+
+  assert.equal(gateway.submitAction({
+    id: 'cfg-wrapped',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: { coveredBodyAreaFraction: { status: 'design', value: 0.3 }, zoneWeights: { chest: 1 } },
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(
+    gateway.getState().parts.clothing.moistureConfig,
+    null,
+    'wrapped proportions are not design objects: without any other valid key the whole config falls back to null instead of half-applying',
+  );
+
+  // --- Finding 3 (r3): zoneAreaM2 is a per-zone positive-area map, not a scalar; an invalid wrapped
+  // instance entry in a rate map is ignored WITHOUT killing the garment's rate — resolution continues
+  // instanceId -> templateId -> single-fiber. The cotton tshirt template is single-fiber cotton, so a
+  // wrapped instance entry falls through to the template rate.
+  assert.equal(gateway.submitAction({
+    id: 'cfg-area-shape',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: { coveredBodyAreaFraction: 0.3, zoneWeights: { chest: 1 }, zoneAreaM2: 0.1 },
+  }).statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.moistureConfig.zoneAreaM2, null, 'scalar zoneAreaM2 must be dropped; only per-zone maps survive');
+
+  // Garment currently drying indoor at 30 - 8 = 22 g after the explicit dry_garment (no config rates so far).
+  const cottonBeforeRate = summarizeGarmentInstance(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonBeforeRate.totalRinseG - 22) < 1e-9, `expected 22 g before rate config, got ${cottonBeforeRate.totalRinseG}`);
+  assert.equal(gateway.submitAction({
+    id: 'cfg-rate-order',
+    type: 'wardrobe',
+    op: 'configure_moisture',
+    config: {
+      dryingRatesGPerMin: {
+        status: 'design',
+        indoor: {
+          'starter-cotton-tshirt': { status: 'design', value: 99 },
+          cotton_tshirt_raccuglia2018: 2,
+        },
+      },
+    },
+  }).statusCode, 202);
+  await gateway.tick(); // settles the config
+  await gateway.tick(); // first drying round under the new config
+  const cottonRated = summarizeGarmentInstance(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt']);
+  assert.ok(Math.abs(cottonRated.totalRinseG - 20) < 1e-9, `invalid wrapped instance entry must fall through to the template rate 2 (22 -> 20), got ${cottonRated.totalRinseG}`);
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate');
+});
+
 test('thermal layer interface preserves legacy tshirt/jacket heat balance identically and leaves 4 uncalibrated garments uncalibrated per ISO 9920', async (t) => {
   assert.equal(ISO_9920_REFERENCE.standard, 'ISO 9920:2007');
   assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.tshirt.dryExchangeMultiplier, 0.85);
