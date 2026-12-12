@@ -589,7 +589,7 @@ mouthMoistureMm    = clamp(100 × salivaRateMlPerMin / basalRateMlPerMin, 0, 100
 
 ### 性行为与性反应周期（当前模块）
 
-`body_act` 的 `type` 在对应类别开关为 `true` 时支持 `sex`、`orgasm`（`nsfwSexual`）与 `express_milk`、`breastfeed`（`nsfwLactation`；未配置时均回退 `nsfw`，默认 `false` 时由工具层与 HTTP 队列 `403` 禁用）。`sex` 载荷为 `{ type: "sex", intensity, durationMin, exertion? }`，`orgasm` 支持 `{ type: "orgasm", continueStimulation?: boolean }`，`express_milk` / `breastfeed` 支持可选 `durationMin` 与 `bilateral?: boolean`。
+`body_act` 的 `type` 在对应类别开关为 `true` **且对应模块实际装载**时支持 `sex`、`orgasm`（`nsfwSexual`，动作由 DLC 的 `response.ts` 声明并结算——`desire.ts` 只是关键词触发的情景性欲读数模块，**不是动作前提**：v3 建档只选 `response.ts` 也能入队 `sex` / `orgasm`，见 [DLC 安装说明](../README.md#nsfw-dlc-包body-modules-nsfwjson-与-dsh-body-nsfw-内容仓)）与 `express_milk`、`breastfeed`（`nsfwLactation`，要求 `mammaryGlands` 泌乳模块装载——三份主清单里只有 `body-modules.female.json` 链路包含 `milk.ts`；未配置类别开关时均回退 `nsfw`）。门控分两层、返回码不同：`body_act` 工具层在类别开关关闭时直接返回 `400`（文案注明具体关闭的类别，如 `nsfwSexual is false`），`POST /actions` 队列侧才返回 `403`。队列侧矩阵（对有效结构化请求）：`sex` / `orgasm` 的模块装载检查**先于**开关检查——sexual-response 包缺席时无论开关如何都 `403 unavailable`；包在、开关关 `403 disabled`；包在、开关开 `202`。`express_milk` / `breastfeed` 没有 unavailable 检查：开关关一律 `403 disabled`；开关开且 `mammaryGlands` 缺席时因无任何模块声明而 `422`；模块在、开关开 `202`。`body_act` 侧的工具层校验先于入队：开关开但载荷本身非法（如缺 `intensity`）时先在工具层 `400`，只有有效结构化请求才透传到队列侧看到 `403` / `422`。**只打开开关不等于可用**：模块未装载时动作不出现在 `GET /capabilities` 与工具枚举里——逐格矩阵见「DSH 工具、`systemPrompt` 与通知泵」一节的 `body_act` 条目与文末排查顺序。`sex` 载荷为 `{ type: "sex", intensity, durationMin, exertion? }`，`orgasm` 支持 `{ type: "orgasm", continueStimulation?: boolean }`，`express_milk` / `breastfeed` 支持可选 `durationMin` 与 `bilateral?: boolean`。
 
 `sexualResponse`（模块 `response.ts` 随 NSFW 内容仓 `dsh-body-nsfw` 分发，M55 起不在主仓）维护 8 个字段（`arousalMm`、`phase`、`remainingSexMin`、`sexIntensity`、`lastOrgasmAtSimMin`、`afterglowMm`、`lastAttemptedOrgasmAtSimMin`、`lastOrgasmBlockReason`）与 6 项 `design` 参数（含 `stimulusHalfSaturation = 0.022` 与 `stimulusFloorWeight = 0.77` 两项工程饱和曲线占位，使持续 `0.25–0.40` 温和刺激也能稳步越过 `70 mm` 释放门槛）；另 4 项共享释放判据参数（`orgasmAllowedMm`、`orgasmForcedMm`、`refractoryMin`、`femalePostOrgasmPauseMin`，均 `design`）随共享实现在主仓 [`lib/sexual-release.parameters.json`](../lib/sexual-release.parameters.json)。共享纯函数 `evaluateSexualRelease(prev, actions, context)` 与 `resolveEffectiveRefractoryMin` 位于主仓共享模块 [`lib/sexual-release.js`](../lib/sexual-release.js)（判据被奖赏/自主神经/肌肉/子宫等非 NSFW 模块消费，属共享生理判别），`autonomic.ts`、`reward.ts`、`skeletal-muscle/activity.ts`、`uterus.ts` 与 `response.ts` 一并经该实现同轮判别，不允许双份实现漂移：
 
@@ -606,16 +606,79 @@ DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。
 
 ### 身体气候与衣层（当前模块）
 
-三份主清单及选配脂质清单各自保存 `climate = { airTemperatureC, relativeHumidityPct }` 与 `clothing = { wornLayerIds }`。场景或穿着方只提交明确输入，不新增宿主工具、身份或远程场景权限，也不由系统提示、天气服务或提醒自动变化。可以在启用对应部位的初始身体预设写 `snapshot.parts`，运行中用 `POST /actions` 或现有 `body_act` 的结构化直传（工具自动填会话及动作 ID，不让翻译官猜温湿）。HTTP 例子省略会话字段：
+三份主清单及选配脂质清单各自保存 `climate` 与 `clothing` 两个部位：`climate` 承载室内外温湿、暴露标记、床/被子与虚拟空调，`clothing` 承载热交换衣层列表、单件衣柜实例、皮肤分区水分与淋浴状态（字段口径见[输入 README](../organs/body-inputs/README.md)）。场景或穿着方只提交明确输入，不新增宿主工具、身份或远程场景权限，也不由系统提示、天气服务或提醒自动变化。可以在启用对应部位的初始身体预设写 `snapshot.parts`，运行中用 `POST /actions` 或现有 `body_act` 的结构化直传（工具自动填会话及动作 ID，不让翻译官猜温湿）。这两个部位的动作类型——`set_environment`、`wear_layer`、`remove_layer`、`wardrobe`——**都不可翻译**：走 `body_act` 时必须结构化直传，`description` 不会替它们生成载荷；`POST /actions` 直接携带同样字段。校验分两层：宿主工具层拦截含 raw IP 的 `set_environment`，并校验床/空调 op（`lib/bed-ac.js` 的 `validateBedAcEnvironmentAction`，如 `set_ac` 至少需要一个配置字段、空 op 直接 `400`）与淋浴两个 op（`lib/shower.js`）；队列层另有通用的 JSON-safe 检查——`NaN`、非有限数等非法 JSON 值在任何层都走 `400`，根本到不了器官。其余字段（含全部天气/室内外 op、衣柜管理 op 与两个独立穿脱动作）在工具层不校验：非法值在器官消费侧的表现**因 op 而异，不是统一的"整条跳过"**——多数情况下非法字段被丢弃、合法字段仍生效（如 `seed_starter` 的非法 `pack` 静默回落 `starter`；`configure_moisture` 省略或非法 `config` 会把已有配置**清空**为 `null`；`set_outdoor_weather` 温湿对不全则整动作不生效但 `202` 照回），动作记录始终按队列语义结算为 `applied`——写错了要用 `inspect` 或 `GET /state` 自查，队列回执不会告诉你领域值没变。
+
+#### `set_environment` 的 op 全集（消费者 `organs/body-inputs/climate.ts`）
+
+不带 `op` 的是遗留直写形：成对的 `airTemperatureC`（有限数，°C）与 `relativeHumidityPct`（含边界 `0–100`，`90` 即 90%）当批最后一对完整有效值生效；`indoor` 已单独覆写且在室内时同步室内微环境。带 `op` 的共 13 个：
+
+| op | 载荷字段 | 效果 |
+| --- | --- | --- |
+| `set_indoor` | `airTemperatureC` + `relativeHumidityPct`（必填成对）、可选 `airSpeedMs` | 覆写室内房间微环境（`source: 'manual'`）；当前在室内时有效温湿立即切换。室外天气**永不覆盖**室内值。 |
+| `set_outdoor_weather` | `weather` 省略或为 `null` 时读动作顶层平铺字段；`weather` 非 `null` 时是唯一数据源——普通对象有效即采用，缺半对不能靠平铺补齐，非 `null` 的非对象（`false` / `0` / 字符串 / 数组）使整动作无效、不回落。必填完整温湿对：温、湿各自按「规范名 `??` 别名」独立取值——规范名 `temperature2mC` / `relativeHumidity2mPct` 缺失或为 `null` 才回退别名 `airTemperatureC` / `relativeHumidityPct`；非 `null` 规范名完全遮蔽别名（别名不被读取也不被校验，哪怕是垃圾值）。可选 `windSpeed10mMs`（气象 10 m 风速）、`precipitationMm`、`observationTimeIso`、`fetchedAtMs`、`ttlMs`、`stale`、`source`、`location` | 写入脱敏室外天气快照；**绝不覆盖室内微环境**，仅在暴露到室外时把有效温湿切换到室外观测值。空动作、温湿只给一半或值非法（湿度超 0–100 等）时 `202` 但不生效，`outdoor` 保持原值；注意 `NaN` 不是 JSON-safe 值，根本到不了这一层——队列侧通用 `400` 拦截，只有超界但有限的湿度才走"`202` 静默无效"。raw IP 字段或 IP 地址被工具层整条拒绝；`location` 按 `resolution` 舍入——缺省即坐标级（约四位小数），仅显式 `resolution: "city"` 才舍入两位，不要当城市级粗定位默认。 |
+| `clear_outdoor_weather` | 无 | 清除室外天气快照；暴露在外时有效温湿回落室内值。 |
+| `set_exposure` | `environment`（必填：`indoor` / `outdoor_sheltered` / `outdoor_exposed`）、可选 `rainSheltered` | 切换室内/室外遮蔽/室外露天；外出时强制离床（`inBed: false`、`coverage: 'none'`），进行中的淋浴同轮按外出打断结算。`rainSheltered` 缺省时 `indoor` / `outdoor_sheltered` 为 `true`、`outdoor_exposed` 为 `null`（缺数据不默认淋雨）。 |
+| `enter_bed` | 可选 `duvetType`（`thin_duvet` / `thick_duvet` / `null`）、`coverage`（`none` / `partial_legs` / `full`） | 上床（仅室内有效）。不强制脱衣、不自动入睡、不清空汗湿。非 `none` 覆盖不能配 `duvetType: null`。 |
+| `leave_bed` | 无 | 起床/离床，自动清除覆盖态，保留床品与穿着/汗湿。 |
+| `select_duvet`（别名 `change_duvet`） | `duvetType`（必填，含 `null`）、可选 `coverage` | 选择或更换薄被/厚被；`null` 即床上不备被（覆盖随之归 `none`）。薄/厚被的 `clo` 与湿阻保持 `unknown`，暂不影响热账。 |
+| `cover_duvet` / `pull_back_duvet` | `coverage`（必填：`full` 或 `partial_legs`）、可选 `duvetType` | 在床时盖被或拉回被子；离床状态下整条无效。 |
+| `uncover_duvet` / `kick_off_duvet` | 无 | 在床时掀开/踢开被子（覆盖归 `none`）。`kick_off_duvet` 是显式确定性事件，不随机触发，结算只依赖在床与床品状态、不需要先醒来；它在 **DSH 插件**的睡眠防梦游豁免清单中，不会触发 `wake_up` 唤醒——**OpenClaw 插件的豁免清单更窄**（不含 `kick_off_duvet`），睡眠中经 OpenClaw `before_tool_call` 调用时钩子会**另发**一条 `wake_up`（`reason: 'action'`），两条动作 `effectiveAt` 相同、**可在同一轮一起结算**：实测单 tick 同时提交转醒（`wakeEvent: 'action'`）与踢被（覆盖归 `none`）。 |
+| `set_ac` | 可选 `on`、`mode`（`cool`/`heat`/`fan`/`dry`/`auto`）、`targetTemperatureC`（`16–30 °C`）、`fanLevel`（`low`/`medium`/`high`/`auto`）、`timerMin`（`0–1440 min`）——**至少提供一个字段**，空 op 工具层直接 `400` | 只记录虚拟空调配置，**绝不改写实际室温**；要降室温请另发 `set_indoor`。 |
+| `inspect` | 无 | 见下文 describe/inspect 机制。 |
+
+#### 独立动作 `wear_layer` / `remove_layer`（消费者 `organs/body-inputs/clothing.ts`）
+
+这两个是**独立动作类型，不属于 `wardrobe` 的 op 体系**（`describe` 的 op 名单里没有它们：对 `wardrobe` 查 `name: "wear_layer"` 返回 `404`；直接提交 `{type: "wear_layer", op: "describe"}` 不短路、只作为普通动作入队被忽略 `op`——见下文披露机制）。双通道语义：
+
+- **实例通道**：`wear_layer` 带 `instanceId` 穿上衣柜中已有单件（不在穿才生效；模板声明了热层时同步 `wornLayerIds`）；`remove_layer` 带 `instanceId` 脱下在穿单件，可选 `targetLocation`（`stored` / `laundry` / `drying`）与 `dryingContext`——缺省落位按清洁度决定：`washed_wet` → `drying`、`sweaty` / `soiled` → `laundry`、其余 → `stored`。脱下不清空皮肤汗湿，衣物原样保留自身含水量与清洁状态。
+- **遗留层通道**：`layerId`（`tshirt` / `jacket`）只维护热交换层列表 `wornLayerIds`，`remove_layer` 的遗留通道**不接受落位参数**（附带了也被忽略）。穿重复项、脱未穿项与未知 ID 都是合法动作但无领域效果；非法载荷（如非字符串 `layerId`）整条无效。`wornLayerIds` 是 `thermoregulation` 干交换/蒸发倍率的唯一热层输入，与衣柜实例穿脱联动见[衣柜 v0.1 说明](./2026-12-09-wardrobe-v01-and-moisture.md)。
+
+`dryingContext` 是晾晒环境声明，枚举 `indoor` / `outdoor_sheltered` / `outdoor_exposed`，**仅在目标落位为 `drying` 时生效**，省略、`null` 或非法值一律归 `null`（未知环境）——没有"缺省挂室内"兜底。它决定按 tick 自然干燥读哪份环境：室内晾晒读室内微环境（未单独覆写时回落遗留温湿），室外晾晒读 `climate.outdoor`；露天晾晒在降水 `> 0` 时暂停（`paused_rain_exposure`），且仅当显式配置接雨率 `outdoorRainCatchGPerMmPerMin` 才向 `otherG` 计雨水。自动扣水门槛：`configure_moisture` 的 `garmentEvaporationRateGPerMin`（普通数值或按实例/模板/单纤维映射）对在穿衣逐轮生效；晾晒位衣物再按 `dryingRatesGPerMin` 的对应环境键（优先）或同一蒸发速率、且对应环境已知时才逐轮扣减。自然干燥按 `dryingContext` 分三种情形：
+
+- **`indoor`（室内晾晒）**：室内环境**恒可判定**——`resolveIndoorClimate` 优先读单独覆写的室内微环境，缺失时回落遗留温湿对，再缺失用兼容默认 `25 °C / 50%`（`organs/body-inputs/climate-state.js`），因此只要有适用速率就逐轮扣减。
+- **`outdoor_sheltered` / `outdoor_exposed`（室外晾晒）**：要求 `climate.outdoor` 存在且温湿为有限数——**只查温湿齐备，不查 `stale`**：过 TTL 的快照（`stale: true`）照常驱动扣水，真正没有室外快照或温湿缺失才让环境判为未知，此时连 `garmentEvaporationRateGPerMin` 兜底也不扣水，保持 `uncalibrated_unknown`、零扣减，不虚构干燥时长或湿度倍率。
+- **`null`（未知环境）**：环境判定为"恒已知"——通用 `garmentEvaporationRateGPerMin` 兜底照样逐轮扣减，只是 `dryingRatesGPerMin` 没有对应环境键可用（`null` 不匹配任何环境键）。
+
+`configure_moisture` 的字段形态：`dryingRatesGPerMin` 与 `outdoorRainCatchGPerMmPerMin` 两个子对象必须显式标 `status: "design"` 才被接受；比例字段分两型——`coveredBodyAreaFraction` / `skinEvaporationFraction` 只收裸数值，`zoneWeights` / `zoneAreaM2` 只收逐分区映射（裸数值直接丢弃），误把比例包成 `{status: "design", value: ...}` 按无效输入丢弃；速率字段含义与形态：`skinToGarmentTransferFraction` 是皮肤汗液转入衣物的**比例（限 0–1，映射条目同样受限）**，`garmentEvaporationRateGPerMin` 是蒸发**速率 g/min（非负、无上限）**；两者都可给裸数值或映射，映射按 `instanceId → templateId → 单一纤维` 顺序命中，**无效条目仅被忽略、不影响后续键命中**（实例键包装无效仍可命中模板速率）。**误包 `{status: "design", value: 0.5}` 不会报无效，而是被当成含 `value: 0.5` 条目的映射**（两字段同传时实测各自存为 `{value: 0.5}`）——`value` 不匹配任何实例/模板/纤维键时等价于死配置（该件衣物按无速率处理）；注意比例字段有 0–1 上限，`value: 2` 的包装在传递比例上会整字段归 `null`、在蒸发速率上仍保留 `{value: 2}`，判断配置是否被丢弃时别用 `2` 举例。汗液入账与传递是两个不同条件：**汗量入账**只要求配置非空且 `zoneWeights` 非空——`sweatInG` 与 `sweatUncoveredG` 照计；缺 `coveredBodyAreaFraction`（或值非法）时它归 `0`，全部汗量计入 `sweatUncoveredG`，**进皮肤分区与衣物转移为零**（实测 `{zoneWeights: {chest: 1}, garmentEvaporationRateGPerMin: 2}` 配 4 mL 汗：`sweatInG` / `sweatUncoveredG` 各增 4，衣物零转移）。要汗量真正落到皮肤/衣物，`coveredBodyAreaFraction` 与 `zoneWeights` 必须成对有效。配置整体存活的条件是四组键至少一组有效（汗液传递对、`dryingRatesGPerMin`、`garmentEvaporationRateGPerMin`、`outdoorRainCatchGPerMmPerMin`）——**只给汗液比例字段不算有效键组**，全组无效时整个配置回落 `null`（等同清空）。干燥判定读**轮初**气候快照，同轮的 `clear_outdoor_weather` 等变更最早下一轮才影响干燥。携带 `dryingContext` 的 op 有五个：`add` / `remove` / `hang` / `move` / `wash`（`wear` 与 `wear_layer` 穿上时一律清空晾晒上下文）。`moistureLedger` 记账口径：汗量入账见上（`zoneWeights` 非空即计），淋雨入账依赖显式接雨率配置；`dry_garment`、淋浴冲淋与洗衣的显式水量记账与配置无关、始终入账。
+
+#### `wardrobe` 的 op 全集（消费者 `organs/body-inputs/clothing.ts`）
+
+共 14 个。管理类 9 项：`seed_starter`（可选 `pack`：`starter` 6 件 / `feminine` 6 件 / `all` 12 件，幂等补齐、不覆盖已有实例）、`add`（`instanceId` + `templateId` 必填，可选 `label` / `location` / `dryingContext`）、`wear` / `remove` / `hang` / `move` / `wash` / `dry_garment`（`evaporateG` 显式手动蒸发量）与 `configure_moisture`（`config` 为显式 `design` 湿度/干燥参数，`null` **或省略**都清空恢复默认关闭，且省略/非法 `config` 会清掉已有配置——字段形态与键组有效性见上段）；淋浴与皮肤 4 项：`start_shower` / `end_shower` / `wipe_skin` / `rinse_skin`（淋浴仅室内、离床、清醒且已显式脱衣可开始，**不设时长/倒计时**——`durationMin`/`duration`/`timerMin` 会被工具层拒绝——持续至显式 `end_shower` 或入睡/上床/外出/运动/穿衣打断）；`inspect` 见下。模板目录与证据边界见[衣柜 v0.1 说明](./2026-12-09-wardrobe-v01-and-moisture.md)与[天气/晾干/保暖层接口](./2026-12-09-weather-drying-odor-and-thermal-layers.md)。
+
+#### 渐进式披露：`op: "describe"` 与 `op: "inspect"`
+
+`body_act` 对 `set_environment` 与 `wardrobe` 短路处理两个只读 op（`tools.js`）——"只读、不入队、不改状态、不产生动作回执"是**工具本身的保证**，平台钩子可能另加副作用：DSH 插件的睡眠防梦游豁免这两个 op，OpenClaw 插件**不豁免**（睡眠中调用会经 `before_tool_call` 先自动提交 `wake_up`，身体下轮转醒，实测 `inspect` / `describe` / `kick_off_duvet` 三例均如此），在睡着的身体上查询前注意这一点：
+
+- `op: "describe"`：不带 `name` 时返回该类型全部 op 的完整规格（`parameters` + 示例）；带 `query` 时只回轻量摘要（`name` / `summary` / `readOnly` / `executeVia`）；带 `name` 返回单个 op 规格，未知 op 返回 `404` 并附 `availableOps` 全名单。这是 LLM 在运行时发现上述 op 与 `dryingContext` 等参数的**唯一渠道**——`body_act` 的 JSON schema 不逐字段声明它们（靠 `additionalProperties` 透传）。注意 `describe` 只覆盖 `set_environment` / `wardrobe` 两个类型的 op 体系：对 `wardrobe` 查 `name: "wear_layer"` 会 `404`（它是独立动作，不在 op 名单里）；直接提交 `{type: "wear_layer", op: "describe"}` 则**不会**短路，只作为普通动作入队（`202`，`op` 字段被 `clothing` 忽略）。
+- `op: "inspect"`：只读返回当前精确状态——`set_environment` 侧为有效温湿、`exposure`、床/被子、虚拟空调与床品目录（`inspectBedAcState`；**不含** `indoor` / `outdoor` 微环境与天气快照，核验室内外分项需 `GET /state`），`wardrobe` 侧为衣柜实例、淋浴状态与皮肤分区水分（`inspectWardrobeState`）。
+
+注意这两个 op 只在宿主工具层存在：直接 `POST /actions` 提交 `op: "describe"` / `op: "inspect"` 不会被任何器官消费，等同无效载荷（`202` 入队后静默无效果）——**查询必须走 `body_act`**，例如（`body_act` 入参，省略会话字段）：
+
+```jsonl
+{"type":"wardrobe","op":"describe","name":"hang"}
+{"type":"set_environment","op":"inspect"}
+{"type":"wardrobe","op":"describe","query":"dry"}
+```
+
+写入类动作可以直接 `POST /actions`（HTTP 例子省略会话字段）。**每行都是独立场景**——多行连发时注意顺序耦合：例如 `set_exposure` 切到室外后，`enter_bed`（仅室内有效）不再生效，要先切回 `indoor`：
 
 ```jsonl
 {"id":"room","type":"set_environment","airTemperatureC":32,"relativeHumidityPct":90}
+{"id":"room-v2","type":"set_environment","op":"set_indoor","airTemperatureC":23,"relativeHumidityPct":48}
+{"id":"weather-1","type":"set_environment","op":"set_outdoor_weather","weather":{"temperature2mC":8,"relativeHumidity2mPct":92,"windSpeed10mMs":9.5,"precipitationMm":3.4,"source":"manual"}}
+{"id":"out-1","type":"set_environment","op":"set_exposure","environment":"outdoor_sheltered"}
+{"id":"bed-1","type":"set_environment","op":"enter_bed","duvetType":"thin_duvet","coverage":"full"}
+{"id":"ac-1","type":"set_environment","op":"set_ac","on":true,"mode":"cool","targetTemperatureC":24,"fanLevel":"low","timerMin":120}
 {"id":"tshirt-on","type":"wear_layer","layerId":"tshirt"}
 {"id":"jacket-on","type":"wear_layer","layerId":"jacket"}
 {"id":"jacket-off","type":"remove_layer","layerId":"jacket"}
+{"id":"seed-1","type":"wardrobe","op":"seed_starter","pack":"starter"}
+{"id":"wear-1","type":"wear_layer","instanceId":"starter-cotton-tshirt"}
+{"id":"off-1","type":"remove_layer","instanceId":"starter-cotton-tshirt","targetLocation":"drying","dryingContext":"outdoor_sheltered"}
+{"id":"wash-1","type":"wardrobe","op":"wash","instanceId":"starter-polyester-shirt","rinseWaterG":30,"dryingContext":"outdoor_sheltered"}
 ```
 
-温度必须是有限数，湿度为含边界的 `0–100`（`90` 表示 90%）。`climate` 只取当批最后一对完整有效值；`clothing` 按队列顺序维护有序唯一 ID，重复穿、脱未穿项、未知 ID 和非法动作载荷无效果。动作仍走原绑定、暂停、整轮提交与 ID 回执；记录保留时同载荷重试复用回执，异载荷冲突；裁剪后不保证去重。`queued` / `applied` 只描述队列，不保证领域值变化。第 N 轮提交的输入最早影响第 N+1 轮计算。
+日常路径：**穿脱用 `wear_layer` / `remove_layer` 带 `instanceId`**（或在穿多件时先 `op: "describe"` 查 `wear`/`remove` 规格）；遗留 `layerId` 形只用于旧场景的热层兼容。温度必须是有限数，湿度为含边界的 `0–100`（`90` 表示 90%）。`climate` 的遗留直写只取当批最后一对完整有效值；`clothing` 按队列顺序维护有序唯一 ID。动作仍走原绑定、暂停、整轮提交与 ID 回执；记录保留时同载荷重试复用回执，异载荷冲突；裁剪后不保证去重。`queued` / `applied` 只描述队列，不保证领域值变化。第 N 轮提交的输入最早影响第 N+1 轮计算。
 
 没有存档时，`climate` 整对采用已启用部位的 `initialState`；三份主清单仍为 25 °C / 50% RH。旧档在补算和重试前按原存档字段是否存在来补缺项：缺湿度填 50%、缺衣层填 `[]`，不沿用新身体的场景预设。只有旧档缺气温才检查存档 `parameters` 的 `skin.sweat.ambientTemperatureC` 与 `thermoregulation.ambientTemperatureC`。无有限覆盖取 25 °C；仅一值或同值沿用；冲突选择体温侧以保留旧干梯度，`startup.climateTemperatureMigration` 记录皮肤旧值、体温旧值与选择。已有气候、衣着、核心温和实汗不会被旧参数重写；两旧键仅留作迁移，以后用场景动作改气温。
 
@@ -769,7 +832,8 @@ try {
 
 仓库根目录提供 [`openclaw.plugin.json`](../openclaw.plugin.json)，并在 [`package.json`](../package.json) 中通过 `"openclaw": { "extensions": ["./openclaw/index.js"] }` 声明原生插件入口，零第三方依赖，与 DSH 入口 [`index.js`](../index.js) 互不干扰：
 
-- **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`promptInjectionMode`（默认 `"prependContext"`，兼容 `system-prompt-owner`）及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
+- **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`bootTimeoutMs`（身体 Gateway 就绪超时毫秒数，正整数，默认 `30000`）、`notificationIntervalMs`（通知泵轮询间隔毫秒数，正整数，默认 `1000`；schema 约束 `>= 100`）、`promptInjectionMode` 及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
+- **`promptInjectionMode` 只认两个字面值**（见 [`openclaw/plugin.js`](../openclaw/plugin.js) 的 `before_prompt_build` 钩子）：缺省或任何其他取值（如 `system-prompt-owner`——它不是合法值）都静默回落为 `"prependContext"`。`"prependContext"`（默认）把静态认知准则与动态体感、NSFW/睡眠提示合并为同一段 `prependContext` 注入，`systemPrompt` 不被改动；`"systemContext"` 把认知准则单独经 `appendSystemContext` 注入，动态体感与提示仍走 `prependContext`（当会话未绑定身体或身体休眠/暂停时，两种模式下都只有认知准则，没有动态部分）。
 - **行为映射**：`api.registerService` 托管单体/多体 Gateway 启停；`api.registerTool` 复用 [`tools.js`](../tools.js) 暴露 3 个零数值工具并按 `sessionKey` 隔离；[`openclaw/translator.js`](../openclaw/translator.js) 通过 `api.runtime.llm.complete` 翻译自然语言动作描述并复用 [`action-translator.js`](../action-translator.js) 校验与历史存储；`before_prompt_build` 注入认知准则、动态体感与关键词性欲信号；`before_tool_call` 与 `llm_output` 实现睡眠防梦游自动唤醒（与 DSH 入口同型：`before_tool_call` 提交 `reason: 'action'`、`llm_output` 提交 `reason: 'speech'`，但豁免清单更窄——只豁免 `body_state`/`body_bind` 与 `body_act(sleep/wake_up)`，不含 `describe`/`inspect`/`kick_off_duvet`）；通知泵将 `context` 投递到 `runtime.system.enqueueSystemEvent`、将 `wake` 投递到 `runtime.system.enqueueSessionEvent`。
 - **按需观测**：插件默认仅启动回环 Gateway（如 `127.0.0.1:3210`），需要查看生理面板时可随时执行 `node tools/view-server.mjs --url http://127.0.0.1:3210` 只读挂载。
 

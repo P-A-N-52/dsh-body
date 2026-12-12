@@ -186,7 +186,7 @@ test('OpenClaw plugin integrates real gateway: autoBind, tools, translator, prom
     assert.ok(typeof stateRes.details.summary === 'string' && stateRes.details.summary.length > 0);
     assert.doesNotMatch(stateRes.details.summary, /\d/);
 
-    // 2. before_prompt_build 注入 prependContext（兼容 system-prompt-owner，不改 systemPrompt）
+    // 2. before_prompt_build 默认模式把认知准则与动态体感合并进 prependContext，不改 systemPrompt
     const promptRes = await harness.emit('before_prompt_build', {
       prompt: '你好',
       currentUserMessage: '你好',
@@ -339,6 +339,81 @@ export function heartbeat(io) {
     assert.equal(gatewayRef.getNotifications().length, 0);
   } finally {
     await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('promptInjectionMode systemContext splits cognition into appendSystemContext and keeps feelings in prependContext', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  let gatewayRef = null;
+
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      promptInjectionMode: 'systemContext',
+      notificationIntervalMs: 5000,
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({
+    autoTick: false,
+    startGatewayImpl(opts) {
+      gatewayRef = startGateway(opts);
+      return gatewayRef;
+    },
+  });
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+    assert.equal(gatewayRef.getBoundSessionId(), 'agent:main:main');
+
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'sys-msg-1',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+
+    // systemContext 分支：认知准则走 appendSystemContext，动态体感留在 prependContext，互不合并。
+    // 注意准则文本自身就提及 [身体背景感受] 字样，这里按首行标题区分两块内容，不按子串否定。
+    assert.equal(promptRes.systemPrompt, undefined);
+    assert.equal(typeof promptRes.appendSystemContext, 'string');
+    assert.ok(promptRes.appendSystemContext.startsWith('【身体认知与纯感觉交互准则】'));
+    assert.equal(typeof promptRes.prependContext, 'string');
+    assert.ok(promptRes.prependContext.includes('[身体背景感受]'));
+    assert.ok(!promptRes.prependContext.includes('【身体认知与纯感觉交互准则】'));
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('unknown promptInjectionMode values silently fall back to merged prependContext', async () => {
+  const dir = createTempDir();
+  try {
+    // 'system-prompt-owner' 不是合法值（字面值不匹配 systemContext），静默回落到默认 prependContext
+    const harness = createFakeOpenClawApi({
+      stateDir: dir,
+      pluginConfig: { promptInjectionMode: 'system-prompt-owner' },
+    });
+    const plugin = createOpenClawBodyPlugin({ autoTick: false });
+    plugin.register(harness.api);
+
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'fb-msg-1',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+
+    assert.equal(promptRes.appendSystemContext, undefined);
+    assert.ok(promptRes.prependContext.includes('身体认知与纯感觉交互准则'));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
