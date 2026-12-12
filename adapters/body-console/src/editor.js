@@ -159,11 +159,6 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
       && (typeof entry.order !== 'number' || !Number.isFinite(entry.order));
   }
 
-  // 实际移动只在显式排序妨碍移动方向时调整被移那一项的 order：依移动方向与移动后的
-  // 紧邻项（原目标位置条目）比较，让它与目标同 rank（复制其 order 值，目标无键则删除
-  // 被移项该键），平局由声明序打破。任一端显式 order 非法时只保留声明移动——不复制、
-  // 删除或隐式修复非法值，两端原有值一律不碰。组归属不同即跳过：order 只影响组内相对
-  // 排序，跨组移动无须调整。其余条目与其 order 原值一律不碰。
   function adjustMovedOrder(list, moved, index, forward) {
     const neighbor = forward ? list[index - 1] : list[index + 1];
     if (!isRecord(moved) || !isRecord(neighbor)) {
