@@ -24,7 +24,7 @@ function autonomicAt(sympatheticMm) {
   return { sympatheticMm };
 }
 
-function round({ state, activity, autonomic, sleep, blood, interoception, actions = [], sink = [] } = {}) {
+function round({ state, activity, autonomic, sleep, blood, interoception, actions = [], sink = [], parts = {} } = {}) {
   heartbeat({
     read: (partId) => {
       if (partId === 'heart') return state;
@@ -33,7 +33,7 @@ function round({ state, activity, autonomic, sleep, blood, interoception, action
       if (partId === 'sleep') return sleep;
       if (partId === 'blood') return blood;
       if (partId === 'interoception') return interoception;
-      return undefined;
+      return parts[partId];
     },
     actions,
     write: (next) => { sink.push(next); },
@@ -185,6 +185,125 @@ test('sleep downregulates resting heart rate in light, deep, and REM stages', ()
   assertClose(rem.heartRatePerMin, 70 * 0.94, 'REM sleep HR');
   assert.ok(deep.heartRatePerMin < light.heartRatePerMin);
   assert.ok(light.heartRatePerMin < rem.heartRatePerMin);
+
+  // 睡眠心率工程下限 42 只在有效睡眠轮生效；默认底盘（0.78–0.94）不会触及它。
+  // 同轮入睡（轮初清醒 + sleep 动作）当轮即按浅睡底盘 0.86 计算。
+  const newSleep = round({
+    state: initialState,
+    sleep: { sleeping: false, sleepStage: 'awake' },
+    actions: [{ type: 'sleep' }],
+  }).written;
+  assertClose(newSleep.heartRatePerMin, 70 * 0.86, 'same-round sleep entry uses the light baseline');
+});
+
+test('startle same-round contract: strict boolean, ordering bypass, and the 85 mm sympathetic floor', () => {
+  const sleeping = { sleeping: true, sleepStage: 'deep' };
+
+  // 严格布尔：truthy 非 true（数字 1、字符串 'true'）只是普通 wake_up，
+  // 本轮脱离睡眠回到清醒底盘 70，但没有惊醒交感下限。
+  for (const payload of [1, 'true']) {
+    const { written } = round({
+      state: initialState,
+      sleep: sleeping,
+      autonomic: autonomicAt(0),
+      actions: [{ type: 'wake_up', startle: payload }],
+    });
+    assert.equal(written.heartRatePerMin, 70, `startle=${JSON.stringify(payload)} is a plain wake`);
+  }
+
+  // startle 先于动作循环判定：压过同轮末尾的 sleep 动作。
+  const overridden = round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(0),
+    actions: [{ type: 'wake_up', startle: true }, { type: 'sleep' }],
+  }).written;
+  assertClose(overridden.heartRatePerMin, 70 * (1 + 0.012 * 85), 'startle beats a trailing sleep action');
+
+  // 生理危机同样压过同轮 sleep 动作（无需 wake_up）。
+  const crisisOverridden = round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(0),
+    interoception: { dyspneaMm: 95 },
+    actions: [{ type: 'sleep' }],
+  }).written;
+  assertClose(crisisOverridden.heartRatePerMin, 70 * (1 + 0.012 * 85), 'crisis startle beats a trailing sleep action');
+
+  // 交感下限：低于 85 被抬到 85（141.4 bpm），高于 85 不被压低。
+  const lifted = round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(84),
+    actions: [{ type: 'wake_up', startle: true }],
+  }).written;
+  assertClose(lifted.heartRatePerMin, 70 * (1 + 0.012 * 85), 'sympathetic 84 lifted to the 85 floor');
+  const respected = round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(90),
+    actions: [{ type: 'wake_up', startle: true }],
+  }).written;
+  assertClose(respected.heartRatePerMin, 70 * (1 + 0.012 * 90), 'sympathetic 90 respected above the floor');
+
+  // 惊醒同轮的下限钳制用清醒底盘 70 而非睡眠下限 42；非惊醒的动作唤醒同轮也只有清醒底盘。
+  const plainWake = round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(0),
+    actions: [{ type: 'wake_up' }],
+  }).written;
+  assert.equal(plainWake.heartRatePerMin, 70, 'non-startle wake reverts to the awake floor without a boost');
+});
+
+test('heart crisis scan boundaries: exact edges of the independent crisis copy', () => {
+  const sleeping = { sleeping: true, sleepStage: 'deep' };
+  const hrWith = (extraParts, actions = []) => round({
+    state: initialState,
+    sleep: sleeping,
+    autonomic: autonomicAt(0),
+    parts: extraParts,
+    ...extraParts,
+    actions,
+  }).written.heartRatePerMin;
+  const STARTLE = 70 * (1 + 0.012 * 85);
+  const DEEP = 70 * 0.78;
+
+  // 数值边界（与 wake-evaluation 的参数化副本一致的硬编码拷贝，跨模块对照见 organs.wake-parity.test.mjs）：
+  // dyspnea >= 90、hypoglycemia/heat/cold >= 85、SBP < 78、involuntaryVoidedMl > 0。
+  assert.equal(hrWith({ interoception: { dyspneaMm: 89.999 } }), DEEP);
+  assert.equal(hrWith({ interoception: { dyspneaMm: 90 } }), STARTLE);
+  assert.equal(hrWith({ interoception: { hypoglycemiaMm: 84.999 } }), DEEP);
+  assert.equal(hrWith({ interoception: { hypoglycemiaMm: 85 } }), STARTLE);
+  assert.equal(hrWith({ interoception: { heatMm: 84.999 } }), DEEP);
+  assert.equal(hrWith({ interoception: { heatMm: 85 } }), STARTLE);
+  assert.equal(hrWith({ interoception: { coldMm: 84.999 } }), DEEP);
+  assert.equal(hrWith({ interoception: { coldMm: 85 } }), STARTLE);
+  assert.equal(hrWith({ blood: { systolicMmHg: 78, bloodVolumeMl: 5000 } }), DEEP);
+  assert.equal(hrWith({ blood: { systolicMmHg: 77.999, bloodVolumeMl: 5000 } }), STARTLE);
+  assert.equal(hrWith({ bladder: { involuntaryVoidedMl: 0 } }), DEEP);
+  assert.equal(hrWith({ bladder: { involuntaryVoidedMl: 0.5 } }), STARTLE);
+
+  // 已知分歧（heart 侧语义，保留）：扩展感受 urgent 需要 intensityMm >= 65 才算危机；
+  // 64.999 与 urgent: false 的高强度都不是危机。
+  const urgentAt = (intensityMm, urgent = true) => ({
+    interoception: { sensations: { x: { intensityMm, urgent } } },
+  });
+  assert.equal(hrWith(urgentAt(64.999)), DEEP, 'urgent below 65 mm is not a heart crisis');
+  assert.equal(hrWith(urgentAt(65)), STARTLE, 'urgent at 65 mm is a heart crisis');
+  assert.equal(hrWith(urgentAt(96, false)), DEEP, 'non-urgent high intensity is not a heart crisis');
+
+  // important 级信号（thirst 96 mm）与 natural 转醒不进 heart 判据：心率滞后一轮（既有语义）。
+  assert.equal(hrWith({ interoception: { thirst: 96 } }), DEEP, 'important-level signals do not startle the heart');
+
+  // 清醒时的危机不再有惊醒交感下限（startleThisRound 只在轮初睡眠中生效）。
+  const awakeCrisis = round({
+    state: initialState,
+    sleep: { sleeping: false, sleepStage: 'awake' },
+    autonomic: autonomicAt(0),
+    interoception: { dyspneaMm: 95 },
+  }).written;
+  assert.equal(awakeCrisis.heartRatePerMin, 70, 'no startle floor while already awake');
 });
 
 test('heart rate clamps at 180 and cardiac output equals HR times SV', () => {
