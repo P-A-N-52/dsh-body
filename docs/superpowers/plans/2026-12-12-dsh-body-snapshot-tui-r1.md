@@ -72,7 +72,7 @@ assert.equal([resolveTarget(relNoHostCwd, 'main').error.kind, resolveTarget(pref
 assert.equal([resolveTarget(dotdotEscape, 'main').error.kind, resolveTarget(symlinkOut, 'main').error.kind, listBodies(sharedStatePath).error.kind].join(), 'escape,symlink-outside,duplicate-state-path');
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/locate.test.mjs`；Expected: 失败（模块不存在）。
-- [ ] **步骤 3：实现**：两类路径严格区分——登记的 `--state` 根是**本机**绝对路径（登记时校验），`bodies.json` 内显式 statePath 与 `hostCwd` 是**宿主侧**路径。隐式 statePath 镜像 `multibody.js`（default 继承根、其余 `bodies/<id>/body-state.json`，按根所在目录）。`bodies.json` 自身先检查：ENOENT 才走单身体 main，存在但不可读/非法即报错不回退。路径决策（policy，确定性）：所有路径先 `resolve` 规范化消除 `..` 与歧义；`pathMappings` 非空时宿主绝对路径必须按**目录边界**命中某 `hostPrefix`（精确相等或前缀+`/`），重叠映射按最长前缀消歧，翻译进对应 `localDir` 后越出该目录或无覆盖 → `unmapped-host-path`/`escape`；`pathMappings` 为空（同机实例）直接使用本地路径。相对显式 statePath 必须先有 `hostCwd`，拼接规范化后越出 `hostCwd` → `escape`。realpath 复核（含不存在路径的最近存在祖先，镜像 `multibody.js` `statePathKey` 算法，本地实现不改仓内文件）越出授权根（决策速查 4）→ `symlink-outside`；重复 statePath 用同一 canonical key 比较拒绝。
+- [ ] **步骤 3：实现**：两类路径严格区分——登记的 `--state` 根是**本机**绝对路径（登记时校验），`bodies.json` 内显式 statePath 与 `hostCwd` 是**宿主侧**路径。隐式 statePath 镜像 `multibody.js`（default 继承根、其余 `bodies/<id>/body-state.json`，按根所在目录）。`bodies.json` 自身先检查：ENOENT 才走单身体 main；存在但权限不可读/JSON 非法即报错不回退；`bodies.json` 或其路径祖先为符号链接且 realpath 越出授权根 → `symlink-outside`（越界与 statePath 同一复核规则）。路径决策（policy，确定性）：所有路径先 `resolve` 规范化消除 `..` 与歧义；`pathMappings` 非空时宿主绝对路径必须按**目录边界**命中某 `hostPrefix`（精确相等或前缀+`/`），重叠映射按最长前缀消歧，翻译进对应 `localDir` 后越出该目录或无覆盖 → `unmapped-host-path`/`escape`；`pathMappings` 为空（同机实例）直接使用本地路径。相对显式 statePath 必须先有 `hostCwd`，拼接规范化后越出 `hostCwd` → `escape`。realpath 复核（含不存在路径的最近存在祖先，镜像 `multibody.js` `statePathKey` 算法，本地实现不改仓内文件）越出授权根（决策速查 4）→ `symlink-outside`；重复 statePath 用同一 canonical key 比较拒绝。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): instance body location with path mapping policy"`
 ### Task 3: JSON Pointer 与投影求值
 **Files:**
@@ -127,7 +127,7 @@ assert.ok(out.lines.every(l => displayWidth(stripControlSequences(l)) <= 40));
 - Test: `adapters/body-console/test/page-store.test.mjs`
 **Interfaces:**
 - Consumes: `validatePageConfig`、`BUILTIN_PAGES`、`RESERVED_PAGE_IDS`（Task 3）。
-- Produces: `writeFileLocked(path, content, { baseVersion })`（`locked-write.js`，**可复用同步私有文件写原语**，T9 注册表复用）→ `{ ok, version? } | { ok: false, error: { kind: 'locked'|'conflict'|'invalid'|'io' } }`；`version = { sizeBytes, digest /* sha256:… 内容摘要 */ }`。`createPageStore(pagesDir)` → `{ listIds(), load(id), save(id, page, { baseVersion }), copyOf(id) }`；`load(id)` → `{ ok, page?, itemErrors?: [{ item, message }], version?, error?: { kind: 'not-found'|'corrupt'|'invalid'|'reserved', message } }`——整页 JSON/结构非法才 error，**单条非法不阻断**：`ok:true` + `itemErrors` 标注、其余条目照常可用；`save` → 同原语返回；`copyOf(id)` 返回内置或已存页的深拷贝草稿（不落盘）。
+- Produces: `writeFileLocked(path, makeContent, { baseVersion } = {})`（`locked-write.js`，**可复用同步私有文件写原语**，T9 注册表复用）——锁内读当前文本（不存在为 `null`）→ 调同步 `makeContent(currentTextOrNull)` 算出新文本再原子写 → `{ ok, version? } | { ok: false, error: { kind: 'locked'|'conflict'|'invalid'|'io' } }`；`version = { sizeBytes, digest /* sha256:… 内容摘要 */ }`。`createPageStore(pagesDir)` → `{ listIds(), load(id), save(id, page, { baseVersion }), copyOf(id) }`；`load(id)` → `{ ok, page?, itemErrors?: [{ item, message }], version?, error?: { kind: 'not-found'|'corrupt'|'invalid'|'reserved', message } }`——整页 JSON/结构非法才 error，**单条非法不阻断**：`ok:true` + `itemErrors` 标注、其余条目照常可用；`save` → 同原语返回；`copyOf(id)` 返回内置或已存页的深拷贝草稿（不落盘）。
 
 - [ ] **步骤 1：写失败测试** `locked write detects same-size external edits and lock contention`：
 ```js
@@ -156,7 +156,7 @@ const pl = store.load('partial');
 assert.equal([store.load('broken').error.kind, pl.ok, pl.itemErrors.length].join(), 'corrupt,true,1'); // 整页非法 vs 单条非法
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/body-console/test/page-store.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`locked-write.js`——`writeFileLocked` 先 `openSync(lockPath, 'wx')` 取排他锁（锁冲突即返回 `locked`，不等待不抢占；锁文件遗留由用户手工清理），**锁内**重读目标、算 sha256 摘要与 `baseVersion` 比对（不一致 → `conflict`，新建要求目标不存在），再写临时文件（`wx`）+ `rename` 原子替换，`finally` 只在自己持有锁时 `closeSync`+`rmSync` 锁文件；写失败清理临时文件、原文件不动。`page-store.js`——合法 id 限定 `^[a-z0-9][a-z0-9_-]*$`（`-` 置末位避免范围歧义），拒绝路径分隔符/`..`/空串/保留名；lstat 检测符号链接拒绝写入；`load` 三级错误定位（文件/页面/条目）进 message，单条非法并入 `itemErrors` 不否决整页；`save` 前 `validatePageConfig` 必须零错误（严格校验）。
+- [ ] **步骤 3：实现**：`locked-write.js`——`writeFileLocked` 先 `openSync(lockPath, 'wx')` 取排他锁（锁冲突即返回 `locked`，不等待不抢占；锁文件遗留由用户手工清理），**锁内**依次：`lstat` 检查目标路径（存在时必须是非符号链接的普通文件，符号链接拒绝不跟随）→ 读当前文本（`ENOENT` 视为 `null`）→ **显式传入 `baseVersion` 时**校验一致性：版本对象与当前内容 sha256 摘要+sizeBytes 比对（不一致 → `conflict`）；`baseVersion` 显式为 `null` 表新建语义、要求目标不存在（已存在 → `conflict`）；不传 `baseVersion`（省略该键）则不做版本校验、仅锁保护原子写 → 调用同步 `makeContent(currentTextOrNull)` 算出新文本（返回值必须是字符串，否则 `invalid`）→ 写临时文件（`wx`）+ `rename` 原子替换，`finally` 只在自己持有锁时 `closeSync`+`rmSync` 锁文件；写失败清理临时文件、原文件不动。`page-store.js`——合法 id 限定 `^[a-z0-9][a-z0-9_-]*$`（`-` 置末位避免范围歧义），拒绝路径分隔符/`..`/空串/保留名；`save` 把「序列化页面 JSON」放进 `writeFileLocked` 的 `makeContent` 回调内完成（版本复核与序列化同锁），`baseVersion` 从 `save` 透传；`load` 三级错误定位（文件/页面/条目）进 message，单条非法并入 `itemErrors` 不否决整页；`save` 前 `validatePageConfig` 必须零错误（严格校验）。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/body-console && git commit -m "feat(body-console): locked atomic page store with content digest versioning"`
 ### Task 6: 命令面 commands
 **Files:**
@@ -293,13 +293,15 @@ await apply(fakeCtx({ argv: ['page', 'wing-care', '--instance', 'a', '--body', '
 assert.equal(fakeCtx.calls.filter(c => c.startsWith('appExit')).at(-1), 'appExit:3');
 // 已有存档的清单命令成功 → 0；用法错误 → 2；页面配置非法 → 4
 assert.equal(await exitCodeOf(fakeCtx({ argv: ['list', 'bodies', '--instance', 'a'], configDir: dirWithCheckpoint })), 0);
+assert.equal(await exitCodeOf(fakeCtx({ argv: ['list', 'bodies'], configDir: dirWithCheckpoint })), 2);           // list bodies 缺 --instance → 用法码 2
+assert.equal(await exitCodeOf(fakeCtx({ argv: ['page', 'wing-care', '--instance', 'a', '--body', 'main'], configDir: dirWithBadPage })), 4); // pages/wing-care.json 结构非法 → 配置码 4
 ```
 - [ ] **步骤 2：跑红** `node --test adapters/dsh-cli/test/registry.test.mjs adapters/dsh-cli/test/entry.test.mjs`；Expected: 失败。
-- [ ] **步骤 3：实现**：`registry.js`——私有目录默认 `join(os.homedir(), '.config/dsh-body-cli')`（`apply` 接受注入的 configDir 供测试与容器），`instances.json` 用 `writeFileLocked` 原子写、模型 `instances[] = { id, statePath, hostCwd?, pathMappings }`；非法注册表报错不静默重建。`index.js`——**只**用 `ctx.get('cmdlineArgs')?.get()` 取原生 argv（缺失即用法错误退出码 2，**禁止回退 `process.argv`**），`runCommand` 执行后以 `ctx.get('appExit')(code)` 退出；`enterInteractive` 时装配 `startTui` 并接 `onInput`/`done` 循环（T7 接口）；所有出口统一 `finishExit`，限时默认 2000ms。`package.json`：`{ "name": "dsh-body-cli", "version": "0.1.0", "private": true, "type": "module", "main": "./index.js", "exports": { ".": "./index.js" }, "engines": { "node": ">=22.18" }, "dsh": { "bundle": { "patch": "./cordis.patch.yml" } } }`，零依赖不带 scripts。`cordis.patch.yml` 镜像根仓形态：`- insert:` 下 `- id: dsh-body-cli` / `name: dsh-body-cli`（name 用 npm 包名）。`README.md` 面向用户：link 安装进 body profile 的命令、`add/remove/list` 登记与 `--state/--host-cwd/--map` 语义、TUI 键位与编辑保存（Ctrl+S/放弃/冲突处置）、退出行为与退出码、只读边界与私有目录位置。
+- [ ] **步骤 3：实现**：`registry.js`——私有目录默认 `join(os.homedir(), '.config/dsh-body-cli')`（`apply` 接受注入的 configDir 供测试与容器），`instances.json` 用 `writeFileLocked` 原子写、模型 `instances[] = { id, statePath, hostCwd?, pathMappings }`；`addInstance`/`removeInstance` 的**解析现有 JSON、改动、序列化全部在 `writeFileLocked` 的 `makeContent` 回调内完成**（读改写同一把锁，锁外不做快照），`writeFileLocked` 返回 `locked`/`conflict` 原样向上抛错不吞；非法注册表报错不静默重建。`index.js`——**只**用 `ctx.get('cmdlineArgs')?.get()` 取原生 argv（缺失即用法错误退出码 2，**禁止回退 `process.argv`**），`runCommand` 执行后以 `ctx.get('appExit')(code)` 退出；`enterInteractive` 时装配 `startTui` 并接 `onInput`/`done` 循环（T7 接口）；所有出口统一 `finishExit`，限时默认 2000ms。`package.json`：`{ "name": "dsh-body-cli", "version": "0.1.0", "private": true, "type": "module", "main": "./index.js", "exports": { ".": "./index.js" }, "engines": { "node": ">=22.18" }, "dsh": { "bundle": { "patch": "./cordis.patch.yml" } } }`，零依赖不带 scripts。`cordis.patch.yml` 镜像根仓形态：`- insert:` 下 `- id: dsh-body-cli` / `name: dsh-body-cli`（name 用 npm 包名）。`README.md` 面向用户：link 安装进 body profile 的命令、`add/remove/list` 登记与 `--state/--host-cwd/--map` 语义、TUI 键位与编辑保存（Ctrl+S/放弃/冲突处置）、退出行为与退出码、只读边界与私有目录位置。
 - [ ] **步骤 4：跑绿** 同命令；Expected: 全 pass；随后提交 `git add adapters/dsh-cli && git commit -m "feat(dsh-cli): native body profile entry, registry and exit contract"`
 ### Task 10: 反向验收与容器端到端验证
 **Files:**
-- Create: `adapters/body-console/test/reverse-acceptance.test.mjs`、`adapters/dsh-cli/verify/run-e2e.sh`、`adapters/dsh-cli/verify/pty-driver.py`、`adapters/dsh-cli/verify/README.md`
+- Create: `adapters/body-console/package.json`、`adapters/body-console/test/reverse-acceptance.test.mjs`、`adapters/dsh-cli/verify/run-e2e.sh`、`adapters/dsh-cli/verify/pty-driver.py`、`adapters/dsh-cli/verify/README.md`
 - Test: `adapters/body-console/test/reverse-acceptance.test.mjs`（被根 `npm test` 收集，自包含）
 **Interfaces:**
 - Consumes: 全部任务产物；隔离容器 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`（本机已有镜像，无外网）。
@@ -315,18 +317,20 @@ assert.deepEqual(Object.keys(pkg.dependencies ?? {}), []);
 for (const sub of ['body-console', 'dsh-cli']) {
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(root, 'adapters', sub, 'package.json'), 'utf8')).dependencies ?? {}), []);
 }
-await import(pathToFileURL(join(root, 'index.js')).href);            // 根入口 import 不受影响
-// 实际同步到新建临时空目录并 import 产物入口（sync 会先删除目标，绝不用既有目录）
+// 实际同步到新建临时空目录并 import 产物入口（sync 会先删除目标，绝不用既有目录；目录建在 /tmp/dsh-body/ 新建子目录，finally 清理）
 execFileSync('node', [join(root, 'tools/sync-openclaw-plugin.mjs'), freshTmpSubdir]);
 const synced = await import(pathToFileURL(join(freshTmpSubdir, 'openclaw/index.js')).href);
-assert.equal(typeof synced.apply, 'function');
+assert.equal(typeof synced.default.register, 'function');          // openclaw/index.js 默认导出插件实例
 assert.equal(existsSync(join(freshTmpSubdir, 'adapters')), false);
-for (const file of ['gateway', 'organs', 'lib', 'ui', 'systems', 'startup', 'openclaw', 'tools'].flatMap(d => listJsFiles(join(root, d)))) {
-  assert.doesNotMatch(readFileSync(file, 'utf8'), /from\s+['"][^'"]*adapters\//, file);   // core 零 adapters import
+// core 零 adapters import：根入口 + 各目录，静态与字面动态导入都算（不匹配注释）
+const importPattern = /(?:from|import)\s*\(?\s*['"][^'"]*adapters\//;
+await import(pathToFileURL(join(root, 'index.js')).href);
+for (const file of [join(root, 'index.js'), ...['gateway', 'organs', 'lib', 'ui', 'systems', 'startup', 'openclaw', 'tools'].flatMap(d => listJsFiles(join(root, d)))]) {
+  assert.doesNotMatch(readFileSync(file, 'utf8').replaceAll(/\/\/[^\n]*/g, ''), importPattern, file);
 }
 ```
-- [ ] **步骤 2：确认绿** `node --test adapters/body-console/test/reverse-acceptance.test.mjs`；Expected: 全 pass（反向边界当前成立；实现期被破坏时红灯即回归信号）。`adapters/body-console/package.json` 在本任务一并创建（`{ "name": "dsh-body-console", "version": "0.1.0", "private": true, "type": "module" }`，零依赖），供上测试断言。
-- [ ] **步骤 3：编写 verify 三件套**：`run-e2e.sh` 编排——容器外 `mktemp -d /tmp/dsh-body/dsh-cli-e2e.XXXXXX` 建临时目录、结束后清理；受控源码副本（`git archive` 或白名单复制 adapters 及其相对依赖 `gateway/`、`multibody.js`、`ui/core/`、`json-safe.js`、`lib/` 与根 `package.json` 等实际 import 闭包）经 stdin/`docker cp` 传入容器。容器命令钉死：`docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000`（无卷、无 `-p`），镜像 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`，全新临时 HOME/DSH_HOME；容器内生成合成多实例多身体存档（含单身体无 `bodies.json`、非法 `bodies.json`、相对/绝对 statePath + `--host-cwd`、`--map` 目录映射与拒绝案例），`dsh plugin --profile body add` link 安装 `adapters/dsh-cli/`；`pty-driver.py` 用 Python `pty` 模块作外部测试驱动（仅测试工具，非产品依赖）驱动真实 PTY，覆盖 §五清单：裸命令非 TTY 退出码 2、`Ctrl+C` 字节脏/净两态退出与退出码 130、TUI 内 EOF 限时退出零写入、终端恢复检查、纯键盘完成编辑全流程（浏览/搜索 → 收藏进草稿 → 编辑标题/分组/标签/顺序/renderer/范围 → 预览 → `Ctrl+S` 保存）后用 `page <id> --json` 对照预览与产物一致、并发终端与手工外部改动拒绝覆盖保留草稿、复制内置页另存、写入失败保留原文件、存档目录全程校验和零改动、§三扩展验收场景 1（手写 `pages/wing-care.json` 零改代码生效）、释放 stdin 后限时干净退出；并发门——同一 HOME/DSH_HOME 下 web profile 在场与离场两态读取同一存档输出逐字节一致。**不复制真实凭据、正式存档或 Web 原始日志进出容器**，证据只留退出码与合成数据对照。`README.md` 记录前置（镜像）、执行命令与结果登记表。
+- [ ] **步骤 2：确认绿** `node --test adapters/body-console/test/reverse-acceptance.test.mjs`；Expected: 全 pass（反向边界当前成立；实现期被破坏时红灯即回归信号）。**先创建** `adapters/body-console/package.json`（`{ "name": "dsh-body-console", "version": "0.1.0", "private": true, "type": "module" }`，零依赖）再跑测试。
+- [ ] **步骤 3：编写 verify 三件套**：`run-e2e.sh` 编排——容器外 `mktemp -d /tmp/dsh-body/dsh-cli-e2e.XXXXXX` 建临时目录、结束后清理；受控源码副本（`git archive` 或白名单复制 adapters 及其相对依赖 `gateway/`、`multibody.js`、`ui/core/`、`json-safe.js`、`lib/` 与根 `package.json` 等实际 import 闭包）经 stdin/`docker cp` 传入容器。容器命令钉死：`docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000`（无卷、无 `-p`），镜像 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`，全新临时 HOME/DSH_HOME；容器内生成合成多实例多身体存档（含单身体无 `bodies.json`、非法 `bodies.json`、相对/绝对 statePath + `--host-cwd`、`--map` 目录映射与拒绝案例），`dsh plugin --profile body add` link 安装 `adapters/dsh-cli/`；`pty-driver.py` 用 Python `pty` 模块作外部测试驱动（仅测试工具，非产品依赖）驱动真实 PTY，覆盖 §五清单：裸命令非 TTY 退出码 2、`Ctrl+C` 字节脏/净两态退出与退出码 130、TUI 内 EOF 限时退出零写入、终端恢复检查、**刷新期间存档原子替换窗口读到完整旧/新档、缺失/权限/损坏/版本过新错误语义分列、未保存「保存/放弃/继续编辑」三选一默认继续、文本输入模式字母不进全局键**、纯键盘完成编辑全流程（浏览/搜索 → 收藏进草稿 → 编辑标题/分组/标签/顺序/renderer/范围 → 预览 → `Ctrl+S` 保存）后用 `page <id> --json` 对照预览与产物一致、并发终端与手工外部改动拒绝覆盖保留草稿、复制内置页另存、写入失败保留原文件、存档目录全程校验和零改动、§三扩展验收场景 1（手写 `pages/wing-care.json` 零改代码生效）、释放 stdin 后限时干净退出；并发门——同一 HOME/DSH_HOME 下 web profile 在场与离场两态读取同一存档输出逐字节一致。**不复制真实凭据、正式存档或 Web 原始日志进出容器**，证据只留退出码与合成数据对照。`README.md` 记录前置（镜像）、执行命令与结果登记表。
 - [ ] **步骤 4：执行端到端并留存证据**：运行 `bash adapters/dsh-cli/verify/run-e2e.sh`（手动显式入口，不入 `npm test`）；同时验证 `npm test` 全绿、`npm pack --dry-run --json` 产物 `files[].path` 无任何 `adapters/` 前缀、`node tools/sync-openclaw-plugin.mjs <新建临时空目录>` 后 `node -e "import('<目标>/openclaw/index.js')"` 成功且目标无 adapters。Expected: 清单全过；**关键宿主能力被证伪则停止并如实报告，不降级、不改上游**。
 - [ ] **步骤 5：提交** `git add adapters && git commit -m "test(dsh-cli): reverse acceptance and isolated container e2e harness"`
 
