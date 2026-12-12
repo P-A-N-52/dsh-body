@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import {
   chmodSync,
   existsSync,
@@ -236,6 +238,54 @@ test('writeFileLocked reports io when the parent directory is missing', (t) => {
   const result = writeFileLocked(target, () => 'x');
   assert.equal(result.error.kind, 'io');
   assert.equal(existsSync(join(dir, 'no-such-dir')), false);
+});
+
+test('writeFileLocked writes large utf8 content fully with a matching version', (t) => {
+  // 变异点：写循环若不写全，多字节字符大内容会被截断且版本与磁盘字节不符
+  const dir = fixtureDir(t);
+  const target = join(dir, 'note.txt');
+  const content = '翼部护理-完整内容\n'.repeat(4000);
+  assert.equal(Buffer.byteLength(content), 104000, '手工推导夹具字节数：(8 个 CJK×3 + 连字符 + 换行) × 4000');
+  const result = writeFileLocked(target, () => content);
+  assert.equal(result.ok, true);
+  const onDisk = readFileSync(target);
+  assert.equal(onDisk.length, Buffer.byteLength(content), '磁盘字节数等于完整 UTF-8 内容');
+  assert.equal(onDisk.toString('utf8'), content);
+  assert.equal(result.version.sizeBytes, Buffer.byteLength(content));
+  assert.equal(result.version.digest, sha256(onDisk.toString('utf8')), '版本摘要按磁盘实际字节核对');
+});
+
+test('writeFileLocked refuses short writes and preserves the original file', (t) => {
+  // 变异点：单次 writeSync 忽略返回值时，RLIMIT_FSIZE 引发的合法内核短写会把
+  // 截断片段当成功 rename 落盘（独立审查复现：写 32 字节仅落 5 字节）。
+  // 子进程经 prlimit --fsize=1024 制造确定性短写，不写满磁盘、不污染本进程。
+  if (spawnSync('prlimit', ['--help'], { stdio: 'ignore' }).error) {
+    t.skip('prlimit 不可用');
+    return;
+  }
+  const dir = fixtureDir(t);
+  const target = join(dir, 'note.txt');
+  writeFileSync(target, 'orig');
+  const moduleUrl = pathToFileURL(new URL('../src/locked-write.js', import.meta.url).pathname).href;
+  const childScript = [
+    "process.on('SIGXFSZ', () => {});",
+    'const mod = await import(process.env.LW_MODULE);',
+    "const outcome = mod.writeFileLocked(process.env.LW_TARGET, () => process.env.LW_CONTENT);",
+    'console.log(JSON.stringify(outcome));',
+  ].join('\n');
+  const run = spawnSync('prlimit', ['--fsize=1024', process.execPath, '--input-type=module', '-e', childScript], {
+    encoding: 'utf8',
+    env: { ...process.env, LW_MODULE: moduleUrl, LW_TARGET: target, LW_CONTENT: 'y'.repeat(4096) },
+  });
+  assert.ifError(run.error);
+  const stdout = run.stdout.trim();
+  assert.ok(stdout.length > 0, `子进程应有结果输出；stderr=${run.stderr} signal=${run.signal}`);
+  const outcome = JSON.parse(stdout);
+  assert.equal(outcome.ok, false, '短写写不满必须失败而非截断提交');
+  assert.equal(outcome.error.kind, 'io');
+  assert.equal(readFileSync(target, 'utf8'), 'orig', '原文件保持不动不被截断片段替换');
+  assert.deepEqual(tmpFiles(dir), [], '临时文件已清理');
+  assert.equal(existsSync(target + '.lock'), false, '锁文件已清理');
 });
 
 // ---------- createPageStore（对接真实 T3 投影层） ----------

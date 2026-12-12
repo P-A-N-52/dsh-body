@@ -7,7 +7,7 @@
  * - 锁内依次：lstat 检查目标（存在时必须是非符号链接的普通文件，符号链接/目录等
  *   一律拒绝不跟随）→ 读当前文本（ENOENT 视为 null）→ 版本复核 →
  *   调同步 makeContent(currentTextOrNull) 算出新文本 → 写临时文件（'<path>.tmp'，wx，
- *   0600）+ rename 原子替换。
+ *   0600，经 writeFileSync 的 fd 重载循环写全，短写/写不满即抛错进失败路径）+ rename 原子替换。
  * - baseVersion 三态：省略该键 = 不做版本校验，仅锁保护原子写；显式 null = 新建语义，
  *   要求目标不存在（已存在 → conflict）；版本对象 { sizeBytes, digest } = 与当前内容的
  *   sha256 摘要 + 字节长度比对，不一致 → conflict。等长同 mtime 的外部改动因此可被检出。
@@ -29,7 +29,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeFileSync,
 } from 'node:fs';
 
 function digestOf(text) {
@@ -123,7 +123,7 @@ export function writeFileLocked(path, makeContent, options = {}) {
     let tempFd = null;
     try {
       tempFd = openSync(tempPath, 'wx', 0o600);
-      writeSync(tempFd, content, null, 'utf8');
+      writeFileSync(tempFd, content, { encoding: 'utf8' });
       closeSync(tempFd);
       tempFd = null;
       renameSync(tempPath, path);
