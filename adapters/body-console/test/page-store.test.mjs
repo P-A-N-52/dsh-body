@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import {
   chmodSync,
   existsSync,
@@ -266,7 +265,7 @@ test('writeFileLocked refuses short writes and preserves the original file', (t)
   const dir = fixtureDir(t);
   const target = join(dir, 'note.txt');
   writeFileSync(target, 'orig');
-  const moduleUrl = pathToFileURL(new URL('../src/locked-write.js', import.meta.url).pathname).href;
+  const moduleUrl = new URL('../src/locked-write.js', import.meta.url).href;
   const childScript = [
     "process.on('SIGXFSZ', () => {});",
     'const mod = await import(process.env.LW_MODULE);',
