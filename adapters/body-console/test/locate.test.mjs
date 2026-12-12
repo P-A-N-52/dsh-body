@@ -566,3 +566,101 @@ test('a single broken body fails the whole enumeration without partial bodies', 
   assert.equal(result.error.kind, 'unmapped-host-path');
   assert.equal(result.bodies, undefined);
 });
+
+test('missing rootDir under a symlinked ancestor resolves identically before and after creation', () => {
+  // Regression for review F1: the canonical authorization root must come from the
+  // same nearest-existing-ancestor realpath resolution as the key side, so a
+  // not-yet-created instance tree under a symlinked ancestor is not misjudged and
+  // the answer never drifts with whether the directory exists yet.
+  const anchorReal = makeDir('anchor-real');
+  symlinkSync(anchorReal, join(tmp, 'anchor-link'), 'dir');
+  const missingRoot = join(tmp, 'anchor-link', 'missingroot');
+  const instance = { id: 'f1', statePath: join(missingRoot, 'body-state.json') };
+
+  const before = listBodies(instance);
+  assert.equal(before.ok, true);
+  assert.deepEqual(before.bodies, [{ id: 'main', statePath: join(missingRoot, 'body-state.json') }]);
+
+  mkdirSync(missingRoot, { recursive: true });
+  try {
+    const afterCreation = listBodies(instance);
+    assert.equal(afterCreation.ok, true);
+    assert.deepEqual(afterCreation.bodies, before.bodies);
+  } finally {
+    rmSync(missingRoot, { recursive: true, force: true });
+  }
+});
+
+test('missing mapped localDir under a symlinked ancestor accepts its own tree before and after creation', () => {
+  // Regression for review F1 on the mapping side: a not-yet-created localDir whose
+  // ancestor is a symlink must authorize exactly the paths under itself.
+  const mapAnchorReal = makeDir('map-anchor-real');
+  symlinkSync(mapAnchorReal, join(tmp, 'map-anchor-link'), 'dir');
+  const missingLocal = join(tmp, 'map-anchor-link', 'missing-local');
+
+  const maproot = makeDir('maproot');
+  touchState(maproot);
+  writeBodiesConfig(maproot, {
+    default: 'main',
+    bodies: { main: { statePath: '/host/inst/state.json' } },
+  });
+  const instance = {
+    id: 'f1map',
+    statePath: join(maproot, 'body-state.json'),
+    pathMappings: [{ hostPrefix: '/host', localDir: missingLocal }],
+  };
+
+  const before = resolveTarget(instance, 'main');
+  assert.equal(before.ok, true);
+  assert.equal(before.statePath, join(missingLocal, 'inst', 'state.json'));
+
+  mkdirSync(missingLocal, { recursive: true });
+  try {
+    const afterCreation = resolveTarget(instance, 'main');
+    assert.equal(afterCreation.ok, true);
+    assert.equal(afterCreation.statePath, before.statePath);
+  } finally {
+    rmSync(missingLocal, { recursive: true, force: true });
+  }
+});
+
+test('missing tree under a symlinked ancestor still rejects paths escaping the roots', () => {
+  // Companion to the F1 regression: loosening the missing-root canonicalization
+  // must not drop the real containment guarantee for symlink escapes.
+  const escapeAnchorReal = makeDir('escape-anchor-real');
+  symlinkSync(escapeAnchorReal, join(tmp, 'escape-anchor-link'), 'dir');
+  const missingRoot = join(tmp, 'escape-anchor-link', 'missingroot');
+  const evilBodies = makeDir('escape-evil-bodies');
+  mkdirSync(missingRoot, { recursive: true });
+  try {
+    symlinkSync(evilBodies, join(missingRoot, 'bodies'), 'dir');
+    writeBodiesConfig(missingRoot, { default: 'main', bodies: { main: {}, beta: {} } });
+    const result = listBodies({ id: 'escape', statePath: join(missingRoot, 'body-state.json') });
+    assert.equal(result.error.kind, 'symlink-outside');
+  } finally {
+    rmSync(missingRoot, { recursive: true, force: true });
+  }
+});
+
+test('rootDir being a regular file is a config error, not a main fallback', () => {
+  // The brief admits only ENOENT for the single-body fallback; ENOTDIR means the
+  // registration is broken (an impossible statePath), never silently "main".
+  const fileParent = join(tmp, 'parent-is-a-file');
+  writeFileSync(fileParent, 'x');
+  const instance = { id: 'enotdir', statePath: join(fileParent, 'body-state.json') };
+  assert.equal(listBodies(instance).error.kind, 'invalid-config');
+  assert.equal(resolveTarget(instance, 'main').error.kind, 'invalid-config');
+});
+
+test('dangling symlink in an implicit path component is refused', () => {
+  // Symmetric canonicalization must not loosen dangling links: a symlink whose
+  // target does not exist cannot be canonicalized (realpath(3) ENOENT), so the
+  // instance is unverifiable and rejected instead of silently passed through.
+  const danglingComponent = makeDir('dangling-component');
+  touchState(danglingComponent);
+  writeBodiesConfig(danglingComponent, { default: 'main', bodies: { main: {}, beta: {} } });
+  symlinkSync(join(danglingComponent, 'missing-target'), join(danglingComponent, 'bodies'), 'dir');
+  const result = listBodies({ id: 'dc', statePath: join(danglingComponent, 'body-state.json') });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.kind, 'invalid-config');
+});

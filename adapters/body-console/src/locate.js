@@ -28,7 +28,10 @@ function containedIn(path, root) {
 
 // Canonical key mirroring multibody.js statePathKey, but lstat-based so that
 // broken symlinks count as existing instead of being silently climbed past.
-// Throws invalid-config when the path cannot even be inspected.
+// Missing paths canonicalize through their nearest existing ancestor; the same
+// algorithm canonicalizes the authorization roots so both sides agree whether
+// or not the directories exist. Throws invalid-config when the path cannot
+// even be inspected.
 function canonicalKey(path) {
   let ancestor = path;
   for (;;) {
@@ -53,18 +56,6 @@ function canonicalKey(path) {
   }
   const canonical = resolve(canonicalAncestor, relative(ancestor, path));
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
-}
-
-// Authorization roots are the canonical form of the registered directories;
-// a missing directory falls back to its lexical form so that not-yet-created
-// instance trees still resolve deterministically.
-function canonicalAuthRoot(dir, label) {
-  try {
-    return realpathSync.native(dir);
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return dir;
-    throw new LocateError('invalid-config', `Cannot verify ${label} directory ${dir}: ${describe(error)}`);
-  }
 }
 
 function normalizeInstance(instance) {
@@ -103,10 +94,11 @@ function normalizeInstance(instance) {
   }
 
   const lexicalRoots = [rootDir, ...mappings.map((m) => m.localDir)];
-  const canonicalRoots = [
-    canonicalAuthRoot(rootDir, 'registered root'),
-    ...mappings.map((m) => canonicalAuthRoot(m.localDir, 'mapped localDir')),
-  ];
+  // Authorization roots go through the same nearest-existing-ancestor realpath
+  // canonicalization as the key side; resolving missing directories lexically
+  // instead would misjudge trees whose ancestors are symlinks and make the
+  // answer drift with whether the directory exists yet.
+  const canonicalRoots = [canonicalKey(rootDir), ...mappings.map((m) => canonicalKey(m.localDir))];
   return { label, rootPath, rootDir, hostCwd, mappings, lexicalRoots, canonicalRoots };
 }
 
@@ -126,7 +118,10 @@ function loadBodiesConfig(inst) {
     lstatSync(file);
   } catch (error) {
     const code = error && error.code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    if (code === 'ENOENT') return null;
+    if (code === 'ENOTDIR') {
+      throw new LocateError('invalid-config', `Instance "${inst.label}" has an impossible root: a component of ${file} is not a directory`);
+    }
     throw new LocateError('invalid-config', `Instance "${inst.label}" cannot inspect ${file}: ${describe(error)}`);
   }
   verifyInsideAuthRoots(file, inst.canonicalRoots, inst.label);
