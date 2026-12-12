@@ -67,13 +67,15 @@ function settle(parts, actions = [], options = {}) {
   });
 }
 
-function runHeart(parts = {}, actions = []) {
-  // heart.heartbeat 不消费 io.dt（心率/搏出量是按轮结算的速率读数，非积分量）；
-  // 本轮/下一轮的对照用同一份完整轮初快照（含 dt=60 的 sleep.ts 结算链）串联。
+function runHeart(parts = {}, actions = [], dt = 60) {
+  // 与 Gateway 真实节拍一致透传 dt（60 秒一轮，gateway/config.js、simulation.js）；
+  // heart.heartbeat 当前不消费 io.dt（心率/搏出量是按轮结算的速率读数，非积分量），
+  // 但两轮链条必须与 sleep.ts 的时间步一致，防止未来 heart 引入 dt 语义后测试失真。
   let written;
   heartHeartbeat({
     read: (partId) => parts[partId],
     actions,
+    dt,
     write: (next) => { written = next; },
   });
   return written;
@@ -106,9 +108,11 @@ test('shared active waking action set: identical membership and identical behavi
   ]);
 
   // 负例覆盖现有已注册动作全集：从三份主清单动态枚举各脚本声明的 actionTypes
-  // （orgasm 来自 NSFW 内容仓的 sexual-response，属九项正例；inject_fluid 是 Gateway
-  // 层注册的管理动作，不属任何器官脚本，单独补上）。凡今后新增注册动作都会自动进入
-  // 负例或暴露为正例缺口，heart 单侧把既有动作加入 ACTIVE_WAKING_ACTIONS 会立刻失败。
+  // （orgasm 来自 NSFW 内容仓的 sexual-response，属九项正例；inject_fluid 由可选
+  // 注水变体 water.injection.ts / glucose.injection.ts 声明——三份主清单不加载这对
+  // 脚本，但同轮动作集合契约与加载哪种变体无关，单独补上）。凡今后新增注册动作都会
+  // 自动进入负例或暴露为正例缺口，heart 单侧把既有动作加入 ACTIVE_WAKING_ACTIONS
+  // 会立刻失败。
   const registered = new Set(['inject_fluid']);
   for (const manifestFile of ['body-modules.json', 'body-modules.female.json', 'body-modules.male.json']) {
     const manifest = JSON.parse(readFileSync(new URL(`../${manifestFile}`, import.meta.url), 'utf8'));
@@ -439,20 +443,26 @@ test('documented divergence 3: natural and important wakes reach the heart one r
   );
 
   // 对照：若 sleep 未醒（快照不满足唤醒条件），两轮心率都停留在睡眠底盘，链条不自欺。
-  const stayingAsleep = runSleep(importantSleepState, {
+  // 第二轮把 sleep.ts 实际结算喂回 heart：31 min 处分期已从 light 转入 deep，心率 54.6。
+  const controlRoundStart = {
+    sleep: importantSleepState,
     interoception: { thirst: 90 },
     pineal: { melatoninRelative: 1.8 },
     autonomic: { sympatheticMm: 0 },
-  }, [], 60);
+  };
+  const stayingAsleep = runSleep(importantSleepState, controlRoundStart, [], 60);
   assert.equal(stayingAsleep.sleeping, true, 'thirst 90 stays below the 92 mm sleep threshold');
   assert.equal(stayingAsleep.wakeEvent, 'none');
+  assert.equal(stayingAsleep.sleepStage, 'deep', 'round settles from light into deep at 31 min');
   assert.equal(
-    runHeart({
-      sleep: importantSleepState,
-      interoception: { thirst: 90 },
-      autonomic: { sympatheticMm: 0 },
-    }).heartRatePerMin,
+    runHeart(controlRoundStart).heartRatePerMin,
     70 * 0.86,
+    'round 1: heart reads the round-start light stage',
+  );
+  assert.equal(
+    runHeart({ ...controlRoundStart, sleep: stayingAsleep }).heartRatePerMin,
+    70 * 0.78,
+    'round 2: heart reads the settled deep stage (54.6), still no wake',
   );
 
   // important 的阈值按轮初分期（92/95）判定，而 awakening 动作与惊醒没有这条滞后（同轮一致）。
