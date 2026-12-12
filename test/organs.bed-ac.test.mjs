@@ -481,20 +481,94 @@ test('progressive disclosure covers every consumable set_environment and wardrob
 
   const weatherSpec = await act({ type: 'set_environment', op: 'describe', name: 'set_outdoor_weather' }, 'disc-weather');
   assert.equal(weatherSpec.ok, true, 'set_outdoor_weather must be discoverable (previously 404)');
-  const weatherObj = weatherSpec.receipt.parameters.properties.weather;
-  assert.equal(weatherObj.type, 'object');
-  for (const key of ['temperature2mC', 'relativeHumidity2mPct']) {
+  const weatherSchema = weatherSpec.receipt.parameters;
+  const weatherObj = weatherSchema.properties.weather;
+  for (const key of ['temperature2mC', 'relativeHumidity2mPct', 'airTemperatureC', 'relativeHumidityPct']) {
     assert.ok(Object.hasOwn(weatherObj.properties, key), `weather object schema missing ${key}`);
+    assert.ok(Object.hasOwn(weatherSchema.properties, key), `flat schema missing ${key}`);
   }
-  // Schema must express the real contract: a complete temperature/RH pair is required either nested
-  // (weather, takes precedence) or flat — never an empty action. Legacy aliases are documented, and
-  // location precision distinguishes coordinates default from explicit city rounding.
-  assert.ok(Array.isArray(weatherSpec.receipt.parameters.anyOf), 'weather schema must require a complete pair in nested or flat form');
-  assert.deepEqual(weatherSpec.receipt.parameters.anyOf.map((b) => b.required), [['weather'], ['temperature2mC', 'relativeHumidity2mPct']]);
-  assert.ok(/平铺/.test(weatherSpec.receipt.parameters.description));
-  assert.ok(/airTemperatureC/.test(weatherSpec.receipt.parameters.description), 'legacy flat aliases must be disclosed');
+  // Schema must express the real contract structurally: a complete temperature/RH pair (canonical OR
+  // legacy alias, mixable within one data source) is required — nested weather takes precedence as the
+  // sole data source when it is a plain object, flat keys are only constrained when no nested object
+  // shadows them. Verified against the runtime sanitizer matrix below via a minimal Draft-7 subset.
+  assert.ok(weatherSchema.if && weatherSchema.then && weatherSchema.else, 'weather schema must select constraints per active data source');
+  assert.ok(!Array.isArray(weatherSchema.anyOf), 'top-level anyOf must not force canonical-only pairs (aliases are legal)');
+  assert.ok(/平铺/.test(weatherSchema.description));
+  assert.ok(/airTemperatureC/.test(weatherSchema.description), 'legacy flat aliases must be disclosed');
   assert.ok(/coordinates/.test(weatherObj.properties.location.description), 'location must disclose coordinates-precision default');
   assert.ok(/resolution:"city"|resolution\s*:\s*'city'|resolution .city./.test(weatherObj.properties.location.description), 'location must disclose explicit city rounding');
+
+  // Minimal Draft-7 subset validator for exactly the keywords used in this disclosure schema.
+  function validateSubset(schema, data) {
+    if (schema.const !== undefined && data !== schema.const) return false;
+    if (schema.enum !== undefined && !schema.enum.some((v) => v === data)) return false;
+    if (schema.type !== undefined) {
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+      const ok = types.some((tp) => {
+        if (tp === 'null') return data === null;
+        if (tp === 'object') return typeof data === 'object' && data !== null && !Array.isArray(data);
+        if (tp === 'array') return Array.isArray(data);
+        if (tp === 'number') return typeof data === 'number' && Number.isFinite(data);
+        if (tp === 'string') return typeof data === 'string';
+        if (tp === 'boolean') return typeof data === 'boolean';
+        return true;
+      });
+      if (!ok) return false;
+    }
+    if (typeof data === 'number') {
+      if (schema.minimum !== undefined && data < schema.minimum) return false;
+      if (schema.maximum !== undefined && data > schema.maximum) return false;
+    }
+    if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+      for (const key of schema.required ?? []) {
+        if (!Object.hasOwn(data, key)) return false;
+      }
+      for (const [key, sub] of Object.entries(schema.properties ?? {})) {
+        if (Object.hasOwn(data, key) && !validateSubset(sub, data[key])) return false;
+      }
+    }
+    if (schema.anyOf && !schema.anyOf.some((sub) => validateSubset(sub, data))) return false;
+    if (schema.allOf && !schema.allOf.every((sub) => validateSubset(sub, data))) return false;
+    if (schema.if) {
+      return validateSubset(schema.if, data)
+        ? (schema.then ? validateSubset(schema.then, data) : true)
+        : (schema.else ? validateSubset(schema.else, data) : true);
+    }
+    return true;
+  }
+
+  // Matrix aligned with the runtime sanitizer contract (climate.ts action.weather ?? action; lib/weather.js
+  // nullish canonical->alias fallback). The schema must NEVER reject an input the runtime accepts
+  // (shadowed flat keys included), and must still reject empty/half pairs the runtime drops.
+  const WEATHER_MATRIX = [
+    // [label, actionFields, schemaValid]
+    ['nested canonical pair', { weather: { temperature2mC: 8, relativeHumidity2mPct: 92 } }, true],
+    ['flat canonical pair', { temperature2mC: 6, relativeHumidity2mPct: 55 }, true],
+    ['flat legacy alias pair', { airTemperatureC: 7.5, relativeHumidityPct: 60 }, true],
+    ['nested legacy alias pair', { weather: { airTemperatureC: 7.5, relativeHumidityPct: 60 } }, true],
+    ['nested mixed canonical temp + alias rh', { weather: { temperature2mC: 8, relativeHumidityPct: 60 } }, true],
+    ['nested mixed alias temp + canonical rh', { weather: { airTemperatureC: 8, relativeHumidity2mPct: 60 } }, true],
+    ['flat mixed alias temp + canonical rh', { airTemperatureC: 7, relativeHumidity2mPct: 60 }, true],
+    ['weather null falls back to valid flat pair', { weather: null, temperature2mC: 8, relativeHumidity2mPct: 70 }, true],
+    ['weather null falls back to valid flat alias pair', { weather: null, airTemperatureC: 8, relativeHumidityPct: 70 }, true],
+    ['valid nested shadows out-of-range flat rh', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, relativeHumidity2mPct: 101 }, true],
+    ['valid nested shadows non-number flat temp', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, temperature2mC: 'hot' }, true],
+    ['valid nested shadows garbage flat pair', { weather: { temperature2mC: 8, relativeHumidity2mPct: 70 }, temperature2mC: 'x', relativeHumidity2mPct: -5 }, true],
+    ['canonical null falls back to alias value', { temperature2mC: null, airTemperatureC: 7, relativeHumidity2mPct: 60 }, true],
+    ['empty action rejected', {}, false],
+    ['flat half pair temp only rejected', { temperature2mC: 5 }, false],
+    ['flat half pair rh only rejected', { relativeHumidity2mPct: 50 }, false],
+    ['nested half pair cannot be completed by flat keys', { weather: { temperature2mC: 8 }, temperature2mC: 20, relativeHumidity2mPct: 60 }, false],
+    ['nested empty object rejected even with valid flat pair', { weather: {}, temperature2mC: 8, relativeHumidity2mPct: 70 }, false],
+    ['nested canonical out-of-range rh rejected despite valid alias', { weather: { temperature2mC: 8, relativeHumidity2mPct: 101, relativeHumidityPct: 50 } }, false],
+    ['flat canonical out-of-range rh rejected despite valid alias', { temperature2mC: 8, relativeHumidity2mPct: 101, relativeHumidityPct: 50 }, false],
+    ['non-number nested canonical temp rejected despite valid alias', { weather: { temperature2mC: 'hot', airTemperatureC: 8, relativeHumidity2mPct: 70 } }, false],
+    ['weather null with missing flat pair rejected', { weather: null }, false],
+  ];
+  for (const [label, fields, expected] of WEATHER_MATRIX) {
+    const action = { type: 'set_environment', op: 'set_outdoor_weather', ...fields };
+    assert.equal(validateSubset(weatherSchema, action), expected, `weather schema mismatch on ${label}`);
+  }
 
   const clearSpec = await act({ type: 'set_environment', op: 'describe', name: 'clear_outdoor_weather' }, 'disc-clear');
   assert.equal(clearSpec.ok, true, 'clear_outdoor_weather must be discoverable (previously 404)');

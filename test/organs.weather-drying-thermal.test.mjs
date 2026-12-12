@@ -723,16 +723,46 @@ test('weather action requires a complete pair in nested or flat form, location p
   assert.equal(outdoor.temperature2mC, 7.5, 'flat legacy aliases map onto canonical 2m fields');
   assert.equal(outdoor.relativeHumidity2mPct, 60);
 
-  // Nested weather object takes precedence over flat fields in the same action.
+  // Nested weather object takes precedence over flat fields in the same action — even when the flat
+  // values are invalid (they are shadowed and never validated by the consumer).
   assert.equal(gateway.submitAction({
     id: 'wx-precedence',
     type: 'set_environment',
     op: 'set_outdoor_weather',
-    temperature2mC: 99,
+    temperature2mC: 'hot',
+    relativeHumidity2mPct: 101,
     weather: { temperature2mC: 8, relativeHumidity2mPct: 70 },
   }).statusCode, 202);
   await gateway.tick();
   assert.equal(gateway.getState().parts.climate.outdoor.temperature2mC, 8, 'nested weather must win over flat fields');
+  assert.equal(gateway.getState().parts.climate.outdoor.relativeHumidity2mPct, 70);
+
+  // Mixed canonical/alias shapes are legal within one data source; nested non-empty weather missing
+  // half its pair can NOT be completed by flat fields (the nested object is the sole data source);
+  // weather:null explicitly falls back to flat fields.
+  const shapeCases = [
+    { id: 'wx-mixed', payload: { temperature2mC: 9, relativeHumidityPct: 61 }, expectTemp: 9, expectRh: 61 },
+    { id: 'wx-nested-alias', payload: { weather: { airTemperatureC: 10, relativeHumidity2mPct: 62 } }, expectTemp: 10, expectRh: 62 },
+    { id: 'wx-null-flat', payload: { weather: null, temperature2mC: 11, relativeHumidity2mPct: 63 }, expectTemp: 11, expectRh: 63 },
+  ];
+  for (const { id, payload, expectTemp, expectRh } of shapeCases) {
+    assert.equal(gateway.submitAction({ id, type: 'set_environment', op: 'set_outdoor_weather', ...payload }).statusCode, 202);
+    await gateway.tick();
+    const out = gateway.getState().parts.climate.outdoor;
+    assert.equal(out.temperature2mC, expectTemp, `${id} temperature`);
+    assert.equal(out.relativeHumidity2mPct, expectRh, `${id} humidity`);
+  }
+  // Negative shapes: nested object missing half the pair invalidates the whole action even with a valid flat pair present.
+  for (const act of [
+    { id: 'wx-half-nested-shadow', type: 'set_environment', op: 'set_outdoor_weather', weather: { temperature2mC: 12 }, temperature2mC: 20, relativeHumidity2mPct: 60 },
+    { id: 'wx-nested-empty', type: 'set_environment', op: 'set_outdoor_weather', weather: {}, temperature2mC: 20, relativeHumidity2mPct: 60 },
+  ]) {
+    assert.equal(gateway.submitAction(act).statusCode, 202);
+  }
+  await gateway.tick();
+  const outAfterNeg = gateway.getState().parts.climate.outdoor;
+  assert.equal(outAfterNeg.temperature2mC, 11, 'nested objects missing half the pair must not fall back to flat fields (weather stays at previous snapshot)');
+  assert.equal(outAfterNeg.relativeHumidity2mPct, 63);
 
   // --- Finding 2: location precision — omitted resolution keeps coordinates precision (~4 decimals), explicit city rounds to 2.
   assert.equal(gateway.submitAction({
