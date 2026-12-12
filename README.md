@@ -159,7 +159,7 @@ flowchart TD
   - Phase 2 拖拽式器官节点/连线编辑器、`inject` 路径映射编辑、自动依赖求解器、24h+ 长时程历史时序存储与 SSE/WS 推送仍处于暂缓状态；
   - 一具身体目前仅支持单会话独占绑定，不支持多会话共用同一具身体；
   - 暂未建模免疫系统与默认发热驱动源、精细左右肌群/关节疲劳酸痛、血气酸碱平衡、药物代谢（PK/PD）与临床疾病诊断；
-  - 不接自动天气服务、不会自动穿脱衣物、不在运行中的 Worker 内做原地热替换；已支持不停 DSH 进程的受控重载（通过 owner-only `/dsh-body` RPC `reloadBody` 或显式开启 `watch` / `DSH_BODY_WATCH=1`，停旧前先在临时 Worker 预检，通过后停旧启新并支持重读 `bodies.json`，v3 存档默认保持冻结参数快照、显式 `refreshParameters: true` 时备份重采），Worker 也不是安全沙箱。
+  - 不接自动天气服务、不会自动穿脱衣物、不在运行中的 Worker 内做原地热替换；器官脚本与参数更新已支持受控重载（管理面 `reloadBody` 或 DSH 侧显式开启的开发态 `watch`，预检通过后停旧启新、身体运行无需重启宿主，入口按宿主管理面区分，宿主插件自身的代码更新不属于受控重载，详见[使用指南](docs/gateway-and-scripts.md#前端观测与受控配置层当前实现)），Worker 也不是安全沙箱。
 - **验收状态说明**：核心 Gateway、基础三清单与多身体路由已有单元测试、离线重放与容器内 DSH 挂接观察；选配脂质链、热平衡、重启保活与前端观测/Phase 1 受控配置原型已通过单元测试、真实 Gateway 联测（[`tools/verify-integrated-body.mjs`](tools/verify-integrated-body.mjs)、`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`）及本地无头 Chrome 1440×900 / 360×800 双视口零溢出校验，但前端面板尚未在真实运行中的 DSH Web / Electron 容器画面中完成端到端实机联调。
 
 ## 文档与代码导航
