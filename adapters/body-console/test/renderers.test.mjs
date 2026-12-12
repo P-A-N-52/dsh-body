@@ -511,3 +511,85 @@ test('renderer exceptions degrade only that value and the page keeps rendering',
   assert.match(text, /爆裂/);
   assert.match(text, /3600/, '同页其余条目照常渲染');
 });
+
+// ---------- 复审回归：数值完整性与 table 行宽收口 ----------
+
+test('table renderer never exceeds width even when the label alone overflows', () => {
+  // 复审 P2-1：直接调用 table（绕过 page-render 兜底截断）时标签拼接后超宽，
+  // 破坏渲染器「单行宽度 ≤ width」的自身契约；label 'x' + width 1 是最小复现
+  const reg = createRendererRegistry();
+  for (const label of ['x', '通知', '超长标签超长标签超长标签']) {
+    for (const width of [1, 2, 3, 5, 10]) {
+      assertWidthInvariant(reg.table([{ a: 1 }], { label }, width), width);
+      assertWidthInvariant(reg.table({ a: 1 }, { label }, width), width);
+    }
+  }
+});
+
+test('number renderer narrows by dropping unit and label before touching digits', () => {
+  // 复审 P2-2 场景一（真实链路）：值 32.5 unit mm precision 1 无 label（回退指针名）width 40
+  // → 原实现整行截断为「…：3」，数字前缀冒充真值；降级顺序必须保住完整数值
+  const checkpoint325 = { ...checkpoint, snapshot: { ...checkpoint.snapshot, parts: { dragonWings: { fatigueMm: 32.5 } } } };
+  const narrow = evaluatePage({ items: [
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', renderer: 'number', unit: 'mm', precision: 1 },
+  ] }, checkpoint325);
+  const out40 = renderEvaluatedPage(narrow, { registry: createRendererRegistry(), width: 40, hideInvisible: false });
+  assert.equal(out40.lines.length, 1);
+  assert.match(out40.lines[0], /32\.5/, 'width 40 必须保住完整数值');
+  assertWidthInvariant(out40.lines, 40);
+  const out60 = renderEvaluatedPage(narrow, { registry: createRendererRegistry(), width: 60, hideInvisible: false });
+  assert.match(out60.lines[0], /32\.5\s*mm/, '宽度充足时数值与单位俱全');
+  assertWidthInvariant(out60.lines, 60);
+});
+
+test('number renderer omits digits entirely with an explicit ellipsis when they cannot fit', () => {
+  // 连数字本身也放不下时只许明确省略标记，严禁把数字前缀当成真值（3.2 不是 32.5）
+  const reg = createRendererRegistry();
+  assert.equal(reg.number(32.5, { precision: 1 }, 3)[0].includes('32.5'), false);
+  assert.match(reg.number(32.5, { precision: 1 }, 3)[0], /…/, '须有省略标记');
+  assert.equal(reg.number(32.5, { precision: 1 }, 2)[0], '…');
+  assert.equal(reg.number(32.5, { precision: 1 }, 4)[0], '32.5', '恰好放下则完整显示');
+  const cramped = reg.number(32.5, { precision: 1, unit: 'mm' }, 6)[0];
+  assertWidthInvariant([cramped], 6);
+  assert.equal(cramped.includes('mm'), false, '放不下时先丢单位');
+  assert.match(cramped, /32\.5/);
+  const labeled = reg.number(32.5, { label: '翼疲劳', precision: 1 }, 10)[0];
+  assertWidthInvariant([labeled], 10);
+  assert.match(labeled, /32\.5/, '标签缩短也优先保数值');
+  assert.equal(labeled.includes('翼疲劳：'), false, '标签让位时不再完整出现');
+});
+
+test('bar renderer drops bar and unit before ever truncating digits', () => {
+  // 复审 P2-2 场景二（真实链路）：饱腹度 60 % range [0,100] width 16
+  // → 原实现「饱腹度：[##--] 6」把 60 截成 6；条形与单位让位后数值必须完整
+  const checkpoint60 = { ...checkpoint, snapshot: { ...checkpoint.snapshot, parts: { dragonWings: { fatigueMm: 60 } } } };
+  const eva60 = evaluatePage({ items: [
+    { pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '饱腹度', renderer: 'bar', unit: '%', range: [0, 100] },
+  ] }, checkpoint60);
+  const out16 = renderEvaluatedPage(eva60, { registry: createRendererRegistry(), width: 16, hideInvisible: false });
+  assert.match(out16.lines[0], /60/, 'width 16 数值必须完整');
+  assertWidthInvariant(out16.lines, 16);
+  const digits = out16.lines[0].replace(/[^0-9.]/g, '');
+  assert.equal(digits, '60', '显示的 digit 序列不多不少正是真值');
+  // 宽度充足时条形照常出现；逐步收窄先丢单位再丢条形，任何宽度下 digit 序列都完整
+  const reg = createRendererRegistry();
+  const wide = reg.bar(60, { label: '饱腹度', unit: '%', range: [0, 100] }, 40)[0];
+  assert.match(wide, /\[#+-+\]/, '宽度充足时条形在');
+  for (const width of [8, 10, 12, 14, 16, 18]) {
+    const line = reg.bar(60, { label: '饱腹度', unit: '%', range: [0, 100] }, width)[0];
+    assertWidthInvariant([line], width);
+    assert.equal(line.replace(/[^0-9.]/g, ''), '60', `width ${width} 数值完整`);
+  }
+});
+
+test('bar renderer falls back to plain numeric text when the bar itself cannot fit', () => {
+  // 条形最小 4 列；放不下条形的宽度降级为纯数值文本，数值完整性规则与 number 一致
+  const reg = createRendererRegistry();
+  const exact = reg.bar(60, { range: [0, 100] }, 2)[0];
+  assert.equal(exact, '60', '两位数恰好占满两列时完整显示');
+  assertWidthInvariant([exact], 2);
+  assert.equal(reg.bar(60, { range: [0, 100] }, 1)[0], '.', '两位数放不进一列时只剩单列省略标记（…宽 2 会溢出）');
+  const withLabel = reg.bar(60, { label: '饱腹度', range: [0, 100] }, 8)[0];
+  assertWidthInvariant([withLabel], 8);
+  assert.match(withLabel, /60/);
+});

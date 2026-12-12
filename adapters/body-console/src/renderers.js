@@ -62,14 +62,56 @@ function labelPrefix(label) {
   return typeof label === 'string' && label !== '' ? `${label}：` : '';
 }
 
-/** 数值渲染：precision 钳制 0–20 防 toFixed RangeError；unit 仅显示后缀。 */
-function number(value, opts, width) {
-  finiteNumberOrThrow(value, 'number');
-  const text = withUnit(formatNumber(value, opts.precision), opts.unit);
-  return [truncateToWidth(`${labelPrefix(opts.label)}${text}`, width)];
+function fitShortenedLabel(label, valueText, width) {
+  // 标签缩短形态 `短…：值` 中标签可用宽度 = 总宽 − 值宽 − 省略号(2) − 冒号(2)
+  const room = width - displayWidth(valueText) - 4;
+  if (room < 1) {
+    return null;
+  }
+  const shortened = truncateToWidth(label, room);
+  return shortened === '' ? null : `${shortened}…：${valueText}`;
 }
 
-/** 通用条形：按显式 range 归一化（与量纲无关）；纯 ASCII 填充，宽度按 label 与数值后缀扣减、最小 4 列。 */
+/**
+ * 数值文本的宽度适配降级链：完整数值最优先，依次缩短标签、丢弃单位、
+ * 再丢弃标签，连数字本身也放不下时只给明确省略标记——严禁截断数字位冒充真值。
+ */
+function fitNumericLine(label, withUnitText, bareText, width) {
+  const prefix = labelPrefix(label);
+  const candidates = [];
+  if (prefix !== '') {
+    candidates.push(`${prefix}${withUnitText}`);
+    const shortWithUnit = fitShortenedLabel(label, withUnitText, width);
+    if (shortWithUnit !== null) {
+      candidates.push(shortWithUnit);
+    }
+    candidates.push(`${prefix}${bareText}`);
+    const shortBare = fitShortenedLabel(label, bareText, width);
+    if (shortBare !== null) {
+      candidates.push(shortBare);
+    }
+  }
+  candidates.push(withUnitText, bareText);
+  for (const candidate of candidates) {
+    if (displayWidth(candidate) <= width) {
+      return candidate;
+    }
+  }
+  if (width >= 2) {
+    return '…';
+  }
+  return width >= 1 ? '.' : '';
+}
+
+/** 数值渲染：precision 钳制 0–20 防 toFixed RangeError；unit 仅显示后缀；数值完整性优先。 */
+function number(value, opts, width) {
+  finiteNumberOrThrow(value, 'number');
+  const bare = formatNumber(value, opts.precision);
+  return [fitNumericLine(opts.label, withUnit(bare, opts.unit), bare, width)];
+}
+
+/** 通用条形：按显式 range 归一化（与量纲无关）；纯 ASCII 填充，最小 4 列，
+ *  放不下条形时降级为与 number 相同的数值文本（数值完整，条形与单位让位）。 */
 function bar(value, opts, width) {
   const range = opts.range;
   if (!Array.isArray(range) || range.length !== 2
@@ -78,13 +120,18 @@ function bar(value, opts, width) {
     throw new Error('bar 需要 range 声明（[min, max] 两个有限数且 min < max）');
   }
   finiteNumberOrThrow(value, 'bar');
-  const valueText = withUnit(formatNumber(value, opts.precision), opts.unit);
-  const fixedWidth = displayWidth(labelPrefix(opts.label)) + 2 + 1 + displayWidth(valueText);
-  const barColumns = Math.max(width - fixedWidth, 4);
+  const bare = formatNumber(value, opts.precision);
+  const valueText = withUnit(bare, opts.unit);
+  const prefix = labelPrefix(opts.label);
+  const barColumns = width - displayWidth(prefix) - 3 - displayWidth(valueText);
+  if (barColumns < 4) {
+    return [fitNumericLine(opts.label, valueText, bare, width)];
+  }
   const ratio = Math.min(1, Math.max(0, (value - range[0]) / (range[1] - range[0])));
   const filled = Math.round(ratio * barColumns);
   const body = FULL.repeat(filled) + EMPTY.repeat(barColumns - filled);
-  return [truncateToWidth(`${labelPrefix(opts.label)}[${body}] ${valueText}`, width)];
+  // 组合宽度按构造恰为 width：标签宽 + 3（[]与空格）+ barColumns + 数值宽 = width
+  return [`${prefix}[${body}] ${valueText}`];
 }
 
 /** 布尔徽标：true/false 两态固定宽度文本；非布尔不适配。 */
@@ -186,9 +233,10 @@ function table(value, opts, width) {
     cells.map((cell, c) => padToWidth(cell ?? '', widths[c])).join(' '),
     contentWidth,
   );
-  const lines = [`${label}${formatRow(headers)}`];
+  const lines = [truncateToWidth(`${label}${formatRow(headers)}`, width)];
+  const rowPad = ' '.repeat(displayWidth(label));
   for (const row of rows) {
-    lines.push(`${' '.repeat(displayWidth(label))}${formatRow(row)}`);
+    lines.push(truncateToWidth(`${rowPad}${formatRow(row)}`, width));
   }
   return lines;
 }
