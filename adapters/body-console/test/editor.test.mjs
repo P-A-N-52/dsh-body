@@ -445,7 +445,7 @@ test('moveItem in-place is config-preserving and real moves never reorder untouc
   assert.equal(JSON.stringify(groupSession.draft), groupSnapshot, '组内原位移动完整保留配置');
   assert.deepEqual(position(groupSession), groupPos, '整组相对顺序保持');
 
-  // 跨组移动语义上是空操作：渲染逐行不变、组归属不自动改、其他组相对顺序保持
+  // 跨组移动渲染逐行不变、组归属不自动改、其他组相对顺序保持
   const crossGrouped = {
     title: '跨组',
     items: [
@@ -464,6 +464,65 @@ test('moveItem in-place is config-preserving and real moves never reorder untouc
     crossLinesBefore,
     '跨组移动渲染逐行不变（组归属不变故为空操作）',
   );
+});
+
+test('moveItem never copies deletes or repairs illegal explicit order values', (t) => {
+  // 变异点：原值复制邻居 order 会把非法值扩散进合法条目（非法计数 1→2），
+  // 或静默覆盖用户手写非法值（1→0）使移动前的 invalid 保存转为落盘——
+  // 任一端显式 order 非法时只保留声明移动，两端原有值一律不碰
+  const dir = fixtureDir(t);
+  const store = createPageStore(dir);
+
+  const seedIllegalOrderPage = (id, orders) => {
+    const page = {
+      title: id,
+      items: [
+        { pointer: '/active', label: '甲', order: orders[0] },
+        { pointer: '/active', label: '乙', order: orders[1] },
+      ],
+    };
+    // 单条非法页无法经 save 落盘（严格校验），直接写文件镜像手工产物
+    writeFileSync(join(dir, `${id}.json`), JSON.stringify(page));
+    const loaded = store.load(id);
+    assert.equal(loaded.ok, true, `夹具前置：${id} 可加载`);
+    assert.equal(loaded.itemErrors.length, 1, `夹具前置：${id} 正好一条非法条目`);
+    return { page, loaded };
+  };
+
+  // [-1, 'oops']：邻居乙非法，移动甲——甲的合法 -1 不得被 'oops' 污染覆盖
+  {
+    const { page, loaded } = seedIllegalOrderPage('bad-neighbor', [-1, 'oops']);
+    const session = createEditorSession({ store, pageId: 'bad-neighbor', draft: loaded.page, baseVersion: loaded.version });
+    assert.equal(session.validate().issues.length, 1, '移动前正好一条 invalid 诊断');
+    assert.equal(session.ops.moveItem(0, 1).ok, true);
+    assert.deepEqual(session.draft.items.map((item) => item.label), ['乙', '甲'], '声明移动照常');
+    assert.deepEqual(session.draft.items.map((item) => item.order), ['oops', -1], '两端原有值原样保留，非法值不扩散');
+    const issues = session.validate().issues;
+    assert.equal(issues.length, 1, '诊断随同一条目移动仍正好一个');
+    assert.equal(issues[0].item, 0, '非法诊断跟随乙移到新下标');
+    const refused = session.save();
+    assert.equal(refused.error.kind, 'invalid', 'save 仍 invalid');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'bad-neighbor.json'), 'utf8')), page, '拒绝保存时磁盘不动');
+  }
+
+  // ['oops', 2]：被移项甲自身非法——手写非法值不得被静默改写/修复
+  {
+    const { page, loaded } = seedIllegalOrderPage('bad-moved', ['oops', 2]);
+    const session = createEditorSession({ store, pageId: 'bad-moved', draft: loaded.page, baseVersion: loaded.version });
+    const refusedBefore = session.save();
+    assert.equal(refusedBefore.error.kind, 'invalid', '移动前保存已被拒');
+    assert.equal(session.ops.moveItem(0, 1).ok, true);
+    assert.deepEqual(session.draft.items.map((item) => item.order), [2, 'oops'], '被移项手写非法值原样保留不被修复');
+    const issues = session.validate().issues;
+    assert.equal(issues.length, 1, '诊断随同一条目移动仍正好一个');
+    assert.equal(issues[0].item, 1, '非法诊断跟随甲移到新下标');
+    const refusedAfter = session.save();
+    assert.equal(refusedAfter.error.kind, 'invalid', '移动后 save 仍 invalid，非法值无静默消错落盘路径');
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'bad-moved.json'), 'utf8')), page, '磁盘原样不动');
+    // 放弃可完整回退，非法手写值仍在草稿回退点中保持原样
+    session.discard();
+    assert.deepEqual(session.draft.items.map((item) => item.order), ['oops', 2], '放弃回到打开时内容（含非法原值）');
+  }
 });
 
 test('ops validate values immediately and preserve unknown configuration keys', (t) => {

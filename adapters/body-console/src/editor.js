@@ -11,9 +11,9 @@
  *   可选声明键（title 与条目 label/group/visible/renderer/unit/precision/range）传 null 清除。
  * - moveItem(fromIndex, toIndex) 零基声明序移动到目标位置：原位移动（from == to）完整
  *   保留配置与预览；实际移动只在显式排序妨碍移动方向时，让被移那一项与目标位条目
- *   同 rank（复制其 order 值，目标无 order 则删除被移项的该键），利用声明序打破平局，
- *   其余条目与其 order 原值一律不碰；跨组移动对渲染是空操作，零改写（组归属只能经
- *   setGroup 变更，moveItem 不自动改组）。
+ *   同 rank（复制其 order 值，目标无 order 则删除被移项的该键），平局由声明序打破；
+ *   任一端显式 order 非法时只保留声明移动，不复制、删除或隐式修复非法值；组归属不同
+ *   即跳过 order 调整（组归属只能经 setGroup 变更），其余条目与其 order 原值一律不碰。
  * - validate(checkpoint?) 复用 validatePageConfig/evaluatePage：不传快照只查语法/结构
  *   （kind 'invalid'），传入则另对快照求值把「路径不存在」分列（kind 'missing'）；
  *   missing 只标注不否决，ok 仅由 invalid 决定（与 store 保存严格校验同口径）。
@@ -149,16 +149,21 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
     return touch();
   }
 
-  // order 缺省按 0 参与排序比较（与渲染层 orderOf 同口径），非有限/非数值不修复沿用 0。
+  // order 键缺失按 0 参与比较，与渲染层 orderOf 同口径；仅在两端均无非法显式值时参与。
   function rankOf(entry) {
     return typeof entry.order === 'number' && Number.isFinite(entry.order) ? entry.order : 0;
   }
 
-  // 实际移动只在显式排序妨碍移动方向时调整被移那一项的 order：依移动方向与原目标
-  // 位置条目（移动后的紧邻项）比较，让它与目标同 rank，利用声明序打破平局。
-  // 目标无显式 order 时删除被移项的 order 键达成同 rank，无显式 order 的被移项
-  // 不凭空添加。跨组移动对渲染是空操作，不做任何改写。
-  // 其余条目与其 order 原值一律不碰（全量归一会翻转未触碰条目/整组的渲染顺序）。
+  function hasIllegalOrder(entry) {
+    return Object.hasOwn(entry, 'order')
+      && (typeof entry.order !== 'number' || !Number.isFinite(entry.order));
+  }
+
+  // 实际移动只在显式排序妨碍移动方向时调整被移那一项的 order：依移动方向与移动后的
+  // 紧邻项（原目标位置条目）比较，让它与目标同 rank（复制其 order 值，目标无键则删除
+  // 被移项该键），平局由声明序打破。任一端显式 order 非法时只保留声明移动——不复制、
+  // 删除或隐式修复非法值，两端原有值一律不碰。组归属不同即跳过：order 只影响组内相对
+  // 排序，跨组移动无须调整。其余条目与其 order 原值一律不碰。
   function adjustMovedOrder(list, moved, index, forward) {
     const neighbor = forward ? list[index - 1] : list[index + 1];
     if (!isRecord(moved) || !isRecord(neighbor)) {
@@ -167,7 +172,10 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
     const movedGroup = typeof moved.group === 'string' ? moved.group : null;
     const neighborGroup = typeof neighbor.group === 'string' ? neighbor.group : null;
     if (movedGroup !== neighborGroup) {
-      return; // 分组排序强制同组相邻，跨组移动是渲染空操作，零改写
+      return;
+    }
+    if (hasIllegalOrder(moved) || hasIllegalOrder(neighbor)) {
+      return; // 不扩散、不消错：非法 order 原样保留，由 validate() 标注、save 拦截
     }
     const mine = rankOf(moved);
     const theirs = rankOf(neighbor);
