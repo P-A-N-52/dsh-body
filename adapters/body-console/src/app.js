@@ -33,6 +33,7 @@ const READ_ERROR_LABELS = {
   corrupt: '损坏',
   'version-too-new': '版本过新',
   'too-large': '过大',
+  config: '登记或映射失效',
 };
 
 function deepCopy(value) {
@@ -91,7 +92,7 @@ export function startTui(deps) {
 
   // ---------- 界面状态 ----------
   let screen = 'instances';
-  const cursors = { instances: 0, bodies: 0, pages: 0, page: 0, browse: 0, editor: 0 };
+  const cursors = { instances: 0, bodies: 0, pages: 0, page: 0, browse: 0 };
   const scrollTops = new Map();
   let modal = null; // { kind, title, items: [{id,label}], cursor, defaultChoice, note?, context? }
   let input = null; // { prompt, buffer, note, onDone, onCancel? }
@@ -141,7 +142,8 @@ export function startTui(deps) {
   function selectBody(body) {
     selection.bodyId = body.id;
     selection.statePath = body.statePath;
-    binding = navigator.readBodySnapshot(body.statePath);
+    // 复用同批次定位时读出的那份快照（§三②：一次进入对目标身体只读一次）。
+    binding = body.read ?? navigator.readBodySnapshot(body.statePath);
     browseState.expanded = new Set();
     browseState.query = '';
     screen = 'pages';
@@ -258,14 +260,35 @@ export function startTui(deps) {
   }
 
   // ---------- 刷新 ----------
+  function locateFailure(message) {
+    // 定位失败时构造与 readBodySnapshot 同形的失败绑定：不读旧路径、不串档、不静默退到别处。
+    return { ok: false, consistency: 'failed', error: { kind: 'config', message } };
+  }
+
   function doRefresh() {
+    // §三②：一次刷新对每具目标身体各读取一次。先重读注册表，再按最新登记 id
+    // 与身体 id 精确重定位；定位批次内的读档直接复用为绑定，不重复读、不读旧路径。
     loadInstances();
-    if (selection.instance) {
-      loadBodies(selection.instance);
+    if (!selection.instance) return;
+    const fresh = instanceList.find((entry) => entry.id === selection.instance.id) ?? null;
+    if (!fresh) {
+      binding = locateFailure(`实例「${selection.instance.id}」已从登记中消失（或被改名），拒绝按旧路径读档；修复登记后按 r 重试。`);
+      return;
     }
-    if (selection.statePath) {
-      binding = navigator.readBodySnapshot(selection.statePath);
+    selection.instance = fresh;
+    loadBodies(fresh);
+    if (!selection.bodyId) return;
+    if (!bodiesCache.ok) {
+      binding = locateFailure(`实例「${fresh.id}」的身体定位失败：${bodiesCache.error.message}——拒绝按旧路径读档；修复 bodies.json 或登记映射后按 r 重试。`);
+      return;
     }
+    const body = bodiesCache.bodies.find((candidate) => candidate.id === selection.bodyId) ?? null;
+    if (!body) {
+      binding = locateFailure(`身体「${selection.bodyId}」已从实例「${fresh.id}」的 bodies.json 中消失，拒绝按旧路径读档；恢复配置后按 r 重试。`);
+      return;
+    }
+    selection.statePath = body.statePath;
+    binding = body.read;
   }
 
   // ---------- 保存 ----------
@@ -343,6 +366,7 @@ export function startTui(deps) {
     editor.unsavedNew = false;
     editor.cursor = 0;
     modal = null;
+    pendingIntent = null; // 重新载入放弃了草稿，连同当初触发保存的意图一起作废
   }
 
   // ---------- 编辑会话入口 ----------
@@ -477,6 +501,15 @@ export function startTui(deps) {
       return [{
         id: '<error>',
         label: `定位失败：${bodiesCache?.error?.message ?? '未知错误'}`,
+        disabled: true,
+      }];
+    }
+    if (bodiesCache.bodies.length === 0) {
+      // 合法 bodies.json 下不可达（空表即 invalid-config），防御性指引：远程/未来形态可能出现
+      // 有登记实例但零身体的状态——明确指引而非一屏死清单。
+      return [{
+        id: '<empty>',
+        label: '该实例没有任何身体：检查实例的 bodies.json 或登记根路径后按 r 刷新，Esc/q 返回实例列表',
         disabled: true,
       }];
     }
@@ -798,7 +831,12 @@ export function startTui(deps) {
       bodyLines = ['页面（回车打开，e 编辑，n 新建，r 刷新）', ...windowLines(rendered.lines, rendered.cursorIndex + 1, 'pages', height - 6)];
     } else if (screen === 'page') {
       const rendered = renderPageView(width);
-      bodyLines = windowLines(rendered.lines, rendered.cursorIndex, 'page', height - 4);
+      // 页面视图无可见光标：cursors.page 即窗口滚动偏移，渲染期夹紧到可滚动范围并直接按
+      // 偏移切片（不走光标可见模型），深度滚动后的反向第一次按键立即移动窗口。
+      const total = Math.max(4, height - 4);
+      const maxScroll = Math.max(0, rendered.lines.length - total);
+      cursors.page = Math.max(0, Math.min(cursors.page, maxScroll));
+      bodyLines = rendered.lines.slice(cursors.page, cursors.page + total);
       bodyLines.push('↑↓ 滚动　e 编辑　Esc/q 返回');
     } else if (screen === 'browse') {
       const rowsOut = browseRowsAll();
@@ -847,9 +885,14 @@ export function startTui(deps) {
       return;
     }
     if (key.key === 'escape') {
-      // Esc 等同默认选项（unsaved/save-error 默认都是继续编辑，安全方向）。
-      const chosen = modal.items.find((item) => item.id === modal.defaultChoice) ?? modal.items[modal.cursor];
-      modalKeyActivate(chosen);
+      if (modal.kind === 'unsaved' || modal.kind === 'save-error') {
+        // 这两类模态没有「取消」语义：Esc 安全地继续编辑，并撤销待执行意图。
+        modal = null;
+        pendingIntent = null;
+        return;
+      }
+      // picker 类模态（error/aspect/pick-*）：Esc 纯取消，零副作用，只有 Enter 明确选择才触发动作。
+      modal = null;
       return;
     }
     if (key.key === 'enter') {
@@ -952,6 +995,8 @@ export function startTui(deps) {
     if (key.key === 'escape') {
       const cancel = input.onCancel;
       input = null;
+      // 取消输入即放弃该流程（如保存冲突后的另存），待执行意图一并撤销。
+      pendingIntent = null;
       if (cancel) cancel();
       return;
     }
@@ -1210,7 +1255,7 @@ export function startTui(deps) {
         return;
       }
       if (current.kind === 'builtin' || current.kind === 'custom') {
-        pageView = { id: current.pageId, builtin: current.kind === 'builtin', page: current.page };
+        pageView = { id: current.pageId, builtin: current.kind === 'builtin' };
         cursors.page = 0;
         screen = 'page';
       }

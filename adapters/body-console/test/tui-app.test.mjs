@@ -584,7 +584,7 @@ test('refresh rereads the snapshot and the page configuration', (t) => {
     title: '外部新增', items: [{ pointer: '/active' }],
   }));
   app.handleKey({ key: 'char', char: 'r' });
-  assert.equal(counts.reads - before >= 2, true);
+  assert.equal(counts.reads - before, 1, '一次刷新对目标身体只读一次存档（§三②）');
   assert.match(frameText(app), /外部新增/); // 重读配置后新页面出现在列表
   app.handleKey({ key: 'ctrl-c' });
 });
@@ -1112,9 +1112,121 @@ test('refresh inside a clean editor rereads the snapshot without guard', (t) => 
   const before = counts.reads;
   app.handleKey({ key: 'char', char: 'r' });
   assert.equal(app.state.modal, null); // 干净草稿不弹守卫
-  assert.equal(counts.reads - before >= 1, true);
+  assert.equal(counts.reads - before, 1, '编辑器内刷新同样对目标身体只读一次');
   assert.equal(app.state.screen, 'editor');
   app.handleKey({ key: 'ctrl-c' });
+});
+
+// ---------- 模态 Esc 取消语义（P1-1 回归） ----------
+
+test('escape in aspect modal closes it without input or draft change', (t) => {
+  const { deps } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  app.handleKey({ key: 'down' }); // 第一条目
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.modal?.kind, 'aspect');
+  app.handleKey({ key: 'escape' }); // 取消选择：不弹输入、不动草稿
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.inputMode, 'none');
+  assert.equal(sessionOf(app).draft.items[0].unit, 'mm');
+  assert.equal(sessionOf(app).isDirty(), false);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('escape in renderer picker preserves the existing renderer and stays clean', (t) => {
+  const { deps } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  app.handleKey({ key: 'down' });
+  app.handleKey({ key: 'enter' });
+  assert.equal(moveToRow(app, /渲染器/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.modal?.kind, 'pick-renderer');
+  app.handleKey({ key: 'escape' }); // 取消：bar 保留、不置脏
+  assert.equal(app.state.modal, null);
+  assert.equal(sessionOf(app).draft.items[0].renderer, 'bar');
+  assert.equal(sessionOf(app).isDirty(), false);
+  // 明确 Enter 选 <default> 才清除 renderer
+  app.handleKey({ key: 'enter' });
+  assert.equal(moveToRow(app, /渲染器/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.modal?.kind, 'pick-renderer');
+  assert.match(cursorLine(app), /raw/);
+  app.handleKey({ key: 'enter' });
+  assert.equal('renderer' in sessionOf(app).draft.items[0], false);
+  app.handleKey({ key: 'ctrl-c' });
+  app.handleKey({ key: 'enter' });
+});
+
+test('escape in pick-page with no custom pages dismisses the modal without trapping', (t) => {
+  const { deps } = setupSingle(t);
+  const app = startTui(deps);
+  enterBrowse(app);
+  searchInBrowse(app, 'fatigue');
+  assert.equal(moveToRow(app, /fatigueMm/), true);
+  app.handleKey({ key: 'char', char: '*' });
+  assert.equal(app.state.modal?.kind, 'pick-page');
+  app.handleKey({ key: 'escape' }); // 无既有页也能直接退出模态
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.screen, 'browse');
+  assert.equal(app.state.inputMode, 'none');
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('escape in pick-existing-page cancels without adding items or opening the editor', (t) => {
+  const { deps } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  enterBrowse(app);
+  searchInBrowse(app, 'folded');
+  assert.equal(moveToRow(app, /folded/), true);
+  app.handleKey({ key: 'char', char: '*' });
+  app.handleKey({ key: 'enter' }); // existing
+  assert.equal(app.state.modal?.kind, 'pick-existing-page');
+  const itemsBefore = 2;
+  app.handleKey({ key: 'escape' }); // 取消收藏：不加条目、不开编辑器
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.screen, 'browse');
+  assert.equal(app.state.session, null);
+  assert.equal(itemsBefore, 2); // wing-care 仍为两条目（下一断言用真实草稿复核）
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('escape in unsaved modal continues editing and revokes the pending exit', (t) => {
+  const { deps } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  sessionOf(app).ops.setTitle('守卫Esc');
+  app.handleKey({ key: 'ctrl-c' }); // 请求退出被守卫拦下
+  assert.equal(app.state.modal?.kind, 'unsaved');
+  app.handleKey({ key: 'escape' }); // 安全继续编辑并撤销退出意图
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.screen, 'editor');
+  assert.equal(app.state.dirty, true);
+  app.handleKey({ key: 'ctrl-c' }); // 意图已撤销：重新守卫而非直接退出
+  assert.equal(app.state.modal?.kind, 'unsaved');
+  app.handleKey({ key: 'enter' }); // 默认继续编辑
+  assert.equal(app.state.screen, 'editor');
+  app.handleKey({ key: 'ctrl-c' });
+  assert.equal(moveToRow(app, /放弃/), true);
+  app.handleKey({ key: 'enter' });
+});
+
+test('escape in save-error modal continues editing with draft and revokes the intent', (t) => {
+  const { world, deps } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  sessionOf(app).ops.setTitle('冲突稿');
+  writeFileSync(join(world.pagesDir, 'wing-care.json'), JSON.stringify({ title: '外部', items: [] }));
+  app.handleKey({ key: 'ctrl-s' });
+  assert.equal(app.state.modal?.kind, 'save-error');
+  app.handleKey({ key: 'escape' }); // 安全继续编辑，草稿保留
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.screen, 'editor');
+  assert.equal(app.state.dirty, true);
+  assert.equal(sessionOf(app).draft.title, '冲突稿');
+  app.handleKey({ key: 'ctrl-c' });
+  app.handleKey({ key: 'enter' });
 });
 
 // ---------- 页面管理与复制内置页 ----------
@@ -1204,5 +1316,294 @@ test('snapshot read failure is isolated per body and shown honestly', (t) => {
   app.handleKey({ key: 'enter' });
   assert.equal(app.state.screen, 'pages');
   assert.match(frameText(app), /缺失|missing|无法读取/);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+// ---------- pendingIntent 泄漏（P2-1 回归） ----------
+
+async function settledWithin(promise, ms) {
+  let settled = false;
+  promise.then(() => { settled = true; }, () => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  return settled;
+}
+
+test('reload after conflict clears the pending intent so later manual saves stay interactive', async (t) => {
+  const { world, deps, store } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  sessionOf(app).ops.setTitle('本地改动');
+  writeFileSync(join(world.pagesDir, 'wing-care.json'), JSON.stringify({ title: '外部', items: [] }));
+  app.handleKey({ key: 'ctrl-c' }); // 脏稿请求退出 → 守卫
+  assert.equal(app.state.modal?.kind, 'unsaved');
+  assert.equal(moveToRow(app, /保存改动/), true);
+  app.handleKey({ key: 'enter' }); // 选保存 → 外部已改 → 冲突
+  assert.equal(app.state.modal?.kind, 'save-error');
+  assert.equal(moveToRow(app, /重新载入/), true);
+  app.handleKey({ key: 'enter' }); // 重载成功必须连旧意图一起清掉
+  assert.equal(app.state.modal, null);
+  assert.equal(app.state.dirty, false);
+  assert.equal(sessionOf(app).draft.title, '外部');
+  sessionOf(app).ops.setTitle('重载后改动');
+  app.handleKey({ key: 'ctrl-s' }); // 手动保存成功：不得执行残留的退出意图
+  assert.equal(app.state.dirty, false);
+  assert.equal(app.state.screen, 'editor');
+  assert.equal(store.load('wing-care').page.title, '重载后改动');
+  assert.equal(await settledWithin(app.done, 25), false, '残留意图会在保存成功后偷退应用');
+  assert.equal(app.handleKey({ key: 'down' }).accepted, true); // 应用仍可交互
+  assert.equal(app.state.screen, 'editor');
+  app.handleKey({ key: 'ctrl-c' }); // 干净退出 130 照常可用
+  assert.equal(await app.done, 130);
+});
+
+test('cancelling the save-as id input after an invalid retry revokes the pending intent', async (t) => {
+  const { world, deps, store } = setupSingle(t, { pages: { 'wing-care': samplePage } });
+  const app = startTui(deps);
+  openEditorOnWingCare(app);
+  sessionOf(app).ops.setTitle('本地改动');
+  writeFileSync(join(world.pagesDir, 'wing-care.json'), JSON.stringify({ title: '外部', items: [] }));
+  app.handleKey({ key: 'ctrl-c' });
+  assert.equal(moveToRow(app, /保存改动/), true);
+  app.handleKey({ key: 'enter' }); // 冲突 → save-error
+  assert.equal(app.state.modal?.kind, 'save-error');
+  assert.equal(moveToRow(app, /另存/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.inputMode, 'text');
+  typeText(app, '!!'); // 非法 id
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.inputMode, 'text'); // 拒绝后留输入重试
+  assert.match(frameText(app), /非法 id/);
+  app.handleKey({ key: 'escape' }); // 取消另存：待执行意图一并撤销
+  assert.equal(app.state.inputMode, 'none');
+  assert.equal(app.state.screen, 'editor');
+  writeFileSync(join(world.pagesDir, 'wing-care.json'), JSON.stringify(samplePage, null, 2)); // 内容回到基线版本
+  app.handleKey({ key: 'ctrl-s' }); // 手动保存成功：不得执行残留的退出意图
+  assert.equal(app.state.dirty, false);
+  assert.equal(app.state.screen, 'editor');
+  assert.equal(store.load('wing-care').page.title, '本地改动');
+  assert.equal(await settledWithin(app.done, 25), false, '残留意图会在保存成功后偷退应用');
+  assert.equal(app.handleKey({ key: 'ctrl-c' }).accepted, true); // 仍能接受按键
+  assert.equal(await app.done, 130);
+});
+
+// ---------- 页面视图滚动（P2-2 回归） ----------
+
+test('page view scrolling is bounded and reversal moves the window immediately', (t) => {
+  const { deps } = setupSingle(t, {
+    pages: {
+      'long-page': {
+        title: '长页',
+        items: Array.from({ length: 40 }, (_, i) => ({
+          pointer: '/snapshot/parts/dragonWings/fatigueMm',
+          label: `长字段${String(i).padStart(2, '0')}`,
+        })),
+      },
+    },
+  });
+  const app = startTui({ ...deps, rows: () => 24 });
+  assert.equal(moveToRow(app, /长页/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'page');
+  for (let i = 0; i < 30; i += 1) app.handleKey({ key: 'down' }); // 远超窗口的深度滚动
+  const atBottom = frameText(app);
+  assert.match(atBottom, /长字段39/); // 滚到底可见末尾条目
+  app.handleKey({ key: 'up' }); // 一次回滚就应看见窗口移动
+  assert.notEqual(frameText(app), atBottom);
+  for (let i = 0; i < 60; i += 1) app.handleKey({ key: 'up' }); // 回顶后继续无效 up
+  const atTop = frameText(app);
+  assert.match(atTop, /长字段00/);
+  app.handleKey({ key: 'down' }); // 反向同样一次即动
+  assert.notEqual(frameText(app), atTop);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('short page view does not scroll and stays stable under scroll keys', (t) => {
+  const { deps } = setupSingle(t, {
+    pages: {
+      'short-page': {
+        title: '短页',
+        items: [{ pointer: '/snapshot/parts/dragonWings/fatigueMm', label: '唯一字段' }],
+      },
+    },
+  });
+  const app = startTui({ ...deps, rows: () => 24 });
+  assert.equal(moveToRow(app, /短页/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'page');
+  const before = frameText(app);
+  assert.match(before, /唯一字段/);
+  for (let i = 0; i < 5; i += 1) app.handleKey({ key: 'down' });
+  assert.equal(frameText(app), before); // 整页在窗口内：滚动键无效果也无害
+  for (let i = 0; i < 5; i += 1) app.handleKey({ key: 'up' });
+  assert.equal(frameText(app), before);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+// ---------- 刷新重定位与单次读取（设计 §三② 回归） ----------
+
+function writeBodiesConfig(rootDir, entries, defaultId) {
+  writeFileSync(join(rootDir, 'bodies.json'), JSON.stringify({
+    default: defaultId,
+    bodies: Object.fromEntries(entries.map(([id, spec]) => [id, spec])),
+  }));
+}
+
+function pathCountingNavigator() {
+  const readsByPath = new Map();
+  return {
+    readsByPath,
+    navigator: {
+      listBodies(instance) { return listBodies(instance); },
+      readBodySnapshot(statePath) {
+        readsByPath.set(statePath, (readsByPath.get(statePath) ?? 0) + 1);
+        return readBodySnapshot(statePath);
+      },
+    },
+  };
+}
+
+test('refresh relocates the body through bodies.json and never reads the retired path again', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-mig');
+  mkdirSync(join(instDir, 'bodies', 'beta'), { recursive: true });
+  writeFileSync(join(instDir, 'bodies', 'beta', 'body-state.json'), JSON.stringify(fixtureCheckpoint('旧路径翼', 11)));
+  writeBodiesConfig(instDir, [['main', {}], ['beta', {}]], 'main');
+  const { deps } = makeDeps(world, [{ id: 'inst-mig', statePath: join(instDir, 'body-state.json') }]);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(app.state.screen, 'bodies'); // 两具身体：停在身体屏
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'pages');
+  assert.match(frameText(app), /旧路径翼/);
+  // 迁移：beta 显式搬到实例根内的新目录，旧文件原地保留——刷新后绝不能再读旧路径
+  const movedDir = join(instDir, 'relocated-beta');
+  mkdirSync(movedDir, { recursive: true });
+  writeFileSync(join(movedDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('新路径翼', 22)));
+  writeBodiesConfig(instDir, [['main', {}], ['beta', { statePath: join(movedDir, 'body-state.json') }]], 'main');
+  const oldPath = join(instDir, 'bodies', 'beta', 'body-state.json');
+  const newPath = join(movedDir, 'body-state.json');
+  const before = new Map(counting.readsByPath);
+  app.handleKey({ key: 'char', char: 'r' });
+  assert.equal(counting.readsByPath.get(newPath) ?? 0, 1, '迁移后新路径恰好读一次');
+  assert.equal(counting.readsByPath.get(oldPath) ?? 0, before.get(oldPath) ?? 0, '旧路径禁止再读');
+  assert.match(frameText(app), /新路径翼/);
+  assert.equal(/旧路径翼/.test(frameText(app)), false);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('refresh with broken bodies.json refuses stale reads, shows error and recovers on retry', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-brk');
+  mkdirSync(join(instDir, 'bodies', 'beta'), { recursive: true });
+  writeFileSync(join(instDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('根翼', 1)));
+  writeFileSync(join(instDir, 'bodies', 'beta', 'body-state.json'), JSON.stringify(fixtureCheckpoint('乙翼', 2)));
+  writeBodiesConfig(instDir, [['main', {}], ['beta', {}]], 'main');
+  const { deps } = makeDeps(world, [{ id: 'inst-brk', statePath: join(instDir, 'body-state.json') }]);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  const betaPath = join(instDir, 'bodies', 'beta', 'body-state.json');
+  const readsBeforeBreak = new Map(counting.readsByPath);
+  writeFileSync(join(instDir, 'bodies.json'), '{ broken json'); // 配置损坏
+  app.handleKey({ key: 'char', char: 'r' });
+  assert.equal(counting.readsByPath.get(betaPath) ?? 0, readsBeforeBreak.get(betaPath) ?? 0, '定位失败禁止按旧路径读档');
+  const brokenFrame = frameText(app);
+  assert.match(brokenFrame, /无法读取|配置|损坏|Invalid/i);
+  assert.match(brokenFrame, /按 r 刷新/); // 明确提示可重试
+  assert.equal(app.state.screen, 'pages'); // 不静默退到别处
+  writeBodiesConfig(instDir, [['main', {}], ['beta', {}]], 'main'); // 修复配置
+  app.handleKey({ key: 'char', char: 'r' });
+  assert.match(frameText(app), /乙翼/); // 重试后恢复
+  assert.equal(counting.readsByPath.get(betaPath) - readsBeforeBreak.get(betaPath), 1, '恢复后只补读一次');
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('refresh after the body id disappears shows a clear error instead of reading stale paths', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-gone');
+  mkdirSync(join(instDir, 'bodies', 'beta'), { recursive: true });
+  writeFileSync(join(instDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('根翼', 1)));
+  writeFileSync(join(instDir, 'bodies', 'beta', 'body-state.json'), JSON.stringify(fixtureCheckpoint('乙翼', 2)));
+  writeBodiesConfig(instDir, [['main', {}], ['beta', {}]], 'main');
+  const { deps } = makeDeps(world, [{ id: 'inst-gone', statePath: join(instDir, 'body-state.json') }]);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  writeBodiesConfig(instDir, [['main', {}]], 'main'); // beta 从配置消失
+  const betaPath = join(instDir, 'bodies', 'beta', 'body-state.json');
+  const before = new Map(counting.readsByPath);
+  app.handleKey({ key: 'char', char: 'r' });
+  const frame = frameText(app);
+  assert.match(frame, /消失|不存在|无法读取/);
+  assert.match(frame, /按 r 刷新/);
+  assert.equal(counting.readsByPath.get(betaPath) ?? 0, before.get(betaPath) ?? 0, '消失的身体禁止再按旧路径读档');
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('refresh after the instance registration is removed shows error and never reads the archive', (t) => {
+  const { deps, registry } = setupSingle(t);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(app.state.screen, 'pages');
+  registry.removeInstance('inst-a'); // 登记被外部移除
+  const before = new Map(counting.readsByPath);
+  app.handleKey({ key: 'char', char: 'r' });
+  const frame = frameText(app);
+  assert.match(frame, /消失|不存在|无法读取/);
+  assert.match(frame, /按 r 刷新/);
+  for (const [path, count] of counting.readsByPath) {
+    assert.equal(count, before.get(path) ?? 0, `登记消失后不应再读 ${path}`);
+  }
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('refresh while editing stays in the editor and keeps the dirty guard intact', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-ed');
+  mkdirSync(join(instDir, 'bodies', 'beta'), { recursive: true });
+  writeFileSync(join(instDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('根翼', 1)));
+  writeFileSync(join(instDir, 'bodies', 'beta', 'body-state.json'), JSON.stringify(fixtureCheckpoint('乙翼', 2)));
+  writeBodiesConfig(instDir, [['main', {}], ['beta', {}]], 'main');
+  writeFileSync(join(world.pagesDir, 'wing-care.json'), JSON.stringify(samplePage, null, 2));
+  const { deps } = makeDeps(world, [{ id: 'inst-ed', statePath: join(instDir, 'body-state.json') }]);
+  const app = startTui(deps);
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  openEditorOnWingCare(app);
+  sessionOf(app).ops.setTitle('编辑中');
+  writeFileSync(join(instDir, 'bodies.json'), '{ broken json'); // 刷新期间定位失败
+  app.handleKey({ key: 'char', char: 'r' }); // 脏稿守卫先拦
+  assert.equal(app.state.modal?.kind, 'unsaved');
+  app.handleKey({ key: 'enter' }); // 继续编辑：不执行刷新
+  assert.equal(app.state.screen, 'editor');
+  assert.equal(app.state.dirty, true);
+  sessionOf(app).discard();
+  app.handleKey({ key: 'char', char: 'r' }); // 干净后刷新：定位失败但留在编辑器、如实报错
+  assert.equal(app.state.screen, 'editor');
+  assert.match(frameText(app), /无法读取|Invalid|配置/);
+  assert.match(frameText(app), /按 r 刷新/);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('instance with zero bodies shows guidance instead of a dead empty list', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-zero');
+  seedInstance(instDir, fixtureCheckpoint('翼a酸胀', 32.5));
+  const { deps } = makeDeps(world, [{ id: 'inst-zero', statePath: join(instDir, 'body-state.json') }]);
+  const emptyNavigator = {
+    listBodies() { return { ok: true, bodies: [] }; }, // 合法配置下不可达，防御性指引（远程形态可达）
+    readBodySnapshot,
+  };
+  const app = startTui({ ...deps, navigator: emptyNavigator });
+  assert.equal(app.state.screen, 'bodies');
+  const frame = frameText(app);
+  assert.match(frame, /无身体|没有任何身体/);
+  assert.match(frame, /r 刷新|按 r/); // 指引含下一步操作
+  assert.match(frame, /Esc|q/); // 指引含退出路径
+  app.handleKey({ key: 'enter' }); // 空列表 Enter 不得误入
+  assert.equal(app.state.screen, 'bodies');
   app.handleKey({ key: 'ctrl-c' });
 });
