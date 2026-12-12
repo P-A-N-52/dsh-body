@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { apply as applyDshPlugin, inject as dshTopLevelInject } from '../index.js';
-import { createManagedBodyRegistry, dryRunAssembly } from '../gateway/body-admin.js';
+import { createManagedBodyRegistry, dryRunAssembly, listParameterCatalog } from '../gateway/body-admin.js';
 import { createBodyViewService, createViewRpcDispatcher } from '../gateway/view-service.js';
 import { createBodyFacade } from '../multibody.js';
+import { bodyFileUrl } from '../lib/body-files.js';
 import { startViewServer } from '../tools/view-server.mjs';
 import { checkpoint, launch, makeTempDir, rawRequest } from '../test-support/harness.mjs';
 import { counterSource } from '../test-support/models.mjs';
@@ -541,4 +543,33 @@ test('body-admin control plane validates, backs up, persists config/assembly/cre
     assert.equal(body.ok, false);
     assert.equal(body.error.code, 'dsh-body/read-only');
   }
+});
+
+test('parameter catalog exposes source parameter note text in notes so UI keyword search can match remarks', () => {
+  const catalog = listParameterCatalog();
+  assert.ok(catalog.length > 400, 'expected the real parameter catalog to cover hundreds of entries');
+
+  // Every catalog entry must carry the singular `note` of its source *.parameters.json item in its output `notes` field.
+  let checked = 0;
+  for (const entry of catalog) {
+    const source = JSON.parse(readFileSync(fileURLToPath(bodyFileUrl(entry.fileRef)), 'utf8'));
+    const item = source.parameters.find((p) => p.id === entry.id);
+    assert.ok(item, `catalog entry ${entry.id} must exist in ${entry.fileRef}`);
+    assert.equal(entry.notes, typeof item.note === 'string' ? item.note : '', `notes mismatch for ${entry.id}`);
+    if (entry.notes) checked += 1;
+  }
+  assert.ok(checked > 400, 'real parameter notes must survive the catalog mapping instead of collapsing to empty strings');
+
+  // Regression for UI config panel search: a keyword quoted from a note must match through `notes`, not through id/owner.
+  const target = catalog.find((c) => c.id === 'stomachSensory.referenceVolumeMl');
+  assert.ok(target);
+  const keyword = target.notes.slice(0, 8).toLowerCase();
+  assert.ok(keyword.length >= 4);
+  assert.equal(target.id.toLowerCase().includes(keyword), false);
+  const matches = catalog.filter(
+    (c) => c.id.toLowerCase().includes(keyword)
+      || (c.owner && c.owner.toLowerCase().includes(keyword))
+      || (c.notes && c.notes.toLowerCase().includes(keyword)),
+  );
+  assert.equal(matches.some((c) => c.id === target.id), true);
 });
