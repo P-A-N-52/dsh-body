@@ -109,7 +109,7 @@ test('pathMappings 需为绝对路径对数组，规范化后的重复映射拒�
     () => reg.addInstance({ id: 'a', statePath: '/abs/x.json', pathMappings: [{ hostPrefix: '/h', localDir: 'rel/l' }] }),
     /localDir|绝对/,
   );
-  // /h 与 /h/、/l/sub/../ 与 /l 规范化后相同 → 同侧重复拒绝
+  // /h 与 /h/ 规范化后同一 hostPrefix → 重复拒绝（前缀匹配歧义）
   assert.throws(
     () => reg.addInstance({
       id: 'a',
@@ -121,17 +121,6 @@ test('pathMappings 需为绝对路径对数组，规范化后的重复映射拒�
     }),
     /重复/,
   );
-  assert.throws(
-    () => reg.addInstance({
-      id: 'a',
-      statePath: '/abs/x.json',
-      pathMappings: [
-        { hostPrefix: '/h1', localDir: '/l' },
-        { hostPrefix: '/h2', localDir: '/l/sub/..' },
-      ],
-    }),
-    /重复/,
-  );
   assert.deepEqual(reg.listInstances(), []);
   reg.addInstance({
     id: 'a',
@@ -139,6 +128,37 @@ test('pathMappings 需为绝对路径对数组，规范化后的重复映射拒�
     pathMappings: [{ hostPrefix: '/h/', localDir: '/l/../m' }],
   });
   assert.deepEqual(reg.listInstances()[0].pathMappings, [{ hostPrefix: '/h', localDir: '/m' }]);
+});
+
+test('不同 hostPrefix 共用同一 localDir 是合法形态：登记往返且手写存量可读', (t) => {
+  const dir = tempDir(t);
+  const reg = createRegistry(dir);
+  // 容器/多挂载场景：两个宿主前缀映射进同一本机只读目录；locate 按最长前缀匹配，无歧义。
+  reg.addInstance({
+    id: 'a',
+    statePath: '/abs/x.json',
+    pathMappings: [
+      { hostPrefix: '/host-one', localDir: '/shared-ro' },
+      { hostPrefix: '/host-two', localDir: '/shared-ro' },
+    ],
+  });
+  assert.deepEqual(reg.listInstances()[0].pathMappings, [
+    { hostPrefix: '/host-one', localDir: '/shared-ro' },
+    { hostPrefix: '/host-two', localDir: '/shared-ro' },
+  ]);
+
+  const dir2 = tempDir(t, 'dsh-cli-registry-shared-');
+  writeFileSync(fileOf(dir2), JSON.stringify({
+    instances: [{
+      id: 'hand-written',
+      statePath: '/abs/y.json',
+      pathMappings: [
+        { hostPrefix: '/h1', localDir: '/same' },
+        { hostPrefix: '/h2', localDir: '/same' },
+      ],
+    }],
+  }));
+  assert.deepEqual(createRegistry(dir2).listInstances()[0].pathMappings.length, 2);
 });
 
 test('listInstances 如实读取存量登记（兼容大写 A 与 dsh-web-a 形态），未知的额外键原样保留', (t) => {

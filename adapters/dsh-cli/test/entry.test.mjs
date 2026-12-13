@@ -232,7 +232,7 @@ test('finishExit 顺序：restore → await flush → pause → destroy → appE
   assert.deepEqual(calls, ['restore', 'flush', 'pause', 'destroy', 'appExit:0']);
 });
 
-test('finishExit 在 flush 迟迟不落地时按 timeoutMs 经注入 exitFn 兜底并结束等待，挂起的 flush 自身不吊住调用方', async () => {
+test('finishExit 在 flush 迟迟不落地时按 timeoutMs 先幂等释放退出码、再经注入 exitFn 兜底，挂起的 flush 自身不吊住调用方', async () => {
   const calls = [];
   const stdin = {
     pause: () => calls.push('pause'),
@@ -254,15 +254,16 @@ test('finishExit 在 flush 迟迟不落地时按 timeoutMs 经注入 exitFn 兜�
     timeoutMs: 30,
     exitFn: (code) => calls.push(`exitFn:${code}`),
   });
-  // 限时一到：exitFn 兜底、释放与退出码不被挂起的 flush 阻断，finishExit 的等待解除。
+  // 限时一到：先幂等 releaseAndExit（pause/destroy/appExit）再 exitFn 兜底——
+  // 真实 process.exit 不返回，顺序颠倒会让释放与退出码永远跑不到。
   await finished;
-  assert.deepEqual(calls, ['restore', 'exitFn:0', 'pause', 'destroy', 'appExit:0']);
+  assert.deepEqual(calls, ['restore', 'pause', 'destroy', 'appExit:0', 'exitFn:0']);
   // 迟到的 flush 落地后不再重复触发释放与 appExit（幂等一次性）。
   releaseFlush();
   await new Promise((resolve) => {
     setTimeout(resolve, 20);
   });
-  assert.deepEqual(calls, ['restore', 'exitFn:0', 'pause', 'destroy', 'appExit:0', 'flush-late']);
+  assert.deepEqual(calls, ['restore', 'pause', 'destroy', 'appExit:0', 'exitFn:0', 'flush-late']);
 });
 
 test('finishExit 兜底计时器 unref：不吊住宿主 runner', async (t) => {
@@ -592,4 +593,95 @@ test('TUI：渲染输出抛错走异常路径，stderr 诊断并以退出码 1 �
   assert.equal(last, 'appExit:1');
   assert.match(harness.stderr.text(), /内部错误/);
   assertExitSequence(harness.calls, 1);
+});
+
+test('enterRaw（setRawMode(true)）抛错不逃逸 apply：诊断、清理与退出码 1 统一收尾', async (t) => {
+  const root = tempDir(t);
+  const statePath = makeInstance(root, 'inst-a');
+  const dir = join(root, 'cli-config');
+  createRegistry(dir).addInstance({ id: 'a', statePath });
+  const harness = makeHarness({ argv: [], tty: true });
+  harness.stdin.setRawMode = (mode) => {
+    harness.calls.push(mode ? 'raw:true' : 'raw:false');
+    if (mode) throw new Error('setRawMode boom');
+  };
+  let escaped = null;
+  try {
+    await apply(harness.ctx, harness.config(dir));
+  } catch (error) {
+    escaped = error;
+  }
+  assert.equal(escaped, null, 'enterRaw 异常不得穿透 apply');
+  const last = harness.calls.filter((entry) => entry.startsWith('appExit')).at(-1);
+  assert.equal(last, 'appExit:1');
+  assert.match(harness.stderr.text(), /内部错误/);
+  // 终端清理、stdin 释放与退出码各一次，且退出码收尾。
+  assert.ok(harness.calls.includes('stdin.pause'));
+  assert.ok(harness.calls.includes('stdin.destroy'));
+  assert.equal(harness.calls.at(-1), 'appExit:1');
+});
+
+test('cmdlineArgs.get() 自身抛错归内部错误 1，stderr 过滤控制序列且清理不绕过', async (t) => {
+  const dir = tempDir(t);
+  const harness = makeHarness({ argv: [] });
+  harness.ctx.get = (injectName) => {
+    harness.calls.push(`get:${injectName}`);
+    if (injectName === 'cmdlineArgs') {
+      return {
+        get() {
+          throw new Error('boom\x1b[31m-injected');
+        },
+      };
+    }
+    if (injectName === 'appExit') {
+      return (code) => harness.calls.push(`appExit:${code}`);
+    }
+    return undefined;
+  };
+  let escaped = null;
+  try {
+    await apply(harness.ctx, harness.config(dir));
+  } catch (error) {
+    escaped = error;
+  }
+  assert.equal(escaped, null, 'cmdlineArgs.get 异常不得穿透 apply');
+  const last = harness.calls.filter((entry) => entry.startsWith('appExit')).at(-1);
+  assert.equal(last, 'appExit:1');
+  const errText = harness.stderr.text();
+  assert.match(errText, /内部错误/);
+  assert.ok(!errText.includes('\x1b'), 'stderr 诊断必须过滤终端控制序列');
+});
+
+test('stderr 诊断写入自身抛错时仍走完释放与退出码，不绕过统一收尾', async (t) => {
+  const dir = tempDir(t);
+  const harness = makeHarness({ argv: [] });
+  harness.ctx.get = (injectName) => {
+    harness.calls.push(`get:${injectName}`);
+    if (injectName === 'cmdlineArgs') {
+      return {
+        get() {
+          throw new Error('boom');
+        },
+      };
+    }
+    if (injectName === 'appExit') {
+      return (code) => harness.calls.push(`appExit:${code}`);
+    }
+    return undefined;
+  };
+  const throwingStderr = {
+    write() {
+      throw new Error('stderr boom');
+    },
+  };
+  let escaped = null;
+  try {
+    await apply(harness.ctx, harness.config(dir, { stderr: throwingStderr }));
+  } catch (error) {
+    escaped = error;
+  }
+  assert.equal(escaped, null);
+  assert.equal(harness.calls.filter((entry) => entry.startsWith('appExit')).at(-1), 'appExit:1');
+  assert.ok(harness.calls.includes('stdin.pause'));
+  assert.ok(harness.calls.includes('stdin.destroy'));
 });

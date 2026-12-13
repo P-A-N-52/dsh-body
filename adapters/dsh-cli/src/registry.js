@@ -4,7 +4,9 @@
  * createRegistry(configDir) → { listInstances(), addInstance(entry), removeInstance(id) }：
  * - 注册表模型 instances[] = { id, statePath, hostCwd?, pathMappings? }；id 唯一，
  *   statePath 必须是本机绝对路径，hostCwd/hostPrefix/localDir 必须是绝对路径，
- *   pathMappings 的 hostPrefix 与 localDir 各自规范化（resolve）后重复即拒绝。
+ *   pathMappings 的 hostPrefix 规范化（resolve）后重复即拒绝（前缀匹配歧义）；
+ *   不同 hostPrefix 共用同一 localDir 是合法形态（多宿主前缀映射进同一本机只读目录，
+ *   下游按最长前缀定位无歧义），不拒绝。
  * - 登记文件的读取、校验、改动、序列化全部在 writeFileLocked 的 makeContent 锁内完成，
  *   锁外不做快照；locked/conflict/invalid/io 错误原样上抛（错误携带 kind 供上层分流）。
  * - 缺失与损坏严格区分：文件不存在按空表处理；非法 JSON/结构非法/重复 id 一律抛错，
@@ -45,7 +47,9 @@ function validateAbsolute(value, field, label) {
 }
 
 // 读取侧校验：结构与绝对路径约束与新登记一致，未知键原样保留（不规范化、不重排）。
-function validateStoredEntry(entry, index) {
+// out 可选：传入对象时把校验中规范化好的 pathMappings 带出（无映射不带出），
+// 供新登记复用同一次 validateMappings 结果，全文件单点执行。
+function validateStoredEntry(entry, index, out) {
   const label = isRecord(entry) && typeof entry.id === 'string' ? entry.id : `#${index}`;
   if (!isRecord(entry)) {
     throw new Error(`instances.json 第 ${index + 1} 条登记必须是对象`);
@@ -56,9 +60,9 @@ function validateStoredEntry(entry, index) {
     validateAbsolute(entry.hostCwd, 'hostCwd', label);
   }
   if (entry.pathMappings !== undefined && entry.pathMappings !== null) {
-    validateMappings(entry.pathMappings, label);
+    const mappings = validateMappings(entry.pathMappings, label);
+    if (out) out.mappings = mappings;
   }
-  return entry;
 }
 
 function validateMappings(mappings, label) {
@@ -66,7 +70,6 @@ function validateMappings(mappings, label) {
     throw new Error(`实例 ${label} 的 pathMappings 必须是数组`);
   }
   const hosts = new Set();
-  const locals = new Set();
   return mappings.map((entry, index) => {
     if (!isRecord(entry)
       || typeof entry.hostPrefix !== 'string' || !isAbsolute(entry.hostPrefix)
@@ -77,24 +80,22 @@ function validateMappings(mappings, label) {
     if (hosts.has(normalized.hostPrefix)) {
       throw new Error(`实例 ${label} 的 pathMappings 规范化后 hostPrefix 重复：${normalized.hostPrefix}`);
     }
-    if (locals.has(normalized.localDir)) {
-      throw new Error(`实例 ${label} 的 pathMappings 规范化后 localDir 重复：${normalized.localDir}`);
-    }
     hosts.add(normalized.hostPrefix);
-    locals.add(normalized.localDir);
     return normalized;
   });
 }
 
-// 新登记按规范化键序组装；hostCwd/pathMappings 缺省不落键。
+// 新登记按规范化键序组装；hostCwd/pathMappings 缺省不落键，映射复用校验阶段
+// 已规范化好的结果（同一 validateMappings 执行，不重复跑第二遍）。
 function normalizeNewEntry(entry) {
-  validateStoredEntry(entry, 0);
+  const validated = {};
+  validateStoredEntry(entry, 0, validated);
   const normalized = { id: entry.id, statePath: entry.statePath };
   if (entry.hostCwd !== undefined && entry.hostCwd !== null) {
     normalized.hostCwd = entry.hostCwd;
   }
-  if (entry.pathMappings !== undefined && entry.pathMappings !== null && entry.pathMappings.length > 0) {
-    normalized.pathMappings = validateMappings(entry.pathMappings, entry.id);
+  if (validated.mappings !== undefined && validated.mappings.length > 0) {
+    normalized.pathMappings = validated.mappings;
   }
   return normalized;
 }
@@ -110,7 +111,10 @@ function parseRegistryText(text, file) {
     throw new Error(`instances.json 结构非法（${file}）：须为 { "instances": [...] }`);
   }
   const seen = new Set();
-  const entries = parsed.instances.map((entry, index) => validateStoredEntry(entry, index));
+  const entries = parsed.instances.map((entry, index) => {
+    validateStoredEntry(entry, index);
+    return entry;
+  });
   for (const entry of entries) {
     if (seen.has(entry.id)) {
       throw new Error(`instances.json 中 id ${JSON.stringify(entry.id)} 重复登记，先手工修正注册表`);

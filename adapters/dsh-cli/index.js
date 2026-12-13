@@ -9,9 +9,11 @@
  *   每键（含 EOF 后最后的取消提示帧）都写帧；done 兑现退出码（顶层 q=0、Ctrl+C 干净
  *   130、EOF 取消 130、注册表错误 4）。帧组装/渲染抛错走异常路径：stderr 诊断 + 退出码 1。
  * - 所有成功、异常、EOF、Ctrl+C 路径统一 async finishExit：restore → await flush →
- *   stdin.pause/destroy → ctx.get('appExit')(code)；整体限时默认 2000ms，超时经注入
- *   exitFn（默认 process.exit）兜底，计时器 unref 不吊住宿主 runner；清理步骤抛错
- *   不中断后序步骤，绝不挂起。
+ *   stdin.pause/destroy → ctx.get('appExit')(code)；整体限时默认 2000ms，超时先幂等
+ *   释放 stdin 与落地 appExit、再经注入 exitFn（默认 process.exit）硬兜底（exitFn
+ *   不返回，顺序不可颠倒），计时器 unref 不吊住宿主 runner；清理步骤抛错不中断
+ *   后序步骤，绝不挂起。enterRaw/首帧/cmdlineArgs.get()/渲染键处理抛错统一走
+ *   诊断（控制序列过滤后写 stderr）+ 退出码 1 收尾，异常诊断写入失败不绕过清理。
  * - config 第二参为宿主插件配置兼测试/容器注入缝：configDir（默认 ~/.config/dsh-body-cli）、
  *   stdin/stdout/stderr/exitFn（生产默认真实 IO 与 process.exit）。
  * - 写入边界：CLI 唯一写入对象是私有目录的 instances.json 与 pages/；实例存档与
@@ -27,6 +29,7 @@ import { createRendererRegistry } from '../body-console/src/renderers.js';
 import { startTui } from '../body-console/src/app.js';
 import { createTerminal } from '../body-console/src/terminal.js';
 import { createEditorSession } from '../body-console/src/editor.js';
+import { stripControlSequences } from '../body-console/src/text-safe.js';
 import { createRegistry } from './src/registry.js';
 
 export const name = 'dsh-body-cli';
@@ -79,8 +82,10 @@ export async function finishExit({ appExit, stdin, restore, flush, code, timeout
     releaseTimedOut = resolve;
   });
   const timer = setTimeout(() => {
-    safeCall(() => exitFn(code), undefined);
+    // 真实 process.exit 不返回：必须先幂等释放 stdin 与落地 appExit，再经 exitFn 硬兜底，
+    // 顺序颠倒则挂起 flush 时释放与退出码永远跑不到。
     releaseAndExit();
+    safeCall(() => exitFn(code), undefined);
     releaseTimedOut();
   }, timeoutMs);
   if (typeof timer.unref === 'function') timer.unref();
@@ -121,8 +126,26 @@ export async function apply(ctx, config = {}) {
 
   const finish = (code) => finishExit({ appExit, stdin, restore: null, flush: null, code, timeoutMs, exitFn });
 
+  // 统一异常收尾：诊断经终端安全过滤写 stderr（写入自身失败也不绕过清理），再经
+  // finishExit 落地退出码——所有异常分支共用，不在各处置写循环。
+  async function diagnoseAndFinish(finishFn, message, error) {
+    const detail = stripControlSequences(error instanceof Error ? error.message : String(error));
+    try {
+      await writeStreamText(stderr, `${message}（${detail}）\n`);
+    } catch {
+      // stderr 写失败不得绕过清理与退出码落地。
+    }
+    await finishFn(1);
+  }
+
   const argsProvider = ctx.get('cmdlineArgs');
-  const argv = typeof argsProvider?.get === 'function' ? argsProvider.get() : undefined;
+  let argv;
+  try {
+    argv = typeof argsProvider?.get === 'function' ? argsProvider.get() : undefined;
+  } catch (error) {
+    await diagnoseAndFinish(finish, '内部错误：宿主命令行参数读取异常', error);
+    return;
+  }
   if (!Array.isArray(argv)) {
     await writeStreamText(stderr, '用法错误：宿主未提供命令行参数（cmdlineArgs 缺失或不是数组）\n');
     await finish(2);
@@ -144,8 +167,7 @@ export async function apply(ctx, config = {}) {
       renderers,
     });
   } catch (error) {
-    await writeStreamText(stderr, `内部错误：命令执行异常（${error instanceof Error ? error.message : String(error)}）\n`);
-    await finish(1);
+    await diagnoseAndFinish(finish, '内部错误：命令执行异常', error);
     return;
   }
 
@@ -154,8 +176,7 @@ export async function apply(ctx, config = {}) {
       await writeStreamText(stdout, result.stdout);
       await writeStreamText(stderr, result.stderr);
     } catch (error) {
-      safeCall(() => stderr.write(`内部错误：输出写入失败（${error instanceof Error ? error.message : String(error)}）\n`), undefined);
-      await finish(1);
+      await diagnoseAndFinish(finish, '内部错误：输出写入失败', error);
       return;
     }
     await finish(result.exitCode);
@@ -185,8 +206,7 @@ export async function apply(ctx, config = {}) {
       rows: () => terminal.rows(),
     });
   } catch (error) {
-    await writeStreamText(stderr, `内部错误：交互界面装配失败（${error instanceof Error ? error.message : String(error)}）\n`);
-    await interactiveFinish(1);
+    await diagnoseAndFinish(interactiveFinish, '内部错误：交互界面装配失败', error);
     return;
   }
 
@@ -205,8 +225,10 @@ export async function apply(ctx, config = {}) {
     terminal.writeFrame(tui.renderFrame());
   };
 
-  terminal.enterRaw();
+  // enterRaw 与首帧同在统一异常收尾内：setRawMode/写侧抛错（终端断开、异常环境）
+  // 不得穿透 apply——终端监听清理、stdin 释放与退出码 1 各落地一次。
   try {
+    terminal.enterRaw();
     writeFrame();
   } catch (error) {
     onError(error);
@@ -230,9 +252,7 @@ export async function apply(ctx, config = {}) {
   const effective = errorSettled ? await errorPromise : outcome;
 
   if (effective.kind === 'error') {
-    const error = effective.error;
-    await writeStreamText(stderr, `内部错误：交互界面异常（${error instanceof Error ? error.message : String(error)}）\n`);
-    await interactiveFinish(1);
+    await diagnoseAndFinish(interactiveFinish, '内部错误：交互界面异常', effective.error);
     return;
   }
   await interactiveFinish(effective.code);
