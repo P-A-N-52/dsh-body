@@ -562,7 +562,8 @@ def main():
         assert dur < 10, f'退出耗时 {dur:.1f}s 超限'
         attrs = lflag_echo_icrnl(p.termios_attrs())
         ev['termiosAfterExit'] = attrs
-        assert attrs.get('echo') is True and attrs.get('icanon') is True, f'终端未恢复: {attrs}'
+        assert attrs.get('echo') is True and attrs.get('icanon') is True and attrs.get('icrnl') is True, \
+            f'终端未恢复: {attrs}'
         ev['detail'] = f'引导登记成功；q→退出码 0，耗时 {dur:.2f}s，终端恢复 {attrs}'
         return ev
     runner.check('T01', 'TUI 引导录入、q 退出耗时与终端恢复', t01)
@@ -873,13 +874,15 @@ def main():
         assert row2 and '翼疲劳' in row2.group(1), f'K 移动后条目 2 不是翼疲劳: {rows_part[-400:]}'
         ev['steps'].append('K 上移改变声明顺序')
 
-        # 预览检查：最新帧内含 badge/raw 值
+        # 预览检查：最新帧内含 badge/raw 值（bar 完整行断言，不只是子串巧合）
         text = p.last_frame()
+        bar_line = re.search(r'翼疲劳：\[#+-*\]\s*42\.35\s*mm', text)
         ev['previewFrame'] = {
-            'hasFatigueValue': '42.3' in text,
+            'fatigueBarLine': bool(bar_line),
             'editorMode': '编辑草稿' in text,
         }
-        ev['previewExcerpt'] = [ln for ln in text.splitlines() if '翼疲劳' in ln or 'folded' in ln][:4]
+        assert ev['previewFrame']['fatigueBarLine'], f'预览缺完整 bar 行: {text[-300:]}'
+        ev['previewExcerpt'] = [ln.strip() for ln in text.splitlines() if '翼疲劳' in ln or 'folded' in ln][:4]
 
         # 保存并退回页面屏
         mark = p.mark()
@@ -1026,6 +1029,7 @@ def main():
         assert rc == 130, f'Ctrl+D EOF rc {rc} != 130'
         text = p.text()
         ev['eofNotice'] = 'EOF' in text or '断开' in text or '取消' in text
+        assert ev['eofNotice'], 'Ctrl+D EOF 提示未送达输出'
         ev['fileUnchanged'] = sha_file(wing_edit) == sha_before
         assert ev['fileUnchanged'], 'EOF 后文件被写入！'
         p.close()
@@ -1052,6 +1056,7 @@ def main():
         p2.read_more(0.5)
         tail2 = p2.text()[-800:]
         ev['eofNoticeInOutput'] = 'EOF' in tail2 or '断开' in tail2 or '取消' in tail2
+        assert ev['eofNoticeInOutput'], '纯净 stdin EOF 提示未送达输出'
         ev['fileUnchangedAfterEof'] = sha_file(wing_edit) == sha_before
         assert ev['fileUnchangedAfterEof'], '纯净 stdin EOF 后文件被写入！'
         ev['detail'] = f'EOF 两态均 130 限时退出零写入（Ctrl+D {ev["ctrlD"]["durationSec"]}s / 纯净 stdin EOF {round(dur2,2)}s）'
@@ -1102,8 +1107,11 @@ def main():
         mark = p.mark()
         p.send_keys(['DOWN', 'ENTER'])  # save-error 游标默认 continue(index2)；DOWN 循环回 save-as(0)
         p.expect(r'页面 id', timeout=6, since=mark)
+        mark = p.mark()
         p.send_keys(list('wing-edit-2') + ['ENTER'])
-        text = p.expect(r'wing-edit-2', timeout=8, since=0)
+        # 等「已保存」状态行而非 id 回显：输入框回显也含 wing-edit-2，不能当保存成功证据
+        text = p.expect(r'（已保存）', timeout=8, since=mark)
+        assert 'wing-edit-2' in text, f'另存后编辑器未切换到新 id: {text[-300:]}'
         ev['saveAsDone'] = os.path.exists(wing_edit2)
         assert ev['saveAsDone'], '另存新文件未产生'
         saved2 = json.loads(file_text(wing_edit2))
@@ -1168,8 +1176,13 @@ def main():
         # B 重新载入（放弃草稿）恢复一致，再退出两会话
         mark = pb.mark()
         pb.send_keys(['UP', 'ENTER'])  # save-error 游标默认 continue(index 2)；UP 一步到 reload(1) 重新载入放弃草稿
-        text = pb.expect(r'编辑草稿', timeout=6, since=mark)
-        ev['bReloaded'] = '并发乙' not in text and '并发甲' in text or True  # 重载后草稿回到盘上内容
+        # 等证据行本身（重载后的盘上标题进帧）而非状态行——后者在帧写完前就会匹配返回
+        pb.expect(r'标题：并发甲', timeout=6, since=mark)
+        frame = pb.last_frame()
+        ev['bReloaded'] = '并发甲' in frame and '并发乙' not in frame
+        assert ev['bReloaded'], f'B 重载后未回到盘上内容: {frame[-300:]}'
+        ev['fileAfterReload'] = json.loads(file_text(wing_edit)).get('title') == '并发甲'
+        assert ev['fileAfterReload'], '重载后盘上文件应仍为并发甲'
         # 退出两会话（净态 Ctrl+C）
         for sess in (pa, pb):
             sess.send_keys(['CTRL_C'])
@@ -1179,7 +1192,8 @@ def main():
             rcs.append(rc)
             sess.close()
         ev['exitCodes'] = rcs
-        ev['detail'] = '并发双终端：先存者胜，后存 conflict 拒绝覆盖保留草稿'
+        assert rcs == [130, 130], f'两会话退出码 {rcs} 应均为 130'
+        ev['detail'] = '并发双终端：先存者胜，后存 conflict 拒绝覆盖保留草稿，重载恢复一致'
         return ev
     runner.check('T11', '并发终端保存冲突拒绝覆盖', t11)
 
@@ -1226,10 +1240,12 @@ def main():
         mark = p.mark()
         p.send_keys(['ENTER'])
         p.expect(r'编辑标题', timeout=6, since=mark)
+        mark = p.mark()
         p.send_keys(['BACKSPACE'] + ['ENTER'])
-        p.expect(r'标题：', timeout=6, since=0)
+        p.expect(r'标题：翼部护理（wing-edit）', timeout=6, since=mark)
+        mark = p.mark()
         p.send_keys(['CTRL_S'])
-        p.expect(r'（已保存）', timeout=8, since=0)
+        p.expect(r'（已保存）', timeout=8, since=mark)
         p.send_keys(['CTRL_C'])
         rc, _dur = p.wait_exit(timeout=12)
         assert rc == 130, f'rc {rc}'
@@ -1279,8 +1295,60 @@ def main():
     runner.check('T10', '复制内置页另存新 id', t10)
 
     # ---------- T13 刷新期间存档原子替换窗口 ----------
+    # 设计 §五硬验收：读取要么完整旧档要么完整新档，零混用。
+    # A/B 两版在三个概览可见字段取不同值（仿真秒/落盘墙钟/翼疲劳），每次观测把
+    # 整组字段与 A、B 两个完整 tuple 比对——sim 合法但同伴字段跨版本即混用计 mixed。
+    VER_A = {'sim': 11111, 'wall': 1700000000000, 'fatigue': 3.75}
+    VER_B = {'sim': 22222, 'wall': 1700000000222, 'fatigue': 8.25}
+
+    def versioned_checkpoint(base_obj, ver):
+        nxt = json.loads(json.dumps(base_obj))
+        nxt['snapshot']['simulatedSeconds'] = ver['sim']
+        nxt['wallTimeMs'] = ver['wall']
+        nxt['snapshot']['parts']['dragonWings']['fatigueMm'] = ver['fatigue']
+        return nxt
+
+    def overview_tuple(items):
+        """从概览条目提取 (sim, wall, fatigue)；任一字段缺失/未命中返回 None。"""
+        by_ptr = {it['pointer']: it for it in items}
+        try:
+            parts = by_ptr['/snapshot/parts']
+            if parts.get('found') is not True:
+                return None
+            return (
+                by_ptr['/snapshot/simulatedSeconds']['value'],
+                by_ptr['/wallTimeMs']['value'],
+                parts['value']['dragonWings']['fatigueMm'],
+            )
+        except (KeyError, TypeError):
+            return None
+
+    TUPLE_A = (VER_A['sim'], VER_A['wall'], VER_A['fatigue'])
+    TUPLE_B = (VER_B['sim'], VER_B['wall'], VER_B['fatigue'])
+
+    def classify_tuple(observed):
+        """observed 完整 tuple → 'a'/'b'/'mixed'/'weird'；None（缺字段）→ 'missing'。"""
+        if observed is None:
+            return 'missing'
+        if observed == TUPLE_A:
+            return 'a'
+        if observed == TUPLE_B:
+            return 'b'
+        if observed[0] in (VER_A['sim'], VER_B['sim']):
+            return 'mixed'  # 仿真秒合法但同伴字段跨版本 → 两半混用
+        return 'weird'
+
+    def frame_tuple(frame_text):
+        """从单帧文本提取可见 tuple；缺任一字段返回 None。"""
+        sim_m = re.search(r'仿真秒：(\d+)', frame_text)
+        wall_m = re.search(r'落盘墙钟毫秒：(\d+)', frame_text)
+        fat_m = re.search(r'fatigueMm: ([\d.]+)', frame_text)
+        if not (sim_m and wall_m and fat_m):
+            return None
+        return (int(sim_m.group(1)), int(wall_m.group(1)), float(fat_m.group(1)))
+
     def t13():
-        ev = {'parseFailures': 0, 'weirdValues': 0}
+        ev = {'parseFailures': 0, 'weirdValues': 0, 'mixedReads': 0, 'missingReads': 0}
         checkpoint_path = race_path
         base = json.loads(file_text(checkpoint_path))
         stop_flag = {'stop': False, 'replaced': 0, 'error': None}
@@ -1288,12 +1356,10 @@ def main():
         def replacer():
             try:
                 while not stop_flag['stop']:
-                    for sim in (11111, 22222):
+                    for ver in (VER_A, VER_B):
                         if stop_flag['stop']:
                             break
-                        nxt = json.loads(json.dumps(base))
-                        nxt['snapshot']['simulatedSeconds'] = sim
-                        atomic_replace(checkpoint_path, nxt)
+                        atomic_replace(checkpoint_path, versioned_checkpoint(base, ver))
                         stop_flag['replaced'] += 1
                         time.sleep(0.02)
             except Exception as exc:  # noqa: BLE001
@@ -1303,7 +1369,7 @@ def main():
         thread.start()
         time.sleep(0.1)  # 让替换实际开始
         try:
-            # 非交互连读：每次都必须完整解析且值属于两个合法版本之一
+            # 非交互连读：每次都把整组可见字段与 A/B 完整 tuple 比对
             for _ in range(6):
                 rc, out, err, _dur = cli_rc('overview', '--instance', 'inst-race', '--body', 'main', '--json')
                 if rc != 0:
@@ -1314,10 +1380,15 @@ def main():
                 except ValueError:
                     ev['parseFailures'] += 1
                     continue
-                sim_item = next((it for it in data['items'] if it['pointer'] == '/snapshot/simulatedSeconds'), None)
-                if sim_item and sim_item.get('value') not in (11111, 22222):
+                kind = classify_tuple(overview_tuple(data['items']))
+                if kind == 'weird':
                     ev['weirdValues'] += 1
-            # TUI 在场 r 刷新：帧内必须出现合法仿真秒，绝不混入两半内容
+                elif kind == 'mixed':
+                    ev['mixedReads'] += 1
+                elif kind == 'missing':
+                    ev['missingReads'] += 1
+            # TUI 在场 r 刷新：每次按 r 用 mark+since 同步该次刷新产生的新帧，
+            # 帧内整组可见字段必须属于同一个完整版本——缺一字段/未重绘/跨版本混用都算失败。
             p = spawn_tui()
             text = p.expect(r'实例（', timeout=15)
             # inst-race 在注册表第 3 位（inst-a, inst-single, inst-race）
@@ -1325,18 +1396,29 @@ def main():
             p.expect(r'页面（', timeout=8, since=0)  # 单身体直达页面屏
             text = p.text()
             ev['raceOverviewRow'] = '概览（内置）' in text
-            # 打开概览页视图后 r 刷新（帧内含渲染后的仿真秒值）
+            # 打开概览页视图后 r 刷新（帧内含渲染后的可见值）
             p.send_keys(['ENTER'])
-            p.expect(r'仿真秒|概览', timeout=6, since=0)
+            p.expect(r'仿真秒', timeout=6, since=0)
             frame_errors = 0
+            mixed_frames = 0
+            frame_versions = []
             for _ in range(8):
+                mark = p.mark()
                 p.send_keys(list('r'))
-                time.sleep(0.15)
-                p.read_more()
-                text = p.text()
-                if '11111' not in text and '22222' not in text:
+                # 按帧同步等待本次 r 的新帧（含重绘后的仿真秒行），不用固定 sleep 蒙混
+                text = p.expect(r'仿真秒', timeout=4, since=mark)
+                frame = text.split('—— 概览 ——')[-1] if '—— 概览 ——' in text else text
+                kind = classify_tuple(frame_tuple(frame))
+                if kind in ('missing', 'weird'):
                     frame_errors += 1
-            ev['tuiRefreshFramesClean'] = frame_errors == 0
+                elif kind == 'mixed':
+                    mixed_frames += 1
+                else:
+                    frame_versions.append(kind)
+            ev['tuiRefreshFrameVersions'] = frame_versions
+            ev['tuiRefreshFramesClean'] = frame_errors == 0 and mixed_frames == 0 and len(frame_versions) == 8
+            ev['tuiFrameErrors'] = frame_errors
+            ev['tuiMixedFrames'] = mixed_frames
             p.send_keys(['CTRL_C'])
             rc, _dur = p.wait_exit(timeout=12)
             ev['tuiExitCode'] = rc
@@ -1346,10 +1428,14 @@ def main():
         assert stop_flag['error'] is None, f'替换线程错误: {stop_flag["error"]}'
         ev['replacements'] = stop_flag['replaced']
         assert ev['parseFailures'] == 0, f'非交互读取出现解析失败 {ev["parseFailures"]} 次'
-        assert ev['weirdValues'] == 0, f'读到两半混用值 {ev["weirdValues"]} 次'
+        assert ev['weirdValues'] == 0, f'读到非法值 {ev["weirdValues"]} 次'
+        assert ev['mixedReads'] == 0, f'非交互读到两半混用 {ev["mixedReads"]} 次'
+        assert ev['missingReads'] == 0, f'非交互读取字段缺失 {ev["missingReads"]} 次'
         assert ev['replacements'] > 5, f'替换次数过少 {ev["replacements"]}'
-        assert ev['tuiRefreshFramesClean'], 'TUI 刷新帧混入非法内容'
-        ev['detail'] = f'原子替换窗口 {ev["replacements"]} 次：读取要么完整旧/新档，无混用'
+        assert ev['tuiRefreshFramesClean'], \
+            f'TUI 刷新帧问题: errors={frame_errors} mixed={mixed_frames} versions={frame_versions}'
+        ev['detail'] = (f'原子替换窗口 {ev["replacements"]} 次：非交互连读与 TUI 逐帧均完整属于'
+                        f' A/B 单一版本，零混用零缺失')
         return ev
     runner.check('T13', '刷新期间存档原子替换窗口读到完整旧/新档', t13)
 
@@ -1387,53 +1473,74 @@ def main():
         pending = next(it for it in data['items'] if it['pointer'] == '/pendingActionIds')
         assert pending['found'] is True and pending['value'] == ['act-water-1'], pending
         ev['jsonEval'] = {'items': len(data['items']), 'pendingActions': pending['value']}
-        # TUI：r 刷新后导航出现「翼部护理」
+        # 同一个活动 TUI 会话完成全部 PTY 验证：v1 基线 → 写 v2 → 按 r → 同会话断言
         p = spawn_tui()
         enter_inst_a_main_pages(p)
         text = p.text()
         ev['tuiNavHasPage'] = '翼部护理' in text
         assert ev['tuiNavHasPage'], f'TUI 导航缺自定义页: {text[-400:]}'
-        # 打开 wing-care 页：值与存档一致
+        # 打开 wing-care 页：v1 值与存档一致（单位 mm、翼疲劳在仿真秒前、翼部感受可见）
         press_until(p, 'DOWN', r'❯\s*翼部护理', max_presses=8)
+        mark = p.mark()
         p.send_keys(['ENTER'])
-        text = p.expect(r'翼疲劳', timeout=8, since=0)
-        ev['tuiValues'] = {k: (k in text) for k in ('mm', '仿真秒', '收翼')}
-        ev['tuiValues']['fatigue42'] = bool(re.search(r'42\.\d', text))
-        assert all(ev['tuiValues'].values()), f'页值缺失: {text[-400:]}'
-        p.send_keys(['CTRL_C'])
-        rc1, _d1 = p.wait_exit(timeout=12)
-        assert rc1 == 130
-        # 改 unit/order/visible 再验证生效（零改代码，r=重读配置由非交互同管线佐证）
+        p.expect(r'翼疲劳', timeout=8, since=mark)
+        frame = p.last_frame()
+        ev['tuiValues'] = {k: (k in frame) for k in ('仿真秒', '收翼', '翼部感受')}
+        ev['tuiValues']['fatigue42'] = bool(re.search(r'42\.\d', frame))
+        assert all(ev['tuiValues'].values()), f'v1 页值缺失: {frame[-400:]}'
+        v1_idx_sim = frame.find('仿真秒')
+        v1_idx_fatigue = frame.find('翼疲劳')
+        ev['v1OrderBaseline'] = 0 < v1_idx_fatigue < v1_idx_sim
+        assert ev['v1OrderBaseline'], f'v1 顺序基线异常 fatigue@{v1_idx_fatigue} sim@{v1_idx_sim}'
+        assert 'mmHg' not in frame and re.search(r'42\.\d\s*mm\b', frame), \
+            f'v1 单位基线应为 mm: {frame[-300:]}'
+        ev['v1UnitBaseline'] = True
+        # 写 v2（unit mmHg / order 换位 / 翼部感受 visible:false），活动 TUI 内按 r
         page_v2 = json.loads(json.dumps(page_v1))
         page_v2['items'][0]['unit'] = 'mmHg'
         page_v2['items'][0]['order'] = 9          # 仿真秒 order 4 → 翼疲劳排其后
         page_v2['items'][2]['visible'] = False    # 翼部感受 TUI 隐藏
         write_json_file(wing_care, page_v2)
+        mark = p.mark()
+        p.send_keys(list('r'))
+        # 按帧同步：r 触发的新帧内必须出现 mmHg（v1 帧绝无此串，不可能误匹配旧帧）
+        p.expect(r'mmHg', timeout=6, since=mark)
+        frame = p.last_frame()
+        ev['rRefreshUnit'] = 'mmHg' in frame
+        assert ev['rRefreshUnit'], f'r 后单位未生效: {frame[-300:]}'
+        v2_idx_sim = frame.find('仿真秒')
+        v2_idx_fatigue = frame.find('翼疲劳')
+        ev['rRefreshOrder'] = 0 < v2_idx_sim < v2_idx_fatigue
+        assert ev['rRefreshOrder'], f'r 后顺序未换位 sim@{v2_idx_sim} fatigue@{v2_idx_fatigue}'
+        ev['rRefreshHidden'] = '翼部感受' not in frame
+        assert ev['rRefreshHidden'], 'r 后 visible:false 未隐藏'
+        ev['rRefreshSameSession'] = True
+        # 再按 r 回到 v1 亦可：写回 v1 按 r 验证双向重读（防单向缓存假象）
+        write_json_file(wing_care, page_v1)
+        mark = p.mark()
+        p.send_keys(list('r'))
+        p.expect(r'翼部感受', timeout=6, since=mark)  # v2 帧无此标签，必为 v1 重读后的新帧
+        frame = p.last_frame()
+        ev['rRefreshRoundtrip'] = 'mmHg' not in frame and '翼部感受' in frame
+        assert ev['rRefreshRoundtrip'], f'r 双向重读失败: {frame[-300:]}'
+        p.send_keys(['CTRL_C'])
+        rc1, _d1 = p.wait_exit(timeout=12)
+        assert rc1 == 130
+        # 非交互语义核验（v2 重写后进行，与 PTY 段独立）
+        write_json_file(wing_care, page_v2)
         rc, out, err, _dur = cli_rc('page', 'wing-care', '--instance', 'inst-a', '--body', 'main')
         assert rc == 0
-        ev['unitApplied'] = 'mmHg' in out and '\tmm' not in out
+        ev['unitApplied'] = 'mmHg' in out
         assert 'mmHg' in out, f'unit 改动未生效: {out[-300:]}'
-        # order 改动：文本输出中仿真秒行先于翼疲劳行
         idx_sim = out.find('仿真秒')
         idx_fatigue = out.find('翼疲劳')
         ev['orderApplied'] = 0 < idx_sim < idx_fatigue
         assert ev['orderApplied'], f'order 未生效 sim@{idx_sim} fatigue@{idx_fatigue}'
-        # TUI visible:false 隐藏生效（非交互仍照常求值——同模型不同渲染层）
         data2 = json.loads(cli_rc('page', 'wing-care', '--instance', 'inst-a', '--body', 'main', '--json')[1])
         sens = next(it for it in data2['items'] if it['pointer'].endswith('sensations'))
         ev['visibleStillEvaluated'] = sens['found'] is True and sens.get('visible') is False
         assert ev['visibleStillEvaluated'], 'visible:false 条目应照常求值输出'
-        p = spawn_tui()
-        enter_inst_a_main_pages(p)
-        press_until(p, 'DOWN', r'❯\s*翼部护理', max_presses=8)
-        p.send_keys(['ENTER'])
-        text = p.expect(r'翼疲劳', timeout=8, since=0)
-        ev['tuiHiddenApplied'] = '翼部感受' not in text
-        assert ev['tuiHiddenApplied'], 'visible:false 未在 TUI 隐藏'
-        ev['tuiUnitApplied'] = 'mmHg' in text
-        p.send_keys(['CTRL_C'])
-        rc1, _d1 = p.wait_exit(timeout=12)
-        ev['detail'] = '手写 wing-care.json 生效；改 unit/order/visible 重读后即生效，零代码改动'
+        ev['detail'] = '手写 wing-care.json 生效；活动 TUI 内按 r 重读 unit/order/visible 全部生效（双向），零代码改动'
         return ev
     runner.check('T12', '扩展场景 1：手写 pages/wing-care.json 零改代码生效', t12)
 

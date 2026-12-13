@@ -8,6 +8,7 @@
 
 - 本机已存在镜像 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`（规程 `--pull=never`，不联网拉取）；
 - 本机 docker 可用；
+- 宿主机 `python3` 可用（`run-e2e.sh` 在宿主机汇总结果时调用；容器侧 python3 镜像已含）；
 - 在包含 `adapters/` 完整产物的仓库 checkout 根下执行（联测副本亦可——脚本从自身位置定位仓根）。
 
 ## 执行
@@ -26,16 +27,16 @@ bash adapters/dsh-cli/verify/run-e2e.sh
 ## 结果登记表（本次实跑：2026-12-13，本机 docker 29.7.2 / 容器内 Node v24.22.0、python 3.13）
 
 `E2E_KEEP=1 bash adapters/dsh-cli/verify/run-e2e.sh` 退出码 0，`run-e2e: 端到端验收全部通过`，
-27/27 pass、0 fail、0 blocked（结果 schema `dsh-body-cli-e2e-results/1`）。证据数值来自该次实跑结果 JSON。
+27/27 pass、0 fail、0 blocked（结果 schema `dsh-body-cli-e2e-results/1`）。证据数值来自该次实跑结果 JSON。本轮（返工 r1）强化：T13 原子替换断言改为整组字段对 A/B 完整 tuple 逐一比对并经两个负向变异探针验证（混档 replacer → T13 fail「非交互读到两半混用 6 次」；跳过一半 r 发送 → T13 fail「按帧同步超时」）；T12 改为同一活动 TUI 会话内真实按 r 验证。
 
 | 检查 | 状态 | 关键证据 |
 | --- | --- | --- |
-| C01 离线 link 安装 | 通过 | rc 0，0.50s，profile 落地 cordis.patch.yml |
-| C02 裸命令非 TTY | 通过 | 退出码 2 不挂起，3.48s |
+| C01 离线 link 安装 | 通过 | rc 0，0.51s，profile 落地 cordis.patch.yml |
+| C02 裸命令非 TTY | 通过 | 退出码 2 不挂起，3.52s |
 | C03 未知命令 | 通过 | rc 2 用法错误 |
 | C04 空注册表 | 通过 | 如实提示 |
 | C05 相对 --state | 通过 | rc 2 拒绝 |
-| T01 引导录入 + q 退出 | 通过 | 引导登记成功；q→退出码 0，0.61s；termios echo/icanon/icrnl 全恢复 |
+| T01 引导录入 + q 退出 | 通过 | 引导登记成功；q→退出码 0，0.56s；termios echo/icanon/icrnl 全恢复（三项均断言） |
 | C06 真实 add 登记 | 通过 | 登记 12 实例；重复 rc 2、非法 id 拒绝 |
 | C07 多身体清单 | 通过 | inst-a main/beta 与存档事实一致 |
 | C08 单身体回退 | 通过 | 缺 bodies.json 回退 main；非法 bodies.json 配置错误 4 不回退 |
@@ -48,14 +49,14 @@ bash adapters/dsh-cli/verify/run-e2e.sh
 | T03 未保存保护 | 通过 | 三选一默认继续；放弃零写入；Ctrl+C 脏草稿选放弃后退出 130（0.56s）；文件全程未变；termios 恢复 |
 | T06 TUI 内 EOF | 通过 | Ctrl+D 字节 130（2.57s）与纯净 stdin EOF 130（2.07s）两态限时零写入；EOF 取消提示送达输出 |
 | T08 手工外部改动 | 通过 | conflict 拒绝覆盖；草稿保留并另存 wing-edit-2；外部文件不被覆盖 |
-| T11 并发终端冲突 | 通过 | 先存者胜；后存 conflict 拒绝覆盖保留草稿；两会话均 130 退出 |
+| T11 并发终端冲突 | 通过 | 先存者胜；后存 conflict 拒绝覆盖保留草稿；重载后回到盘上内容（断言）；两会话退出码均 130（断言） |
 | T09 写入失败 | 通过 | 临时路径占用注入 io 失败：原文件未变、草稿保留；障碍移除后重试保存成功 |
 | T10 复制内置页 | 通过 | my-overview 6 条目落盘生效；内置页不落盘原样 |
-| T13 原子替换窗口 | 通过 | 替换 1227 次期间：非交互 6 连读 0 解析失败 0 混用值，TUI r 刷新帧全合法 |
-| T12 扩展场景 1 | 通过 | 手写 wing-care.json 零改代码生效；改 unit/order/visible 重读即生效（mmHg、order 换位、TUI 隐藏） |
+| T13 原子替换窗口 | 通过 | A/B 两版在仿真秒/落盘墙钟/翼疲劳三字段取不同值；替换 1213 次期间：非交互 6 连读与 TUI 8 次 r 刷新逐帧都把整组可见字段与 A/B 完整 tuple 比对——0 解析失败、0 混用、0 缺失、0 非法；TUI 每次 r 用 mark+since 同步当次新帧（漏帧即超时失败） |
+| T12 扩展场景 1 | 通过 | 手写 wing-care.json 零改代码生效；**同一活动 TUI 会话内**先断言 v1 基线（mm、翼疲劳在仿真秒前、翼部感受可见），写 v2 后按 r 逐帧断言 mmHg/order 换位/visible:false 隐藏全部生效，再写回 v1 按 r 双向重读确认；非交互 page 语义核验保留 |
 | C17 求值三态 | 通过 | 0/null/false 命中保真；缺失/非法分列，非法入 itemErrors |
 | G01 Web 并发门 | 通过 | web 在场/离场两态三条命令 stdout 逐字节一致（diffs 空）；离场两测基线一致；web 在场时并发 `list bodies` rc 0 |
-| C18 存档零改动 | 通过 | 30 个存档文件（含 bodies.json）字节+mtime 全程零改动 |
+| C18 存档零改动 | 通过 | 30 个存档文件（含 bodies.json）字节+mtime 零改动——含 T13 的 inst-race 档：该档由测试夹具主动反复替换再在收尾按字节+mtime 逐位恢复，并非全程未被触碰 |
 
 ### EOF 断言口径（设计 §四「无法再读取输入」语义）
 
