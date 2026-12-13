@@ -140,14 +140,47 @@ export function startTui(deps) {
   }
 
   function selectBody(body) {
+    // batch 复用仅限「同步直达/同一次 r 刷新」产生的当批读取（enterInstance 内与 doRefresh）；
+    // 身体屏上用户按 Enter 属新一次进入，必须走 enterBody 重定位，不在此复用。
     selection.bodyId = body.id;
     selection.statePath = body.statePath;
-    // 复用同批次定位时读出的那份快照（§三②：一次进入对目标身体只读一次）。
     binding = body.read ?? navigator.readBodySnapshot(body.statePath);
     browseState.expanded = new Set();
     browseState.query = '';
     screen = 'pages';
     cursors.pages = 0;
+  }
+
+  function enterBody(bodyId) {
+    // 手动进入 = 新一次进入：按当下登记实例 + 身体 id 精确重定位（与 doRefresh 同一条管线），
+    // 只读取该目标最新快照一次；定位失败如实报错进 pages，按 r 可重试，绝不读旧路径或陈旧批次。
+    selection.bodyId = bodyId;
+    selection.statePath = null;
+    browseState.expanded = new Set();
+    browseState.query = '';
+    screen = 'pages';
+    cursors.pages = 0;
+    loadInstances();
+    const entry = instanceList.find((candidate) => candidate.id === selection.instance?.id) ?? null;
+    if (!entry) {
+      bodiesCache = null;
+      binding = locateFailure(`实例「${selection.instance?.id ?? ''}」已从登记中消失（或被改名），拒绝按旧路径读档；修复登记后按 r 重试。`);
+      return;
+    }
+    selection.instance = entry;
+    const located = navigator.listBodies(entry);
+    if (!located.ok) {
+      bodiesCache = { ok: false, error: located.error }; // 与 doRefresh 同口径：列表呈现诚实错误行而非陈旧批次
+      binding = locateFailure(`实例「${entry.id}」的身体定位失败：${located.error.message}——拒绝按旧路径读档；修复 bodies.json 或登记映射后按 r 重试。`);
+      return;
+    }
+    const body = located.bodies.find((candidate) => candidate.id === bodyId) ?? null;
+    if (!body) {
+      binding = locateFailure(`身体「${bodyId}」已不在实例「${entry.id}」的 bodies.json 中（列表是旧的），拒绝按旧路径读档；按 Esc 返回后 r 刷新列表，或恢复配置后按 r 重试。`);
+      return;
+    }
+    selection.statePath = body.statePath;
+    binding = navigator.readBodySnapshot(body.statePath);
   }
 
   function enterInstance(instance) {
@@ -272,6 +305,8 @@ export function startTui(deps) {
     if (!selection.instance) return;
     const fresh = instanceList.find((entry) => entry.id === selection.instance.id) ?? null;
     if (!fresh) {
+      // 登记失效即整批陈旧：旧列表与缓存快照作废，不允许任何导航路径复活旧值。
+      bodiesCache = null;
       binding = locateFailure(`实例「${selection.instance.id}」已从登记中消失（或被改名），拒绝按旧路径读档；修复登记后按 r 重试。`);
       return;
     }
@@ -1386,7 +1421,7 @@ export function startTui(deps) {
       else if (key.key === 'down') cursors.bodies = (cursors.bodies + 1) % rowsOut.length;
       else if (key.key === 'enter') {
         const row = rowsOut[cursors.bodies];
-        if (row?.body) selectBody(row.body);
+        if (row?.body) enterBody(row.body.id); // 手动进入按 id 重定位，不复用列表批次
       } else if (key.key === 'char' && key.char === 'q') {
         goBackToInstances();
       }

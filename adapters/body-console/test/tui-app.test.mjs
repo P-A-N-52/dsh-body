@@ -1183,12 +1183,10 @@ test('escape in pick-existing-page cancels without adding items or opening the e
   app.handleKey({ key: 'char', char: '*' });
   app.handleKey({ key: 'enter' }); // existing
   assert.equal(app.state.modal?.kind, 'pick-existing-page');
-  const itemsBefore = 2;
   app.handleKey({ key: 'escape' }); // 取消收藏：不加条目、不开编辑器
   assert.equal(app.state.modal, null);
   assert.equal(app.state.screen, 'browse');
-  assert.equal(app.state.session, null);
-  assert.equal(itemsBefore, 2); // wing-care 仍为两条目（下一断言用真实草稿复核）
+  assert.equal(app.state.session, null); // 未开编辑器即未发生 addItem
   app.handleKey({ key: 'ctrl-c' });
 });
 
@@ -1605,5 +1603,120 @@ test('instance with zero bodies shows guidance instead of a dead empty list', (t
   assert.match(frame, /Esc|q/); // 指引含退出路径
   app.handleKey({ key: 'enter' }); // 空列表 Enter 不得误入
   assert.equal(app.state.screen, 'bodies');
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+// ---------- 缓存生命周期：失败失效与手动进入新鲜读取（R2 P2-1 回归） ----------
+
+function seedMultiBodyInstance(t, instDir, bodyIds) {
+  mkdirSync(join(instDir), { recursive: true });
+  writeFileSync(join(instDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('根翼', 1)));
+  writeBodiesConfig(instDir, bodyIds.map((id) => [id, {}]), bodyIds[0]);
+  for (const id of bodyIds) {
+    if (id === bodyIds[0]) continue; // default 用根存档
+    mkdirSync(join(instDir, 'bodies', id), { recursive: true });
+    writeFileSync(join(instDir, 'bodies', id, 'body-state.json'), JSON.stringify(fixtureCheckpoint(`${id}翼原版`, 7)));
+  }
+}
+
+test('failed refresh invalidates the stale body list so old values cannot reappear', (t) => {
+  const world = makeWorld(t);
+  const instA = join(world.root, 'inst-a');
+  const instB = join(world.root, 'inst-b');
+  const instC = join(world.root, 'inst-c');
+  seedMultiBodyInstance(t, instA, ['main', 'beta']);
+  seedInstance(instB, fixtureCheckpoint('乙实例', 3));
+  seedInstance(instC, fixtureCheckpoint('丙实例', 4));
+  const instances = [
+    { id: 'inst-a', statePath: join(instA, 'body-state.json') },
+    { id: 'inst-b', statePath: join(instB, 'body-state.json') },
+    { id: 'inst-c', statePath: join(instC, 'body-state.json') },
+  ];
+  const { deps, registry } = makeDeps(world, instances);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(app.state.screen, 'instances');
+  assert.equal(moveToRow(app, /inst-a/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'bodies');
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'pages');
+  assert.match(frameText(app), /beta翼原版/);
+  const betaPath = join(instA, 'bodies', 'beta', 'body-state.json');
+  const readsBefore = new Map(counting.readsByPath);
+  // 外部：撤销实例登记 + 改写 beta 存档
+  registry.removeInstance('inst-a');
+  writeFileSync(betaPath, JSON.stringify(fixtureCheckpoint('beta翼外部改', 9)));
+  app.handleKey({ key: 'char', char: 'r' });
+  const failedFrame = frameText(app);
+  assert.match(failedFrame, /已从登记中消失/);
+  assert.match(failedFrame, /按 r 重试|按 r 刷新/);
+  assert.equal(/beta翼原版/.test(failedFrame), false, '报错帧不得展示陈旧值');
+  assert.equal(counting.readsByPath.get(betaPath) ?? 0, readsBefore.get(betaPath) ?? 0, '失败刷新禁止读旧路径');
+  assert.equal(app.state.screen, 'pages'); // 留在失败页，不静默退到别处
+  // Esc 导航：旧列表已失效，任何帧都不得再出现陈旧 beta 内容
+  app.handleKey({ key: 'escape' });
+  const afterEscScreen = app.state.screen;
+  assert.notEqual(afterEscScreen, 'bodies', '失效后不得回到残留旧摘要的身体列表');
+  for (const line of app.renderFrame()) {
+    assert.equal(/beta翼原版/.test(line), false, `陈旧值借导航复活：${line}`);
+  }
+  // 重新登记后刷新恢复，再重选 beta：全程不得展示旧值
+  registry.addInstance({ id: 'inst-a', statePath: join(instA, 'body-state.json') });
+  assert.equal(app.handleKey({ key: 'char', char: 'r' }).accepted, true); // 应用未退出，刷新仍被接受
+  assert.equal(moveToRow(app, /inst-a/), true);
+  app.handleKey({ key: 'enter' });
+  if (app.state.screen === 'bodies') {
+    assert.equal(moveToRow(app, /beta/), true);
+    app.handleKey({ key: 'enter' });
+  }
+  assert.equal(app.state.screen, 'pages');
+  const finalFrame = frameText(app);
+  assert.match(finalFrame, /beta翼外部改/);
+  assert.equal(/beta翼原版/.test(finalFrame), false);
+  app.handleKey({ key: 'ctrl-c' });
+});
+
+test('manual re-entry relocates by body id and reads the target exactly once', (t) => {
+  const world = makeWorld(t);
+  const instDir = join(world.root, 'inst-m');
+  seedMultiBodyInstance(t, instDir, ['main', 'beta', 'gamma']);
+  const { deps } = makeDeps(world, [{ id: 'inst-m', statePath: join(instDir, 'body-state.json') }]);
+  const counting = pathCountingNavigator();
+  const app = startTui({ ...deps, navigator: counting.navigator });
+  assert.equal(app.state.screen, 'bodies');
+  assert.equal(moveToRow(app, /beta/), true);
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'pages');
+  assert.match(frameText(app), /beta翼原版/);
+  app.handleKey({ key: 'escape' }); // 普通退回身体列表，无任何失败
+  assert.equal(app.state.screen, 'bodies');
+  // 外部：重排 bodies.json 键序 + 把 beta 显式迁到新目录并写入新内容
+  const movedDir = join(instDir, 'relocated-beta');
+  mkdirSync(movedDir, { recursive: true });
+  writeFileSync(join(movedDir, 'body-state.json'), JSON.stringify(fixtureCheckpoint('beta翼迁移后新值', 21)));
+  writeFileSync(join(instDir, 'bodies.json'), JSON.stringify({
+    default: 'main',
+    bodies: {
+      gamma: {},
+      beta: { statePath: join(movedDir, 'body-state.json') },
+      main: {},
+    },
+  }));
+  const oldBetaPath = join(instDir, 'bodies', 'beta', 'body-state.json');
+  const newBetaPath = join(movedDir, 'body-state.json');
+  const mainPath = join(instDir, 'body-state.json');
+  const before = new Map(counting.readsByPath);
+  assert.equal(moveToRow(app, /beta/), true); // 行模型是进入当批的，但 Enter 必须按 id 重定位
+  app.handleKey({ key: 'enter' });
+  assert.equal(app.state.screen, 'pages');
+  const frame = frameText(app);
+  assert.match(frame, /beta翼迁移后新值/, '重进必须读到迁移后的新存档内容');
+  assert.equal(/beta翼原版/.test(frame), false, '不得复用首次进入那批陈旧读数');
+  assert.equal((counting.readsByPath.get(newBetaPath) ?? 0) - (before.get(newBetaPath) ?? 0), 1, '本次进入对目标恰读一次');
+  assert.equal(counting.readsByPath.get(oldBetaPath) ?? 0, before.get(oldBetaPath) ?? 0, '重排/迁移后不得按行下标读旧路径');
+  assert.equal(counting.readsByPath.get(mainPath) ?? 0, before.get(mainPath) ?? 0, '手动进入只读目标身体，不重读其余身体');
+  assert.match(frame, /beta/);
   app.handleKey({ key: 'ctrl-c' });
 });
