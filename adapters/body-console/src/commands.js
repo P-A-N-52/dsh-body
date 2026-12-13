@@ -13,9 +13,11 @@
  * 注入 registry 的 add/remove（宿主实现，本层不感知落盘细节）。
  * deps = { registry, pageStore, isTTY: { stdin, stdout }, columns?, renderers? }：
  * - registry：宿主注入的实例登记（listInstances() → 数组、addInstance/removeInstance 抛错式）；
+ *   抛错携带 kind 'invalid-entry' 表示登记模型校验失败（非法 id、非绝对路径、非法映射），
+ *   分流为用法/目标错误 2；其余写错误（锁/IO/文件层）属内部错误 1；
  * - pageStore：T5 页面存储；columns：() => 列宽，缺省 80；renderers：T4 注册表（可注入扩展）。
  *
- * 退出码：用法/目标参数错误 2（含裸命令非 TTY、未登记实例/身体/页面、重复登记）；
+ * 退出码：用法/目标参数错误 2（含裸命令非 TTY、未登记实例/身体/页面、重复登记、登记模型校验非法）；
  * 读档失败 3（仅真正触碰存档文件的缺失/权限/损坏/版本过新/超限）；配置错误 4
  * （注册表非法/重复 id/非数组、页面配置非法、定位阶段的登记错误——missing-host-cwd、
  * 非法 bodies.json、映射未覆盖/越界/符号链接逃逸/存档路径冲突）；内部错误 1。
@@ -415,6 +417,11 @@ function runAdd(cmd, deps) {
   try {
     deps.registry.addInstance(entry);
   } catch (error) {
+    // 登记模型校验失败是目标参数错误（非法 id、非绝对路径、非法映射）→ 2，与重复登记同族；
+    // 锁冲突/IO/文件层错误属内部错误 → 1。分流只看错误携带的 kind，不匹配消息文本。
+    if (error && error.kind === 'invalid-entry') {
+      return fail(2, `登记实例被拒绝：${messageOf(error)}`);
+    }
     return fail(1, `登记实例失败：${messageOf(error)}`);
   }
   return pass(emitText([`已登记实例 ${args.id}`], columnsOf(deps)));

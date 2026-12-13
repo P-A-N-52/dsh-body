@@ -1020,6 +1020,48 @@ test('long lists keep the selected row visible in the frame', (t) => {
   app.handleKey({ key: 'ctrl-c' });
 });
 
+test('pages screen scrolling back up past the window boundary keeps the selected row visible', (t) => {
+  // 3 内置页 + 35 自定义页 + 数据浏览器/切回实例 = 40 行；18 行终端窗口 12 行，
+  // 到底后反向上移必然逐行退过窗口顶——选中行每一步都必须留在帧内。
+  const pages = {};
+  for (let i = 0; i < 35; i += 1) {
+    pages[`zpage${String(i).padStart(2, '0')}`] = {
+      title: `自定义${String(i).padStart(2, '0')}`,
+      items: [{ pointer: '/active' }],
+    };
+  }
+  const { deps } = setupSingle(t, { pages });
+  const app = startTui({ ...deps, rows: () => 18 });
+  assert.equal(app.state.screen, 'pages');
+  const expectedRows = [
+    '概览', '通知', '动作队列',
+    ...Array.from({ length: 35 }, (_, i) => `自定义${String(i).padStart(2, '0')}`),
+    '数据浏览器', '切回实例',
+  ];
+  assert.equal(expectedRows.length, 40);
+  // 逐行下行到底：先验证行序推导与夹具一致（光标行须为预期行）
+  for (let row = 0; row < expectedRows.length - 1; row += 1) {
+    const cursor = cursorLine(app);
+    assert.ok(
+      cursor.includes(expectedRows[row]),
+      `下行第 ${row} 行应为「${expectedRows[row]}」，实得光标行 ${JSON.stringify(cursor)}`,
+    );
+    app.handleKey({ key: 'down' });
+  }
+  assert.ok(cursorLine(app).includes('切回实例'), '到底后光标应在「切回实例」');
+  // 反向上移逐步退过窗口顶：每帧光标行都必须可见且是预期行
+  for (let row = expectedRows.length - 2; row >= 0; row -= 1) {
+    app.handleKey({ key: 'up' });
+    const cursor = cursorLine(app);
+    assert.notEqual(cursor, '', `上移到第 ${row} 行（${expectedRows[row]}）后光标行在帧中不可见`);
+    assert.ok(
+      cursor.includes(expectedRows[row]),
+      `上移第 ${row} 行应为「${expectedRows[row]}」，实得光标行 ${JSON.stringify(cursor)}`,
+    );
+  }
+  app.handleKey({ key: 'ctrl-c' });
+});
+
 test('editor with many items keeps the selected item visible while moving', (t) => {
   const { deps } = setupSingle(t, {
     pages: {

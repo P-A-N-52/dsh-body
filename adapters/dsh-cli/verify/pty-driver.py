@@ -607,7 +607,7 @@ def main():
         # 非法 id 与相对 map 拒绝
         rc, _out, err, _dur = add('bad id!', '--state', os.path.join(root, 'inst-single', 'body-state.json'))
         ev['rejected']['badId'] = rc
-        assert rc in (1, 2), f'非法 id rc {rc}'
+        assert rc == 2, f'非法 id rc {rc}'
         ev['detail'] = f'登记 {len(cases)} 实例；重复/非法拒绝 {ev["rejected"]}'
         return ev
     runner.check('C06', '真实 add 登记与重复/非法拒绝', c06)

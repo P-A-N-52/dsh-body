@@ -411,6 +411,16 @@ test('重复 add 同一 id → 用法码 2；add 相对路径 → 用法码 2', 
   assert.equal(await exitCodeOf(['add', 'inst-y', '--state', 'relative.json'], dir), 2);
 });
 
+test('add 非法实例 id → 用法/目标码 2，有诊断且注册表零写入', async (t) => {
+  const root = tempDir(t);
+  const statePath = makeInstance(root, 'inst-x');
+  const dir = join(root, 'cli-config');
+  const run = await runCli(['add', 'bad id!', '--state', statePath], dir);
+  assert.equal(run.code, 2);
+  assert.match(run.stderr, /非法实例 id/);
+  assert.equal(existsSync(join(dir, 'instances.json')), false, '非法 id 不得在注册表落任何内容');
+});
+
 test('未知旗标与未知命令 → 用法码 2', async (t) => {
   const dir = tempDir(t);
   assert.equal(await exitCodeOf(['list', 'instances', '--bogus', 'x'], dir), 2);
