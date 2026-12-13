@@ -56,7 +56,9 @@ function queuedWaterMl(stomach) {
   return stomach.mealQueue.reduce((sum, meal) => sum + (meal.remainingWaterMl ?? 0), 0);
 }
 
-function waterLedgerMl(parts, { voidedMl, sweatMl, lungsMl }) {
+function waterLedgerMl(parts, { voidedMl, sweatMl, lungsMl, defecatedWaterMl }) {
+  // 排便排水是离体水：随汗液、尿液、呼吸失水一并计入外部输出端，
+  // 使“腔内库存 + 体液增量 + 膀胱 + 累计输出”与累计饮水闭合。
   return parts.stomach.waterVolumeMl
     + queuedWaterMl(parts.stomach)
     + parts.smallIntestine.waterVolumeMl
@@ -65,7 +67,8 @@ function waterLedgerMl(parts, { voidedMl, sweatMl, lungsMl }) {
     + parts.bladder.volumeMl
     + voidedMl
     + sweatMl
-    + lungsMl;
+    + lungsMl
+    + defecatedWaterMl;
 }
 
 function assertClose(actual, expected, label, tolerance = 1e-9) {
@@ -105,6 +108,7 @@ test('intestinal residue reaches the colon, is reclaimed into body fluid and kee
   let voidedMl = 0;
   let sweatMl = 0;
   let lungsMl = 0;
+  let defecatedWaterMl = 0;
   let peakResidueMl = 0;
   let cumulativeReclaimedMl = 0;
 
@@ -116,12 +120,15 @@ test('intestinal residue reaches the colon, is reclaimed into body fluid and kee
     voidedMl += after.bladder.voidedMl;
     sweatMl += after.skin.sweatVolumeMl;
     lungsMl += after.lungs.respiratoryWaterLossMl;
+    defecatedWaterMl += after.colon.defecatedWaterMl;
 
     const absorbedMl = after.smallIntestine.absorbedWaterMl;
     const residueInMl = Math.min(
       Math.max(0, before.smallIntestine.waterVolumeMl - absorbedMl),
       absorbedMl * (0.05 / 0.95),
     );
+    // 回收量按轮初残渣与当轮冷抑制重构：无冷输入时即基准速率；
+    // 本轮排便排水与回收同池互斥，残渣平衡中两者各自扣一次。
     const reclaimedMl = before.colon.residueWaterMl * (1 - Math.exp(-0.01));
     const kidneyMl = Math.min(
       before.kidney.urineProductionRequestMl,
@@ -133,7 +140,7 @@ test('intestinal residue reaches the colon, is reclaimed into body fluid and kee
 
     assertClose(
       after.colon.residueWaterMl,
-      before.colon.residueWaterMl - reclaimedMl + residueInMl,
+      before.colon.residueWaterMl - reclaimedMl - after.colon.defecatedWaterMl + residueInMl,
       `round ${round}: colon residue`,
     );
     assertClose(
@@ -142,7 +149,7 @@ test('intestinal residue reaches the colon, is reclaimed into body fluid and kee
       `round ${round}: body fluid inflow`,
     );
     assertClose(
-      waterLedgerMl(after, { voidedMl, sweatMl, lungsMl }),
+      waterLedgerMl(after, { voidedMl, sweatMl, lungsMl, defecatedWaterMl }),
       500,
       `round ${round}: water ledger`,
       1e-6,

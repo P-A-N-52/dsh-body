@@ -319,6 +319,91 @@
 | `thermoregulation.sleepSetpointOffsetC` | `0.2` | `°C` | `design` | 无 | — |
 | `thermoregulation.vasodilationGain` | `0.5` | `kcal/(min·°C)` | `design` | `weightKg / 75` | — |
 | `thermoregulation.maxVasodilationKcalMin` | `0.55` | `kcal/min` | `design` | `weightKg / 75` | — |
+| `thermoregulation.sensationGainMmPerC` | `15` | `mm/°C` | `design` | 无 | — |
+| `thermoregulation.bareSurfaceResistanceM2KW` | `0.13` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.tissueResistanceM2KW` | `0.06` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.extremityTissueResistanceWarmM2KW` | `0.05` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.extremityTissueResistanceColdM2KW` | `0.22` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.extremityVasomotorAirMinC` | `15` | `°C` | `design` | 无 | — |
+| `thermoregulation.extremityVasomotorAirMaxC` | `28` | `°C` | `design` | 无 | — |
+| `thermoregulation.windGainPerMs` | `0.15` | `1/(m/s)` | `design` | 无 | — |
+| `thermoregulation.wetRetentionAtSaturation` | `0.4` | `1` | `design` | 无 | — |
+| `thermoregulation.garmentWetnessSaturationGPerM2` | `100` | `g/m²` | `design` | 无 | — |
+| `thermoregulation.skinWaterSaturationG` | `5` | `g` | `design` | 无 | — |
+| `thermoregulation.wetSkinEvapCoolingMaxC` | `2` | `°C` | `design` | 无 | — |
+| `thermoregulation.vpdReferenceKpa` | `2` | `kPa` | `design` | 无 | — |
+| `thermoregulation.zone.chest.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.chest.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.chest.tauMin` | `20` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.chest.sensitivity` | `1.2` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.abdomen.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.abdomen.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.abdomen.tauMin` | `20` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.abdomen.sensitivity` | `1.4` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.upperBack.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.upperBack.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.upperBack.tauMin` | `20` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.upperBack.sensitivity` | `1.1` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.lowerBack.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.lowerBack.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.lowerBack.tauMin` | `20` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.lowerBack.sensitivity` | `1.1` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.shouldersArms.neutralC` | `33` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.shouldersArms.bandHalfC` | `1.5` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.shouldersArms.tauMin` | `15` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.shouldersArms.sensitivity` | `0.9` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.hipsThighs.neutralC` | `33` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.hipsThighs.bandHalfC` | `1.5` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.hipsThighs.tauMin` | `18` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.hipsThighs.sensitivity` | `1` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.lowerLegs.neutralC` | `32` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.lowerLegs.bandHalfC` | `1.5` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.lowerLegs.tauMin` | `12` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.lowerLegs.sensitivity` | `0.9` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.head.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.head.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.head.tauMin` | `10` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.head.sensitivity` | `1.3` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.hands.neutralC` | `31` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.hands.bandHalfC` | `2.5` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.hands.tauMin` | `8` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.hands.sensitivity` | `1.1` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.feet.neutralC` | `30` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.feet.bandHalfC` | `2.5` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.feet.tauMin` | `12` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.feet.sensitivity` | `1` | `1` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated` | `0.03` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.hoodie_uncalibrated` | `0.045` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.denim_jeans_uncalibrated` | `0.04` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.athletic_shorts_uncalibrated` | `0.012` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.blouse_shirt_uncalibrated` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.knit_cardigan_uncalibrated` | `0.035` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.aline_skirt_uncalibrated` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.one_piece_dress_uncalibrated` | `0.025` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.tights_uncalibrated` | `0.01` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.nightgown_uncalibrated` | `0.02` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.underwear_top_design` | `0.005` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.underwear_bottom_design` | `0.005` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.bodystocking_footed_thin_design` | `0.02` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.tights_fleece_design` | `0.045` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.bikini_top_design` | `0.004` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.bikini_bottom_design` | `0.004` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.swimsuit_sport_onepiece_design` | `0.01` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.swimsuit_skirt_onepiece_design` | `0.012` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.sun_shirt_design` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.maid_dress_design` | `0.03` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.apron_design` | `0.008` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.hairband_design` | `null` | `m²·K/W` | `unset` | 无 | 未设值，不是 0。 |
+| `thermoregulation.garmentResistance.short_socks_design` | `0.01` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.shoes_design` | `0.02` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.zone.face.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.face.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.face.tauMin` | `9` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.face.sensitivity` | `1.45` | `1` | `design` | 无 | — |
+| `thermoregulation.zone.neck.neutralC` | `34` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.neck.bandHalfC` | `1` | `°C` | `design` | 无 | — |
+| `thermoregulation.zone.neck.tauMin` | `12` | `min` | `design` | 无 | — |
+| `thermoregulation.zone.neck.sensitivity` | `1.4` | `1` | `design` | 无 | — |
 
 </details>
 
@@ -377,6 +462,20 @@
 | `clothing.tshirt.evaporationMultiplier` | `0.8` | `1` | `design` | 无 | — |
 | `clothing.jacket.dryExchangeMultiplier` | `0.55` | `1` | `design` | 无 | — |
 | `clothing.jacket.evaporationMultiplier` | `0.45` | `1` | `design` | 无 | — |
+| `clothing.exposure.sebumGPerM2Min` | `0.001` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.flakesGPerM2Min` | `0.0005` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.skinContactFraction` | `0.3` | `1` | `design` | 无 | — |
+| `clothing.exposure.dustGPerM2Min` | `0.0002` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.dustShelteredMultiplier` | `0.2` | `1` | `design` | 无 | — |
+| `clothing.exposure.sweatResidueFraction` | `0.01` | `1` | `design` | 无 | — |
+| `clothing.exposure.rinseWetMultiplier` | `0.1` | `1` | `design` | 无 | — |
+| `clothing.exposure.wetHalfG` | `5` | `g` | `design` | 无 | — |
+| `clothing.exposure.sebumOdorWeight` | `1` | `1` | `design` | 无 | — |
+| `clothing.exposure.flakesOdorWeight` | `0.3` | `1` | `design` | 无 | — |
+| `clothing.exposure.odorHalfIntegralGMin` | `90` | `g·min` | `design` | 无 | — |
+| `clothing.exposure.soiledThresholdG` | `0.15` | `g` | `design` | 无 | — |
+| `clothing.wearAdaptationMin` | `5` | `min` | `design` | 无 | — |
+| `clothing.wearCueCooldownMin` | `20` | `min` | `policy` | 无 | — |
 
 </details>
 
@@ -597,6 +696,14 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 ```
 
 一阶滞后只提供工程反应延迟；`timeConstantMin` 是 `design`，不是 Andersen 的拟合值。只读轮初 `bodyFluid.waterDeficit` 与轮初 `blood.bloodVolumeMl`，缺失或非有限时 `waterDeficit` 按 0、血容量按 5000 mL；已加载但字段非法时抛错。5000 mL 是 `blood.referenceBloodVolumeMl` 的 `design` 基线，不是实测血容量或血浆容量；`blood` 未加载时血容量项为 0。低血容量抬高 ADH，与低水量亏缺同向。
+
+### 单件保温、局部冷热和恢复
+
+`heatBalance.garmentThermal` 列出每件干热路径、未知件、按 `profile` 身高体重算出的 Mosteller 面积 A（m²）和整身等效附加热阻（m²·K/W）。旧短袖与夹克乘率只用一次；在穿实例另将倍率折算为局部阻力，限定在覆盖部位。其他款式的热阻为 `design`，按覆盖、厚薄及面料用途估计，发饰保留未知。跨槽整件只加一次。湿衣按本区水量与参考容量的比值折减阻力，整件按覆盖面积加权。旧式定量回放（显式 `moistureConfig` 不含 `exposure`）保留原短袖和夹克的全身倍率，湿感仍按局部含水计算。设乘过旧倍率的基础与舒张总导度为 G₀（W/K），以 G₀ / (1 + G₀ × ΣR / A) 计算串联导度，再按带符号温差交换热量。
+
+`regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。
+
+`thermalExposure` 记录轮初至轮末的核心温度、变化率（°C/min）、相对正常带的有符号偏离和回归方向，按环境切段并以模拟秒计时。空气舒适带齐全时累计同侧暴露时间。局部感觉不重复扣热。证据见 [Luo 2020](../skin/references/notes/luo-2020.md) 的局部差异与 [Helland 2025](../skeletal-muscle/references/notes/helland-2025.md) 的湿衣冷暴露方向；日常单品默认值和感觉时间尺度都是工程估值。
 
 ### 个体冷热参考
 

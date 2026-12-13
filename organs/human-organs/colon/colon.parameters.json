@@ -73,6 +73,69 @@
       "range": [0, 5],
       "source": null,
       "note": "个体结肠内脏体感敏感度倍率（design，默认 1）；与小肠乳糖消化能力独立，可使相同结肠发酵负荷产生不同强度的胀气、肠鸣与不适"
+    },
+    {
+      "id": "colon.coldAccumulationPerMin",
+      "unit": "1/min",
+      "value": 0.03,
+      "status": "design",
+      "range": [0, 0.5],
+      "source": null,
+      "note": "腹部冷刺激代理向冷输入水平累积的一阶速率常数（design，半时约 23 min）；只固定工程时间尺度，不是腹部皮肤冷暴露剂量-反应动力学的人体测量。间接参考 PMID 8881823（手部冷压）与 16741609（冷饮）仅提示方向，不作腹部冷直接依据"
+    },
+    {
+      "id": "colon.coldRewarmingDecayPerMin",
+      "unit": "1/min",
+      "value": 0.1,
+      "status": "design",
+      "range": [0, 0.5],
+      "source": null,
+      "note": "冷输入消失或下降后冷刺激代理的指数衰减（复温）速率常数（design，半时约 7 min）；下降沿也用此速率，使短暂冷中断只小幅回落而不归零。不是腹部复温生理时间常数的实测"
+    },
+    {
+      "id": "colon.coldUrgencyGain",
+      "unit": "mm/mm",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 2],
+      "source": null,
+      "note": "冷刺激代理对便意读数的加成斜率（design）：在敏感度 1 下刺激 100 mm 最多加成 50 mm 便意，与粪量线性项相加后封顶 100 mm；不是直肠-腹冷反射的人体标定"
+    },
+    {
+      "id": "colon.coldDiscomfortGain",
+      "unit": "mm/mm",
+      "value": 0.4,
+      "status": "design",
+      "range": [0, 2],
+      "source": null,
+      "note": "冷刺激代理对不适读数的加成斜率（design）：与乳糖胀气不适是不同机制，相加后封顶 100 mm；不是腹部冷痛觉阈的人体测量"
+    },
+    {
+      "id": "colon.coldReclaimSuppression",
+      "unit": "1",
+      "value": 0.8,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "冷刺激对残渣水回收的最大抑制比例（design）：抑制量 = min(1, 刺激×敏感度/100) × 该值 × 基准回收量，被抑制的水留在肠腔（回收与排出同池互斥，不造水）。冷缩血管减少黏膜灌注/转运加快只是推测方向，无腹部人体证据"
+    },
+    {
+      "id": "colon.coldSensitivity",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 5],
+      "source": null,
+      "note": "个体对腹部冷刺激的内脏反应敏感度倍率（design，默认 1）：缩放便意、不适加成与回收抑制，不改变刺激累积本身；可按身体稀疏覆盖"
+    },
+    {
+      "id": "colon.stoolWaterinessRatioRefMlPerG",
+      "unit": "mL/g",
+      "value": 4,
+      "status": "design",
+      "range": [0.5, 20],
+      "source": null,
+      "note": "便性读数归一化的水/粪质量参考比（design）：排便前可用腔水 ÷ 粪量达到该值时 stoolWaterinessMm 为 100 mm（按比例带出的排出分数同为 1）。工程锚点，不是粪便含水率或 Bristol 分型的人体测量"
     }
   ]
 }

@@ -135,6 +135,10 @@ test('the root manifest loads all forty-six body parts', async (t) => {
     bloatingMm: 0,
     borborygmiMm: 0,
     discomfortMm: 0,
+    coldStimulusMm: 0,
+    defecatedWaterMl: 0,
+    defecatedWaterTotalMl: 0,
+    stoolWaterinessMm: 0,
   });
   assert.equal(first.parts.interoception.bowelUrgencyMm, 0);
   assert.equal(first.parts.smallIntestine.waterVolumeMl, 0);

@@ -563,6 +563,12 @@ test('apply injects sleep behavioral notice in systemPrompt.context and wakes bo
   }, async () => ({ kind: 'allow' })));
   assert.deepEqual(preResultsUnbound, [{ kind: 'allow' }]);
 
+  for (const op of ['look', 'touch', 'smell']) {
+    await Promise.all(emit('tools/pre-execute', {
+      name: 'body_act', arguments: { type: 'wardrobe', op, instanceId: 'shirt' },
+      agent: { session: { id: 'session-sleep-bound' } },
+    }, async () => ({ kind: 'allow' })));
+  }
   // 3. Bound session exempt tools (body_state, body_act sleep via DSH arguments) do NOT queue wake_up
   await Promise.all(emit('tools/pre-execute', {
     name: 'body_state',

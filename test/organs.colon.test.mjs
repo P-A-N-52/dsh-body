@@ -66,6 +66,10 @@ test('colon exports the organ module contract', () => {
     bloatingMm: { unit: 'mm', mode: 'absolute' },
     borborygmiMm: { unit: 'mm', mode: 'absolute' },
     discomfortMm: { unit: 'mm', mode: 'absolute' },
+    coldStimulusMm: { unit: 'mm', mode: 'absolute' },
+    defecatedWaterMl: { unit: 'mL', mode: 'absolute' },
+    defecatedWaterTotalMl: { unit: 'mL', mode: 'absolute' },
+    stoolWaterinessMm: { unit: 'mm', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     residueWaterMl: 0,
@@ -80,6 +84,10 @@ test('colon exports the organ module contract', () => {
     bloatingMm: 0,
     borborygmiMm: 0,
     discomfortMm: 0,
+    coldStimulusMm: 0,
+    defecatedWaterMl: 0,
+    defecatedWaterTotalMl: 0,
+    stoolWaterinessMm: 0,
   });
 });
 
@@ -118,6 +126,10 @@ test('a missing saved part falls back to zero and transfers zero', () => {
     bloatingMm: 0,
     borborygmiMm: 0,
     discomfortMm: 0,
+    coldStimulusMm: 0,
+    defecatedWaterMl: 0,
+    defecatedWaterTotalMl: 0,
+    stoolWaterinessMm: 0,
   });
   assert.deepEqual(transfers, [['colon', 'reclaimedWaterMl', 'bodyFluid', 'waterVolumeMl', 0]]);
 });

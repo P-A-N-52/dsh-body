@@ -5,7 +5,7 @@ import { createManagedBodyRegistry } from '../gateway/body-admin.js';
 import { isPlainObject } from '../json-safe.js';
 import { resolveBodySpecs } from '../multibody.js';
 import { createNotificationPump } from '../notifications.js';
-import { createBodyTools, formatBodyFeelingsContext } from '../tools.js';
+import { createBodyTools, formatBodyFeelingsContext, isWardrobeQuery } from '../tools.js';
 import { createOpenClawActionTranslator } from './translator.js';
 
 const DEFAULT_NOTIFICATION_INTERVAL_MS = 1000;
@@ -67,7 +67,7 @@ function isSleepExemptTool(toolName, params) {
   if (SLEEP_EXEMPT_TOOL_NAMES.has(toolName)) return true;
   if (toolName === 'body_act') {
     const actionType = params?.type ?? params?.action;
-    if (actionType === 'sleep' || actionType === 'wake_up') return true;
+    if (actionType === 'sleep' || actionType === 'wake_up' || isWardrobeQuery(actionType, params?.op)) return true;
   }
   return false;
 }

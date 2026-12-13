@@ -150,6 +150,794 @@
       "range": [0, 2],
       "source": null,
       "note": "沿用旧工程上限并按体重缩放；这是仅在 12°C 参考梯度、无附加衣层下的舒张干损率上限，除以 12°C 后成为导度上限。SRC-CRAMER-2019 不提供该值，不作为来源归属。"
+    },
+    {
+      "id": "thermoregulation.sensationGainMmPerC",
+      "unit": "mm/°C",
+      "value": 15,
+      "status": "design",
+      "range": [1, 100],
+      "source": null,
+      "note": "分区皮温越过中性带后每 °C 偏差映射的冷热感增益（0–100 mm 工程代理）；不是冷/热感觉量表实测标定"
+    },
+    {
+      "id": "thermoregulation.bareSurfaceResistanceM2KW",
+      "unit": "m²·K/W",
+      "value": 0.13,
+      "status": "design",
+      "range": [0.02, 0.3],
+      "source": null,
+      "note": "裸露皮肤外边界层（静止空气）单位面积热阻的工程量级（约 0.65 clo 静止空气层）；不是风速/姿势函数实测"
+    },
+    {
+      "id": "thermoregulation.tissueResistanceM2KW",
+      "unit": "m²·K/W",
+      "value": 0.06,
+      "status": "design",
+      "range": [0.01, 0.2],
+      "source": null,
+      "note": "核心到皮肤的组织等效单位面积热阻（控制皮温与核心温的接近程度）；design，不是组织导热实测"
+    },
+    {
+      "id": "thermoregulation.extremityTissueResistanceWarmM2KW",
+      "unit": "m²·K/W",
+      "value": 0.05,
+      "status": "design",
+      "range": [0.01, 0.3],
+      "source": null,
+      "note": "手足在温暖空气中的组织等效热阻（灌注良好，皮温贴近核心）；design 方向代理，非血流量实测"
+    },
+    {
+      "id": "thermoregulation.extremityTissueResistanceColdM2KW",
+      "unit": "m²·K/W",
+      "value": 0.22,
+      "status": "design",
+      "range": [0.01, 0.5],
+      "source": null,
+      "note": "手足在冷空气中的组织等效热阻（末梢冷缩脱耦方向）；design 方向代理，实测血流量与冷缩导度增益未建模"
+    },
+    {
+      "id": "thermoregulation.extremityVasomotorAirMinC",
+      "unit": "°C",
+      "value": 15,
+      "status": "design",
+      "range": [0, 30],
+      "source": null,
+      "note": "末梢血管运动插值的冷空气端点：气温不高于此值时手足组织热阻取冷缩端值；design"
+    },
+    {
+      "id": "thermoregulation.extremityVasomotorAirMaxC",
+      "unit": "°C",
+      "value": 28,
+      "status": "design",
+      "range": [15, 40],
+      "source": null,
+      "note": "末梢血管运动插值的暖空气端点：气温不低于此值时手足组织热阻取灌注端值；design"
+    },
+    {
+      "id": "thermoregulation.windGainPerMs",
+      "unit": "1/(m/s)",
+      "value": 0.15,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "每 m/s 的 10 m 气象风速对裸露边界层导度与蒸发导湿的相对增强（1 + gain × v）；design，保留参考高度，不外推到室内"
+    },
+    {
+      "id": "thermoregulation.wetRetentionAtSaturation",
+      "unit": "1",
+      "value": 0.4,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "饱和含水衣物的干热阻保留率（1 = 不受湿影响，0 = 完全失效）；SRC-HELLAND-2025 仅支持湿衣冷暴露反应方向，保留率数值为 design"
+    },
+    {
+      "id": "thermoregulation.garmentWetnessSaturationGPerM2",
+      "unit": "g/m²",
+      "value": 100,
+      "status": "design",
+      "range": [10, 500],
+      "source": null,
+      "note": "分区衣物含水按面积折算的饱和参考量；与湿保留率共同决定湿衣冷却强度，design"
+    },
+    {
+      "id": "thermoregulation.skinWaterSaturationG",
+      "unit": "g",
+      "value": 5,
+      "status": "design",
+      "range": [1, 50],
+      "source": null,
+      "note": "分区皮肤表面含水达到饱和蒸发性冷却的参考克数；design"
+    },
+    {
+      "id": "thermoregulation.wetSkinEvapCoolingMaxC",
+      "unit": "°C",
+      "value": 2,
+      "status": "design",
+      "range": [0, 8],
+      "source": null,
+      "note": "皮肤饱和含水且湿度势最大时的附加皮温冷却幅度（体感输入层，不进全身热账，不重复扣热）；design"
+    },
+    {
+      "id": "thermoregulation.vpdReferenceKpa",
+      "unit": "kPa",
+      "value": 2,
+      "status": "design",
+      "range": [0.5, 6],
+      "source": null,
+      "note": "蒸发性冷却湿度势的参考水汽压差；实际压差/该值钳到 [0,1] 作为湿度势，design"
+    },
+    {
+      "id": "thermoregulation.zone.chest.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "胸区皮温中性点（冷热感均为 0 的中心）；design 量级参照常见皮温区间，不是分区实测"
+    },
+    {
+      "id": "thermoregulation.zone.chest.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "胸区中性带半宽（死区）；带内冷热感为 0，design"
+    },
+    {
+      "id": "thermoregulation.zone.chest.tauMin",
+      "unit": "min",
+      "value": 20,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "胸区皮温向目标值一阶趋近的时间常数；回暖/变冷滞后由它产生，design"
+    },
+    {
+      "id": "thermoregulation.zone.chest.sensitivity",
+      "unit": "1",
+      "value": 1.2,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "胸区冷热感相对增益（乘以全局 sensationGainMmPerC）；design"
+    },
+    {
+      "id": "thermoregulation.zone.abdomen.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "腹部皮温中性点；腹部冷刺激个体反应在结肠侧另有敏感度参数（见 colon），此处只是体感"
+    },
+    {
+      "id": "thermoregulation.zone.abdomen.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "腹部中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.abdomen.tauMin",
+      "unit": "min",
+      "value": 20,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "腹部皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.abdomen.sensitivity",
+      "unit": "1",
+      "value": 1.4,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "腹部冷热感相对增益；躯干腹部对冷更敏感的方向为 design 工程假设"
+    },
+    {
+      "id": "thermoregulation.zone.upperBack.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "上背皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.upperBack.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "上背中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.upperBack.tauMin",
+      "unit": "min",
+      "value": 20,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "上背皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.upperBack.sensitivity",
+      "unit": "1",
+      "value": 1.1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "上背冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerBack.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "下背皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerBack.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "下背中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerBack.tauMin",
+      "unit": "min",
+      "value": 20,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "下背皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerBack.sensitivity",
+      "unit": "1",
+      "value": 1.1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "下背冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.shouldersArms.neutralC",
+      "unit": "°C",
+      "value": 33,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "肩臂皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.shouldersArms.bandHalfC",
+      "unit": "°C",
+      "value": 1.5,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "肩臂中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.shouldersArms.tauMin",
+      "unit": "min",
+      "value": 15,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "肩臂皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.shouldersArms.sensitivity",
+      "unit": "1",
+      "value": 0.9,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "肩臂冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.hipsThighs.neutralC",
+      "unit": "°C",
+      "value": 33,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "臀大腿皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.hipsThighs.bandHalfC",
+      "unit": "°C",
+      "value": 1.5,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "臀大腿中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.hipsThighs.tauMin",
+      "unit": "min",
+      "value": 18,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "臀大腿皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.hipsThighs.sensitivity",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "臀大腿冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerLegs.neutralC",
+      "unit": "°C",
+      "value": 32,
+      "status": "design",
+      "range": [26, 36],
+      "source": null,
+      "note": "小腿皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerLegs.bandHalfC",
+      "unit": "°C",
+      "value": 1.5,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "小腿中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerLegs.tauMin",
+      "unit": "min",
+      "value": 12,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "小腿皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.lowerLegs.sensitivity",
+      "unit": "1",
+      "value": 0.9,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "小腿冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.head.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [28, 37],
+      "source": null,
+      "note": "头部皮温中性点，面部和颈部分开计算；design"
+    },
+    {
+      "id": "thermoregulation.zone.head.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [0, 4],
+      "source": null,
+      "note": "头部中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.head.tauMin",
+      "unit": "min",
+      "value": 10,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "头部皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.head.sensitivity",
+      "unit": "1",
+      "value": 1.3,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "头部冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.hands.neutralC",
+      "unit": "°C",
+      "value": 31,
+      "status": "design",
+      "range": [26, 35],
+      "source": null,
+      "note": "手部皮温中性点；末梢中性点更低，design"
+    },
+    {
+      "id": "thermoregulation.zone.hands.bandHalfC",
+      "unit": "°C",
+      "value": 2.5,
+      "status": "design",
+      "range": [0, 5],
+      "source": null,
+      "note": "手部中性带半宽（末梢死区更宽）；design"
+    },
+    {
+      "id": "thermoregulation.zone.hands.tauMin",
+      "unit": "min",
+      "value": 8,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "手部皮温一阶趋近时间常数（末梢最小最快）；design"
+    },
+    {
+      "id": "thermoregulation.zone.hands.sensitivity",
+      "unit": "1",
+      "value": 1.1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "手部冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.zone.feet.neutralC",
+      "unit": "°C",
+      "value": 30,
+      "status": "design",
+      "range": [25, 35],
+      "source": null,
+      "note": "足部皮温中性点；design"
+    },
+    {
+      "id": "thermoregulation.zone.feet.bandHalfC",
+      "unit": "°C",
+      "value": 2.5,
+      "status": "design",
+      "range": [0, 5],
+      "source": null,
+      "note": "足部中性带半宽；design"
+    },
+    {
+      "id": "thermoregulation.zone.feet.tauMin",
+      "unit": "min",
+      "value": 12,
+      "status": "design",
+      "range": [1, 120],
+      "source": null,
+      "note": "足部皮温一阶趋近时间常数；design"
+    },
+    {
+      "id": "thermoregulation.zone.feet.sensitivity",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "足部冷热感相对增益；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.03,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "混纺长袖整身等效附加干热阻（约 0.2 clo 量级按覆盖折算）；design 工程量级，非 ISO 9920 实测，跨槽只计一次"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.hoodie_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.045,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "连帽卫衣整身等效附加干热阻；design 工程量级，非实测"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.denim_jeans_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.04,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "牛仔长裤整身等效附加干热阻；design 工程量级，非实测"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.athletic_shorts_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.012,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "运动短裤整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.blouse_shirt_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "衬衫式女式上衣整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.knit_cardigan_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.035,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "针织开衫整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.aline_skirt_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "A字半裙整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.one_piece_dress_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.025,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "连衣裙整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.tights_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.01,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "薄款连裤袜整身等效附加干热阻；design（与含足连体黑丝、加绒款单列互校）"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.nightgown_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.02,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "睡裙整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.underwear_top_design",
+      "unit": "m²·K/W",
+      "value": 0.005,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "内衣上件整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.underwear_bottom_design",
+      "unit": "m²·K/W",
+      "value": 0.005,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "内衣下件整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.bodystocking_footed_thin_design",
+      "unit": "m²·K/W",
+      "value": 0.02,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "薄款连体黑丝整身等效附加干热阻；跨四槽只在 ΣRᵢ 计一次，design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.tights_fleece_design",
+      "unit": "m²·K/W",
+      "value": 0.045,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "加绒连裤袜整身等效附加干热阻；design，明显厚于薄款连裤袜"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.bikini_top_design",
+      "unit": "m²·K/W",
+      "value": 0.004,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "比基尼上件整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.bikini_bottom_design",
+      "unit": "m²·K/W",
+      "value": 0.004,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "泳裤整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.swimsuit_sport_onepiece_design",
+      "unit": "m²·K/W",
+      "value": 0.01,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "运动连体泳衣整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.swimsuit_skirt_onepiece_design",
+      "unit": "m²·K/W",
+      "value": 0.012,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "裙式连体泳衣整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.sun_shirt_design",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "防晒上衣整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.maid_dress_design",
+      "unit": "m²·K/W",
+      "value": 0.03,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "女仆裙整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.apron_design",
+      "unit": "m²·K/W",
+      "value": 0.008,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "围裙整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.hairband_design",
+      "unit": "m²·K/W",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "发箍无保暖含义，热阻未知（null，不是 0）；spec 口径：完全缺参照的条目留 null"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.short_socks_design",
+      "unit": "m²·K/W",
+      "value": 0.01,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "短袜整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.shoes_design",
+      "unit": "m²·K/W",
+      "value": 0.02,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "鞋整身等效附加干热阻；design"
+    },
+    {
+      "id": "thermoregulation.zone.face.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [
+        28,
+        37
+      ],
+      "source": null,
+      "note": "面部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.face.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [
+        0,
+        4
+      ],
+      "source": null,
+      "note": "面部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.face.tauMin",
+      "unit": "min",
+      "value": 9,
+      "status": "design",
+      "range": [
+        1,
+        120
+      ],
+      "source": null,
+      "note": "面部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.face.sensitivity",
+      "unit": "1",
+      "value": 1.45,
+      "status": "design",
+      "range": [
+        0,
+        3
+      ],
+      "source": null,
+      "note": "面部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.neck.neutralC",
+      "unit": "°C",
+      "value": 34,
+      "status": "design",
+      "range": [
+        28,
+        37
+      ],
+      "source": null,
+      "note": "颈部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.neck.bandHalfC",
+      "unit": "°C",
+      "value": 1,
+      "status": "design",
+      "range": [
+        0,
+        4
+      ],
+      "source": null,
+      "note": "颈部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.neck.tauMin",
+      "unit": "min",
+      "value": 12,
+      "status": "design",
+      "range": [
+        1,
+        120
+      ],
+      "source": null,
+      "note": "颈部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.zone.neck.sensitivity",
+      "unit": "1",
+      "value": 1.4,
+      "status": "design",
+      "range": [
+        0,
+        3
+      ],
+      "source": null,
+      "note": "颈部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
     }
   ]
 }

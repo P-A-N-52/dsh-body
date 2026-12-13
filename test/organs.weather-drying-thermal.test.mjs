@@ -422,19 +422,19 @@ test('natural drying separates indoor/outdoor/sheltered/rain, keeps uncalibrated
   assert.equal(poly.dryingRateStatus, 'explicit_design_rate');
   assert.equal(poly.rinseWetDurationMin, 1);
   assert.equal(poly.sweatyWetDurationMin, 0);
-  assert.equal(poly.odor, null);
+  assert.ok(typeof poly.odor === 'number' && poly.odor >= 0 && poly.odor <= 1, 'v0.3: new instances track a 0-1 design odor proxy');
 
   assert.ok(Math.abs(blend.totalRinseG - 20) < 1e-9, 'uncalibrated blend must NOT auto-deduct water');
   assert.equal(blend.dryingRateStatus, 'uncalibrated_unknown');
   assert.equal(blend.rinseWetDurationMin, 1);
   assert.equal(blend.sweatyWetDurationMin, 0);
-  assert.equal(blend.odor, null);
+  assert.ok(typeof blend.odor === 'number' && blend.odor >= 0 && blend.odor <= 1, 'v0.3: new instances track a 0-1 design odor proxy');
 
   assert.equal(cotton.location, 'laundry');
   assert.equal(cotton.cleanliness, 'sweaty');
   assert.ok(cotton.sweatyWetDurationMin > 0, 'sweaty laundry tracks sweatyWetDurationMin');
   assert.equal(cotton.rinseWetDurationMin, 0, 'sweaty laundry must stay separate from washed rinseWetDurationMin');
-  assert.equal(cotton.odor, null);
+  assert.ok(typeof cotton.odor === 'number' && cotton.odor >= 0 && cotton.odor <= 1, 'v0.3: new instances track a 0-1 design odor proxy');
 
   // Move washed blend to outdoor_exposed during rain WITHOUT explicit design rainCatch -> pauses drying & adds 0 g rain!
   assert.equal(gateway.submitAction({ id: 'hang-blend-rain', type: 'wardrobe', op: 'hang', instanceId: 'starter-blend-long-sleeve', dryingContext: 'outdoor_exposed' }).statusCode, 202);
@@ -917,7 +917,7 @@ test('weather action requires a complete pair in nested or flat form, location p
   assert.equal(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate');
 });
 
-test('thermal layer interface preserves legacy tshirt/jacket heat balance identically and leaves 4 uncalibrated garments uncalibrated per ISO 9920', async (t) => {
+test('design resistances reduce dry heat loss alongside the legacy multiplier and leave ISO 9920 values uncalibrated', async (t) => {
   assert.equal(ISO_9920_REFERENCE.standard, 'ISO 9920:2007');
   assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.tshirt.dryExchangeMultiplier, 0.85);
   assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.jacket.evaporationMultiplier, 0.45);
@@ -946,11 +946,13 @@ test('thermal layer interface preserves legacy tshirt/jacket heat balance identi
     await withUncalibrated.gateway.tick();
   }
 
-  // Legacy thermoregulation heat balance MUST remain bit-for-bit identical (4 everyday items have NO fake thermal multipliers!).
-  assert.deepEqual(
-    withUncalibrated.gateway.getState().parts.thermoregulation.heatBalance,
-    legacyOnly.gateway.getState().parts.thermoregulation.heatBalance,
-  );
+  const dressed = withUncalibrated.gateway.getState().parts.thermoregulation.heatBalance;
+  const legacy = legacyOnly.gateway.getState().parts.thermoregulation.heatBalance;
+  assert.equal(dressed.dryExchangeMultiplier, legacy.dryExchangeMultiplier);
+  assert.equal(dressed.evaporationMultiplier, legacy.evaporationMultiplier);
+  assert.equal(dressed.garmentThermal.contributions.filter(entry => entry.path === 'legacy').length, 1);
+  assert.equal(dressed.garmentThermal.contributions.filter(entry => entry.path === 'resistance').length, 3);
+  assert.ok(dressed.dryHeatLossKcal < legacy.dryHeatLossKcal);
 
   // Inspect compatible ISO 9920 ensemble interface.
   const clothingB = withUncalibrated.gateway.getState().parts.clothing;

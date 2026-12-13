@@ -1,11 +1,16 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-12-09.3",
-  "note": "衣柜 v0.1 固定衣物模板目录。固定词条与单件实例严格分开；仅 Raccuglia 2018 两件样衣保留表 1 织物物性，其余日常示例与混纺模板物性一律记为 null/unknown，不冒用样衣参数、不插值、不填 0，不设通用吸水系数（如 0.6）或随机项。styleTags 仅为风格描述词条，不限制任何角色穿着，不强制套装。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
+  "catalogVersion": "2026-12-12.1",
+  "note": "衣柜 v0.2 固定衣物模板目录。固定词条与单件实例严格分开；仅 Raccuglia 2018 两件样衣保留表 1 织物物性，其余日常示例与新增款式的物性一律记为 null/unknown，不冒用样衣参数、不插值、不填 0，不设通用吸水系数（如 0.6）或随机项。category/wearSlots/warmth 为穿搭与占槽词条：wearSlots 逐件声明独占的「部位 × 穿着层」，同槽第二件整体冲突；accessoryZones 声明头/足配件专属含水位置，与七区皮肤分区严格分开，皮肤汗液只按实际匹配的七区转移，配件水位只承接洗涤、外部加水、雨水与干燥。jacket_design 显式复用旧 jacket 热层通道，三件短袖共用 tshirt 热层；其余模板 thermalLayerId 为空。新增款式的材质选型为 design 工程假设（status 无法逐纤维标注时以本条说明为准），非服装面料（发箍、鞋）同样只为记账占位；styleTags 仅为风格描述词条，不限制任何角色穿着，不强制套装。Raccuglia 2018 的实测留汗量仅作为独立验证对照目标，绝不作为模型输入或硬编码转移系数。",
   "vocabularies": {
     "layers": ["base", "mid", "outer"],
     "thicknesses": ["thin", "medium", "thick"],
     "zones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms", "hipsThighs", "lowerLegs"],
+    "wearParts": ["upper", "crotch", "legs", "waist", "head", "feet"],
+    "wearSublayers": ["underwear", "base", "swimwear", "thin_top", "main", "mid_insulation", "outerwear", "overlay", "hairwear", "sockliner", "sock_outer", "shoes"],
+    "accessoryZones": ["head", "feet"],
+    "categories": ["underwear", "hosiery", "swimwear", "top", "outerwear", "bottom", "dress", "accessory"],
+    "warmthLevels": ["light", "regular", "fleece"],
     "locations": ["stored", "worn", "laundry", "drying"],
     "cleanliness": ["clean", "worn_clean", "sweaty", "soiled", "washed_wet"],
     "waterSources": ["sweatG", "rinseG", "otherG"]
@@ -19,6 +24,11 @@
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "thin_top" }],
+      "warmth": { "level": "light", "status": "design", "note": "短袖薄上衣，保暖描述为工程分级，非实测 clo" },
+      "wearFeel": {"fit":"regular","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -71,6 +81,11 @@
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "thin_top" }],
+      "warmth": { "level": "light", "status": "design", "note": "短袖薄上衣，保暖描述为工程分级，非实测 clo" },
+      "wearFeel": {"fit":"regular","texture":"smooth","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "polyester", "ratio": 1 }
       ],
@@ -123,6 +138,11 @@
       "layer": "base",
       "thermalLayerId": "tshirt",
       "thickness": "thin",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "thin_top" }],
+      "warmth": { "level": "light", "status": "design", "note": "短袖薄上衣，保暖描述为工程分级，非实测 clo" },
+      "wearFeel": {"fit":"regular","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 0.5 },
         { "fiber": "polyester", "ratio": 0.5 }
@@ -161,6 +181,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "medium",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "main" }],
+      "warmth": { "level": "regular", "status": "design", "note": "长袖主衣，保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 0.5 },
         { "fiber": "polyester", "ratio": 0.5 }
@@ -199,6 +224,11 @@
       "layer": "mid",
       "thermalLayerId": null,
       "thickness": "thick",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "mid_insulation" }],
+      "warmth": { "level": "regular", "status": "design", "note": "中间保温层，保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -236,6 +266,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thick",
+      "category": "bottom",
+      "wearSlots": [{ "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "regular", "status": "design", "note": "长裤主衣，保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"rough","enclosure":"closed","seams":"heavy","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -273,6 +308,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "bottom",
+      "wearSlots": [{ "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "短裤，保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"smooth","enclosure":"open_hem","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "polyester", "ratio": 1 }
       ],
@@ -310,6 +350,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "薄衬衫主衣，保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"smooth","enclosure":"open_front","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -347,6 +392,11 @@
       "layer": "outer",
       "thermalLayerId": null,
       "thickness": "medium",
+      "category": "outerwear",
+      "wearSlots": [{ "part": "upper", "layer": "mid_insulation" }],
+      "warmth": { "level": "regular", "status": "design", "note": "中间保温层，保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"soft","enclosure":"open_front","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -384,6 +434,11 @@
       "layer": "mid",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "bottom",
+      "wearSlots": [{ "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "及膝半裙（款式设定），保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"soft","enclosure":"open_hem","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -421,6 +476,11 @@
       "layer": "mid",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "dress",
+      "wearSlots": [{ "part": "upper", "layer": "main" }, { "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "短袖及膝连衣裙（款式设定），保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"soft","enclosure":"open_hem","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -458,6 +518,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "hosiery",
+      "wearSlots": [{ "part": "crotch", "layer": "base" }, { "part": "legs", "layer": "base" }, { "part": "feet", "layer": "sockliner" }],
+      "warmth": { "level": "light", "status": "design", "note": "薄款连裤袜，保暖描述为工程分级" },
+      "wearFeel": {"fit":"tight","texture":"slick","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["feet"],
       "materials": [
         { "fiber": "nylon", "ratio": 0.85 },
         { "fiber": "elastane", "ratio": 0.15 }
@@ -469,7 +534,7 @@
           "unit": "g/m²",
           "status": "unknown",
           "source": null,
-          "condition": "Everyday lower-body base hosiery template (feet not separately zoned yet); fabric properties unknown"
+          "condition": "Everyday lower-body base hosiery template; feet use the accessory water position instead of a skin zone; fabric properties unknown"
         },
         "saturationCapacityGPerM2": {
           "value": null,
@@ -496,6 +561,11 @@
       "layer": "base",
       "thermalLayerId": null,
       "thickness": "thin",
+      "category": "dress",
+      "wearSlots": [{ "part": "upper", "layer": "main" }, { "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "短袖睡裙（款式设定），保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"soft","enclosure":"open_hem","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
       "materials": [
         { "fiber": "cotton", "ratio": 1 }
       ],
@@ -514,6 +584,652 @@
           "status": "unknown",
           "source": null,
           "condition": "Everyday uncalibrated template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "underwear_top_design",
+      "name": "棉质内衣上件（设计款式）",
+      "shortName": "内衣上件",
+      "styleTags": ["underwear", "basic"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "underwear",
+      "wearSlots": [{ "part": "upper", "layer": "underwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "内衣层，保暖描述为工程分级" },
+      "wearFeel": {"fit":"snug","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.95 },
+        { "fiber": "elastane", "ratio": 0.05 }
+      ],
+      "coveredZones": ["chest"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design underwear template; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design underwear template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "underwear_bottom_design",
+      "name": "棉质内衣下件（设计款式）",
+      "shortName": "内衣下件",
+      "styleTags": ["underwear", "basic"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "underwear",
+      "wearSlots": [{ "part": "crotch", "layer": "underwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "内衣层，保暖描述为工程分级" },
+      "wearFeel": {"fit":"snug","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.95 },
+        { "fiber": "elastane", "ratio": 0.05 }
+      ],
+      "coveredZones": ["hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design underwear template; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design underwear template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "bodystocking_footed_thin_design",
+      "name": "薄款含足连体黑丝（设计款式，无袖）",
+      "shortName": "连体黑丝",
+      "styleTags": ["hosiery", "feminine"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "hosiery",
+      "wearSlots": [
+        { "part": "upper", "layer": "base" },
+        { "part": "crotch", "layer": "base" },
+        { "part": "legs", "layer": "base" },
+        { "part": "feet", "layer": "sockliner" }
+      ],
+      "warmth": { "level": "light", "status": "design", "note": "薄款连体袜衣，保暖描述为工程分级" },
+      "wearFeel": {"fit":"tight","texture":"slick","enclosure":"closed","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["feet"],
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.85 },
+        { "fiber": "elastane", "ratio": 0.15 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "hipsThighs", "lowerLegs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design footed bodystocking (sleeveless); covers torso four zones plus hips/thighs and lower legs, feet use the accessory water position; material selection is a design assumption"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design bodystocking template; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "tights_fleece_design",
+      "name": "加绒连裤袜（设计款式）",
+      "shortName": "加绒连裤袜",
+      "styleTags": ["hosiery", "feminine", "winter"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thick",
+      "category": "hosiery",
+      "wearSlots": [{ "part": "crotch", "layer": "base" }, { "part": "legs", "layer": "base" }, { "part": "feet", "layer": "sockliner" }],
+      "warmth": { "level": "fleece", "status": "design", "note": "加绒打底，保暖描述为工程分级；与薄连裤袜和含足连体黑丝互斥" },
+      "wearFeel": {"fit":"tight","texture":"soft","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["feet"],
+      "materials": [
+        { "fiber": "polyester", "ratio": 0.9 },
+        { "fiber": "elastane", "ratio": 0.1 }
+      ],
+      "coveredZones": ["hipsThighs", "lowerLegs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design fleece-lined tights; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design fleece-lined tights; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "bikini_top_design",
+      "name": "比基尼上件（设计款式）",
+      "shortName": "比基尼上件",
+      "styleTags": ["swimwear"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "swimwear",
+      "wearSlots": [{ "part": "upper", "layer": "swimwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "泳装，保暖描述为工程分级" },
+      "wearFeel": {"fit":"snug","texture":"slick","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.8 },
+        { "fiber": "elastane", "ratio": 0.2 }
+      ],
+      "coveredZones": ["chest"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design bikini top; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design bikini top; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "bikini_bottom_design",
+      "name": "泳裤（设计款式）",
+      "shortName": "泳裤",
+      "styleTags": ["swimwear"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "swimwear",
+      "wearSlots": [{ "part": "crotch", "layer": "swimwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "泳装，保暖描述为工程分级" },
+      "wearFeel": {"fit":"snug","texture":"slick","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.8 },
+        { "fiber": "elastane", "ratio": 0.2 }
+      ],
+      "coveredZones": ["hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design swim bottom covering the hips/thighs zone; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design swim bottom; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "swimsuit_sport_onepiece_design",
+      "name": "运动连体泳衣（设计款式）",
+      "shortName": "运动连体泳衣",
+      "styleTags": ["swimwear", "sport"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "swimwear",
+      "wearSlots": [{ "part": "upper", "layer": "swimwear" }, { "part": "crotch", "layer": "swimwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "连体泳装，保暖描述为工程分级" },
+      "wearFeel": {"fit":"tight","texture":"slick","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.8 },
+        { "fiber": "elastane", "ratio": 0.2 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design one-piece sport swimsuit merging chest/abdomen/upper+lower back/hips+thighs coverage; material selection is a design assumption"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design swimsuit; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "swimsuit_skirt_onepiece_design",
+      "name": "裙式连体泳衣（设计款式）",
+      "shortName": "裙式连体泳衣",
+      "styleTags": ["swimwear", "feminine"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "swimwear",
+      "wearSlots": [{ "part": "upper", "layer": "swimwear" }, { "part": "crotch", "layer": "swimwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "带裙连体泳装，保暖描述为工程分级" },
+      "wearFeel": {"fit":"tight","texture":"slick","enclosure":"open_hem","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "nylon", "ratio": 0.8 },
+        { "fiber": "elastane", "ratio": 0.2 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design skirted one-piece swimsuit; skirt does not extend skin-zone coverage beyond hips/thighs; material selection is a design assumption"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design swimsuit; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "sun_shirt_design",
+      "name": "防晒上衣（设计款式，长袖）",
+      "shortName": "防晒上衣",
+      "styleTags": ["everyday", "sport", "outdoor"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "top",
+      "wearSlots": [{ "part": "upper", "layer": "main" }],
+      "warmth": { "level": "light", "status": "design", "note": "薄长袖防晒衣，保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"smooth","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "polyester", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design long-sleeve sun-protection shirt; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design sun shirt; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "maid_dress_design",
+      "name": "女仆裙（设计款式，短袖及膝连衣裙）",
+      "shortName": "女仆裙",
+      "styleTags": ["costume", "maid", "feminine"],
+      "layer": "mid",
+      "thermalLayerId": null,
+      "thickness": "medium",
+      "category": "dress",
+      "wearSlots": [{ "part": "upper", "layer": "main" }, { "part": "crotch", "layer": "main" }],
+      "warmth": { "level": "regular", "status": "design", "note": "短袖及膝女仆连衣裙（款式设定），可叠穿打底与围裙；保暖描述为工程分级" },
+      "wearFeel": {"fit":"regular","texture":"soft","enclosure":"open_hem","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.6 },
+        { "fiber": "polyester", "ratio": 0.4 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design maid dress (short puff sleeves, knee-length skirt); material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design maid dress; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "jacket_design",
+      "name": "夹克（设计款式，复用旧 jacket 热层）",
+      "shortName": "夹克",
+      "styleTags": ["everyday", "outerwear"],
+      "layer": "outer",
+      "thermalLayerId": "jacket",
+      "thickness": "thick",
+      "category": "outerwear",
+      "wearSlots": [{ "part": "upper", "layer": "outerwear" }],
+      "warmth": { "level": "regular", "status": "design", "note": "外套层，保暖描述为工程分级；干交换与蒸发倍率显式复用旧 jacket 热层通道" },
+      "wearFeel": {"fit":"regular","texture":"smooth","enclosure":"open_front","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "polyester", "ratio": 1 }
+      ],
+      "coveredZones": ["chest", "abdomen", "upperBack", "lowerBack", "shouldersArms"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design jacket explicitly reusing the legacy jacket thermal layer channel; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design jacket; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "apron_design",
+      "name": "围裙（设计款式，腰系带式）",
+      "shortName": "围裙",
+      "styleTags": ["costume", "maid", "kitchen"],
+      "layer": "outer",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "accessory",
+      "wearSlots": [{ "part": "waist", "layer": "overlay" }],
+      "warmth": { "level": "light", "status": "design", "note": "罩饰，保暖描述为工程分级" },
+      "wearFeel": {"fit":"loose","texture":"soft","enclosure":"open_hem","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": [],
+      "materials": [
+        { "fiber": "cotton", "ratio": 1 }
+      ],
+      "coveredZones": ["abdomen", "hipsThighs"],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design waist-tie apron covering the front abdomen and lap; material selection is a design assumption and fabric properties are unmeasured"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design apron; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "hairband_design",
+      "name": "发箍（设计款式）",
+      "shortName": "发箍",
+      "styleTags": ["accessory", "feminine"],
+      "layer": "outer",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "accessory",
+      "wearSlots": [{ "part": "head", "layer": "hairwear" }],
+      "warmth": { "level": "light", "status": "design", "note": "头部饰件，无保暖含义，保暖描述为工程分级占位" },
+      "wearFeel": {"fit":"snug","texture":"smooth","enclosure":"closed","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["head"],
+      "materials": [
+        { "fiber": "polyester", "ratio": 1 }
+      ],
+      "coveredZones": [],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design headwear accessory; not a fabric garment — the material entry is a bookkeeping placeholder (design) and water uses the dedicated head accessory position"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design headwear accessory; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "short_socks_design",
+      "name": "短袜（设计款式）",
+      "shortName": "短袜",
+      "styleTags": ["accessory", "basic"],
+      "layer": "base",
+      "thermalLayerId": null,
+      "thickness": "thin",
+      "category": "accessory",
+      "wearSlots": [{ "part": "feet", "layer": "sock_outer" }],
+      "warmth": { "level": "light", "status": "design", "note": "足部外袜，保暖描述为工程分级" },
+      "wearFeel": {"fit":"snug","texture":"soft","enclosure":"closed","seams":"none","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["feet"],
+      "materials": [
+        { "fiber": "cotton", "ratio": 0.8 },
+        { "fiber": "elastane", "ratio": 0.2 }
+      ],
+      "coveredZones": [],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design short socks layered over sockliner; water uses the dedicated feet accessory position; material selection is a design assumption"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design socks; immersion capacity is unknown"
+        },
+        "garmentAreaM2": {
+          "value": null,
+          "unit": "m²",
+          "status": "unknown",
+          "source": null,
+          "condition": null
+        }
+      },
+      "validationBenchmark": null
+    },
+    {
+      "templateId": "shoes_design",
+      "name": "浅口平底鞋（设计款式）",
+      "shortName": "鞋",
+      "styleTags": ["accessory", "everyday"],
+      "layer": "outer",
+      "thermalLayerId": null,
+      "thickness": "medium",
+      "category": "accessory",
+      "wearSlots": [{ "part": "feet", "layer": "shoes" }],
+      "warmth": { "level": "light", "status": "design", "note": "鞋类，保暖描述为工程分级占位" },
+      "wearFeel": {"fit":"snug","texture":"smooth","enclosure":"closed","seams":"regular","status":"design","note":"版型/触感/包裹开口/接缝为款式工程描述（design），非实测触觉参数"},
+      "accessoryZones": ["feet"],
+      "materials": [
+        { "fiber": "polyurethane", "ratio": 0.6 },
+        { "fiber": "rubber", "ratio": 0.4 }
+      ],
+      "coveredZones": [],
+      "fabricSpecs": {
+        "massPerAreaGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design low-cut flats; not a fabric garment — the material entry is a bookkeeping placeholder (design) and water uses the dedicated feet accessory position"
+        },
+        "saturationCapacityGPerM2": {
+          "value": null,
+          "unit": "g/m²",
+          "status": "unknown",
+          "source": null,
+          "condition": "Design shoes; immersion capacity is unknown"
         },
         "garmentAreaM2": {
           "value": null,

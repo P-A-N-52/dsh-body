@@ -1,6 +1,7 @@
 /*
- * 核心温度的唯一写者。轮初的氧耗和低于有效设定点的寒战供热，带符号的干交换和实际蒸发分账。
- * 只读取上轮已支付的皮肤汗液，本轮不扣水；空气温湿度/衣层改变交换速率，不直接改温度。
+ * 核心温度的唯一写者 + 分区冷热体感与冷热暴露记录。轮初的氧耗和低于有效设定点的寒战供热，
+ * 带符号的干交换和实际蒸发分账。只读取上轮已支付的皮肤汗液，本轮不扣水；空气温湿度/衣层
+ * 改变交换速率，不直接改温度。
  * SRC-CRAMER-2019 / cramer-2019（skin/references/notes，§§2–3）支持热量分账和压差上限；
  * SRC-ALBERWALLERSTROM-1985 / alber-wallerstrom-1985（同目录，§§2–3、原文摘要）支持湿热下
  * 汗液实际分泌量不等于蒸发量；SRC-KRAUCHI-1994 与 SRC-WENGER-1976 经
@@ -10,23 +11,95 @@
  * `thermoregulation.setpointC` 配置静态正常基线，可经清单预设与个体参数覆盖；正常核心带与
  * 空气舒适带不进入热账。轮末写出的 `setpointC` 是含昼夜/睡眠调整的动态目标，不含发热；
  * `feverSetpointOffsetC` 是当轮从 `feverDrive` 一次采用的有效偏移，`effectiveSetpointC`
- * 为动态目标加该偏移；发热不写回参数配置。参数证据见同目录
- * `thermoregulation.parameters.json`；昼夜振幅与睡眠下调为工程假设，不建皮肤分区温度、
- * 寒战肌肉做功、临床发热或低温症；不能称 validated。
+ * 为动态目标加该偏移；发热不写回参数配置。
+ *
+ * 分区体感（design）：`regionalThermal` 按 12 个分区（七个皮肤分区 + 头、面、颈、手、足）
+ * 输出皮温代理与方向分开的 coldMm/heatMm（0–100），详见 lib/regional-thermal.js。
+ * 分区皮温供体感与腹冷反应读取，不回灌全身热账。逐件干热阻 Rᵢ（整身等效，
+ * m²·K/W）经 `thermoregulation.garmentResistance.<templateId>` 注入；命中 legacy
+ * tshirt/jacket 通道沿用乘率，其他单件按整身等效热阻串联。湿衣保温折减系数为 design。
+ * SRC-LUO-2020（skin/references/notes/luo-2020.md，摘要）仅支持局部冷热感受有差异；
+ * SRC-HELLAND-2025（skeletal-muscle/references/notes/helland-2025.md，结果）仅支持湿衣冷暴露方向。
+ * 露天 10 m 风速仅为设计代理，保留观测高度，日晒负荷无输入。
+ * `thermalExposure` 按轮初气温/湿度/暴露类型划分环境段，累计段时长与极值、同侧冷/热
+ * 暴露秒数（需成对的空气舒适带，缺带为 null）、核心温起止/趋势与相对正常带的偏离；
+ * 转暖后仍下降、转凉后仍升温照实记录。参数证据见同目录
+ * `thermoregulation.parameters.json`；昼夜振幅与睡眠下调为工程假设，不建皮肤分区真实
+ * 组织温度、寒战肌肉做功、临床发热或低温症；分区体感不能称 validated。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
   getNumericParameterOverride,
+  getBodyProfile,
+  getThermalProfile,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { stepRegionalThermal } from '../../../lib/regional-thermal.js';
+import { computeMostellerBsaM2 } from '../../../lib/wardrobe.js';
+import { garmentInsulation } from '../../../lib/garment-insulation.js';
+import { saturationPressureKpa } from '../../../lib/garment-exposure.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import { clothingMultipliers } from '../../body-inputs/clothing.ts';
 import { nonnegativeFeverOffsetC, type PublishedThermalInput } from './thermoregulation-fever.ts';
 
 export const id = 'thermoregulation';
 export const actionTypes: string[] = [];
+
+type ZoneThermal = {
+  skinTemperatureC: number;
+  targetSkinTemperatureC: number;
+  deviationC: number;
+  coldMm: number;
+  heatMm: number;
+  vasoconstriction: boolean | null;
+  wetness: number;
+  skinWaterG: number;
+  garmentWaterG: number;
+  wetGarments: { instanceId: string; templateId: string; waterG: number }[];
+  garmentResistanceM2KW: number | null;
+  hasUnknownGarments: boolean;
+};
+
+type ExposureSegment = {
+  environment: string;
+  startSimSec: number;
+  durationSec: number;
+  startAirTemperatureC: number;
+  startRelativeHumidityPct: number;
+  minAirTemperatureC: number;
+  maxAirTemperatureC: number;
+  minRelativeHumidityPct: number;
+  maxRelativeHumidityPct: number;
+};
+
+type EndedSegment = ExposureSegment & {
+  endSimSec: number;
+  endAirTemperatureC: number;
+  endRelativeHumidityPct: number;
+  endReason: 'environment_changed';
+};
+
+type ThermalExposure = {
+  currentSegment: ExposureSegment | null;
+  lastSegmentEnd: EndedSegment | null;
+  side: 'cold' | 'heat' | 'neutral' | null;
+  sameSideContinuousSec: number | null;
+  startCoreC: number;
+  endCoreC: number;
+  coreTrendCPerMin: number;
+  airTrendCPerMin: number;
+  coreDeviationFromNormalBandC: number;
+  coreRegressingToNormalBand: boolean;
+  inputs: {
+    windSpeed10mMs: number | null;
+    windFactor: number;
+    solarInputAvailable: false;
+    activityIntensity: number | null;
+    comfortBandAvailable: boolean;
+  };
+};
 
 type HeatBalance = {
   dtMin: number;
@@ -43,12 +116,16 @@ type HeatBalance = {
   paidSweatMl: number;
   evaporationLimitMl: number;
   evaporatedSweatMl: number;
+  unevaporatedSweatMl: number;
   metabolicHeatKcal: number;
   shiveringHeatKcal: number;
   dryHeatLossKcal: number;
   evaporativeHeatLossKcal: number;
   netHeatKcal: number;
   clamped: boolean;
+  windFactor: number;
+  activityIntensity: number | null;
+  garmentThermal: ReturnType<typeof garmentInsulation>['garmentThermal'];
 };
 
 type ThermoregulationState = {
@@ -57,17 +134,41 @@ type ThermoregulationState = {
   feverSetpointOffsetC: number;
   effectiveSetpointC: number;
   heatBalance: HeatBalance | null;
+  regionalThermal: Record<string, ZoneThermal> | null;
+  thermalExposure: ThermalExposure | null;
+};
+
+type ClimateSnapshot = {
+  airTemperatureC?: unknown;
+  relativeHumidityPct?: unknown;
+  exposure?: Readonly<{ environment?: unknown }> | null;
+  outdoor?: Readonly<{ windSpeed10mMs?: unknown; stale?: unknown }> | null;
+};
+
+type ClothingSnapshot = {
+  wornLayerIds?: readonly string[];
+  moistureConfig?: Readonly<{ exposure?: unknown }> | null;
+  wardrobe?: Readonly<Record<string, {
+    instanceId?: unknown;
+    templateId?: unknown;
+    location?: unknown;
+    zoneWaterG?: unknown;
+  }>>;
+  skinSurface?: Readonly<{ zones?: unknown }> | null;
 };
 
 type IO = PublishedThermalInput & {
-  read(id: 'thermoregulation'): Readonly<ThermoregulationState> | undefined;
+  read(id: 'thermoregulation'): Readonly<Partial<ThermoregulationState>> | undefined;
   read(id: 'bloodOxygen'): Readonly<{ oxygenConsumptionMlMin?: unknown }> | undefined;
   read(id: 'skin'): Readonly<{ sweatVolumeMl?: unknown }> | undefined;
   read(id: 'sleep'): Readonly<{ sleeping?: unknown }> | undefined;
-  read(id: 'climate'): Readonly<Partial<typeof defaultClimate>> | undefined;
-  read(id: 'clothing'): Readonly<{ wornLayerIds?: readonly string[] }> | undefined;
+  read(id: 'climate'): Readonly<ClimateSnapshot> | undefined;
+  read(id: 'clothing'): Readonly<ClothingSnapshot> | undefined;
+  read(id: 'physicalActivity'): Readonly<{ intensity?: unknown; remainingExerciseMin?: unknown }> | undefined;
   readonly dt: number;
+  readonly simulatedSeconds?: number;
   readonly wallTimeMs?: number;
+  getThermalProfile?: typeof getThermalProfile;
   write(next: ThermoregulationState): void;
 };
 
@@ -109,9 +210,159 @@ const fallbackBasalOxygenConsumptionMlMin =
 const vasodilationReferenceGradientC = 12;
 const minCoreTemperatureC = 25;
 const maxCoreTemperatureC = 45;
+const kcalPerMinToWatt = 4184 / 60;
+
+// ---------------------------------------------------------------------------
+// 分区/热阻模型参数。老 v3 冻结快照缺这些键时回落到下列 design 冻结值（逐件
+// resistance 键除外：缺键即未知，spec 口径），新体可在参数文件或个体覆盖中调整。
+// ---------------------------------------------------------------------------
+function parameter(values: Record<string, unknown>, key: string, fallback: number): number;
+function parameter(values: Record<string, unknown>, key: string): number | null;
+function parameter(values: Record<string, unknown>, key: string, fallback: number | null = null) {
+  const value = getNumericParameterOverride(key) ?? values[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+const zoneParams = {
+  sensationGainMmPerC: parameter(parameters, 'thermoregulation.sensationGainMmPerC', 15),
+  bareSurfaceResistanceM2KW: parameter(parameters, 'thermoregulation.bareSurfaceResistanceM2KW', 0.13),
+  tissueResistanceM2KW: parameter(parameters, 'thermoregulation.tissueResistanceM2KW', 0.06),
+  extremityTissueResistanceWarmM2KW: parameter(parameters, 'thermoregulation.extremityTissueResistanceWarmM2KW', 0.05),
+  extremityTissueResistanceColdM2KW: parameter(parameters, 'thermoregulation.extremityTissueResistanceColdM2KW', 0.22),
+  extremityVasomotorAirMinC: parameter(parameters, 'thermoregulation.extremityVasomotorAirMinC', 15),
+  extremityVasomotorAirMaxC: parameter(parameters, 'thermoregulation.extremityVasomotorAirMaxC', 28),
+  windGainPerMs: parameter(parameters, 'thermoregulation.windGainPerMs', 0.15),
+  wetRetentionAtSaturation: parameter(parameters, 'thermoregulation.wetRetentionAtSaturation', 0.4),
+  garmentWetnessSaturationGPerM2: parameter(parameters, 'thermoregulation.garmentWetnessSaturationGPerM2', 100),
+  skinWaterSaturationG: parameter(parameters, 'thermoregulation.skinWaterSaturationG', 5),
+  wetSkinEvapCoolingMaxC: parameter(parameters, 'thermoregulation.wetSkinEvapCoolingMaxC', 2),
+  vpdReferenceKpa: parameter(parameters, 'thermoregulation.vpdReferenceKpa', 2),
+  zones: {
+    chest: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.chest.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.chest.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.chest.tauMin', 20),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.chest.sensitivity', 1.2),
+    },
+    abdomen: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.abdomen.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.abdomen.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.abdomen.tauMin', 20),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.abdomen.sensitivity', 1.4),
+    },
+    upperBack: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.upperBack.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.upperBack.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.upperBack.tauMin', 20),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.upperBack.sensitivity', 1.1),
+    },
+    lowerBack: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.lowerBack.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.lowerBack.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.lowerBack.tauMin', 20),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.lowerBack.sensitivity', 1.1),
+    },
+    shouldersArms: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.shouldersArms.neutralC', 33),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.shouldersArms.bandHalfC', 1.5),
+      tauMin: parameter(parameters, 'thermoregulation.zone.shouldersArms.tauMin', 15),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.shouldersArms.sensitivity', 0.9),
+    },
+    hipsThighs: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.hipsThighs.neutralC', 33),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.hipsThighs.bandHalfC', 1.5),
+      tauMin: parameter(parameters, 'thermoregulation.zone.hipsThighs.tauMin', 18),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.hipsThighs.sensitivity', 1),
+    },
+    lowerLegs: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.lowerLegs.neutralC', 32),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.lowerLegs.bandHalfC', 1.5),
+      tauMin: parameter(parameters, 'thermoregulation.zone.lowerLegs.tauMin', 12),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.lowerLegs.sensitivity', 0.9),
+    },
+    head: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.head.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.head.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.head.tauMin', 10),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.head.sensitivity', 1.3),
+    },
+    hands: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.hands.neutralC', 31),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.hands.bandHalfC', 2.5),
+      tauMin: parameter(parameters, 'thermoregulation.zone.hands.tauMin', 8),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.hands.sensitivity', 1.1),
+    },
+    feet: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.feet.neutralC', 30),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.feet.bandHalfC', 2.5),
+      tauMin: parameter(parameters, 'thermoregulation.zone.feet.tauMin', 12),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.feet.sensitivity', 1),
+    },
+    face: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.face.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.face.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.face.tauMin', 9),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.face.sensitivity', 1.45),
+    },
+    neck: {
+      neutralC: parameter(parameters, 'thermoregulation.zone.neck.neutralC', 34),
+      bandHalfC: parameter(parameters, 'thermoregulation.zone.neck.bandHalfC', 1),
+      tauMin: parameter(parameters, 'thermoregulation.zone.neck.tauMin', 12),
+      sensitivity: parameter(parameters, 'thermoregulation.zone.neck.sensitivity', 1.4),
+    },
+  },
+};
+
+// 分母和衰减系数在载入时检查，避免失效配置等到穿上湿衣后才破坏热账。
+for (const key of [
+  'bareSurfaceResistanceM2KW', 'tissueResistanceM2KW', 'extremityTissueResistanceWarmM2KW',
+  'extremityTissueResistanceColdM2KW', 'garmentWetnessSaturationGPerM2', 'skinWaterSaturationG', 'vpdReferenceKpa',
+] as const) {
+  if (zoneParams[key] <= 0) throw new RangeError(`thermoregulation.${key} must be positive`);
+}
+for (const [zone, settings] of Object.entries(zoneParams.zones)) {
+  if (settings.tauMin <= 0) throw new RangeError(`thermoregulation.zone.${zone}.tauMin must be positive`);
+}
+if (zoneParams.wetRetentionAtSaturation < 0 || zoneParams.wetRetentionAtSaturation > 1) {
+  throw new RangeError('thermoregulation.wetRetentionAtSaturation must be between 0 and 1');
+}
+if (zoneParams.windGainPerMs < 0) throw new RangeError('thermoregulation.windGainPerMs must be non-negative');
+
+const resistances = {
+  blend_long_sleeve_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated'),
+  hoodie_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.hoodie_uncalibrated'),
+  denim_jeans_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.denim_jeans_uncalibrated'),
+  athletic_shorts_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.athletic_shorts_uncalibrated'),
+  blouse_shirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blouse_shirt_uncalibrated'),
+  knit_cardigan_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.knit_cardigan_uncalibrated'),
+  aline_skirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.aline_skirt_uncalibrated'),
+  one_piece_dress_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.one_piece_dress_uncalibrated'),
+  tights_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.tights_uncalibrated'),
+  nightgown_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.nightgown_uncalibrated'),
+  underwear_top_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_top_design'),
+  underwear_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_bottom_design'),
+  bodystocking_footed_thin_design: parameter(parameters, 'thermoregulation.garmentResistance.bodystocking_footed_thin_design'),
+  tights_fleece_design: parameter(parameters, 'thermoregulation.garmentResistance.tights_fleece_design'),
+  bikini_top_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_top_design'),
+  bikini_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_bottom_design'),
+  swimsuit_sport_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_sport_onepiece_design'),
+  swimsuit_skirt_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_skirt_onepiece_design'),
+  sun_shirt_design: parameter(parameters, 'thermoregulation.garmentResistance.sun_shirt_design'),
+  maid_dress_design: parameter(parameters, 'thermoregulation.garmentResistance.maid_dress_design'),
+  apron_design: parameter(parameters, 'thermoregulation.garmentResistance.apron_design'),
+  hairband_design: parameter(parameters, 'thermoregulation.garmentResistance.hairband_design'),
+  short_socks_design: parameter(parameters, 'thermoregulation.garmentResistance.short_socks_design'),
+  shoes_design: parameter(parameters, 'thermoregulation.garmentResistance.shoes_design'),
+};
+const { weightKg, heightCm } = getBodyProfile();
+const bodySurfaceAreaM2 = computeMostellerBsaM2(weightKg, heightCm);
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export const initialState: ThermoregulationState = {
@@ -120,6 +371,8 @@ export const initialState: ThermoregulationState = {
   feverSetpointOffsetC: 0,
   effectiveSetpointC: setpointC,
   heatBalance: null,
+  regionalThermal: null,
+  thermalExposure: null,
 };
 
 export const fields = {
@@ -128,6 +381,8 @@ export const fields = {
   feverSetpointOffsetC: { unit: '°C', mode: 'absolute' },
   effectiveSetpointC: { unit: '°C', mode: 'absolute' },
   heatBalance: { unit: 'record', mode: 'absolute' },
+  regionalThermal: { unit: 'record', mode: 'absolute' },
+  thermalExposure: { unit: 'record', mode: 'absolute' },
 };
 
 function baselineSetpointC(wallTimeMs: number | undefined, sleeping: boolean): number {
@@ -142,17 +397,22 @@ function shiveringKcalMin(coreTemperatureC: number, targetSetpointC: number): nu
   return shiveringGain * Math.max(0, targetSetpointC - coreTemperatureC);
 }
 
-// Magnus approximation for ordinary air temperatures. Below the extrapolated singularity use zero.
-function saturationPressureKpa(temperatureC: number): number {
-  if (temperatureC <= -243.04) return 0;
-  return 0.61094 * Math.exp(17.625 * (temperatureC / (243.04 + temperatureC)));
-}
-
 function requireNonnegative(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw new Error(`thermoregulation: ${field} must be a finite non-negative number`);
   }
   return value;
+}
+
+function computeSide(airTemperatureC: number, band: { minC: number; maxC: number } | null): 'cold' | 'heat' | 'neutral' | null {
+  if (band === null) return null;
+  if (airTemperatureC < band.minC) return 'cold';
+  if (airTemperatureC > band.maxC) return 'heat';
+  return 'neutral';
+}
+
+function isEnvironment(record: unknown): record is 'indoor' | 'outdoor_sheltered' | 'outdoor_exposed' {
+  return record === 'indoor' || record === 'outdoor_sheltered' || record === 'outdoor_exposed';
 }
 
 export function heartbeat(io: IO): void {
@@ -162,35 +422,181 @@ export function heartbeat(io: IO): void {
     : requireNonnegative(bloodOxygen?.oxygenConsumptionMlMin, 'bloodOxygen.oxygenConsumptionMlMin');
   const skin = io.read('skin');
   const paidSweatMl = skin === undefined ? 0 : requireNonnegative(skin?.sweatVolumeMl, 'skin.sweatVolumeMl');
-  const previousTemperatureC = io.read(id)?.coreTemperatureC;
-  const coreTemperatureStartC = typeof previousTemperatureC === 'number' && Number.isFinite(previousTemperatureC)
-    ? previousTemperatureC : setpointC;
+  const previous = io.read(id);
+  const coreTemperatureStartC = typeof previous?.coreTemperatureC === 'number' && Number.isFinite(previous.coreTemperatureC)
+    ? previous.coreTemperatureC : setpointC;
   const baseline = baselineSetpointC(io.wallTimeMs, io.read('sleep')?.sleeping === true);
   const feverSetpointOffsetC = nonnegativeFeverOffsetC(io.readPublished?.('feverDrive')?.setpointOffsetC);
   const effectiveSetpointC = baseline + feverSetpointOffsetC;
 
   const climate = io.read('climate');
-  const airTemperatureC = climate?.airTemperatureC ?? defaultClimate.airTemperatureC;
-  const relativeHumidityPct = climate?.relativeHumidityPct ?? defaultClimate.relativeHumidityPct;
-  const { dryExchangeMultiplier, evaporationMultiplier } = clothingMultipliers(io.read('clothing')?.wornLayerIds);
+  const airTemperatureC = typeof climate?.airTemperatureC === 'number' && Number.isFinite(climate.airTemperatureC)
+    ? climate.airTemperatureC : defaultClimate.airTemperatureC;
+  const relativeHumidityPct = typeof climate?.relativeHumidityPct === 'number' && Number.isFinite(climate.relativeHumidityPct)
+    ? clamp(climate.relativeHumidityPct, 0, 100) : defaultClimate.relativeHumidityPct;
+  const clothing = io.read('clothing');
+  const wornLayerIds = Array.isArray(clothing?.wornLayerIds) ? clothing.wornLayerIds : [];
+  const { dryExchangeMultiplier, evaporationMultiplier } = clothingMultipliers(wornLayerIds);
+  const physicalActivity = io.read('physicalActivity');
+  const activityIntensity = physicalActivity && finiteOr(physicalActivity.intensity, 0) > 0
+    && finiteOr(physicalActivity.remainingExerciseMin, 0) > 0
+    ? clamp(finiteOr(physicalActivity.intensity, 0), 0, 1)
+    : null;
   const dtMin = Math.max(0, io.dt / 60);
+
+  // ---- 风输入：仅 outdoor_exposed 且有非陈旧 10 m 风速观测时接入（有条件接入）----
+  const environment = isEnvironment(climate?.exposure?.environment) ? climate.exposure.environment : 'indoor';
+  const rawWind = climate?.outdoor?.windSpeed10mMs;
+  const windSpeed10mMs = environment === 'outdoor_exposed'
+    && typeof rawWind === 'number' && Number.isFinite(rawWind) && rawWind >= 0
+    && climate?.outdoor?.stale !== true
+    ? rawWind
+    : null;
+  const windFactor = windSpeed10mMs === null ? 1 : 1 + zoneParams.windGainPerMs * windSpeed10mMs;
+
+  const { zoneInputs, garmentThermal, wetMultiplier } = garmentInsulation(
+    clothing, resistances, zoneParams, bodySurfaceAreaM2,
+    (layerId: string) => clothingMultipliers([layerId]).dryExchangeMultiplier,
+  );
   const vaporPressureDeficitKpa = Math.max(0,
     saturationPressureKpa(evaporationReferenceTemperatureC)
       - relativeHumidityPct / 100 * saturationPressureKpa(airTemperatureC),
   );
-  const evaporationLimitMl = vaporPressureDeficitKpa * evaporationConductanceMlMinPerKpa * evaporationMultiplier * dtMin;
+  const evaporationLimitMl = vaporPressureDeficitKpa * evaporationConductanceMlMinPerKpa
+    * evaporationMultiplier * windFactor * dtMin;
   const evaporatedSweatMl = Math.min(paidSweatMl, evaporationLimitMl);
   const evaporativeHeatLossKcal = evaporatedSweatMl * evaporationKcalPerMl;
   const vasodilationConductanceKcalMinPerC = clamp(
     vasodilationGain * Math.max(0, coreTemperatureStartC - effectiveSetpointC), 0, maxVasodilationKcalMin,
   ) / vasodilationReferenceGradientC;
-  const dryHeatLossKcal = dryExchangeMultiplier * (baseConductanceKcalMinPerC + vasodilationConductanceKcalMinPerC)
-    * (coreTemperatureStartC - airTemperatureC) * dtMin;
+
+  // 整身等效热阻以 m²·K/W 计，导度换成 W/K 后串联，保留温差符号。
+  const base = dryExchangeMultiplier * wetMultiplier * (baseConductanceKcalMinPerC + vasodilationConductanceKcalMinPerC);
+  const series = 1 + base * kcalPerMinToWatt * garmentThermal.effectiveResistanceM2KW / bodySurfaceAreaM2;
+  const dryHeatLossKcal = (base / series) * (coreTemperatureStartC - airTemperatureC) * dtMin;
   const shiveringHeatKcal = shiveringKcalMin(coreTemperatureStartC, effectiveSetpointC) * dtMin;
   const metabolicHeatKcal = metabolicFactor * oxygenConsumptionMlMin * dtMin;
   const netHeatKcal = metabolicHeatKcal + shiveringHeatKcal - dryHeatLossKcal - evaporativeHeatLossKcal;
   const unboundedCoreC = coreTemperatureStartC + netHeatKcal / heatCapacityKcalPerC;
   const coreTemperatureC = clamp(unboundedCoreC, minCoreTemperatureC, maxCoreTemperatureC);
+
+  // ---- 分区体感 ----
+  const coreVasodilationWPerM2K = vasodilationConductanceKcalMinPerC * kcalPerMinToWatt
+    / Math.max(1e-9, bodySurfaceAreaM2);
+  const thermalProfile = io.getThermalProfile?.() ?? getThermalProfile();
+  const comfortBand = thermalProfile.ambientComfortMinC !== null && thermalProfile.ambientComfortMaxC !== null
+    ? { minC: thermalProfile.ambientComfortMinC, maxC: thermalProfile.ambientComfortMaxC }
+    : null;
+  const regionalThermal = stepRegionalThermal({
+    previous: previous?.regionalThermal ?? null,
+    coreTemperatureC: coreTemperatureStartC,
+    airTemperatureC,
+    zoneInputs,
+    dtMin,
+    params: zoneParams,
+    vaporPressureDeficitKpa,
+    windSpeedMs: windSpeed10mMs,
+    coreVasodilationWPerM2K,
+    comfortBand,
+    effectiveSetpointC,
+  });
+
+  // ---- 冷热暴露记录：环境段由轮初实际气温/湿度/暴露类型变化划分 ----
+  const dtSec = Math.max(0, io.dt);
+  const previousExposure = previous?.thermalExposure ?? null;
+  const previousSegment = previousExposure?.currentSegment ?? null;
+  const unchangedEnvironment = previousSegment !== null
+    && previousSegment.environment === environment
+    && previousSegment.startAirTemperatureC === airTemperatureC
+    && previousSegment.startRelativeHumidityPct === relativeHumidityPct
+    && previousSegment.maxAirTemperatureC === airTemperatureC
+    && previousSegment.minAirTemperatureC === airTemperatureC
+    && previousSegment.maxRelativeHumidityPct === relativeHumidityPct
+    && previousSegment.minRelativeHumidityPct === relativeHumidityPct;
+  let currentSegment: ExposureSegment;
+  let lastSegmentEnd = previousExposure?.lastSegmentEnd ?? null;
+  if (previousSegment !== null && unchangedEnvironment) {
+    currentSegment = {
+      ...previousSegment,
+      durationSec: previousSegment.durationSec + dtSec,
+    };
+  } else {
+    if (previousSegment !== null) {
+      lastSegmentEnd = {
+        ...previousSegment,
+        endSimSec: previousSegment.startSimSec + previousSegment.durationSec,
+        endAirTemperatureC: previousSegment.startAirTemperatureC,
+        endRelativeHumidityPct: previousSegment.startRelativeHumidityPct,
+        endReason: 'environment_changed',
+      };
+    }
+    currentSegment = {
+      environment,
+      startSimSec: previousSegment !== null
+        ? previousSegment.startSimSec + previousSegment.durationSec
+        : typeof io.simulatedSeconds === 'number' && Number.isFinite(io.simulatedSeconds)
+          ? Math.max(0, io.simulatedSeconds - dtSec)
+          : 0,
+      durationSec: dtSec,
+      startAirTemperatureC: airTemperatureC,
+      startRelativeHumidityPct: relativeHumidityPct,
+      minAirTemperatureC: airTemperatureC,
+      maxAirTemperatureC: airTemperatureC,
+      minRelativeHumidityPct: relativeHumidityPct,
+      maxRelativeHumidityPct: relativeHumidityPct,
+    };
+  }
+
+  const side = computeSide(airTemperatureC, comfortBand);
+  const previousSide = previousExposure?.side ?? null;
+  const previousContinuous = typeof previousExposure?.sameSideContinuousSec === 'number'
+    ? previousExposure.sameSideContinuousSec
+    : null;
+  const sameSideContinuousSec = comfortBand === null
+    ? null
+    : side === 'neutral'
+      ? 0
+      : side === previousSide && previousContinuous !== null
+        ? previousContinuous + dtSec
+        : dtSec;
+
+  const normalMin = thermalProfile.normalCoreMinC;
+  const normalMax = thermalProfile.normalCoreMaxC;
+  const coreDeviationFromNormalBandC = coreTemperatureC > normalMax
+    ? coreTemperatureC - normalMax
+    : coreTemperatureC < normalMin
+      ? coreTemperatureC - normalMin
+      : 0;
+  const previousDeviation = coreTemperatureStartC > normalMax
+    ? coreTemperatureStartC - normalMax
+    : coreTemperatureStartC < normalMin
+      ? coreTemperatureStartC - normalMin
+      : 0;
+  const coreRegressingToNormalBand = Math.abs(coreDeviationFromNormalBandC) < Math.abs(previousDeviation) - 1e-15;
+  const previousAirC = typeof previous?.heatBalance?.airTemperatureC === 'number'
+    && Number.isFinite(previous.heatBalance.airTemperatureC)
+    ? previous.heatBalance.airTemperatureC
+    : airTemperatureC;
+
+  const thermalExposure: ThermalExposure = {
+    currentSegment,
+    lastSegmentEnd,
+    side,
+    sameSideContinuousSec,
+    startCoreC: coreTemperatureStartC,
+    endCoreC: coreTemperatureC,
+    coreTrendCPerMin: dtMin > 0 ? (coreTemperatureC - coreTemperatureStartC) / dtMin : 0,
+    airTrendCPerMin: dtMin > 0 ? (airTemperatureC - previousAirC) / dtMin : 0,
+    coreDeviationFromNormalBandC,
+    coreRegressingToNormalBand,
+    inputs: {
+      windSpeed10mMs,
+      windFactor,
+      solarInputAvailable: false,
+      activityIntensity,
+      comfortBandAvailable: comfortBand !== null,
+    },
+  };
 
   io.write({
     coreTemperatureC,
@@ -212,12 +618,18 @@ export function heartbeat(io: IO): void {
       paidSweatMl,
       evaporationLimitMl,
       evaporatedSweatMl,
+      unevaporatedSweatMl: Math.max(0, paidSweatMl - evaporatedSweatMl),
       metabolicHeatKcal,
       shiveringHeatKcal,
       dryHeatLossKcal,
       evaporativeHeatLossKcal,
       netHeatKcal,
       clamped: coreTemperatureC !== unboundedCoreC,
+      windFactor,
+      activityIntensity,
+      garmentThermal,
     },
+    regionalThermal,
+    thermalExposure,
   });
 }

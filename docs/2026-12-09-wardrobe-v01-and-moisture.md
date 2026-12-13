@@ -12,7 +12,7 @@
     - 既有 5 件未定标模板：`blend_tshirt_uncalibrated`（混纺短袖）、`blend_long_sleeve_uncalibrated`（混纺长袖）、`hoodie_uncalibrated`（连帽卫衣，`mid`）、`denim_jeans_uncalibrated`（牛仔长裤，`base`/`hipsThighs`+`lowerLegs`）、`athletic_shorts_uncalibrated`（运动短裤，`base`/`hipsThighs`）。
     - 第六批新增 6 件偏女性化日常示例（可与新旧单品自由混搭、按 `instanceId` 独立穿脱）：`blouse_shirt_uncalibrated`（衬衫式女式上衣，`base`/上身）、`knit_cardigan_uncalibrated`（针织开衫，`outer`/上身）、`aline_skirt_uncalibrated`（A字半裙，`mid`/`hipsThighs`）、`one_piece_dress_uncalibrated`（连衣裙，`mid`/上身+`hipsThighs`）、`tights_uncalibrated`（连裤袜，`base`/`hipsThighs`+`lowerLegs`，当前尚未拆分脚部分区）、`nightgown_uncalibrated`（睡裙，`base`/上身+`hipsThighs`）。
 - 核心逻辑：[lib/wardrobe.js](../lib/wardrobe.js)。
-  - 同款多件实例以独立 `instanceId` 分别保存：`location`（`stored`/`worn`/`laundry`/`drying`）、`cleanliness`（`clean`/`worn_clean`/`sweaty`/`soiled`/`washed_wet`）、分区含水量 `zoneWaterG[zone]`（按 `sweatG`/`rinseG`/`otherG` 分源，单位 `g`）及体味未知占位 `odor: null`。
+  - 同款多件实例以独立 `instanceId` 分别保存：`location`（`stored`/`worn`/`laundry`/`drying`）、`cleanliness`（`clean`/`worn_clean`/`sweaty`/`soiled`/`washed_wet`）、分区含水量 `zoneWaterG[zone]`（按 `sweatG`/`rinseG`/`otherG` 分源，单位 `g`）；v0.3 起新建实例另带污染账 `soil` 与 0–1 异味 design 代理 `odor`，缺 `soil` 键的旧档实例保持 `odor: null` 未知占位（见[部位 README v0.3 章节](../organs/body-inputs/README.md)）。
 - 可选日常入门衣柜分组与显式幂等入口：
   - 基础 6 件 `EVERYDAY_STARTER_WARDROBE`（默认 `pack: "starter"`）；偏女性化日常 6 件 `FEMININE_EVERYDAY_WARDROBE`（`pack: "feminine"`）；合并 12 件（`pack: "all"`），默认均为 `stored` / `clean`。
   - 仅在显式调用 `wardrobe` 动作 `op: "seed_starter"`（可选 `pack`）或隔离工具 [tools/seed-starter-wardrobe.mjs](../tools/seed-starter-wardrobe.mjs)（`--state <隔离路径> [--pack starter|feminine|all]`，拒绝写仓库根 `body-state.json`）时按缺失 `instanceId` 补齐；重复执行幂等，绝不覆盖或重置已有衣物，也不自动改旧档。
@@ -41,6 +41,6 @@
 
 ## 3. 尚未实现边界与待办
 - **床上行为 v0.1（第七批已实现状态与命令）**：见 [床上行为与虚拟空调 v0.1](./2026-12-09-bed-and-virtual-ac-v01.md)；被褥 `clo` 热阻、空调对实际室温的物理演化、基于热负荷的自动踢被与入睡阈值仍留待后续。
-- 体味与气味模型（当前仅保留 `odor: null` 与原始潮湿时长）。
+- 体味与气味模型：v0.3 已实现 0–1 design 异味代理（污染基质 × 含湿积分，全部系数标 `design`，见[部位 README](../organs/body-inputs/README.md)）；**仍未实现**的是有实测依据的异味时序标定——感官评分、菌群/VOC 浓度曲线与统一发臭阈值均无证据支撑，留待独立定量数据。
 - 通用衣面干燥动力学、纤维导湿/透气阻力标定、风速对流、脚部分区、混纺插值与整套叠穿 ISO 9920 热阻/透湿标定。
 - 咖啡因/睡眠效应、乳糖参数改动、新增宿主工具或 Web UI 界面。

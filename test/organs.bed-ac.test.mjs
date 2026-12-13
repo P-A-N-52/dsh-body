@@ -127,9 +127,11 @@ test('deterministic bed sequence through real Gateway & body tools: remove one o
   assert.ok(sweatBeforeBed > 0 && skinSweatBeforeBed > 0, 'pre-bed sweat should be non-zero');
   assert.equal(state.parts.sleep.sleeping, false);
 
-  // Cool room to 22 °C so post-exercise sweat stops during the bed sequence, keeping AC config unchanged.
-  assert.equal((await act({ type: 'set_environment', op: 'set_indoor', airTemperatureC: 22, relativeHumidityPct: 48 })).statusCode, 202);
-  for (let i = 0; i < 25 && gateway.getState().parts.skin.sweatVolumeMl > 0; i += 1) await gateway.tick();
+  // 叠穿保温会延长运动后出汗；在汗液支付和下一轮衣物接收都稳定后再记对照。
+  assert.equal((await act({ type: 'set_environment', op: 'set_indoor', airTemperatureC: 18, relativeHumidityPct: 48 })).statusCode, 202);
+  await gateway.tick();
+  for (let i = 0; i < 90 && gateway.getState().parts.skin.sweatVolumeMl > 0; i += 1) await gateway.tick();
+  assert.equal(gateway.getState().parts.skin.sweatVolumeMl, 0);
   const stableSweatG = summarizeGarmentInstance(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt']).totalSweatG;
   const stableSkinSweatG = Object.values(gateway.getState().parts.clothing.skinSurface.zones).reduce((s, z) => s + z.sweatG, 0);
   const stableRoomTemp = gateway.getState().parts.climate.airTemperatureC;
@@ -447,7 +449,7 @@ test('real HTTP Gateway (/actions and /state) and sleeping-body kick_off_duvet/i
   assert.equal(httpState.parts.sleep.sleeping, true, 'explicit kick_off_duvet and inspect must not unexpectedly alter sleep');
 });
 
-test('progressive disclosure covers every consumable set_environment and wardrobe op (weather/indoor/exposure four, wardrobe management seven) with dryingContext, single-op lookup, query filter, unknown 404, and zero side effects', async (t) => {
+test('progressive disclosure covers every consumable set_environment and wardrobe op (weather/indoor/exposure four, wardrobe management plus sensory reads) with dryingContext, single-op lookup, query filter, unknown 404, and zero side effects', async (t) => {
   const { gateway, tools, statePath } = await startBody(t);
   const act = (args, callId) => tools.body_act.execute(args, fakeExec({ callId }));
 
@@ -606,11 +608,11 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.deepEqual(exposureSpec.receipt.parameters.properties.environment.enum, ['indoor', 'outdoor_sheltered', 'outdoor_exposed']);
   assert.equal(exposureSpec.receipt.parameters.properties.rainSheltered.type, 'boolean');
 
-  // 2. wardrobe full list must disclose ALL 14 consumable ops (management 9 + shower/skin 4 + inspect).
+  // 2. wardrobe full list must disclose ALL consumable ops (management 9 + shower/skin 4 + role-facing reads 4).
   const EXPECTED_WARDROBE_OPS = [
     'seed_starter', 'add', 'wear', 'remove', 'hang', 'move', 'wash', 'dry_garment', 'configure_moisture',
     'start_shower', 'end_shower', 'wipe_skin', 'rinse_skin',
-    'inspect',
+    'inspect', 'look', 'touch', 'smell',
   ];
   const wardrobeListed = await act({ type: 'wardrobe', op: 'describe' }, 'disc-wardrobe-list');
   assert.equal(wardrobeListed.ok, true);
@@ -660,6 +662,24 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   const removeSpec = specByOp.remove ?? (await act({ type: 'wardrobe', op: 'describe', name: 'remove' }, 'disc-remove')).receipt;
   assert.deepEqual(removeSpec.parameters.properties.targetLocation.enum, ['stored', 'laundry', 'drying']);
   assert.ok(/washed_wet/.test(removeSpec.summary));
+
+  // Role-facing reads: look/touch/smell are disclosed as read-only with instanceId/zone contracts;
+  // inspect exposes the opt-in includeCatalog expansion and no longer leaks management readouts in its summary.
+  for (const name of ['inspect', 'look', 'touch', 'smell']) {
+    const desc = await act({ type: 'wardrobe', op: 'describe', name }, `disc-w-${name}`);
+    assert.equal(desc.ok, true, `wardrobe op "${name}" must be discoverable`);
+    assert.equal(desc.receipt.readOnly, true, `wardrobe op "${name}" must be read-only`);
+  }
+  const inspectSpec = await act({ type: 'wardrobe', op: 'describe', name: 'inspect' }, 'disc-w-inspect-detail');
+  assert.ok(inspectSpec.receipt.parameters.properties.includeCatalog, 'inspect must disclose opt-in includeCatalog');
+  assert.equal(inspectSpec.receipt.summary.includes('zoneWaterG'), false, 'inspect summary must not point at objective ledger keys');
+  for (const name of ['touch', 'smell']) {
+    const spec = await act({ type: 'wardrobe', op: 'describe', name }, `disc-w-${name}-detail`);
+    assert.deepEqual(spec.receipt.parameters.required, ['type', 'op', 'instanceId'], `${name} requires instanceId`);
+    assert.ok(spec.receipt.parameters.properties.zone, `${name} must disclose optional zone`);
+  }
+  const lookSpec = await act({ type: 'wardrobe', op: 'describe', name: 'look' }, 'disc-w-look-detail');
+  assert.deepEqual(lookSpec.receipt.parameters.required, ['type', 'op'], 'look works without instanceId (open wardrobe view)');
 
   // 3. Non-empty query returns the light summary shape for both domains.
   const envQuery = await act({ type: 'set_environment', op: 'describe', query: 'bed' }, 'disc-env-query');

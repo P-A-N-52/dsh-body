@@ -12,17 +12,48 @@
 | `climate.bed` | `set_environment(enter_bed/leave_bed/...)` | `{ inBed: false, duvetType: null, coverage: 'none', lastEvent: null, lastEventAtSimSec: null }` | 在床/离床、薄被/厚被与全身/仅腿/未覆盖状态（与 `sleep` 解耦、不强制脱衣、不设无依据 `clo`） |
 | `climate.ac` | `set_environment(set_ac)` | `{ on: false, mode: null, targetTemperatureC: null, fanLevel: null, timerMin: null }` | 虚拟空调配置（开关、模式、16–30 °C 设定温度、风量、0–1440 min 定时；不接真实设备、不改写实际室温） |
 | `clothing.wornLayerIds` | 预设或 `wear_layer` / `remove_layer` | `[]`（无模拟附加衣层） | 唯一衣层 ID 的有序 JSON 列表；短袖和外套可叠穿 |
-| `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态、原始潮湿时长与未知占位 `odor: null`）；固定模板见 `lib/wardrobe-templates.json`，可选入门分组（`starter` / `feminine` / `all`）仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
-| `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开） |
-| `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本。初值全零；汗液转移、皮肤蒸发与自然晾干等自动湿度流仅在配置 `moistureConfig` 后记账，未配置时这些自动项保持全 `0`；`wash`/`dry_garment`/`rinse_skin`/`wipe_skin`/`start_shower` 等显式动作的水量记账与配置无关、始终入账 |
-| `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时 |
+| `clothing.wardrobe` | `wardrobe` / `wear_layer` / `remove_layer` | `{}`（空衣柜） | 单件衣物实例表（穿着/收纳/待洗/晾晒、分区 `sweatG`/`rinseG`/`otherG`、清洁状态、原始潮湿时长、v0.3 起新建实例带污染账 `soil` 与 0–1 异味 design 代理 `odor`；缺 `soil` 键的旧档实例保持 `odor: null` 未知占位、永不回溯获得污染账）；固定模板见 `lib/wardrobe-templates.json`，可选入门分组（`starter` / `feminine` / `all`）仅经显式幂等 `wardrobe(seed_starter)` 或 `tools/seed-starter-wardrobe.mjs` 写入 |
+| `clothing.skinSurface` | `wardrobe` 与显式湿度流 | `{ zones: {}, odor: null }` | 皮肤表面分区水分（`sweatG`/`rinseG`/`otherG`，与衣物水分及体液总账严格分开；皮肤侧 `odor` 恒为 null，异味代理只建在衣物实例上） |
+| `clothing.moistureLedger` | 自动记账 | 各项为 `0 g` | 汗水/冲洗水/显式干燥守恒账本。初值全零；汗液转移、皮肤蒸发与自然晾干等自动湿度流仅在配置 `moistureConfig` 后记账，未配置时这些自动项保持全 `0`；`wash`/`dry_garment`/`rinse_skin`/`wipe_skin`/`start_shower` 等显式动作的水量记账与配置无关、始终入账。v0.3 起另含暴露/污染键：`rainInputG`/`rainToSkinG`/`rainLostG`/`skinOtherClearedG`/`skinOtherEvaporatedG` 与 `soilSebumInG`/`soilFlakesInG`/`soilDustInG`/`soilResidueInG` 及四个 `soil*ClearedG`（污染入出账，其中皮脂/皮屑/尘入账不要求任何配置） |
+| `clothing.wearCue` | 轮末穿着与轮初活动 | `null` | 用于适应和提示冷却的刺激记录，时间基准为模拟秒 |
+| `clothing.moistureConfig` | `wardrobe(configure_moisture)` | `null`（默认关闭） | 显式 `design` 场景湿度输入；默认 `null` 不影响旧场景，不含通用 `0.6` 吸水率或通用晾干倒计时。含 `exposure` 键即进入 v0.3 双向暴露模式（汗内→外、雨外→内、容量与遮蔽）；不含则维持冻结旧式定量回放，数值逐位不变 |
 | `clothing.shower` | `wardrobe(start_shower/end_shower)` | `{ active: false, startedAtSimSec: null, endedAtSimSec: null, elapsedMin: 0, endReason: null, skinWet: false, wetZones: [] }` | 最小淋浴持续过程状态（仅室内、离床、清醒且已显式脱衣可开始；不设时长/倒计时/自动停止，经 `io.dt` 推进，`end_shower` 或合理打断只结算一次，擦干复用 `wipe_skin`） |
 
 兼容默认是工程约定，不是实测环境。无存档时直接采用已启用 `climate` 部位 `initialState` 的完整温湿对；标准清单仍为 25 °C / 50% RH。气候不读取参数文件，也不在运行中由参数或提醒改动；旧温度键仅在缺气温的旧档迁移时使用。衣柜 v0.1 湿度数据流与 Raccuglia 2018 独立对照边界见[衣柜 v0.1 说明](../../docs/2026-12-09-wardrobe-v01-and-moisture.md)；可选室外天气、自然晾干、潮湿时长与 ISO 9920 保暖层兼容接口及数据缺口见[第五批说明](../../docs/2026-12-09-weather-drying-odor-and-thermal-layers.md)。动作、回执与迁移细则见[开发指南](../../docs/gateway-and-scripts.md#身体气候与衣层当前模块)。
 
-动作 op 全集经运行时渐进披露发现：对 `set_environment` 或 `wardrobe` 调用 `body_act` 并传 `op:"describe"`（不带参数列出全部及参数 schema/例子，带 `name` 单查一条，带 `query` 过滤摘要）或 `op:"inspect"`（只读查看精确状态），这些调用只读、不入队、不改状态。披露规格的真实口径即本目录两部位脚本的消费行为（`lib/bed-ac.js` 的 ENVIRONMENT/WARDROBE_OP_SPECS）。`set_environment` 共 13 项：无 op 的遗留温湿对之外——床/空调 8 项（`enter_bed`/`leave_bed`/`select_duvet`（`change_duvet` 为别名）/`cover_duvet`/`pull_back_duvet`/`uncover_duvet`/`kick_off_duvet`/`set_ac`）、天气/室内/暴露 4 项（`set_outdoor_weather`/`clear_outdoor_weather`/`set_indoor`/`set_exposure`）与只读 `inspect`；`wardrobe` 共 14 项：管理 9 项（`seed_starter`/`add`/`wear`/`remove`/`hang`/`move`/`wash`/`dry_garment`/`configure_moisture`）、淋浴/皮肤 4 项（`start_shower`/`end_shower`/`wipe_skin`/`rinse_skin`）与只读 `inspect`。查询未知名 op 回 404 并附完整 op 名单。
+动作 op 全集经运行时渐进披露发现：对 `set_environment` 或 `wardrobe` 调用 `body_act` 并传 `op:"describe"`（不带参数列出全部及参数 schema/例子，带 `name` 单查一条，带 `query` 过滤摘要）或 `op:"inspect"`（环境摘要或衣柜可见线索、占槽与阻挡信息），这些调用只读、不入队、不改状态。披露规格的真实口径即本目录两部位脚本的消费行为（`lib/bed-ac.js` 的 ENVIRONMENT/WARDROBE_OP_SPECS）。`set_environment` 共 13 项：无 op 的遗留温湿对之外——床/空调 8 项（`enter_bed`/`leave_bed`/`select_duvet`（`change_duvet` 为别名）/`cover_duvet`/`pull_back_duvet`/`uncover_duvet`/`kick_off_duvet`/`set_ac`）、天气/室内/暴露 4 项（`set_outdoor_weather`/`clear_outdoor_weather`/`set_indoor`/`set_exposure`）与只读 `inspect`；`wardrobe` 共 17 项：管理 9 项（`seed_starter`/`add`/`wear`/`remove`/`hang`/`move`/`wash`/`dry_garment`/`configure_moisture`）、淋浴/皮肤 4 项（`start_shower`/`end_shower`/`wipe_skin`/`rinse_skin`）与只读 4 项（`inspect`/`look`/`touch`/`smell`）。查询未知名 op 回 404 并附完整 op 名单。
 
 `wear_layer` / `remove_layer` 是独立动作类型、不属于 `wardrobe` op 体系，`describe` 查不到；按 instanceId 穿脱时分别等价于 `wardrobe` 的 `wear`/`remove`（含 `targetLocation` 与 `dryingContext`），旧式 `layerId`（`tshirt`/`jacket`）仅切旧热层开关、不涉及衣物实例。`dryingContext` 仅在目标落位为 `drying` 时生效：省略、null 或非法值一律清洗为 null（未知环境，不拿 `indoor` 兜底），未知环境下未配置通用蒸发速率的衣物保持 `uncalibrated_unknown` 不自动干燥。
+
+## 单件占槽与内外顺序（v0.2）
+
+每件模板在 `lib/wardrobe-templates.json` 显式声明 `category`、`warmth`（轻薄 light/常规 regular/加绒 fleece 的 `design` 工程分级，非实测 clo）与一组独占 **`wearSlots`（部位 × 穿着层）**。部位词表为上身/胯/腿/腰/头/足，细层按内衣、贴身打底、泳装、薄上衣、主衣、中间保温、外套、罩饰排列，头足另有发饰、袜底、外袜、鞋；占用表即时派生、不落库，实现见 `lib/wardrobe-slots.js`。
+
+- 占用从当轮已结算到当前动作的 `location:'worn'` 实例推导。`wardrobe(wear)`、`wear_layer(instanceId)` 与 `wardrobe(add, location:'worn')` 三个入口统一**先检查后写**：同一实例重复穿为幂等；另一件任一独占槽冲突就整体拒绝该动作（不穿入、直接穿入的 add 不创建实例、热层与淋浴不受影响），同轮先脱后穿合法。队列回执仍只表示提交。
+- 目录逐件核对关系：三款短袖共用上身·薄上衣（互斥）；长袖/衬衫/防晒上衣为上身·主衣；卫衣/开衫为上身·中间保温，夹克为上身·外套（复用旧 jacket 热层）；牛仔裤/短裤/半裙为胯·主衣并与连衣裙、睡裙、女仆裙争用下装位置；三款袜类（含足连体黑丝、连裤袜、加绒连裤袜）互斥但可叠裙/裤/外袜/鞋；比基尼上下件分占上身/胯·泳装，两件连体泳衣同占两槽、任一被占即整件冲突；围裙/发箍/短袜/鞋独立穿脱。女仆裙可叠穿打底、围裙、发箍与鞋。
+- `wornInZone(wardrobe, zone)` 返回某分区由内到外的在穿实例（顺序由模板细层决定，与穿脱先后无关，同层并列保持实例插入次序）；`wearConflicts(wardrobe, templateId, exceptInstanceId?)` 返回占用实例 ID、名称、冲突槽位与中文提示（如「泳裤穿不上：运动连体泳衣占用了胯·泳装位。」）。
+- 头、足配件（发箍、短袜、鞋）只有配件专属含水位置 `head`/`feet`，与七区皮肤分区严格分开；含足袜类的足部同样使用配件水位。洗衣、外部加水、淋雨与总账包含配件水量，皮肤汗液只按实际匹配的七区转移，配件水位永不接收汗液；脚部占槽不推导小腿覆盖。七区覆盖维持原义，连体衣按实际覆盖分区分布，汗液转移按由内到外顺序逐件结算。
+- 旧档在穿组合照原样恢复（含历史形成的冲突组合），缺键由 `initialState` 与实例归一化补齐（配件水位补零）；旧冲突允许逐件脱下，新穿入按当下占用检查。`wearing` 按模板短名列出在穿单件。`body_act` 的 `wardrobe(inspect)` 返回衣柜概况，指定 `includeCatalog: true` 时另列可添加模板。看外观用 `look`，触摸水分用 `touch`，近闻用 `smell`；后两项传 `instanceId`，可选分区 `zone`。精确读数和各分区内外顺序留给管理面 `inspectWardrobeState` 与 `GET /state`。
+- 新增款式的材质选型为 `design` 工程假设，物性缺测量一律 `null`/`unknown`；`jacket_design` 显式复用旧 `jacket` 热层倍率，其余新增模板 `thermalLayerId` 为空。
+
+## 穿着感与提示
+
+[SRC-FILINGERI-2015](../human-organs/skin/references/notes/filingeri-2015.md) 支持运动出汗时宽松衣物反复贴离影响湿感的方向；日常注意、适应与内搭差异按设计推测。`wearFeel` 是单品模板的版型与接触属性（`design`）。`lib/wearing-feel.js` 结合穿着次序、内搭遮隔、单件分区水量和轮初 `physicalActivity.intensity` 生成体感。例如直接穿宽裙时更容易觉察透风和裙摆扫动，直接穿长裤时更容易注意到接缝；穿打底后接触关系随之改变。活动采用已有运动输入，不从聊天文本猜测坐姿或步态。
+
+`clothing.wearCue` 为可空记录，保留当前刺激键、起始与上次提示的模拟时间（秒）。`attention` 是对当前穿着变化的注意权重，稳定后在 `clothing.wearAdaptationMin`（默认五模拟分钟，`design`）内从一线性衰减至零，主动查询仍能感知衣物。显著变化每轮至多一条被动 `context`，冷却 `clothing.wearCueCooldownMin` 默认二十模拟分钟（`policy`）。冷却中、睡眠、淋浴、无绑定及抑制通知时只记状态，之后不补发。稳定刺激只提示一次。`body_state` 的 `clothing` 焦点主动查最多两条；普通上下文用短名摘要，精确水账与清洁状态由模拟端保管。
+
+## 双向水量、污染与异味（v0.3）
+
+设计模式中，皮肤和在穿衣物的被动蒸发率是上限。按近肤参考温度 32 °C 与当前空气的水汽压差除以 2 kPa，限制在 0–1，湿热时下调蒸发。该折减是 `design` 假设；水账按各来源扣减，核心温热账只根据已支付实汗与蒸发上限结算一次。
+
+`moistureConfig` 里出现 `exposure` 键（哪怕 `{}`）即进入 v0.3 设计模式；不含 `exposure` 的显式配置维持 v0.1/v0.2 冻结旧式定量回放，数值逐位不变。`moistureConfig: null`（默认）同样不产生任何水量流动，但**污染入账（皮脂/皮屑/尘）不要求任何配置**——这是「新身体默认可演示」的边界。所有系数均为 `design` 工程假设，无直接人体/织物测量依据，可在 `clothing.exposure.*` 参数下覆盖。
+
+- **合并语义**：`exposure` 内标量键缺失/undefined/null 并入 design 默认，显式数值（含 `0`）照实生效；`zoneWeights`（汗液入分区权重，七区）与 `zoneAreaM2`（逐位面积，含 `head`/`feet` 配件水位）一旦显式给出对象，只有显式列出的分区参与（未列出分区面积=0/权重=0），不与默认表逐键叠加；两者完全未给出时才用全套默认。权重和为 0 视为无效配置（覆盖汗量无守恒出口），整个 `exposure` 归一化失败回退无配置。归一化结果写回 `exposure` 自身，轮次间再归一化逐位一致。
+- **汗（内→外）**：皮肤分区汗池按最内层 `transferFractionPerMin`（默认 0.5/min）形成本轮通量，沿 `wornInZone` 的由内到外顺序逐层结算；每层吸留 `min(通量×absorptionFraction, 剩余容量)`，实际吸水且未饱和的层，未吸留通量只有 `passOnFraction`（默认 0.6）份额继续向外、其余折返汗池（不离开池，守恒）；饱和层（剩余容量 ≤ 0）不吸留、全部剩余通量渗透向外。**显式 0 的 `transferFractionPerMin` = 不透层**：该层自身不吸留、并截断继续向外的渗透（最内层为 0 时皮肤汗完全不进衣物）；逐件映射中未列出的层（null）维持跳过语义，不参与链条。分区容量 = `saturationCapacityGPerM2 × zoneAreaM2`，模板无实测容量时回退 `designSaturationCapacityGPerM2`（默认 300 g/m²，design）；皮肤侧另有 `skinSweatEvaporationFractionPerMin` 与微气候边界蒸发 `boundaryEvaporationFraction`，均按 `io.dt` 积分。守恒式：`sweatInG = sweatUncoveredG + 皮肤汗 + 衣物汗 + sweatEvaporatedG + garmentSweatEvaporatedG + sweatClearedG`。
+- **雨（外→内）**：仅 `exposure.environment === 'outdoor_exposed'` 且 `rainSheltered !== true` 且降水 > 0 时，雨输入 = 降水 × `rainCatchGPerMmPerMin`（默认 0.5）× dt，**整次输入按分区面积份额一次分摊**（内外层不重复接雨）；逐区由外向内（`wornInZone` 反转）级联吸留，未被吸收的通量继续向内（不建模衣面径流），到达最内层后落皮肤 `otherG`（记 `rainToSkinG`）；`head`/`feet` 配件位无皮肤承接，余量记 `rainLostG`。雨输入总额记 `rainInputG`。皮肤积雨从下一轮起沿用皮肤蒸发和向外渗透规则，可沾湿新穿衣物；蒸发另记 `skinOtherEvaporatedG`。裸露区和透水层可发生边界蒸发，遇显式不透层停止边界蒸发。雨与汗竞争同一容量，分源记账。另挂在户外的衣物独立接雨，沿用 `rainAddedToGarmentG`。
+- **污染（不要求任何配置）**：皮脂/皮屑按 `rate × 面积 × dt × skinContactFraction` 转移到逐区**最内层**在穿衣物；户外尘按 `rate × 面积 × dt`（遮蔽环境 ×`dustShelteredMultiplier`，室内恒 0）只落逐区**最外层**。汗渍 = 转入衣物的汗量 ×`sweatResidueFraction`（默认 0.01），**只在水汗转入一刻入账一次**，蒸发只是水分离开、不再重复记账，干燥后汗渍留在布面；污物总质量 ≥ `soiledThresholdG`（默认 0.15 g）且非 sweaty/washed_wet 时清洁度迁入 `soiled`。`wash` 清零全部污物、异味积分与异味值，入账 `soil*ClearedG`。
+- **异味（0–1 design 代理）**：`odorWetIntegralGMin += dt × 含湿因子 × 基质质量`；`odor = 1 − exp(−积分 / odorHalfIntegralGMin)`，单调有界 (0,1)。基质 = 汗渍 + `sebumOdorWeight`×皮脂 + `flakesOdorWeight`×皮屑（尘不产味）；含湿因子中汗湿按 1、洗后清水湿/外部水湿按 `rinseWetMultiplier` 折算（Munk 2001 只支撑「两类湿必须分开」的方向，系数为 design）。干燥时积分不再增长但已形成异味不清零（汗干留味的简化，未建模消散）；异味不是任何实测感官评分。
+- **旧档兼容**：缺 `soil` 键的旧档实例永不补污染账、`odor` 恒为 null；但在 `exposure` 设计模式下它们照常参与水量级联与吸留（水量与污染是两条独立的账）。新建实例（`add`/`seed_starter`）带全零 `soil` 与 `odor: 0`。皮肤侧 `skinSurface.odor` 恒为 null，异味代理只建在衣物上。
 
 `thermoregulation.ambientComfortMinC` / `ambientComfortMaxC` 与本目录无关：它们是[按身体配置温度参考](../../docs/gateway-and-scripts.md#按身体配置温度参考)里的独立空气舒适带，只供脚本把真实空气输入与自己的接受范围比较，不改变 `climate` 部位、天气、热账或水账；本目录也不读取任何核心温度参考。
 
@@ -47,6 +78,20 @@
 | `clothing.tshirt.evaporationMultiplier` | `0.8` | `1` | `design` | 无 | — |
 | `clothing.jacket.dryExchangeMultiplier` | `0.55` | `1` | `design` | 无 | — |
 | `clothing.jacket.evaporationMultiplier` | `0.45` | `1` | `design` | 无 | — |
+| `clothing.exposure.sebumGPerM2Min` | `0.001` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.flakesGPerM2Min` | `0.0005` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.skinContactFraction` | `0.3` | `1` | `design` | 无 | — |
+| `clothing.exposure.dustGPerM2Min` | `0.0002` | `g/(m²·min)` | `design` | 无 | — |
+| `clothing.exposure.dustShelteredMultiplier` | `0.2` | `1` | `design` | 无 | — |
+| `clothing.exposure.sweatResidueFraction` | `0.01` | `1` | `design` | 无 | — |
+| `clothing.exposure.rinseWetMultiplier` | `0.1` | `1` | `design` | 无 | — |
+| `clothing.exposure.wetHalfG` | `5` | `g` | `design` | 无 | — |
+| `clothing.exposure.sebumOdorWeight` | `1` | `1` | `design` | 无 | — |
+| `clothing.exposure.flakesOdorWeight` | `0.3` | `1` | `design` | 无 | — |
+| `clothing.exposure.odorHalfIntegralGMin` | `90` | `g·min` | `design` | 无 | — |
+| `clothing.exposure.soiledThresholdG` | `0.15` | `g` | `design` | 无 | — |
+| `clothing.wearAdaptationMin` | `5` | `min` | `design` | 无 | — |
+| `clothing.wearCueCooldownMin` | `20` | `min` | `policy` | 无 | — |
 
 <!-- organ-parameters:end -->
 

@@ -22,7 +22,7 @@
 - 挂晾（`op: "hang"` 或 `wash`/`move` 指定 `dryingContext`）后按 tick 读取对应室内或室外环境：
   - 室内晾晒读 `climate.indoor`（不受室外天气和 10 m 风速干扰）；室外遮蔽晾晒读 `climate.outdoor` 且不淋雨；室外露天晾晒在 `outdoor.precipitationMm > 0` 时暂停干燥（`paused_rain_exposure`），且**仅当显式配置 `design` 接雨率 `outdoorRainCatchGPerMmPerMin` 时**才向 `otherG` 计入雨水，缺数据不默认写雨水。
   - **自动扣水门槛**：仅当调用方显式提供标注 `status: "design"` 的 `dryingRatesGPerMin`（按 `indoor`/`outdoor_sheltered`/`outdoor_exposed`）或 `garmentEvaporationRateGPerMin`，且对应环境已知时才按 tick 自动扣水；无校准数据时保持 `uncalibrated_unknown` 且 `0` 扣减，不凭空给每种布料设干燥耗时或湿度倍率。
-  - **潮湿与异味风险边界**：严格分开已洗清水湿（`rinseWetDurationMin`，`cleanliness: "washed_wet"`）与待洗汗湿（`sweatyWetDurationMin`，`cleanliness: "sweaty"`）；`odor` 保持 `null`，不设统一发臭阈值、不造增长曲线（证据见 [munk-2001.md](../organs/body-inputs/references/notes/munk-2001.md)）。
+  - **潮湿与异味风险边界**：严格分开已洗清水湿（`rinseWetDurationMin`，`cleanliness: "washed_wet"`）与待洗汗湿（`sweatyWetDurationMin`，`cleanliness: "sweaty"`）；v0.3 起异味改为 0–1 design 代理（污染基质 × 含湿积分，系数全部 `design` 标注、无实测曲线，见[部位 README](../organs/body-inputs/README.md) 与 [munk-2001.md](../organs/body-inputs/references/notes/munk-2001.md)），仍不设统一发臭阈值、不声称增长曲线形状。
   - 全源水账（`sweatG`、`rinseG`、`otherG`）与 `moistureLedger` 保持质量守恒（误差 `< 1e-9 g`）及中途重启/离线回放逐位可复现。
 
 ### 1.3 保暖层盘点与 ISO 9920 兼容接口（[wardrobe-thermal.js](../lib/wardrobe-thermal.js)）
@@ -38,7 +38,7 @@
 | IP 城市级定位 | **仅落本地注入接口（默认关闭）** | 未接入任何默认外网 IP 服务或离线 GeoIP 数据库；无本地解析器时返回 `unavailable`，不猜城 |
 | 室内/室外与露天淋雨隔离 | **已实现** | 室外天气与 10 m 气象风速不覆盖室内微环境；缺降水数据或无显式 `design` 接雨率时不写入雨水 |
 | 自然晾干按 tick 扣水 | **仅支持显式 `design` 速率** | 无可校准自然干燥公式；未配置速率时 `uncalibrated_unknown`（0 扣减） |
-| 潮湿持续时间与异味风险 | **仅原始时长与水源拆分** | `odor` 恒为 `null`；无发臭阈值、无菌群/VOC 曲线 |
+| 潮湿持续时间与异味风险 | **原始时长与水源拆分 + 0–1 design 异味代理（v0.3）** | 代理系数全部 `design` 标注、不是实测感官评分；无发臭阈值、无菌群/VOC 曲线 |
 | 保暖层多衣层接口 | **兼容盘点与数据结构** | 旧热平衡仍按 `tshirt`/`jacket` 全身倍率运行；4 件日常衣物无假热倍率 |
 
 ## 3. 可直接深研的三类原始数据缺口（尚未实现）

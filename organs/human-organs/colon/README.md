@@ -1,12 +1,10 @@
-# 结肠（colon）：残渣水回收、粪便储存与便意代理
+# 结肠（colon）：残渣水回收、粪便储存、便意代理与腹冷稀便排水
 
-**功能标签：** 消化（结肠残渣水回收、粪便形成、排便动作、便意读数）。
+**功能标签：** 消化（结肠残渣水回收、粪便形成、排便动作、便意与便性读数、腹部冷刺激反应）。
 
-`colon` 目前只有一个部位写者 `colon.ts`。它接收小肠按通量比例分流转入的未吸收残渣水，按一阶指数回收速率把一部分水转回 `bodyFluid.waterVolumeMl`，同时按固定速率形成粪便、响应 `defecate` 动作排出轮初粪便，并写出 0–100 mm 的便意代理。`interoception.bowelUrgencyMm` 优先软读本部位的 `colon.bowelUrgencyMm`（缺失或非有限时再按 `colon.stoolG` 回落）。
+`colon.ts` 是唯一写者。轮初读取自己的存量、`bodyFluid.waterVolumeMl`（检查转移目标）、可选的 `thermoregulation.regionalThermal.abdomen.coldMm` 及本轮动作。`smallIntestine.waterVolumeMl` 和 `smallIntestine.lactoseG` 分别经 transfer 转入残渣水与乳糖；结肠把回收水转回 `bodyFluid.waterVolumeMl`。这些转移要求同时加载小肠、结肠与体液模块。
 
-实现状态：脚本、参数与定向测试已在 `organs/human-organs/colon/`，并已加入根清单 `body-modules.json`、女性清单与男性清单。当前根清单 43 部位、39 份唯一参数文件，女性清单 46 / 42，男性清单 45 / 41。旧存档缺 `colon` 时由 `initialState` 补 0。
-
-**清单依赖。** `colon.residueWaterMl` 声明 `transferIn: ["smallIntestine.waterVolumeMl"]`，与小肠的 `transferOut` 配对；`colon.reclaimedWaterMl` 声明 `transferOut: ["bodyFluid.waterVolumeMl"]`，与体液的 `transferIn` 配对。因此完整清单必须同时加载 `smallIntestine` 与 `bodyFluid`：缺 `colon` 时启动报 `Body module "smallIntestine" field "waterVolumeMl": transferOut target "colon.residueWaterMl" is not declared`；缺 `bodyFluid` 时报 `colon.reclaimedWaterMl` 的 `transferOut` 目标未声明。当前根与男性清单的硬 transfer 闭包为 15 个部位，女性清单为 17 个部位；`esophagus` 不在闭包内。
+**旧存档。** 缺失状态字段由 `initialState` 补 0。旧 v3 的冻结参数文件和个体覆盖合起来若缺少任一 `colon.cold*` 系数或 `colon.stoolWaterinessRatioRefMlPerG`，整组沿用旧行为：无腹冷加成、按原速率回收、排便只排粪量，既有累计排水保留。个体覆盖优先，显式的 0 有效。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -35,78 +33,60 @@
 | `colon.lactoseSymptomThresholdG` | `0.8` | `g` | `design` | 无 | — |
 | `colon.lactoseSymptomReferenceG` | `4` | `g` | `design` | 无 | — |
 | `colon.lactoseSymptomSensitivity` | `1` | `1` | `design` | 无 | — |
+| `colon.coldAccumulationPerMin` | `0.03` | `1/min` | `design` | 无 | — |
+| `colon.coldRewarmingDecayPerMin` | `0.1` | `1/min` | `design` | 无 | — |
+| `colon.coldUrgencyGain` | `0.5` | `mm/mm` | `design` | 无 | — |
+| `colon.coldDiscomfortGain` | `0.4` | `mm/mm` | `design` | 无 | — |
+| `colon.coldReclaimSuppression` | `0.8` | `1` | `design` | 无 | — |
+| `colon.coldSensitivity` | `1` | `1` | `design` | 无 | — |
+| `colon.stoolWaterinessRatioRefMlPerG` | `4` | `mL/g` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
-## 1. 脚本与部位
+## 1. 字段与单位
 
-| 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
-| --- | --- | --- | --- | --- |
-| `colon.ts` | `colon` | `residueWaterMl`、`stoolG`、`defecatedG`、`reclaimedWaterMl`、`bowelUrgencyMm` | 自己的轮初状态、轮初 `bodyFluid.waterVolumeMl` 与本轮 `io.actions` | `colon.parameters.json` |
-
-参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是证据默认值，不做运行中热切换。
-
-## 2. 字段与单位
-
-所有字段均为 `absolute`。
+所有字段均为 `absolute`，初值 0。状态和累计量按轮末持久化，通量和读数每轮重算。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
-| `residueWaterMl` | `mL` | 结肠残渣水池（状态）；`transferIn` 来自 `smallIntestine.waterVolumeMl`，唯一上游是小肠 |
-| `stoolG` | `g` | 粪便储存（状态）；不是每日粪便量或粪便干重 |
-| `defecatedG` | `g` | 本轮 `defecate` 排出的轮初粪便（每轮通量，不是累计量） |
-| `reclaimedWaterMl` | `mL` | 本轮回收水的暂存字段；`transferOut` 到 `bodyFluid.waterVolumeMl`，提交后回到 0 |
-| `bowelUrgencyMm` | `mm` | 0–100 mm 便意代理读数；不是直肠压力或临床便意评分 |
+| `residueWaterMl` | mL | 残渣水池，唯一上游是小肠 |
+| `reclaimedWaterMl` | mL | 当轮回收量暂存，转给体液后归零 |
+| `stoolG` / `defecatedG` | g | 粪量代理存量 / 本轮实际排出的轮初粪量 |
+| `unabsorbedLactoseG` | g | 未消化乳糖存量 |
+| `fermentedLactoseG` / `fermentedLactoseTotalG` | g | 本轮 / 累计发酵乳糖 |
+| `lactoseGasLoadG` | g | 以乳糖当量表示的发酵负荷状态 |
+| `bloatingMm` / `borborygmiMm` | mm | 胀气、肠鸣代理读数（0–100） |
+| `coldStimulusMm` | mm | 持续腹冷刺激状态（0–100），复温后衰减 |
+| `bowelUrgencyMm` / `discomfortMm` | mm | 粪量与冷刺激合成的便意 / 乳糖与冷刺激合成的不适（0–100） |
+| `stoolWaterinessMm` | mm | 便性代理读数（0–100）：排便轮描述刚排出的粪便，其余轮描述储存中的粪便 |
+| `defecatedWaterMl` / `defecatedWaterTotalMl` | mL | 本轮 / 累计随粪便离体的真实腔水 |
 
-时间原点：`residueWaterMl`、`stoolG` 是轮末状态，初值 0；`defecatedG` 与 `reclaimedWaterMl` 只表示本轮；`bowelUrgencyMm` 由本轮 `stoolG` 现算。
+## 2. 腹冷、回收与排出
 
-## 3. 方程与参数
-
-设 `dtMin = io.dt / 60`：
+`dtMin = io.dt / 60`。轮初腹部冷感缺失或非有限时按 0，其他分区不会直接触发。冷感上升时积累，下降时复温，按默认值半时分别约 23 和 7 分钟。`coldSensitivity` 调节反应而非刺激本身，设为 0 时保留基础回收、粪量和乳糖反应。
 
 ```text
-startResidue = max(0, prev.residueWaterMl)
-reclaimed = clamp(startResidue × (1 − exp(−reclamationRatePerMin × dtMin)), 0, startResidue)
-startStoolG = max(0, prev.stoolG)
-本轮有 defecate：defecatedG = startStoolG；stoolG = 0
-否则：defecatedG = 0；stoolG = startStoolG + stoolFormationGPerMin × dtMin
-bowelUrgencyMm = clamp(100 × stoolG / referenceStoolG, 0, 100)
-write.residueWaterMl = startResidue − reclaimed
-transfer colon.reclaimedWaterMl → bodyFluid.waterVolumeMl: reclaimed
+input = clamp(abdomen.coldMm, 0, 100)
+k = input >= prevStimulus ? coldAccumulationPerMin : coldRewarmingDecayPerMin
+stimulus = input + (prevStimulus − input) × exp(−k × dtMin)
+response = clamp(stimulus × coldSensitivity / 100, 0, 1)
+reclaimed = startResidue × (1 − exp(−reclamationRatePerMin × dtMin)) × (1 − coldReclaimSuppression × response)
+available = startResidue − reclaimed
+stoolG = defecate ? 0 : startStoolG + stoolFormationGPerMin × dtMin
+mass = defecate ? startStoolG : stoolG
+stoolWaterinessMm = mass > 0 ? clamp(100 × available / mass / stoolWaterinessRatioRefMlPerG, 0, 100) : 0
+defecatedWaterMl = defecate ? available × stoolWaterinessMm / 100 : 0
+write.residueWaterMl = available − defecatedWaterMl
+bowelUrgencyMm = clamp(100 × stoolG / referenceStoolG + stimulus × coldUrgencyGain × coldSensitivity, 0, 100)
+discomfortMm = clamp(lactoseDiscomfortMm + stimulus × coldDiscomfortGain × coldSensitivity, 0, 100)
 ```
 
-| 参数 ID | 值 | 单位 | 状态 | 来源 |
-| --- | ---: | --- | --- | --- |
-| `colon.reclamationRatePerMin` | 0.01 | `1/min` | `design` | —（无直接证据；半时约 69 min） |
-| `colon.stoolFormationGPerMin` | 0.01 | `g/min` | `design` | —（无直接证据） |
-| `colon.referenceStoolG` | 200 | `g` | `design` | —（无直接证据） |
+- 同轮多个 `defecate` 仅结算一次。排便轮不另增粪量，仍可能有残余冷刺激造成的便意。空肠腔或无粪便时排水为 0。没有自动排便反射。
+- 水账按 `轮初残渣水 + 当轮小肠转入 = 轮末残渣水 + 回收量 + 排出水` 核对。只从轮初存量回收、排出，同轮小肠转入下轮才可用。回收是内部转移，`reclaimedWaterMl` 提交后为 0；全身离体水账只计 `defecatedWaterTotalMl` 一次。
+- `interoception` 软读轮初便意，字段缺失时按粪量回落，供 `brainNotify` 使用。`body_state({focus:'bowel'})` 只给定性感受；只有刚排出粪便和水、便性达到阈值时才描述稀便。
 
-回收量按轮初残渣计算且不超过轮初残渣；同轮小肠转入在 Gateway 的 transfer 阶段才加到 `residueWaterMl`，不参与本轮回收（write 先于 transfer）。方向是回流而非体液支出：残渣水减少、体液水同量增加，不产生第二份水。`defecatedG` 不是累计量；排便轮不再累加本轮粪便形成，`stoolG` 与便意都归零。空结肠上的 `defecate` 仍合法，只是排出 0。
+## 3. 证据与限制
 
-## 4. 读写边界
+基础回收率、粪量形成、便意、乳糖发酵及腹冷反应均为 `design` 工程代理。手部冷压（[Ford 1996](references/notes/ford-1996.md)）和 IBS 患者饮冷水（[Zuo 2006](references/notes/zuo-2006.md)）仅提供间接背景，未据此标定腹壁受冷的效应。无临床腹泻诊断、Bristol 分型、感染或炎症机制、电解质与粪便能量账、结肠分段转运和括约肌模型。
 
-- 本脚本是 `colon` 的唯一写者，只读自己的轮初状态、轮初 `bodyFluid.waterVolumeMl` 与本轮原始动作。
-- 先 `write` 本轮回收后的残渣与粪便，再请求 `transfer`；不直接写 `bodyFluid`。
-- 不读小肠状态、胃容量或摄入体积来自行生成残渣；残渣只经声明的 transfer 配对从 `smallIntestine.waterVolumeMl` 进入。
-- `bodyFluid` 未加载（直接调用）时不做目标校验；已加载但字段缺失、非有限或为负时抛错，且在 `write` 与 transfer 之前抛错，本轮不留部分状态。完整清单缺 `bodyFluid` 或配对字段会在启动校验时报错。
-- `defecate` 与 `urinate` 同类，是少数允许会话主动触发的输出动作；同轮多个 `defecate` 只结算一次。没有自动排便反射。
-
-## 5. 消费与水账
-
-- `interoception.bowelUrgencyMm` 优先软读轮初 `colon.bowelUrgencyMm`（有限时钳到 0–100 mm）；若该字段缺失或非有限，再回落到 `clamp(100 × colon.stoolG / 200, 0, 100)`；`colon` 未加载时按 0。它不进入 `discomfort`，现已接入 `brainNotify` 与纯定性 `body_state`（无数字）。
-- 水账新增“结肠残渣水”项：`胃水 + 队列水 + 小肠水 + 结肠残渣水 + (体液水 − 初始体液水) + 膀胱尿 + 累计 voidedMl + 累计汗液 + 累计呼吸失水 = 累计饮水`。结肠回收是残渣水池到体液的内部回流，只在残渣水项里体现，不另加外部流入；`reclaimedWaterMl` 提交后为 0，不是可累计读数。
-- 它不改 `discomfort` 的七路组成；便意现已进入 `brainNotify`，`body_state` 仅返回纯定性感受，原始数值保留在 `GET /state` / `gateway.getState()`。
-
-## 6. 证据入口
-
-- 设计：[`docs/superpowers/specs/2026-11-24-bowel-design.md`](../../../docs/superpowers/specs/2026-11-24-bowel-design.md)
-- 定向测试：[`test/organs.colon.test.mjs`](../../../test/organs.colon.test.mjs)；真实 Gateway 在 [`test/organs.bowel-gateway.test.mjs`](../../../test/organs.bowel-gateway.test.mjs)
-- 共享登记簿：[`../references/source-index.csv`](../references/source-index.csv)（本切片未新增来源行）
-
-**证据边界：** `0.01 /min`（解析指数回收，半时约 69 min）、0.01 g/min 与 200 g 都是 `design`、`source: null` 的工程假设，不是结肠转运时间、结肠吸水率、粪便形成率或便意阈值的人体测量，也不是对任何研究的拟合。实际结肠转运约以小时计，本切片用 60 s 轮上的指数回收代理，不能称 `validated`。
-
-## 7. 当前限制
-
-- **未建模：** 肠道菌群、发酵、气体/腹胀、消化酶、膳食纤维、Bristol 分型、便秘/腹泻、直肠储袋、肛门括约肌、自动排便反射、粪便水/能量账本、结肠分段转运与昼夜节律。
-- **未验证：** 结肠转运时间、吸水率、粪便形成率、便意阈值都没有实测或独立人体数据；没有真实 DSH 会话、临床验证或全清单性能实测。
-- 粪便质量只按固定速率增长，不由摄入成分反推；便意只由粪便量线性映射，不是直肠压力或肛门直肠测压结果。
+测试：[基础回收](../../../test/organs.colon.test.mjs)、[腹冷与水账](../../../test/organs.cold-bowel.test.mjs)、[真实冷热场景](../../../test/organs.wardrobe-journey.test.mjs)。

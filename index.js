@@ -6,7 +6,7 @@ import { createBodyViewService, createViewRpcDispatcher } from './gateway/view-s
 import { createBodyHotReloader } from './gateway/watcher.js';
 import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
-import { formatBodyFeelingsContext, registerBodyTools } from './tools.js';
+import { formatBodyFeelingsContext, isWardrobeQuery, registerBodyTools } from './tools.js';
 
 export const name = 'dsh-body';
 export const inject = ['tools', 'agents'];
@@ -184,8 +184,8 @@ function isSleepExemptTool(exec) {
     const args = exec?.arguments ?? exec?.args;
     const actionType = args?.type ?? args?.action;
     if (actionType === 'sleep' || actionType === 'wake_up') return true;
-    if ((actionType === 'set_environment' || actionType === 'wardrobe')
-      && (args?.op === 'describe' || args?.op === 'inspect')) {
+    if (isWardrobeQuery(actionType, args?.op)) return true;
+    if (actionType === 'set_environment' && (args?.op === 'describe' || args?.op === 'inspect')) {
       return true;
     }
     if (actionType === 'set_environment' && args?.op === 'kick_off_duvet') {

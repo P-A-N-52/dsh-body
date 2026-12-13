@@ -1,24 +1,51 @@
 /*
- * 衣物部位（clothing）：单件衣物实例的穿脱、分区含水、晾晒干燥与洗衣状态管理；部位
- * `clothing` 的唯一写者。动作 `wear_layer` / `remove_layer` / `wardrobe` 见
- * `docs/gateway-and-scripts.md`；面料模板与含水账本在 `lib/wardrobe.js`。
+ * 衣物部位（clothing）：单件衣物实例的穿脱、分区含水、晾晒干燥、洗衣与污染/异味状态
+ * 管理；部位 `clothing` 的唯一写者。动作 `wear_layer` / `remove_layer` / `wardrobe` 见
+ * `docs/gateway-and-scripts.md`；面料模板与含水账本在 `lib/wardrobe.js`，占槽词表校验
+ * 同处完成；占槽占用、跨槽冲突与由内到外穿着顺序的即时派生在 `lib/wardrobe-slots.js`
+ * （wearConflicts/wornInZone），三个穿入入口先检查后写，汗液转移按该顺序逐件结算。
+ * 头足配件含水位置（head/feet）与七区皮肤分区严格分开，不接收皮肤汗液。
+ *
+ * v0.3 双向暴露（design，参数见 clothing.parameters.json 的 clothing.exposure.* 与
+ * moistureConfig.exposure）：汗水按逐区有限通量由内向外转移（未饱和层折返皮肤汗池、
+ * 饱和层渗透外层；显式 0 的 transferFractionPerMin 为不透层、截断向外渗透，映射中
+ * 未列出的层则跳过不参与链条）；户外露天雨水由外向内逐层渗入、同一分区只按雨强计
+ * 一次输入；户外尘埃沉积在逐区最外层；皮脂皮屑按 design 速率转移到最内层。单件
+ * `soil`（dust/sebum/flakes/sweatResidue，克）与 `odor`（0–1 无量纲 design 代理，由
+ * 污染×含湿×时间积分驱动）随实例；汗渍只在水汗转入衣物的一刻入账一次，蒸发不重复
+ * 记账。**兼容边界**：显式 moistureConfig 不含 exposure 键时维持冻结旧式定量回放
+ * （数值逐位不变）；旧档缺 soil 键的实例保持 odor:null 且永不回溯获得土壤账。
+ * 设计模式的显式 0 参数照实生效（如 transferFractionPerMin:0 = 不透）。
  *
  * 证据块（详见 `organs/body-inputs/references/notes/`）：
  * - SRC-MUNK-2001 / munk-2001（摘要与 DTU Orbit 书目）支撑把潮湿时长拆分为
  *   `wetDurationMin`、`sweatyWetDurationMin`（待洗汗湿）与 `rinseWetDurationMin`（洗后清水湿）
- *   三类分别记录，以及 `odor` 字段保持 `null`（未知）的边界：潮湿只是异味风险条件，
- *   不存在统一发臭阈值或可登记的异味增长曲线，本脚本不据此建模气味或微生物。
+ *   三类分别记录，以及「潮湿只是异味风险条件、已洗清水湿与待洗汗湿必须分开、不存在
+ *   统一发臭阈值或可登记的异味增长曲线」的边界：v0.3 的 `odor` 因此是无实测标定的
+ *   **design 代理**（污染×含湿×时间积分），不冒充感官评分；皮肤侧 `skinSurface.odor`
+ *   仍保持 `null`（未知），不建模皮肤气味。
  * - SRC-ISO-9920-2007 / iso-9920-2007 仅作保暖层兼容接口与术语参考；本仓未持有标准附表，
- *   单件 `I_clu` / `R_e` 数值不取自该标准，衣物热阻经由 `lib/wardrobe-templates.json`
- *   的 design 模板进入热账。
+ *   单品设计热阻由 thermoregulation 消费，和衣物水账分别结算。
+ * - SRC-FILINGERI-2015，../human-organs/skin/references/notes/filingeri-2015.md，Results
+ *   (Perceptual Parameters) 支撑运动时衣物贴离对湿感的影响；提示节流为 policy。
  * - SRC-RACCUGLIA-2018 / raccuglia-2018（Table 1、Fig. 5–7、Table 2–3 转述摘录）仅作
  *   棉/涤分区留汗与全身失汗的独立对照目标，不支撑任何写入参数：不分母混算（BSA vs 布
  *   面积）、不外推通用材质留汗比例、不做混纺插值；晾晒干燥速率凡无标定来源时按
  *   `uncalibrated_unknown` 处理，不虚构干燥时长、湿度倍率或异味阈值。
- * 其余衣物模板、分区分配与洗护参数均为 design / policy。
+ * 其余衣物模板、占槽细层次序、分区分配、暴露通量系数与洗护参数均为 design / policy。
  */
 import { validateBedAcEnvironmentAction } from '../../lib/bed-ac.js';
-import { loadParameters, requireParameter } from '../../lib/parameters.js';
+import {
+  cascadeAbsorb,
+  dustDepositG,
+  skinSoilTransferG,
+  stepOdor,
+  sweatTransferStep,
+  DEFAULT_EXPOSURE_ZONE_AREA_M2,
+  DEFAULT_EXPOSURE_ZONE_WEIGHTS,
+  exposureDryingFraction,
+} from '../../lib/garment-exposure.js';
+import { getNumericParameterOverride, loadParameters, requireParameter } from '../../lib/parameters.js';
 import {
   cloneShowerState,
   createDefaultShowerState,
@@ -26,6 +53,7 @@ import {
   validateShowerWardrobeAction,
 } from '../../lib/shower.js';
 import {
+  GARMENT_ACCESSORY_ZONES,
   GARMENT_DRYING_CONTEXTS,
   GARMENT_LOCATIONS,
   GARMENT_ZONES,
@@ -38,6 +66,8 @@ import {
   normalizeGarmentInstance,
   totalWaterInZone,
 } from '../../lib/wardrobe.js';
+import { wearConflicts, wornByZone } from '../../lib/wardrobe-slots.js';
+import { advanceWearCue, wearingFeel } from '../../lib/wearing-feel.js';
 import { resolveIndoorClimate } from './climate.ts';
 
 export const id = 'clothing';
@@ -52,6 +82,13 @@ type ZoneWater = {
 type DryingContext = 'indoor' | 'outdoor_sheltered' | 'outdoor_exposed' | null;
 type DryingRateStatus = 'not_drying' | 'explicit_design_rate' | 'uncalibrated_unknown' | 'paused_rain_exposure';
 
+type GarmentSoil = {
+  dust: number;
+  sebum: number;
+  flakes: number;
+  sweatResidue: number;
+};
+
 type GarmentInstance = {
   instanceId: string;
   templateId: string;
@@ -64,7 +101,10 @@ type GarmentInstance = {
   sweatyWetDurationMin: number;
   rinseWetDurationMin: number;
   zoneWaterG: Record<string, ZoneWater>;
-  odor: null;
+  // 旧档缺 soil 键的实例没有这两个字段（odor 恒 null，见 normalizeGarmentInstance）。
+  soil?: GarmentSoil;
+  odor: number | null;
+  odorWetIntegralGMin?: number;
 };
 
 type MoistureLedger = {
@@ -83,6 +123,20 @@ type MoistureLedger = {
   garmentSweatEvaporatedG: number;
   garmentRinseEvaporatedG: number;
   garmentOtherEvaporatedG: number;
+  // v0.3 新增键：雨输入/到皮肤/丢失（设计模式）、皮肤外部水清除、四类土壤入账与洗除。
+  rainInputG: number;
+  rainToSkinG: number;
+  rainLostG: number;
+  skinOtherClearedG: number;
+  skinOtherEvaporatedG: number;
+  soilSebumInG: number;
+  soilFlakesInG: number;
+  soilDustInG: number;
+  soilResidueInG: number;
+  soilSebumClearedG: number;
+  soilFlakesClearedG: number;
+  soilDustClearedG: number;
+  soilSweatResidueClearedG: number;
 };
 
 type DesignDryingRates = {
@@ -97,6 +151,23 @@ type DesignRainCatch = {
   rateGPerMmPerMin: number;
 };
 
+type ExposureConfig = {
+  transferFractionPerMin: number | Record<string, number>;
+  absorptionFraction: number | Record<string, number>;
+  passOnFraction: number;
+  designSaturationCapacityGPerM2: number | Record<string, number>;
+  saturationCapacityGPerM2: Record<string, number> | null;
+  skinSweatEvaporationFractionPerMin: number;
+  boundaryEvaporationFraction: number;
+  rainCatchGPerMmPerMin: number;
+  garmentEvaporationRateGPerMin: number | Record<string, number> | null;
+  // 归一化后的分区权重/面积写回 exposure 自身，保证存档轮次间再归一化逐位一致；
+  // 用户输入时这两个键也只从 exposure 内读取（顶层 moistureConfig 的同名键属冻结
+  // 旧式定量回放路径）。
+  zoneWeights: Record<string, number>;
+  zoneAreaM2: Record<string, number>;
+};
+
 type MoistureConfig = {
   coveredBodyAreaFraction: number;
   zoneWeights: Record<string, number>;
@@ -106,6 +177,9 @@ type MoistureConfig = {
   garmentEvaporationRateGPerMin: number | Record<string, number> | null;
   dryingRatesGPerMin: DesignDryingRates | null;
   outdoorRainCatchGPerMmPerMin: DesignRainCatch | null;
+  // 存在即进入 v0.3 设计模式；缺省键（缺/undefined/null）并入 design 默认，显式 0 照实生效。
+  // 无此键的显式配置维持冻结旧式定量回放。
+  exposure?: ExposureConfig;
 };
 
 type ShowerEndReason =
@@ -135,6 +209,7 @@ type ClothingState = {
   };
   moistureLedger: MoistureLedger;
   moistureConfig: MoistureConfig | null;
+  wearCue: Record<string, unknown> | null;
   shower: ShowerState;
 };
 
@@ -155,6 +230,19 @@ function emptyLedger(): MoistureLedger {
     garmentSweatEvaporatedG: 0,
     garmentRinseEvaporatedG: 0,
     garmentOtherEvaporatedG: 0,
+    rainInputG: 0,
+    rainToSkinG: 0,
+    rainLostG: 0,
+    skinOtherClearedG: 0,
+    skinOtherEvaporatedG: 0,
+    soilSebumInG: 0,
+    soilFlakesInG: 0,
+    soilDustInG: 0,
+    soilResidueInG: 0,
+    soilSebumClearedG: 0,
+    soilFlakesClearedG: 0,
+    soilDustClearedG: 0,
+    soilSweatResidueClearedG: 0,
   };
 }
 
@@ -167,6 +255,7 @@ export const initialState: ClothingState = {
   },
   moistureLedger: emptyLedger(),
   moistureConfig: null,
+  wearCue: null,
   shower: createDefaultShowerState() as ShowerState,
 };
 
@@ -176,6 +265,7 @@ export const fields = {
   skinSurface: { unit: 'record', mode: 'absolute' },
   moistureLedger: { unit: 'g', mode: 'absolute' },
   moistureConfig: { unit: 'record', mode: 'absolute' },
+  wearCue: { unit: 'record', mode: 'absolute' },
   shower: { unit: 'record', mode: 'absolute' },
 };
 
@@ -204,6 +294,7 @@ type IO = {
   read(id: 'skin'): Readonly<{ sweatVolumeMl?: unknown }> | undefined;
   read(id: 'climate'): Readonly<ClimateSnapshot> | undefined;
   read(id: 'sleep'): Readonly<{ sleeping?: unknown }> | undefined;
+  read(id: 'physicalActivity'): Readonly<{ intensity?: number; remainingExerciseMin?: number }> | undefined;
   readonly actions: readonly Readonly<Record<string, unknown>>[];
   readonly dt?: number;
   readonly simulatedSeconds?: number;
@@ -223,6 +314,38 @@ const layers = new Map(['tshirt', 'jacket'].map((layerId) => {
   }
   return [layerId, { dry, evaporation }] as const;
 }));
+
+// 旧 v3 冻结文件缺新键时允许身体单独指定；未指定则停用对应功能。
+function parameter(values: Record<string, unknown>, id: string): number | null {
+  const value = values[id];
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const override = getNumericParameterOverride(id);
+  return override !== undefined ? override : null;
+}
+
+const exposureCoefficients = Object.freeze({
+  sebumGPerM2Min: parameter(parameters, 'clothing.exposure.sebumGPerM2Min'),
+  flakesGPerM2Min: parameter(parameters, 'clothing.exposure.flakesGPerM2Min'),
+  skinContactFraction: parameter(parameters, 'clothing.exposure.skinContactFraction'),
+  dustGPerM2Min: parameter(parameters, 'clothing.exposure.dustGPerM2Min'),
+  dustShelteredMultiplier: parameter(parameters, 'clothing.exposure.dustShelteredMultiplier'),
+  sweatResidueFraction: parameter(parameters, 'clothing.exposure.sweatResidueFraction'),
+  rinseWetMultiplier: parameter(parameters, 'clothing.exposure.rinseWetMultiplier'),
+  wetHalfG: parameter(parameters, 'clothing.exposure.wetHalfG'),
+  sebumOdorWeight: parameter(parameters, 'clothing.exposure.sebumOdorWeight'),
+  flakesOdorWeight: parameter(parameters, 'clothing.exposure.flakesOdorWeight'),
+  odorHalfIntegralGMin: parameter(parameters, 'clothing.exposure.odorHalfIntegralGMin'),
+  soiledThresholdG: parameter(parameters, 'clothing.exposure.soiledThresholdG'),
+});
+const exposureChemistryEnabled = Object.values(exposureCoefficients).every(value => value !== null);
+const wearCueCooldownMin = parameter(parameters, 'clothing.wearCueCooldownMin');
+const wearAdaptationMin = parameter(parameters, 'clothing.wearAdaptationMin') ?? 5;
+if (wearAdaptationMin <= 0) throw new Error('clothing.wearAdaptationMin must be positive');
+if (exposureChemistryEnabled && (Object.values(exposureCoefficients).some(value => value < 0)
+  || exposureCoefficients.wetHalfG === 0 || exposureCoefficients.odorHalfIntegralGMin === 0)) {
+  throw new Error('clothing.exposure: rates must be nonnegative and both odor scales must be positive');
+}
+if (wearCueCooldownMin !== null && wearCueCooldownMin < 0) throw new Error('clothing.wearCueCooldownMin must be nonnegative');
 
 export function clothingMultipliers(wornLayerIds: readonly string[] = []) {
   let dryExchangeMultiplier = 1;
@@ -325,6 +448,97 @@ function normalizeDesignRainCatch(raw: unknown): DesignRainCatch | null {
   return { status: 'design', rateGPerMmPerMin: rate };
 }
 
+function isValidNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+// v0.3 design 模式的逐键合并：键缺失/undefined/null 用 design 默认；显式数值（含 0）照实生效。
+// 分数键超界（> max）按无效输入处理、回落默认——分数物理上不能大于 1，否则蒸发/通量会
+// 超出来源池破坏守恒。
+function mergeExposureScalar(raw: unknown, fallback: number, { max = Infinity }: { max?: number } = {}): number {
+  return isValidNonNegativeNumber(raw) && raw <= max ? raw : fallback;
+}
+
+function mergeExposureRateOrMap(
+  raw: unknown,
+  fallback: number | Record<string, number> | null,
+  { max = Infinity }: { max?: number } = {},
+): number | Record<string, number> | null {
+  if (raw === undefined || raw === null) return fallback;
+  const normalized = normalizeRateOrMap(raw, { max });
+  return normalized === null ? fallback : normalized;
+}
+
+function normalizeExposureConfig(rawExposure: unknown, base: {
+  coveredBodyAreaFraction: number | null;
+  garmentEvaporationRateGPerMin: number | Record<string, number> | null;
+}): { exposure: ExposureConfig; coveredBodyAreaFraction: number; zoneWeights: Record<string, number>; zoneAreaM2: Record<string, number> } | null {
+  if (!isPlainRecord(rawExposure)) return null;
+
+  // 面积（含头/足配件位）与汗液分区权重（七区）的合并语义：键缺失/undefined/null
+  // 或根本不是对象时并入全套 design 默认；一旦显式给出对象，就只有显式列出的分区
+  // 参与（未列出的分区面积=0/权重=0），显式 0 照实生效。稀疏显式表不与默认表逐键
+  // 叠加——否则「只给 chest」会被静默稀释成全身分布。归一化后的完整表写回
+  // exposure 自身（见 normalizeMoistureConfig），保证轮初快照再归一化逐位一致。
+  let zoneAreaM2: Record<string, number>;
+  if (isPlainRecord(rawExposure.zoneAreaM2)) {
+    zoneAreaM2 = {};
+    for (const zone of [...GARMENT_ZONES, ...GARMENT_ACCESSORY_ZONES]) {
+      const value = rawExposure.zoneAreaM2[zone];
+      zoneAreaM2[zone] = isValidNonNegativeNumber(value) ? value : 0;
+    }
+  } else {
+    zoneAreaM2 = { ...DEFAULT_EXPOSURE_ZONE_AREA_M2 };
+  }
+
+  let weightEntries: Record<string, number>;
+  if (isPlainRecord(rawExposure.zoneWeights)) {
+    weightEntries = {};
+    for (const zone of GARMENT_ZONES) {
+      const value = rawExposure.zoneWeights[zone];
+      weightEntries[zone] = isValidNonNegativeNumber(value) ? value : 0;
+    }
+  } else {
+    weightEntries = { ...DEFAULT_EXPOSURE_ZONE_WEIGHTS };
+  }
+  let weightSum = 0;
+  for (const zone of GARMENT_ZONES) weightSum += weightEntries[zone];
+  // 权重和为 0 的配置无法把覆盖汗量分配到任何分区（守恒无出口），视为无效配置。
+  if (weightSum <= 0) return null;
+  const zoneWeights: Record<string, number> = {};
+  for (const zone of GARMENT_ZONES) zoneWeights[zone] = weightEntries[zone] / weightSum;
+
+  const coveredBodyAreaFraction = mergeExposureScalar(
+    rawExposure.coveredBodyAreaFraction, base.coveredBodyAreaFraction ?? 0.5, { max: 1 },
+  );
+
+  const saturationCapacityGPerM2 = isPlainRecord(rawExposure.saturationCapacityGPerM2)
+    ? normalizeRateOrMap(rawExposure.saturationCapacityGPerM2)
+    : null;
+
+  return {
+    exposure: {
+      transferFractionPerMin: mergeExposureRateOrMap(rawExposure.transferFractionPerMin, 0.5, { max: 1 }) ?? 0.5,
+      absorptionFraction: mergeExposureRateOrMap(rawExposure.absorptionFraction, 0.8, { max: 1 }) ?? 0.8,
+      passOnFraction: mergeExposureScalar(rawExposure.passOnFraction, 0.6, { max: 1 }),
+      designSaturationCapacityGPerM2: mergeExposureRateOrMap(rawExposure.designSaturationCapacityGPerM2, 300) ?? 300,
+      saturationCapacityGPerM2: typeof saturationCapacityGPerM2 === 'object' ? saturationCapacityGPerM2 : null,
+      skinSweatEvaporationFractionPerMin: mergeExposureScalar(rawExposure.skinSweatEvaporationFractionPerMin, 0.05, { max: 1 }),
+      boundaryEvaporationFraction: mergeExposureScalar(rawExposure.boundaryEvaporationFraction, 0.5, { max: 1 }),
+      rainCatchGPerMmPerMin: mergeExposureScalar(rawExposure.rainCatchGPerMmPerMin, 0.5),
+      garmentEvaporationRateGPerMin: mergeExposureRateOrMap(
+        rawExposure.garmentEvaporationRateGPerMin,
+        base.garmentEvaporationRateGPerMin ?? 0.05,
+      ),
+      zoneWeights,
+      zoneAreaM2,
+    },
+    coveredBodyAreaFraction,
+    zoneWeights,
+    zoneAreaM2,
+  };
+}
+
 function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
   if (!isPlainRecord(raw)) return null;
   const covered = typeof raw.coveredBodyAreaFraction === 'number'
@@ -349,12 +563,19 @@ function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
   const outdoorRainCatchGPerMmPerMin = normalizeDesignRainCatch(raw.outdoorRainCatchGPerMmPerMin);
   const garmentEvaporationRateGPerMin = normalizeRateOrMap(raw.garmentEvaporationRateGPerMin);
 
+  const designMerge = raw.exposure !== undefined && raw.exposure !== null
+    ? normalizeExposureConfig(raw.exposure, {
+      coveredBodyAreaFraction: covered,
+      garmentEvaporationRateGPerMin,
+    })
+    : null;
+
   // Allow pure drying-only explicit design configs without forcing sweat transfer config.
   const hasSweatConfig = covered !== null && weightSum > 0;
-  if (!hasSweatConfig && dryingRatesGPerMin === null && garmentEvaporationRateGPerMin === null && outdoorRainCatchGPerMmPerMin === null) {
+  if (!hasSweatConfig && dryingRatesGPerMin === null && garmentEvaporationRateGPerMin === null && outdoorRainCatchGPerMmPerMin === null && designMerge === null) {
     return null;
   }
-  if (weightSum > 0) {
+  if (designMerge === null && weightSum > 0) {
     for (const zone of Object.keys(zoneWeights)) {
       zoneWeights[zone] /= weightSum;
     }
@@ -377,16 +598,20 @@ function normalizeMoistureConfig(raw: unknown): MoistureConfig | null {
     ? raw.skinEvaporationFraction
     : 0;
 
-  return {
-    coveredBodyAreaFraction: covered ?? 0,
-    zoneWeights,
-    zoneAreaM2,
+  const normalized: MoistureConfig = {
+    coveredBodyAreaFraction: designMerge !== null ? designMerge.coveredBodyAreaFraction : (covered ?? 0),
+    zoneWeights: designMerge !== null ? designMerge.zoneWeights : zoneWeights,
+    zoneAreaM2: designMerge !== null ? designMerge.zoneAreaM2 : zoneAreaM2,
     skinEvaporationFraction: skinEvap,
     skinToGarmentTransferFraction: normalizeRateOrMap(raw.skinToGarmentTransferFraction, { max: 1 }),
-    garmentEvaporationRateGPerMin,
+    garmentEvaporationRateGPerMin: designMerge !== null
+      ? designMerge.exposure.garmentEvaporationRateGPerMin
+      : garmentEvaporationRateGPerMin,
     dryingRatesGPerMin,
     outdoorRainCatchGPerMmPerMin,
   };
+  if (designMerge !== null) normalized.exposure = designMerge.exposure;
+  return normalized;
 }
 
 function resolveGarmentSetting(
@@ -411,6 +636,24 @@ function zoneCapacityFor(garment: GarmentInstance, zone: string, config: Moistur
   if (typeof sat !== 'number' || !Number.isFinite(sat) || sat <= 0) return null;
   if (typeof area !== 'number' || !Number.isFinite(area) || area <= 0) return null;
   return sat * area;
+}
+
+// v0.3 设计模式容量：优先模板实测浸泡容量，其次显式逐模板/实例覆盖，最后未定标衣物
+// 走 design 默认容量（非实测、可在 exposure.designSaturationCapacityGPerM2 调整；显式 0
+// = 无容量）。冻结旧式模式不使用本函数（未标定衣物容量保持未知、不吸汗）。
+function designZoneCapacityFor(garment: GarmentInstance, zone: string, config: MoistureConfig): number {
+  const area = config.zoneAreaM2?.[zone];
+  if (typeof area !== 'number' || !Number.isFinite(area) || area <= 0) return 0;
+  const tpl = getGarmentTemplate(garment.templateId);
+  const prior = tpl?.fabricSpecs?.saturationCapacityGPerM2?.value;
+  if (typeof prior === 'number' && Number.isFinite(prior) && prior > 0) return prior * area;
+  const exposure = config.exposure;
+  if (!exposure) return 0;
+  const explicit = resolveGarmentSetting(exposure.saturationCapacityGPerM2, garment);
+  if (explicit !== null && explicit >= 0) return explicit * area;
+  const fallback = resolveGarmentSetting(exposure.designSaturationCapacityGPerM2, garment);
+  if (fallback !== null && fallback >= 0) return fallback * area;
+  return 0;
 }
 
 function defaultRemovalLocation(garment: GarmentInstance): 'stored' | 'laundry' | 'drying' {
@@ -485,6 +728,8 @@ function evaporateGarmentTotal(
     ledger.garmentRinseEvaporatedG += res.rinseEvapG;
     ledger.garmentOtherEvaporatedG += res.otherEvapG;
     evapSum += res.evaporatedG;
+    // 汗渍只在水汗转入衣物的一刻入账一次（见汗转移路径）；蒸发只是水分离开，
+    // 不再重复记账残留。
   }
   let remainingTotal = 0;
   for (const zone of zones) remainingTotal += totalWaterInZone(garment.zoneWaterG[zone]);
@@ -546,10 +791,51 @@ function isValidExerciseAction(action: Readonly<Record<string, unknown>>): boole
     && action.durationMin > 0;
 }
 
+/**
+ * Slot-checked wear application shared by `wear_layer(instanceId)`, `wardrobe(wear)`
+ * and `wardrobe(add, location:'worn')` semantics. Rewearing an already worn instance
+ * is idempotent; otherwise any exclusive wear-slot conflict with the current
+ * round-progress wardrobe view rejects the wear entirely (result 'rejected') without
+ * touching location, cleanliness, thermal layers, or the shower state.
+ */
+function applyWearWithSlotCheck(
+  wardrobe: Record<string, GarmentInstance>,
+  worn: Set<string>,
+  garment: GarmentInstance,
+): 'applied' | 'noop' | 'rejected' {
+  let changed = false;
+  if (garment.location !== 'worn') {
+    const conflicts = wearConflicts(wardrobe, garment.templateId, garment.instanceId);
+    if (!conflicts.ok) return 'rejected';
+    garment.location = 'worn';
+    garment.dryingContext = null;
+    garment.dryingRateStatus = 'not_drying';
+    if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
+    changed = true;
+  }
+  const tpl = getGarmentTemplate(garment.templateId);
+  if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId) && !worn.has(tpl.thermalLayerId)) {
+    worn.add(tpl.thermalLayerId);
+    changed = true;
+  }
+  return changed ? 'applied' : 'noop';
+}
+
+function recordSweatDeposit(garment: GarmentInstance, grams: number, ledger: MoistureLedger) {
+  garment.cleanliness = 'sweaty';
+  ledger.sweatToClothingG += grams;
+  if (garment.soil && exposureChemistryEnabled) {
+    const residueG = grams * exposureCoefficients.sweatResidueFraction;
+    garment.soil.sweatResidue += residueG;
+    ledger.soilResidueInG += residueG;
+  }
+}
+
 export function heartbeat(io: IO): void {
   const prev = io.read(id);
   const worn = new Set(prev?.wornLayerIds ?? initialState.wornLayerIds);
   const wardrobe = cloneWardrobe(prev?.wardrobe);
+  const wornStacks = wornByZone(wardrobe);
   const skinSurface = cloneSkinSurface(prev?.skinSurface);
   const moistureLedger = cloneLedger(prev?.moistureLedger);
   let moistureConfig = normalizeMoistureConfig(prev?.moistureConfig);
@@ -576,20 +862,89 @@ export function heartbeat(io: IO): void {
     return true;
   }
 
-  // 1. Round-start paid sweat moisture flow (only when explicit design sweat transfer config is active).
+  // 1. Round-start paid sweat moisture flow.
   const rawSweatMl = io.read('skin')?.sweatVolumeMl;
   const paidSweatG = typeof rawSweatMl === 'number' && Number.isFinite(rawSweatMl) && rawSweatMl > 0
     ? rawSweatMl
     : 0;
+  const designExposure = moistureConfig?.exposure ?? null;
+  const dryingFraction = designExposure ? exposureDryingFraction(climateSnapshot) : 1;
 
-  if (moistureConfig !== null && Object.keys(moistureConfig.zoneWeights).length > 0 && paidSweatG > 0) {
+  if (designExposure !== null && moistureConfig !== null) {
+    // v0.3 设计模式：逐区带方向有限通量与容量。汗由内向外（未饱和层折返汗池、饱和
+    // 层渗透）；边界蒸发与皮肤蒸发按 io.dt 积分；全部来源守恒。汗池转移在每轮进行，
+    // 不依赖本轮是否有新汗支付。
+    if (paidSweatG > 0) {
+      moistureLedger.sweatInG += paidSweatG;
+      const uncoveredSweatG = Math.max(0, paidSweatG - paidSweatG * moistureConfig.coveredBodyAreaFraction);
+      moistureLedger.sweatUncoveredG += uncoveredSweatG;
+      changed = true;
+    }
+    const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
+    const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
+
+    for (const zone of GARMENT_ZONES) {
+      const weight = moistureConfig.zoneWeights[zone] ?? 0;
+      const zoneInG = coveredSweatG * weight;
+      // 淋浴冲刷分区：新汗直接冲走，不进皮肤也不进衣物（同旧语义）。
+      if (zoneInG > 0 && showerWetZoneSet?.has(zone)) {
+        moistureLedger.sweatClearedG += zoneInG;
+        changed = true;
+        continue;
+      }
+      const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
+      skinZone.sweatG += zoneInG;
+      if (skinZone.sweatG + skinZone.otherG <= 0) continue;
+      skinSurface.zones[zone] = skinZone;
+      const layers = [];
+      let sealed = false;
+      for (const { instanceId } of wornStacks[zone]) {
+        const garment = wardrobe[instanceId];
+        const transfer = resolveGarmentSetting(designExposure.transferFractionPerMin, garment);
+        if (transfer === null) continue;
+        if (transfer === 0) {
+          sealed = true;
+          break;
+        }
+        layers.push({
+          key: instanceId, transfer,
+          absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
+          roomG: Math.max(0, designZoneCapacityFor(garment, zone, moistureConfig) - totalWaterInZone(garment.zoneWaterG[zone])),
+        });
+      }
+      // 皮肤旧雨水也能沾到干衣上；与汗共用衣料剩余容量，按来源分别核销。
+      for (const source of ['sweatG', 'otherG'] as const) {
+        const pool = skinZone[source];
+        if (pool <= 0) continue;
+        const surface = pool * Math.min(1, designExposure.skinSweatEvaporationFractionPerMin * dryingFraction * dtMin);
+        const { absorbedByKey, poolLossG } = sweatTransferStep(
+          pool - surface, layers, layers[0]?.transfer ?? 0, dtMin, designExposure.passOnFraction,
+        );
+        for (const layer of layers) {
+          const absorbedG = absorbedByKey[layer.key] ?? 0;
+          if (absorbedG <= 0) continue;
+          const target = wardrobe[layer.key];
+          target.zoneWaterG[zone][source] += absorbedG;
+          layer.roomG -= absorbedG;
+          if (source === 'sweatG') recordSweatDeposit(target, absorbedG, moistureLedger);
+        }
+        const remaining = Math.max(0, pool - surface - poolLossG);
+        const boundary = sealed ? 0 : remaining * Math.min(1, designExposure.boundaryEvaporationFraction * dryingFraction * dtMin);
+        skinZone[source] = remaining - boundary;
+        const ledgerKey = source === 'sweatG' ? 'sweatEvaporatedG' : 'skinOtherEvaporatedG';
+        moistureLedger[ledgerKey] += surface + boundary;
+        if (skinZone[source] !== pool) changed = true;
+      }
+    }
+  } else if (moistureConfig !== null && Object.keys(moistureConfig.zoneWeights).length > 0 && paidSweatG > 0) {
+    // 冻结旧式定量回放（显式配置不含 exposure 键）：数值语义与 v0.3 之前逐位一致。
     moistureLedger.sweatInG += paidSweatG;
     const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
     const uncoveredSweatG = Math.max(0, paidSweatG - coveredSweatG);
     moistureLedger.sweatUncoveredG += uncoveredSweatG;
 
-    // Pick worn base-first garments covering each zone (ordered by instance insertion).
-    const wornGarments = Object.values(wardrobe).filter((item) => item.location === 'worn');
+    // Transfer order derives from wear slots inner-to-outer (see lib/wardrobe-slots.js),
+    // independent of the order garments were put on.
     const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
 
     for (const [zone, weight] of Object.entries(moistureConfig.zoneWeights)) {
@@ -611,9 +966,13 @@ export function heartbeat(io: IO): void {
         moistureLedger.sweatEvaporatedG += evapG;
       }
 
-      // Skin -> garment contact transfer (deducted from skin, added identically to garment).
+      // Skin -> garment contact transfer, inner-to-outer per the wear-slot order
+      // (deducted from skin, added identically to garment). Stable insertion order
+      // breaks ties between garments sharing the same fine layer.
       if (skinZone.sweatG > 0) {
-        for (const garment of wornGarments) {
+        for (const stackEntry of wornStacks[zone]) {
+          const garment = wardrobe[stackEntry.instanceId];
+          if (!garment || garment.location !== 'worn') continue;
           if (!Object.hasOwn(garment.zoneWaterG, zone)) continue;
           const transferFrac = resolveGarmentSetting(moistureConfig.skinToGarmentTransferFraction, garment);
           if (transferFrac === null || transferFrac <= 0) continue;
@@ -626,14 +985,100 @@ export function heartbeat(io: IO): void {
           if (transferredG <= 0) continue;
           skinZone.sweatG = Math.max(0, skinZone.sweatG - transferredG);
           garment.zoneWaterG[zone].sweatG += transferredG;
-          moistureLedger.sweatToClothingG += transferredG;
-          garment.cleanliness = 'sweaty';
+          recordSweatDeposit(garment, transferredG, moistureLedger);
         }
       }
 
       skinSurface.zones[zone] = skinZone;
     }
     changed = true;
+  }
+
+  // 1b. v0.3 设计模式雨水：户外露天且降水 > 0 时，雨由外向内逐层渗入在穿衣物。
+  //     同一分区只按雨强 × 面积份额计一次输入（避免内外层重复接雨）；未被吸收的
+  //     通量继续向内，到达最内层后落到皮肤 otherG；头/足配件位无皮肤承接，余量
+  //     计 rainLostG。indoor / outdoor_sheltered / rainSheltered===true 无雨。
+  if (designExposure !== null && moistureConfig !== null) {
+    const outdoor = climateSnapshot?.outdoor;
+    const exposureEnv = climateSnapshot?.exposure?.environment;
+    const rainSheltered = climateSnapshot?.exposure?.rainSheltered === true;
+    const precipMm = isPlainRecord(outdoor)
+      && typeof outdoor.precipitationMm === 'number'
+      && Number.isFinite(outdoor.precipitationMm)
+      && outdoor.precipitationMm > 0
+      ? outdoor.precipitationMm
+      : 0;
+    if (exposureEnv === 'outdoor_exposed' && !rainSheltered && precipMm > 0 && designExposure.rainCatchGPerMmPerMin > 0) {
+      const totalInputG = precipMm * designExposure.rainCatchGPerMmPerMin * dtMin;
+      let totalAreaM2 = 0;
+      for (const zone of Object.keys(moistureConfig.zoneAreaM2 ?? {})) totalAreaM2 += moistureConfig.zoneAreaM2?.[zone] ?? 0;
+      if (totalInputG > 0 && totalAreaM2 > 0) {
+        moistureLedger.rainInputG += totalInputG;
+        for (const zone of [...GARMENT_ZONES, ...GARMENT_ACCESSORY_ZONES]) {
+          const area = moistureConfig.zoneAreaM2?.[zone] ?? 0;
+          if (area <= 0) continue;
+          const zoneInputG = totalInputG * (area / totalAreaM2);
+          if (zoneInputG <= 0) continue;
+          const outsideFirst = wornStacks[zone].toReversed().map(({ instanceId }) => {
+            const garment = wardrobe[instanceId];
+            const cap = designZoneCapacityFor(garment, zone, moistureConfig);
+            return {
+              key: instanceId,
+              absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
+              roomG: Math.max(0, cap - totalWaterInZone(garment.zoneWaterG[zone])),
+            };
+          });
+          const absorbed = cascadeAbsorb(zoneInputG, outsideFirst);
+          for (const [key, grams] of Object.entries(absorbed.totalAbsorbedG)) {
+            wardrobe[key].zoneWaterG[zone].otherG += grams;
+          }
+          if (absorbed.remainingG > 0) {
+            if (GARMENT_ACCESSORY_ZONES.includes(zone)) {
+              moistureLedger.rainLostG += absorbed.remainingG;
+            } else {
+              const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
+              skinZone.otherG += absorbed.remainingG;
+              skinSurface.zones[zone] = skinZone;
+              moistureLedger.rainToSkinG += absorbed.remainingG;
+            }
+          }
+        }
+        changed = true;
+      }
+    }
+  }
+
+  // 1c. 污染转移（design，无配置也生效）：皮脂/皮屑转移到逐区最内层在穿衣物；
+  //     户外尘埃沉积在逐区最外层在穿衣物；配件位同法处理。
+  if (exposureChemistryEnabled) {
+    const areas = designExposure?.zoneAreaM2 ?? DEFAULT_EXPOSURE_ZONE_AREA_M2;
+    for (const zone of Object.keys(wornStacks)) {
+      const stack = wornStacks[zone];
+      const areaM2 = areas[zone] ?? 0;
+      if (!stack.length || areaM2 <= 0) continue;
+      const inner = wardrobe[stack[0].instanceId].soil;
+      const outer = wardrobe[stack.at(-1).instanceId].soil;
+      if (inner) {
+        const skin = { dtMin, areaM2, contactFraction: exposureCoefficients.skinContactFraction };
+        const sebum = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.sebumGPerM2Min });
+        const flakes = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.flakesGPerM2Min });
+        inner.sebum += sebum;
+        inner.flakes += flakes;
+        moistureLedger.soilSebumInG += sebum;
+        moistureLedger.soilFlakesInG += flakes;
+        if (sebum + flakes > 0) changed = true;
+      }
+      if (outer) {
+        const dust = dustDepositG({
+          dtMin, areaM2, environment: climateSnapshot?.exposure?.environment,
+          rateGPerM2Min: exposureCoefficients.dustGPerM2Min,
+          shelteredMultiplier: exposureCoefficients.dustShelteredMultiplier,
+        });
+        outer.dust += dust;
+        moistureLedger.soilDustInG += dust;
+        if (dust > 0) changed = true;
+      }
+    }
   }
 
   // 2. Natural drying on tick (indoor vs outdoor climate separated) + raw wet-duration tracking.
@@ -704,7 +1149,7 @@ export function heartbeat(io: IO): void {
     } else if (garment.location === 'worn' && moistureConfig?.garmentEvaporationRateGPerMin !== null && before.totalG > 1e-9) {
       const rateGPerMin = resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment);
       if (rateGPerMin !== null && rateGPerMin > 0) {
-        const evap = evaporateGarmentTotal(garment, rateGPerMin * dtMin, moistureLedger);
+        const evap = evaporateGarmentTotal(garment, rateGPerMin * dryingFraction * dtMin, moistureLedger);
         if (evap > 0) changed = true;
       }
     } else if (garment.dryingRateStatus !== 'not_drying') {
@@ -712,7 +1157,7 @@ export function heartbeat(io: IO): void {
       changed = true;
     }
 
-    // Raw wet-duration tracking (separates clean washed rinse-wet from sweaty laundry-wet; odor stays null).
+    // Raw wet-duration tracking (separates clean washed rinse-wet from sweaty laundry-wet).
     const after = garmentWaterTotals(garment);
     if (after.totalG > 1e-9) {
       garment.wetDurationMin += dtMin;
@@ -732,6 +1177,31 @@ export function heartbeat(io: IO): void {
       garment.sweatyWetDurationMin = 0;
       garment.rinseWetDurationMin = 0;
       changed = true;
+    }
+
+    // 异味 design 代理积分与污染驱动的清洁度迁移；旧档实例（无 soil 键）与
+    // 系数缺席（冻结 v0.3 前参数档）均跳过——后者退回无异味积分的旧行为。
+    if (garment.soil && exposureChemistryEnabled) {
+      const integralBefore = garment.odorWetIntegralGMin ?? 0;
+      const stepped = stepOdor(
+        { soil: garment.soil, waterTotals: after, odorWetIntegralGMin: integralBefore },
+        exposureCoefficients,
+        dtMin,
+      );
+      if (stepped.odorWetIntegralGMin !== integralBefore || stepped.odor !== garment.odor) {
+        garment.odorWetIntegralGMin = stepped.odorWetIntegralGMin;
+        garment.odor = stepped.odor;
+        changed = true;
+      }
+      if (
+        garment.cleanliness !== 'sweaty'
+        && garment.cleanliness !== 'washed_wet'
+        && garment.cleanliness !== 'soiled'
+        && (garment.soil.dust + garment.soil.sebum + garment.soil.flakes + garment.soil.sweatResidue) >= exposureCoefficients.soiledThresholdG
+      ) {
+        garment.cleanliness = 'soiled';
+        changed = true;
+      }
     }
   }
 
@@ -786,17 +1256,8 @@ export function heartbeat(io: IO): void {
       if (isSafeKey(action.instanceId)) {
         const garment = wardrobe[action.instanceId.trim()];
         if (!garment) continue;
-        if (garment.location !== 'worn') {
-          garment.location = 'worn';
-          garment.dryingContext = null;
-          garment.dryingRateStatus = 'not_drying';
-          if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
-          settleShowerEnd('interrupted_wear');
-          changed = true;
-        }
-        const tpl = getGarmentTemplate(garment.templateId);
-        if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId) && !worn.has(tpl.thermalLayerId)) {
-          worn.add(tpl.thermalLayerId);
+        // 占槽检查先于实例与热层更新：任一独占槽冲突则整体拒绝该动作。
+        if (applyWearWithSlotCheck(wardrobe, worn, garment) === 'applied') {
           settleShowerEnd('interrupted_wear');
           changed = true;
         }
@@ -866,6 +1327,8 @@ export function heartbeat(io: IO): void {
       const location = typeof action.location === 'string' && GARMENT_LOCATIONS.includes(action.location)
         ? action.location as GarmentInstance['location']
         : 'stored';
+      // 直接穿入的 add 同样先做占槽检查：冲突时不创建实例。
+      if (location === 'worn' && !wearConflicts(wardrobe, action.templateId).ok) continue;
       const created = createGarmentInstance({
         instanceId,
         templateId: action.templateId,
@@ -886,17 +1349,7 @@ export function heartbeat(io: IO): void {
     if (op === 'wear' && isSafeKey(action.instanceId)) {
       const garment = wardrobe[action.instanceId.trim()];
       if (!garment) continue;
-      if (garment.location !== 'worn') {
-        garment.location = 'worn';
-        garment.dryingContext = null;
-        garment.dryingRateStatus = 'not_drying';
-        if (garment.cleanliness === 'clean') garment.cleanliness = 'worn_clean';
-        settleShowerEnd('interrupted_wear');
-        changed = true;
-      }
-      const tpl = getGarmentTemplate(garment.templateId);
-      if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId) && !worn.has(tpl.thermalLayerId)) {
-        worn.add(tpl.thermalLayerId);
+      if (applyWearWithSlotCheck(wardrobe, worn, garment) === 'applied') {
         settleShowerEnd('interrupted_wear');
         changed = true;
       }
@@ -960,6 +1413,20 @@ export function heartbeat(io: IO): void {
         z.sweatG = 0;
         z.rinseG = 0;
         z.otherG = 0;
+      }
+      // 清洗清污：土壤四账按原值转入 cleared 账本后清零；异味积分随之归零
+      // （odor 是积分的纯函数，下一轮积分重新累积）。
+      if (garment.soil) {
+        moistureLedger.soilSebumClearedG += garment.soil.sebum;
+        moistureLedger.soilFlakesClearedG += garment.soil.flakes;
+        moistureLedger.soilDustClearedG += garment.soil.dust;
+        moistureLedger.soilSweatResidueClearedG += garment.soil.sweatResidue;
+        garment.soil.sebum = 0;
+        garment.soil.flakes = 0;
+        garment.soil.dust = 0;
+        garment.soil.sweatResidue = 0;
+        garment.odorWetIntegralGMin = 0;
+        garment.odor = 0;
       }
       const rinseWaterG = finiteNonNeg(action.rinseWaterG);
       const addedRinse = distributeAddToGarmentZones(garment, rinseWaterG, 'rinseG', moistureConfig);
@@ -1063,6 +1530,7 @@ export function heartbeat(io: IO): void {
         if (!z) continue;
         moistureLedger.sweatClearedG += z.sweatG;
         moistureLedger.rinseRemovedFromSkinG += z.rinseG;
+        moistureLedger.skinOtherClearedG += z.otherG;
         z.sweatG = 0;
         z.rinseG = 0;
         z.otherG = 0;
@@ -1109,6 +1577,20 @@ export function heartbeat(io: IO): void {
     });
   }
 
+  let wearCue = prev?.wearCue ?? null;
+  if (wearCueCooldownMin !== null && simSec !== null && (wearCue || Object.keys(wardrobe).length > 0)) {
+    const motion = io.read('physicalActivity');
+    const activity = motion?.remainingExerciseMin > 0 ? motion.intensity : 0;
+    const canNotify = Boolean(io.boundSessionId && io.notify && !io.suppressNotifications
+      && !roundSleeping && !sleepSnapshot?.sleeping && !wasShowerActive && !shower.active);
+    // 旧存档静默采纳轮初穿搭；同轮动作产生的变化仍可被注意到。
+    const prior = wearCue ?? advanceWearCue(null, wearingFeel(prev?.wardrobe, activity), simSec, wearCueCooldownMin, false).state;
+    const cue = advanceWearCue(prior, wearingFeel(wardrobe, activity), simSec, wearCueCooldownMin, canNotify, wearAdaptationMin);
+    if (cue.text && io.boundSessionId) io.notify?.({ mode: 'context', sessionId: io.boundSessionId, text: cue.text });
+    if (!changed && JSON.stringify(cue.state) !== JSON.stringify(wearCue)) changed = true;
+    wearCue = cue.state;
+  }
+
   if (changed) {
     io.write({
       wornLayerIds: [...worn],
@@ -1116,6 +1598,7 @@ export function heartbeat(io: IO): void {
       skinSurface,
       moistureLedger,
       moistureConfig,
+      wearCue,
       shower,
     });
   }

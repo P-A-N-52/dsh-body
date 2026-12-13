@@ -26,6 +26,7 @@ function round({ state, bloodOxygen, skin, sleep, climate, wallTimeMs, dt = 60, 
       if (partId === 'sleep') return sleep;
       if (partId === 'climate') return climate;
       if (partId === 'clothing') return undefined;
+      if (partId === 'physicalActivity') return undefined;
       throw new Error(`unexpected read: ${partId}`);
     },
     actions: [],
@@ -63,13 +64,16 @@ test('thermoregulation exports the core temperature contract without actions', (
     feverSetpointOffsetC: { unit: '°C', mode: 'absolute' },
     effectiveSetpointC: { unit: '°C', mode: 'absolute' },
     heatBalance: { unit: 'record', mode: 'absolute' },
+    regionalThermal: { unit: 'record', mode: 'absolute' },
+    thermalExposure: { unit: 'record', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     coreTemperatureC: 37, setpointC: 37, feverSetpointOffsetC: 0, effectiveSetpointC: 37, heatBalance: null,
+    regionalThermal: null, thermalExposure: null,
   });
 });
 
-test('thermoregulation parameters are design defaults with no source', () => {
+test('thermoregulation parameters keep the frozen legacy core unchanged', () => {
   assert.equal(parameterFile.schemaVersion, 1);
   assert.equal(parameterFile.owner, 'thermoregulation');
 
@@ -92,9 +96,14 @@ test('thermoregulation parameters are design defaults with no source', () => {
     'thermoregulation.vasodilationGain': { value: 0.5, unit: 'kcal/(min·°C)' },
     'thermoregulation.maxVasodilationKcalMin': { value: 0.55, unit: 'kcal/min' },
   };
+  // legacy 键一个不少、顺序在前且逐值不变；新增键只能追加在后（分区/风/湿衣/逐件热阻）。
   assert.deepEqual(
-    parameterFile.parameters.map((parameter) => parameter.id),
+    parameterFile.parameters.map((parameter) => parameter.id).slice(0, Object.keys(expected).length),
     Object.keys(expected),
+  );
+  assert.ok(
+    parameterFile.parameters.length > Object.keys(expected).length,
+    'regional thermal and garment resistance keys must be appended',
   );
 
   for (const [parameterId, { value, unit }] of Object.entries(expected)) {
@@ -109,12 +118,9 @@ test('thermoregulation parameters are design defaults with no source', () => {
     assert.equal(parameter.source, expectedSource, `${parameterId}: source`);
   }
 
-  assert.deepEqual(
-    loadParameters(parametersUrl),
-    Object.fromEntries(
-      Object.entries(expected).map(([parameterId, { value }]) => [parameterId, value]),
-    ),
-  );
+  for (const [parameterId, { value }] of Object.entries(expected)) {
+    assert.equal(loadParameters(parametersUrl)[parameterId], value, `${parameterId} loads unchanged`);
+  }
 });
 
 test('heat production follows oxygen consumption and shivering below the setpoint', () => {

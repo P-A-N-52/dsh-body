@@ -77,7 +77,9 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   const catalog = getWardrobeTemplatesCatalog();
   assert.equal(catalog.schemaVersion, 1);
   assert.equal(catalog.catalogVersion, WARDROBE_CATALOG_VERSION);
-  assert.equal(catalog.templates.length, 13);
+  // v0.2: 13 original everyday/sample templates + 15 design wear-slot additions
+  // (underwear, hosiery, swimwear, sun shirt, maid dress, jacket, apron, hairband, socks, shoes).
+  assert.equal(catalog.templates.length, 28);
 
   const cotton = getGarmentTemplate('cotton_tshirt_raccuglia2018');
   const polyester = getGarmentTemplate('polyester_sport_shirt_raccuglia2018');
@@ -141,15 +143,17 @@ test('wardrobe templates separate fixed specs from instances and keep unknown bl
   assert.equal(polyester.validationBenchmark.garmentSweatRetentionGPerM2Fabric.sd, 27.5);
   assert.equal(polyester.validationBenchmark.garmentSweatRetentionGPerM2Fabric.n, 4);
 
-  // Two instances from the same template are completely independent objects with odor=null.
+  // Two instances from the same template are completely independent objects; v0.3 gives
+  // every new instance a zeroed soil ledger and odor=0 (old archives without soil keys
+  // keep odor=null, covered by organs.garment-exposure tests).
   const a = createGarmentInstance({ instanceId: 'cotton-a', templateId: 'cotton_tshirt_raccuglia2018', location: 'worn' });
   const b = createGarmentInstance({ instanceId: 'cotton-b', templateId: 'cotton_tshirt_raccuglia2018', location: 'stored' });
   a.zoneWaterG.upperBack.sweatG = 12;
   assert.equal(b.zoneWaterG.upperBack.sweatG, 0);
   assert.equal(a.location, 'worn');
   assert.equal(b.location, 'stored');
-  assert.equal(a.odor, null);
-  assert.equal(b.odor, null);
+  assert.equal(a.odor, 0);
+  assert.equal(b.odor, 0);
   assert.deepEqual(Object.keys(a.zoneWaterG), [...cotton.coveredZones]);
   assert.ok(GARMENT_ZONES.includes('hipsThighs') && GARMENT_ZONES.includes('lowerLegs'));
   assert.ok(GARMENT_LOCATIONS.includes('drying'));
@@ -186,7 +190,7 @@ test('two same-template garments stay independent across wear, sweat, change, ri
   assert.ok(summaryA.totalSweatG > 5, 'worn cotton-a should accumulate sweat');
   assert.equal(summaryA.totalRinseG, 0);
   assert.equal(summaryA.cleanliness, 'sweaty');
-  assert.equal(summaryA.odor, null);
+  assert.ok(typeof summaryA.odor === 'number' && summaryA.odor >= 0 && summaryA.odor <= 1, 'v0.3: worn sweaty garment tracks a 0-1 design odor proxy');
   assert.equal(summaryB.location, 'stored');
   assert.equal(summaryB.cleanliness, 'clean');
   assert.equal(summaryB.totalWaterG, 0, 'stored same-template cotton-b must stay completely dry');
@@ -471,7 +475,7 @@ test('optional 6-item starter wardrobe seeds an isolated demo archive idempotent
     assert.equal(item.templateId, spec.templateId);
     assert.equal(item.location, 'stored');
     assert.equal(item.cleanliness, 'clean');
-    assert.equal(item.odor, null);
+    assert.equal(item.odor, 0, 'v0.3: freshly seeded instances start at odor 0');
   }
 
   // Boot the isolated demo archive in a real Gateway and run an everyday wear -> workout -> change -> wash flow,

@@ -30,10 +30,13 @@ import {
   formatShowerQualitativeDetail,
   formatShowerShortLine,
   formatShowerWetZonesLabel,
-  inspectWardrobeState,
+  summarizeSkinSurface,
   validateShowerWardrobeAction,
 } from './lib/shower.js';
-import { resolveCurrentlyWornDisplayNames, summarizeWardrobe } from './lib/wardrobe.js';
+import { resolveCurrentlyWornDisplayNames } from './lib/wardrobe.js';
+import { observeWardrobe } from './lib/wardrobe-observation.js';
+import { wearingFeel } from './lib/wearing-feel.js';
+import { wornByZone } from './lib/wardrobe-slots.js';
 import { containsRawIpFieldOrValue } from './lib/weather.js';
 import {
   BASE_ACTION_TYPES,
@@ -670,8 +673,13 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
   }
 
   if (defecatedG > 0) {
-    push('bowel', 'steady', '刚排完便，下腹的坠胀松快了许多。');
+    const loose = readNum(colonPart, 'defecatedWaterMl') > 0 && readMm(colonPart, 'stoolWaterinessMm') >= 50;
+    push('bowel', 'steady', loose ? '刚排了稀便。' : '刚排完便，下腹的坠胀松快了许多。');
   } else {
+    const cramps = bandOf(readMm(colonPart, 'discomfortMm'), 50, 80, 25);
+    if (cramps && readMm(colonPart, 'coldStimulusMm') >= 25) {
+      push('bowel', bandToLevel(cramps), cramps > 1 ? '肚子一阵阵抽紧，隐隐绞痛。' : '肚子有些抽紧。');
+    }
     const bowelBand = bandOf(bowelMm);
     if (bowelBand === 3) push('bowel', 'strong', '下腹坠胀发紧，便意迫切得快忍不住了。');
     else if (bowelBand === 2) push('bowel', 'marked', '肚子有些发沉发胀，便意上来了。');
@@ -757,34 +765,29 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
   // naming affected region(s) and water source (sweat vs rinse water) without digits.
   const clothingPart = readPart(parts, 'clothing');
   if (clothingPart) {
-    const ZONE_LABELS = {
-      upperBack: '上背',
-      chest: '胸口',
-      lowerBack: '下背',
-      abdomen: '腹部',
-      shouldersArms: '肩臂',
-      hipsThighs: '髋腿',
-      lowerLegs: '小腿',
-    };
     const formatZones = (zoneTotals) => {
       const top = zoneTotals
         .filter((item) => item.total >= 1)
         .sort((a, b) => b.total - a.total)
         .slice(0, 2)
-        .map((item) => ZONE_LABELS[item.zone] ?? '上身');
+        .map((item) => REGION_LABELS[item.zone] ?? '上身');
       return top.length > 0 ? top.join('和') : '上身';
     };
 
     const wardrobeObj = isPlainRecord(clothingPart.wardrobe) ? clothingPart.wardrobe : null;
-    if (wardrobeObj) {
+    // 旧式定量回放保留水源分档。新实例由 wearingFeel 按实际接触层生成体感。
+    const legacyWater = clothingPart.moistureConfig && !clothingPart.moistureConfig.exposure;
+    if (wardrobeObj && (legacyWater || !Object.hasOwn(clothingPart, 'moistureConfig'))) {
       let wornSweatG = 0;
       let wornRinseG = 0;
       let wornOtherG = 0;
       const byZone = new Map();
+      const stacks = wornByZone(wardrobeObj);
       for (const item of Object.values(wardrobeObj)) {
         if (!isPlainRecord(item) || item.location !== 'worn' || !isPlainRecord(item.zoneWaterG)) continue;
         for (const [zone, zw] of Object.entries(item.zoneWaterG)) {
-          if (!isPlainRecord(zw)) continue;
+          const inside = stacks[zone]?.[0];
+          if (!isPlainRecord(zw) || (inside && inside.instanceId !== item.instanceId)) continue;
           const s = readNum(zw, 'sweatG') ?? 0;
           const r = readNum(zw, 'rinseG') ?? 0;
           const o = readNum(zw, 'otherG') ?? 0;
@@ -841,7 +844,7 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
         const combined = [...skinRinseByZone, ...skinSweatByZone];
         const areaText = combined.length > 0
           ? formatZones(combined)
-          : formatShowerWetZonesLabel(showerState.wetZones, ZONE_LABELS);
+          : formatShowerWetZonesLabel(showerState.wetZones, REGION_LABELS);
         push(
           'temperature',
           Math.max(skinRinseG, skinSweatG) >= 15 ? 'marked' : 'mild',
@@ -850,7 +853,7 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
       } else if (hasSkinRinseWet) {
         const areaText = skinRinseG >= 1
           ? formatZones(skinRinseByZone)
-          : formatShowerWetZonesLabel(showerState.wetZones, ZONE_LABELS);
+          : formatShowerWetZonesLabel(showerState.wetZones, REGION_LABELS);
         push(
           'temperature',
           skinRinseG >= 15 ? 'marked' : 'mild',
@@ -1138,6 +1141,63 @@ function buildSummaryLine(status, feelings, { sleeping, exercising, isTargeted }
   return `${phrases.join('；')}。`;
 }
 
+const REGION_LABELS = {
+  head: '头部', face: '脸上', neck: '颈部', chest: '胸口', abdomen: '腹部',
+  upperBack: '上背', lowerBack: '下背', shouldersArms: '肩臂', hands: '手上',
+  hipsThighs: '髋腿', lowerLegs: '小腿', feet: '脚部',
+};
+
+function shortOutfitLine(wearing) {
+  if (wearing.length === 0) return '';
+  let names = '';
+  for (let i = wearing.length - 1; i >= 0; i--) {
+    const next = names ? `${wearing[i]}、${names}` : wearing[i];
+    if (Array.from(next).length > (i === 0 ? 37 : 36)) return `穿着：${names}等`;
+    names = next;
+  }
+  return `穿着：${names}`;
+}
+
+function regionalFeelings(regions) {
+  if (!isPlainRecord(regions)) return [];
+  const result = [];
+  for (const [signal, text] of [['coldMm', '发凉'], ['heatMm', '发热']]) {
+    let highest = 0;
+    let label;
+    for (const [zone, name] of Object.entries(REGION_LABELS)) {
+      const strength = readMm(regions[zone], signal);
+      if (strength > highest) {
+        highest = strength;
+        label = name;
+      }
+    }
+    const band = bandOf(highest);
+    if (band) result.push({ area: 'temperature', level: bandToLevel(band), feeling: `${label}${band > 1 ? '明显' : '有些'}${text}。` });
+  }
+  return result;
+}
+
+function thermalResponse(thermo) {
+  const exposure = thermo?.thermalExposure;
+  if (!exposure) return [];
+  const balance = thermo.heatBalance;
+  const cues = [];
+  if (exposure.side === 'cold') cues.push('周围空气偏冷');
+  else if (exposure.side === 'heat') cues.push('周围空气偏热');
+  else if (exposure.airTrendCPerMin >= 1) cues.push('空气变暖了');
+  else if (exposure.airTrendCPerMin <= -1) cues.push('空气变凉了');
+  if (balance?.shiveringHeatKcal >= 0.1) cues.push('身子在发抖');
+  else if (balance?.paidSweatMl >= 0.5 && balance.evaporatedSweatMl < balance.paidSweatMl / 2) cues.push('汗闷着散不去');
+  else if (balance?.vasodilationConductanceKcalMinPerC >= 0.01) cues.push('皮肤有些发烫');
+  if (exposure.coreTrendCPerMin <= -0.005) cues.push('身体还在变凉');
+  else if (exposure.coreTrendCPerMin >= 0.005) cues.push('身体还在变热');
+  return cues.length ? [{ area: 'temperature', level: 'mild', feeling: `${cues.join('，')}。` }] : [];
+}
+
+export function isWardrobeQuery(type, op) {
+  return type === 'wardrobe' && ['describe', 'inspect', 'look', 'touch', 'smell'].includes(op);
+}
+
 export function buildBodyFeelingsSummary(
   snapshot,
   { focus = 'all', part, nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
@@ -1214,14 +1274,13 @@ export function buildBodyFeelingsSummary(
   const showerShortLine = clothingPart ? formatShowerShortLine(clothingPart.shower) : null;
   const bedShortLine = climatePart ? formatBedShortLine(climatePart.bed) : null;
   const acShortLine = climatePart ? formatAcShortLine(climatePart.ac) : null;
+  const outfitLine = shortOutfitLine(wearing);
   const withWearingLine = (baseSummary) => (
-    wearing.length > 0
-      ? sanitizeNoDigits(`${baseSummary}\n穿着：${wearing.join('、')}`, baseSummary)
-      : baseSummary
+    outfitLine ? sanitizeNoDigits(`${baseSummary}\n${outfitLine}`, baseSummary) : baseSummary
   );
   const withDefaultShortLines = (baseSummary) => {
     const lines = [baseSummary];
-    if (wearing.length > 0) lines.push(`穿着：${wearing.join('、')}`);
+    if (outfitLine) lines.push(outfitLine);
     if (showerShortLine) lines.push(showerShortLine);
     if (bedShortLine) lines.push(bedShortLine);
     if (acShortLine) lines.push(acShortLine);
@@ -1323,6 +1382,26 @@ export function buildBodyFeelingsSummary(
     matched = feelings.filter((item) => item.area === trimmedFocus);
   }
 
+  if (mappedArea === 'temperature') {
+    matched.push(...regionalFeelings(parts.thermoregulation?.regionalThermal), ...thermalResponse(parts.thermoregulation));
+  }
+  if (mappedArea === 'clothing') {
+    const intensity = exercising ? readNum(readPart(parts, 'physicalActivity'), 'intensity') : 0;
+    const cues = wearingFeel(clothingPart?.wardrobe, intensity);
+    const described = new Set();
+    const legacyWet = matched.length > 0;
+    for (const cue of cues) {
+      if (matched.length >= 2) break;
+      if ((matched.length && cue.kind === 'neutral') || (legacyWet && cue.kind === 'wet')) continue;
+      if (cue.zones.some(zone => described.has(zone)) || matched.some(item => item.feeling === cue.text)) continue;
+      for (const zone of cue.zones) described.add(zone);
+      const adapted = clothingPart?.wearCue?.attention === 0 && clothingPart.wearCue.activeKeys?.includes(cue.key);
+      matched.push({ area: 'clothing', level: cue.salient && !adapted ? 'mild' : 'steady', feeling: sanitizeNoDigits(cue.text) });
+    }
+    if (!wearing.length && !matched.length && clothingPart) {
+      matched.push({ area: 'clothing', level: 'steady', feeling: '身上没有穿衣物。' });
+    }
+  }
   if (matched.length === 0) {
     const steadyText = steadyMessageForArea(mappedArea ?? trimmedFocus, {
       sleeping,
@@ -1844,12 +1923,8 @@ export function createBodyTools(gateway, options = {}) {
         };
       }
 
-      // Read-only progressive disclosure (`op: "describe"`) and on-demand inspection (`op: "inspect"`)
-      // for set_environment (bed/duvet/virtual AC) and wardrobe without enqueuing actions or mutating state.
-      if (
-        (input.type === 'set_environment' || input.type === 'wardrobe')
-        && (input.op === 'describe' || input.op === 'inspect')
-      ) {
+      if (isWardrobeQuery(input.type, input.op)
+        || (input.type === 'set_environment' && (input.op === 'describe' || input.op === 'inspect'))) {
         if (!extraActionTypes.includes(input.type)) {
           return { ok: false, statusCode: 400, receipt: { error: `Action type "${input.type}" is not enabled on this body` } };
         }
@@ -1880,12 +1955,18 @@ export function createBodyTools(gateway, options = {}) {
         if (input.type === 'set_environment') {
           return { ok: true, statusCode: 200, receipt: inspectBedAcState(currentParts.climate) };
         }
-        const clothingState = currentParts.clothing ?? {};
-        return {
-          ok: true,
-          statusCode: 200,
-          receipt: inspectWardrobeState(clothingState, summarizeWardrobe),
-        };
+        const clothing = currentParts.clothing ?? {};
+        try {
+          const receipt = observeWardrobe(clothing, input);
+          if (input.op === 'inspect') {
+            const { active, elapsedMin } = cloneShowerState(clothing.shower);
+            const { qualitativeWet } = summarizeSkinSurface(clothing.skinSurface, clothing.shower);
+            return { ok: true, statusCode: 200, receipt: { ...receipt, shower: { active, elapsedMin }, skinSurface: { qualitativeWet } } };
+          }
+          return { ok: true, statusCode: 200, receipt };
+        } catch (error) {
+          return { ok: false, statusCode: 400, receipt: { error: error.message } };
+        }
       }
 
       const invalid = validateAction(input, extraActionTypes, {
@@ -1945,7 +2026,7 @@ export function createBodyTools(gateway, options = {}) {
         + `For ${translatableHint}, pass natural-language description and omit physiology numbers unless exact measurements are known; `
         + 'the background translator converts description into structured parameters using this body\'s recent references. '
         + 'Also supports any additional declared organ actions from gateway capabilities. '
-        + 'For set_environment or wardrobe sub-actions and details, pass op:"describe" (optional name) or op:"inspect" without mutating state. '
+        + 'For set_environment or wardrobe, use op:"describe" (optional name) or op:"inspect". Wardrobe also supports look, touch and smell on an instanceId. '
         + 'A 202 queued receipt only means the action is queued; it takes effect in a later heartbeat, '
         + 'so read body_state afterwards. Retrying the same session and tool call reuses the same action id.';
     },

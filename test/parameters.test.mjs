@@ -331,8 +331,44 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
       'thermoregulation.sleepSetpointOffsetC': [0.2, '°C'],
       'thermoregulation.vasodilationGain': [0.5, 'kcal/(min·°C)'],
       'thermoregulation.maxVasodilationKcalMin': [0.55, 'kcal/min'],
+      'thermoregulation.sensationGainMmPerC': [15, 'mm/°C'],
+      'thermoregulation.bareSurfaceResistanceM2KW': [0.13, 'm²·K/W'],
+      'thermoregulation.tissueResistanceM2KW': [0.06, 'm²·K/W'],
+      'thermoregulation.windGainPerMs': [0.15, '1/(m/s)'],
+      'thermoregulation.extremityTissueResistanceWarmM2KW': [0.05, 'm²·K/W'],
+      'thermoregulation.extremityTissueResistanceColdM2KW': [0.22, 'm²·K/W'],
+      'thermoregulation.extremityVasomotorAirMinC': [15, '°C'],
+      'thermoregulation.extremityVasomotorAirMaxC': [28, '°C'],
+      'thermoregulation.wetRetentionAtSaturation': [0.4, '1'],
+      'thermoregulation.garmentWetnessSaturationGPerM2': [100, 'g/m²'],
+      'thermoregulation.skinWaterSaturationG': [5, 'g'],
+      'thermoregulation.wetSkinEvapCoolingMaxC': [2, '°C'],
+      'thermoregulation.vpdReferenceKpa': [2, 'kPa'],
     },
   };
+  const thermal = expected['organs/human-organs/brain/thermoregulation.parameters.json'];
+  for (const [zone, neutral, halfBand, tau, gain] of [
+    ['chest', 34, 1, 20, 1.2], ['abdomen', 34, 1, 20, 1.4], ['upperBack', 34, 1, 20, 1.1],
+    ['lowerBack', 34, 1, 20, 1.1], ['shouldersArms', 33, 1.5, 15, 0.9], ['hipsThighs', 33, 1.5, 18, 1],
+    ['lowerLegs', 32, 1.5, 12, 0.9], ['head', 34, 1, 10, 1.3],
+    ['face', 34, 1, 9, 1.45], ['neck', 34, 1, 12, 1.4], ['hands', 31, 2.5, 8, 1.1], ['feet', 30, 2.5, 12, 1],
+  ]) {
+    const prefix = `thermoregulation.zone.${zone}`;
+    thermal[`${prefix}.neutralC`] = [neutral, '°C'];
+    thermal[`${prefix}.bandHalfC`] = [halfBand, '°C'];
+    thermal[`${prefix}.tauMin`] = [tau, 'min'];
+    thermal[`${prefix}.sensitivity`] = [gain, '1'];
+  }
+  for (const [templateId, value] of Object.entries({
+    blend_long_sleeve_uncalibrated: 0.03, hoodie_uncalibrated: 0.045, denim_jeans_uncalibrated: 0.04,
+    athletic_shorts_uncalibrated: 0.012, blouse_shirt_uncalibrated: 0.015, knit_cardigan_uncalibrated: 0.035,
+    aline_skirt_uncalibrated: 0.015, one_piece_dress_uncalibrated: 0.025, tights_uncalibrated: 0.01,
+    nightgown_uncalibrated: 0.02, underwear_top_design: 0.005, underwear_bottom_design: 0.005,
+    bodystocking_footed_thin_design: 0.02, tights_fleece_design: 0.045, bikini_top_design: 0.004,
+    bikini_bottom_design: 0.004, swimsuit_sport_onepiece_design: 0.01, swimsuit_skirt_onepiece_design: 0.012,
+    sun_shirt_design: 0.015, maid_dress_design: 0.03, apron_design: 0.008, hairband_design: null,
+    short_socks_design: 0.01, shoes_design: 0.02,
+  })) thermal[`thermoregulation.garmentResistance.${templateId}`] = [value, 'm²·K/W'];
 
   for (const [label, parameters] of Object.entries(expected)) {
     const data = readParameters(new URL(`../${label}`, import.meta.url));
@@ -915,6 +951,13 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     'colon.lactoseSymptomThresholdG': 0.8,
     'colon.lactoseSymptomReferenceG': 4,
     'colon.lactoseSymptomSensitivity': 1,
+    'colon.coldAccumulationPerMin': 0.03,
+    'colon.coldRewarmingDecayPerMin': 0.1,
+    'colon.coldUrgencyGain': 0.5,
+    'colon.coldDiscomfortGain': 0.4,
+    'colon.coldReclaimSuppression': 0.8,
+    'colon.coldSensitivity': 1,
+    'colon.stoolWaterinessRatioRefMlPerG': 4,
   });
 
   const duodenum = loadParameters(new URL(

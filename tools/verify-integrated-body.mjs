@@ -83,6 +83,9 @@ const DEFAULT_BODY_COMPOSITION = { weightKg: 75, bodyFatPercent: null, fatMassKg
 const NEGATIVE_ALLOWED_PATHS = new Set([
   'thermoregulation.heatBalance.netHeatKcal',
   'thermoregulation.heatBalance.dryHeatLossKcal',
+  'thermoregulation.thermalExposure.coreTrendCPerMin',
+  'thermoregulation.thermalExposure.airTrendCPerMin',
+  'thermoregulation.thermalExposure.coreDeviationFromNormalBandC',
   'bodyFluid.waterDeficit',
 ]);
 const PACKAGED_MANIFESTS = [
@@ -187,7 +190,8 @@ function scanPartsNumbers(parts, label) {
     if (typeof value === 'number') {
       const path = [partId, ...keys].join('.');
       if (!Number.isFinite(value)) problems.push(`${label}: non-finite ${path} = ${String(value)}`);
-      else if (value < 0 && !NEGATIVE_ALLOWED_PATHS.has(path)) {
+      else if (value < 0 && !NEGATIVE_ALLOWED_PATHS.has(path)
+        && !/^thermoregulation\.regionalThermal\.[^.]+\.deviationC$/.test(path)) {
         problems.push(`${label}: negative ${path} = ${value}`);
       }
       return;
@@ -723,21 +727,27 @@ export async function verifyIntegratedScenario({ rootDir = repoRoot, manifestPat
       'evaporation accounting must consume exactly the previously committed sweat');
     // 汗窗水账（闭合等式）：体水变化 = 小肠吸收 + 结肠回收 − 实汗 − 尿 − 呼吸失水。
     // absorbedWaterMl 是本轮通量读数；colon.reclaimedWaterMl 是 transferOut 暂存字段
-    // （转出后归零），因此回收量从小肠/结肠库存平衡精确重构。所有转移按 Gateway
-    // 原子提交，等式应在浮点精度内闭合。
+    // （转出后归零），因此回收量从小肠/结肠库存平衡精确重构。结肠残渣池的净流出同时
+    // 包含回收（回体液）与排便排水（离体）：二者同池互斥，重构值必须减去本轮
+    // colon.defecatedWaterMl 才是真正的回收，排水不进入体液、在等式中另行扣除。
+    // 所有转移按 Gateway 原子提交，等式应在浮点精度内闭合。
     const firstPaid = paidRounds[0].round;
     const lastPaid = paidRounds[paidRounds.length - 1].round;
     let absorbedMl = 0;
     let reclaimMl = 0;
     let respiratoryMl = 0;
     let paidInWindowMl = 0;
+    let defecatedWaterInWindowMl = 0;
     for (let round = firstPaid; round <= lastPaid; round += 1) {
       const parts = at(control, round);
       const previous = at(control, round - 1);
       const residueOutMl = previous.smallIntestine.waterVolumeMl + parts.stomach.emptiedWaterMl
         - parts.smallIntestine.absorbedWaterMl
         - parts.smallIntestine.waterVolumeMl;
-      reclaimMl += previous.colon.residueWaterMl + residueOutMl - parts.colon.residueWaterMl;
+      const colonOutflowMl = previous.colon.residueWaterMl + residueOutMl - parts.colon.residueWaterMl;
+      const expelledMl = parts.colon.defecatedWaterMl;
+      reclaimMl += colonOutflowMl - expelledMl;
+      defecatedWaterInWindowMl += expelledMl;
       absorbedMl += parts.smallIntestine.absorbedWaterMl;
       respiratoryMl += parts.lungs.respiratoryWaterLossMl;
       paidInWindowMl += parts.skin.sweatVolumeMl;
@@ -753,7 +763,8 @@ export async function verifyIntegratedScenario({ rootDir = repoRoot, manifestPat
     assertClose(ledgerBalanceMl, 0, 1e-6,
       `the sweat-window water ledger must close: ΔW = ${bodyWaterDeltaMl.toFixed(3)} mL vs ` +
       `absorbed ${absorbedMl.toFixed(3)} + reclaimed ${reclaimMl.toFixed(3)} − sweat ${paidInWindowMl.toFixed(3)} ` +
-      `− urine ${urineOutMl.toFixed(3)} − respiratory ${respiratoryMl.toFixed(3)} mL (residual ${ledgerBalanceMl.toExponential(2)})`);
+      `− urine ${urineOutMl.toFixed(3)} − respiratory ${respiratoryMl.toFixed(3)} mL ` +
+      `(defecated water ${defecatedWaterInWindowMl.toFixed(3)} mL excluded from body fluid, residual ${ledgerBalanceMl.toExponential(2)})`);
     const unrestricted = paidRounds.filter(({ round }) => round > SCENARIO_MINUTE.HOT_DRY).find(({ parts }) =>
       parts.thermoregulation.heatBalance
       && parts.thermoregulation.heatBalance.paidSweatMl > 0

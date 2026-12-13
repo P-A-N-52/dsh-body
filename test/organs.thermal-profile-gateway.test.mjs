@@ -290,7 +290,10 @@ test('a range-only edit on restart changes the sensation, not saved core tempera
   assert.equal(c.interoception.heatMm, 0);
   assertNear(d.interoception.heatMm, 50 * (b.thermoregulation.coreTemperatureC - newUpperC));
   assert.equal(d.interoception.coldMm, 0);
-  for (const id of ['thermoregulation', 'skin', 'bodyFluid', 'lungsVentilation']) assert.deepEqual(d[id], c[id]);
+  const expected = structuredClone(c.thermoregulation);
+  expected.thermalExposure.coreDeviationFromNormalBandC = expected.coreTemperatureC - newUpperC;
+  assert.deepEqual(d.thermoregulation, expected);
+  for (const id of ['skin', 'bodyFluid', 'lungsVentilation']) assert.deepEqual(d[id], c[id]);
 });
 
 test('explicit local sensation and autonomic cold thresholds remain intentional individual overrides', async (t) => {

@@ -35,6 +35,123 @@
       "source": null,
       "range": [0, 1],
       "note": "外套的工程蒸发透过倍率，不是实测蒸发阻抗。"
+    },
+    {
+      "id": "clothing.exposure.sebumGPerM2Min",
+      "unit": "g/(m²·min)",
+      "value": 0.001,
+      "status": "design",
+      "source": null,
+      "note": "躯干四肢皮肤皮脂产生率的工程代理（0.1 µg/cm²/min）；只有 contact 份额转移到最内层衣物，无直接测量依据。"
+    },
+    {
+      "id": "clothing.exposure.flakesGPerM2Min",
+      "unit": "g/(m²·min)",
+      "value": 0.0005,
+      "status": "design",
+      "source": null,
+      "note": "皮肤皮屑脱落率的工程代理（量级假设）；只有 contact 份额转移到最内层衣物。"
+    },
+    {
+      "id": "clothing.exposure.skinContactFraction",
+      "unit": "1",
+      "value": 0.3,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "皮脂/皮屑产生量中转移到最内层在穿衣物的份额；其余视为脱落或留在皮肤（不建皮肤侧账）。显式 0 照实生效=衣物永不接皮肤污染。"
+    },
+    {
+      "id": "clothing.exposure.dustGPerM2Min",
+      "unit": "g/(m²·min)",
+      "value": 0.0002,
+      "status": "design",
+      "source": null,
+      "note": "户外露天环境尘埃在织物外表面沉积速率的工程代理；只落在逐区最外层在穿衣物。"
+    },
+    {
+      "id": "clothing.exposure.dustShelteredMultiplier",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "户外遮蔽环境相对露天环境的尘沉积折扣；室内恒为 0。"
+    },
+    {
+      "id": "clothing.exposure.sweatResidueFraction",
+      "unit": "1",
+      "value": 0.01,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "汗液转入衣物时按该质量分数同步沉积的不挥发残留（汗渍）的工程代理；只在转入一刻入账一次，蒸发不新增、清洗清零。该分数只用于污物代理计量，水账独立守恒。"
+    },
+    {
+      "id": "clothing.exposure.rinseWetMultiplier",
+      "unit": "1",
+      "value": 0.1,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "洗后清水湿/外部水湿相对汗湿对异味底物活动的折算系数；Munk 2001 只支撑「两类湿必须分开」的方向，系数为 design。"
+    },
+    {
+      "id": "clothing.exposure.wetHalfG",
+      "unit": "g",
+      "value": 5,
+      "status": "design",
+      "source": null,
+      "note": "含湿因子的半饱和水量：衣物含湿达此值时异味基质活动达半速率。"
+    },
+    {
+      "id": "clothing.exposure.sebumOdorWeight",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "note": "皮脂相对汗渍的异味基质权重（design）。"
+    },
+    {
+      "id": "clothing.exposure.flakesOdorWeight",
+      "unit": "1",
+      "value": 0.3,
+      "status": "design",
+      "source": null,
+      "note": "皮屑相对汗渍的异味基质权重（design）。"
+    },
+    {
+      "id": "clothing.exposure.odorHalfIntegralGMin",
+      "unit": "g·min",
+      "value": 90,
+      "status": "design",
+      "source": null,
+      "note": "异味 0–1 代理的指数积分尺度：∫(含湿因子×基质质量)dt 达该值时强度约 0.63；干燥时停止增长，清洗清零。"
+    },
+    {
+      "id": "clothing.exposure.soiledThresholdG",
+      "unit": "g",
+      "value": 0.15,
+      "status": "design",
+      "source": null,
+      "note": "清洁度进入 soiled 的污物总质量阈值（design 工程约定，非感官实测）。"
+    },
+    {
+      "id": "clothing.wearAdaptationMin",
+      "unit": "min",
+      "value": 5,
+      "status": "design",
+      "source": null,
+      "range": [1, 60],
+      "note": "显著穿着刺激稳定后，注意权重由一线性降至零的模拟分钟数，非人体测量。"
+    },
+    {
+      "id": "clothing.wearCueCooldownMin",
+      "unit": "min",
+      "value": 20,
+      "status": "policy",
+      "source": null,
+      "note": "两次穿着感被动提示之间的最短模拟时间。相同体感持续时不重复提示。"
     }
   ]
 }

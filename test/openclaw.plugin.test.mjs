@@ -216,6 +216,11 @@ test('OpenClaw plugin integrates real gateway: autoBind, tools, translator, prom
     await gatewayRef.tick();
     assert.equal(gatewayRef.getState().parts.sleep.sleeping, true);
 
+    for (const op of ['inspect', 'look', 'touch', 'smell']) {
+      await harness.emit('before_tool_call', {
+        toolName: 'body_act', params: { type: 'wardrobe', op, instanceId: 'shirt' },
+      }, { sessionKey: 'agent:main:main' });
+    }
     // 4a. 睡眠中调用豁免工具 body_state 不触发 wake_up
     await harness.emit('before_tool_call', {
       toolName: 'body_state',
