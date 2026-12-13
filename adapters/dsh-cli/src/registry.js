@@ -8,7 +8,8 @@
  *   不同 hostPrefix 共用同一 localDir 是合法形态（多宿主前缀映射进同一本机只读目录，
  *   下游按最长前缀定位无歧义），不拒绝。
  * - 登记文件的读取、校验、改动、序列化全部在 writeFileLocked 的 makeContent 锁内完成，
- *   锁外不做快照；locked/conflict/invalid/io 错误原样上抛（错误携带 kind 供上层分流）。
+ *   锁外不做快照；locked/conflict/invalid/io 错误原样上抛（错误携带 kind 供上层分流），
+ *   条目模型校验失败（非法 id、非绝对路径、非法映射）携带 kind 'invalid-entry' 供上层分流。
  * - 缺失与损坏严格区分：文件不存在按空表处理；非法 JSON/结构非法/重复 id 一律抛错，
  *   绝不按空表重建、绝不静默覆盖损坏内容。
  * - listInstances 读取存量登记时校验同一模型；未知的额外键原样保留往返（T7 引导
@@ -34,15 +35,24 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// 登记模型校验失败携带 kind 'invalid-entry'：写路径上是调用方输入问题（CLI 分流为用法/目标
+// 错误 2），读路径上是存量条目非法（注册表损坏如实报错）；与 writeFileLocked 的 locked/conflict/
+// invalid/io 不同族——那些是文件层错误，invalid-entry 是条目模型校验。
+function invalidEntry(message) {
+  const error = new Error(message);
+  error.kind = 'invalid-entry';
+  return error;
+}
+
 function validateId(id) {
   if (typeof id !== 'string' || !VALID_ID.test(id)) {
-    throw new Error(`非法实例 id ${JSON.stringify(id)}：须以字母数字起首，仅含字母/数字/-/_，最长 64 字符`);
+    throw invalidEntry(`非法实例 id ${JSON.stringify(id)}：须以字母数字起首，仅含字母/数字/-/_，最长 64 字符`);
   }
 }
 
 function validateAbsolute(value, field, label) {
   if (typeof value !== 'string' || !isAbsolute(value)) {
-    throw new Error(`实例 ${label} 的 ${field} 必须是绝对路径，收到 ${JSON.stringify(value)}`);
+    throw invalidEntry(`实例 ${label} 的 ${field} 必须是绝对路径，收到 ${JSON.stringify(value)}`);
   }
 }
 
@@ -52,7 +62,7 @@ function validateAbsolute(value, field, label) {
 function validateStoredEntry(entry, index, out) {
   const label = isRecord(entry) && typeof entry.id === 'string' ? entry.id : `#${index}`;
   if (!isRecord(entry)) {
-    throw new Error(`instances.json 第 ${index + 1} 条登记必须是对象`);
+    throw invalidEntry(`instances.json 第 ${index + 1} 条登记必须是对象`);
   }
   validateId(entry.id);
   validateAbsolute(entry.statePath, 'statePath', label);
@@ -67,18 +77,18 @@ function validateStoredEntry(entry, index, out) {
 
 function validateMappings(mappings, label) {
   if (!Array.isArray(mappings)) {
-    throw new Error(`实例 ${label} 的 pathMappings 必须是数组`);
+    throw invalidEntry(`实例 ${label} 的 pathMappings 必须是数组`);
   }
   const hosts = new Set();
   return mappings.map((entry, index) => {
     if (!isRecord(entry)
       || typeof entry.hostPrefix !== 'string' || !isAbsolute(entry.hostPrefix)
       || typeof entry.localDir !== 'string' || !isAbsolute(entry.localDir)) {
-      throw new Error(`实例 ${label} 的 pathMappings[${index}] 需要绝对路径的 hostPrefix 与 localDir`);
+      throw invalidEntry(`实例 ${label} 的 pathMappings[${index}] 需要绝对路径的 hostPrefix 与 localDir`);
     }
     const normalized = { hostPrefix: resolve(entry.hostPrefix), localDir: resolve(entry.localDir) };
     if (hosts.has(normalized.hostPrefix)) {
-      throw new Error(`实例 ${label} 的 pathMappings 规范化后 hostPrefix 重复：${normalized.hostPrefix}`);
+      throw invalidEntry(`实例 ${label} 的 pathMappings 规范化后 hostPrefix 重复：${normalized.hostPrefix}`);
     }
     hosts.add(normalized.hostPrefix);
     return normalized;

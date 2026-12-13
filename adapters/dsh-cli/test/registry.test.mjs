@@ -221,6 +221,20 @@ test('锁文件存在时 add/remove 抛出含 locked 的错误，注册表原文
   assert.equal(readFileSync(fileOf(dir), 'utf8'), before);
 });
 
+test('新登记输入校验错误携带 invalid-entry 分类供上层分流', (t) => {
+  const dir = tempDir(t);
+  const reg = createRegistry(dir);
+  assert.throws(
+    () => reg.addInstance({ id: 'bad id!', statePath: '/abs/x.json' }),
+    (error) => error && error.kind === 'invalid-entry' && /非法实例 id/.test(error.message),
+  );
+  assert.throws(
+    () => reg.addInstance({ id: 'ok-id', statePath: 'relative.json' }),
+    (error) => error && error.kind === 'invalid-entry',
+  );
+  assert.deepEqual(reg.listInstances(), []);
+});
+
 test('锁冲突错误携带 kind 以便上层分流', (t) => {
   const dir = tempDir(t);
   const reg = createRegistry(dir);

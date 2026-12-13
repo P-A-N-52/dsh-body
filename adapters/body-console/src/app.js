@@ -863,7 +863,9 @@ export function startTui(deps) {
     } else if (screen === 'pages') {
       const rendered = renderPagesScreen(width);
       cursors.pages = rendered.cursorIndex;
-      bodyLines = ['页面（回车打开，e 编辑，n 新建，r 刷新）', ...windowLines(rendered.lines, rendered.cursorIndex + 1, 'pages', height - 6)];
+      // pages 的列表行与 cursorIndex 在窗口切片内一一对应（标题行在切片外、不占索引），
+      // 无编辑器「—— 条目 ——」行内标题那种 +1 偏移——多算一行会让反向回滚时选中行落到窗口上一行。
+      bodyLines = ['页面（回车打开，e 编辑，n 新建，r 刷新）', ...windowLines(rendered.lines, rendered.cursorIndex, 'pages', height - 6)];
     } else if (screen === 'page') {
       const rendered = renderPageView(width);
       // 页面视图无可见光标：cursors.page 即窗口滚动偏移，渲染期夹紧到可滚动范围并直接按
