@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
 import { createBody } from '../gateway/creation.js';
 import { createFieldRegistry } from '../gateway/operations.js';
 import { checkpoint } from '../test-support/harness.mjs';
@@ -918,4 +919,89 @@ test('interoception reads every declared published source with the real io', () 
   const withoutCue = round(undefined, { bloodOxygen: { oxygenDeficit: 0.2 } });
   const withCue = round(10, { bloodOxygen: { oxygenDeficit: 0.2 } });
   assert.equal(withCue.written.libidoMm - withoutCue.written.libidoMm, 10);
+});
+
+test('dsh-7ih.11 (M4): meal-lipids runs with string manifest and rejects object entries missing io.call before creation', async (t) => {
+  const { dir, track } = fixture(t);
+  const lipidManifestPath = real('organs/presets/human-lipid/body-modules.json');
+  const parsedLipid = readManifest(lipidManifestPath);
+  const resolvedScripts = parsedLipid.scripts
+    .map((entry) => fileURLToPath(entry.url))
+    .filter((absPath) => existsSync(absPath));
+  const resolvedStartup = parsedLipid.initializers
+    .map((entry) => fileURLToPath(entry))
+    .filter((absPath) => existsSync(absPath));
+  const rel = (absPath) => relative(dir, absPath);
+  const mealLipidsTarget = real('organs/human-compartments/lipid-circulation/meal-lipids.ts');
+  const replaceMealLipids = (replacement) => resolvedScripts.map((s) => (s === mealLipidsTarget ? replacement : rel(s)));
+
+  const createFromScripts = async (name, scripts) => {
+    const manifestPath = join(dir, `${name}.manifest.json`);
+    const creationPath = join(dir, `${name}.create.json`);
+    const statePath = join(dir, `${name}.state.json`);
+    const spec = {
+      schemaVersion: 1,
+      startupScripts: resolvedStartup.map(rel),
+      scripts,
+    };
+    writeJson(manifestPath, spec);
+    writeJson(creationPath, spec);
+    await createBody({ creationPath, statePath, now: () => 0 });
+    return { manifestPath, statePath };
+  };
+
+  // 1. String entry: creates archive, starts gateway, and advances two ticks cleanly.
+  const valid = await createFromScripts('string', resolvedScripts.map(rel));
+  const gateway = track(startGateway({
+    manifestPath: valid.manifestPath,
+    statePath: valid.statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await gateway.ready;
+  assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+  assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+  assert.equal(gateway.getState().simulatedSeconds, 120);
+
+  // 2. Object entry with { path } only, explicit DI inject, or spoofing inject: { call: ... }:
+  //    all lack top-level io.call and must reject BEFORE creating an archive.
+  const mealRel = rel(mealLipidsTarget);
+  const rejectedConfigs = [
+    ['path-only', { path: mealRel }],
+    ['explicit-inject', { path: mealRel, inject: { storageCapacityG: ['adipose', 'storageCapacityG'] } }],
+    ['spoof-call-alias', { path: mealRel, inject: { call: ['adipose', 'storageCapacityG'] } }],
+  ];
+  for (const [label, entry] of rejectedConfigs) {
+    const statePath = join(dir, `${label}.state.json`);
+    await assert.rejects(
+      createFromScripts(label, replaceMealLipids(entry)),
+      /Body module "lipidCirculation" reads\.functions "call" is not exposed by the io interface/,
+    );
+    assert.equal(existsSync(statePath), false, `${label}: must not write archive on failed assembly`);
+  }
+
+  // 3. Valid DI module declaring reads.functions: ['cap'] with inject: { cap: ['adipose', 'capacityG'] } succeeds on round 1.
+  const diProbePath = join(dir, 'di-probe.mjs');
+  writeFileSync(diProbePath, `
+    export const id = 'diProbe';
+    export const initialState = { seenCapacityG: null };
+    export const fields = { seenCapacityG: { unit: 'g', mode: 'absolute' } };
+    export const reads = { functions: ['cap'] };
+    export function heartbeat(io) {
+      io.write({ seenCapacityG: io.functions.cap() });
+    }
+  `);
+  const diScripts = [...resolvedScripts.map(rel), { path: rel(diProbePath), inject: { cap: ['adipose', 'capacityG'] } }];
+  const diValid = await createFromScripts('di-valid', diScripts);
+  const diGateway = track(startGateway({
+    manifestPath: diValid.manifestPath,
+    statePath: diValid.statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await diGateway.ready;
+  assert.deepEqual(await diGateway.tick(), { ran: true, failed: false });
+  assert.ok(diGateway.getState().parts.diProbe.seenCapacityG > 0);
 });

@@ -185,13 +185,16 @@ async function describeModules() {
   // The declared io functions are checked against the interface actually
   // exposed to each module: read/readPublished/getThermalProfile are common,
   // legacy modules also get call, and injected modules get their aliases.
+  const BUILTIN_IO_FUNCTIONS = new Set(['read', 'readPublished', 'getThermalProfile', 'call']);
   const ioFunctions = new Map([...modules.values()].map(({ description, inject }) => [
     description.id,
     new Set([
       'read',
       'readPublished',
       'getThermalProfile',
-      ...(inject === null ? ['call'] : inject.map(([alias]) => alias)),
+      ...(inject === null
+        ? ['call']
+        : inject.map(([alias]) => alias).filter((alias) => !BUILTIN_IO_FUNCTIONS.has(alias))),
     ]),
   ]));
   const registry = createFieldRegistry(loaded, { ioFunctions });

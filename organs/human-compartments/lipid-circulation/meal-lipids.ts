@@ -24,6 +24,13 @@ export const fields = {
   nefaUptakeG: mass,
   tissueUptakeTotalG: mass,
 };
+export const reads = {
+  fields: [
+    { source: 'adipose.storageFraction', unit: '1' },
+    { source: 'adipose.storedTgG', unit: 'g' },
+  ],
+  functions: ['call'],
+};
 
 type IO = LipidIO<typeof initialState> & {
   call(partId: 'adipose', name: 'storageCapacityG'): unknown;
