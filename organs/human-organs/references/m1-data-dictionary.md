@@ -57,7 +57,7 @@
 | `retrieval_status` | `abstract_read`、`fulltext_read`、`snippet_only`、`pdf_archived`。 |
 | `locator` | 当前取数位置，如 `摘要 Results`、`正文 p.7 图 3`。 |
 | `note_path` | 逐篇笔记路径；只有片段时写 `NA`。 |
-| `use_status` | `development`、`independent`、`exploratory`、`unassigned`。已见结果的不写 `independent`。 |
+| `use_status` | `development`、`independent`、`exploratory`、`unassigned`（初筛/排除条目的历史兼容取值：`candidate`、`excluded`）。已见结果的不写 `independent`。 |
 | `blinding` | `results_seen`、`methods_seen`、`unopened`。 |
 | `screened_on` | 初筛日期，ISO 格式。 |
 | `screening_note` | 纳入/排除理由，一句话。 |
