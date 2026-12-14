@@ -243,3 +243,79 @@ test('incretin switch ON vs OFF preserves identical fasting baseline over 180 mi
   assert.deepEqual(restarted.arms.incretinOff.timeSeries, continuous.arms.incretinOff.timeSeries);
   assert.deepEqual(restarted.arms.incretinOn.timeSeries, continuous.arms.incretinOn.timeSeries);
 });
+
+test('dsh-ny2: M6 verifier expands catalog preset scenarios and consumes startTime/timezone instead of running zero-carb fasting', async () => {
+  const breakfastPath = join(repoRoot, 'scenarios', 'breakfast-regular-milk.json');
+  const res = await runM6Comparison({ scenarioPath: breakfastPath, durationMin: 180 });
+  const { control, lowResponse } = res.arms;
+  assert.ok(control.summary.glucose.peakMgDl > 100, `expected postprandial glucose rise, got ${control.summary.glucose.peakMgDl}`);
+  assert.ok(control.summary.glucose.iAuc0to180MgMinDl > 1000);
+  assert.ok(control.summary.insulin.peakPmolL > 90);
+  assert.ok(lowResponse.summary.glucose.peakMgDl > control.summary.glucose.peakMgDl);
+  assert.ok(control.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+  assert.ok(lowResponse.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
+});
+
+test('dsh-ny2: M6 verifier rejects out-of-window atMin and unsupported semantic top-level/observe keys', async (t) => {
+  const dir = makeTempDir(t);
+  const writeScenario = (name, data) => {
+    const p = join(dir, name);
+    writeFileSync(p, JSON.stringify(data));
+    return p;
+  };
+
+  for (const [label, data] of [
+    ['out-of-window-atMin', {
+      id: 'bad-win',
+      protocol: { actions: [{ atMin: 10, type: 'eat', volumeMl: 200, energyKcal: 200, carbohydrateG: 30, mealKind: 'solid' }] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['negative-atMin', {
+      id: 'bad-neg',
+      protocol: { actions: [{ atMin: -1, type: 'eat', volumeMl: 200, energyKcal: 200, carbohydrateG: 30, mealKind: 'solid' }] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['baseline', {
+      id: 'bad-baseline',
+      baseline: { 'glucose.concentrationMgDl': 110 },
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['profile', {
+      id: 'bad-profile',
+      profile: { weightKg: 60 },
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['parameters', {
+      id: 'bad-parameters',
+      parameters: { 'glucose.baselineConcentrationMgDl': 95 },
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['postMealMin', {
+      id: 'bad-postmeal',
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10], postMealMin: [10] },
+    }],
+    ['unknown-key', {
+      id: 'bad-unknown',
+      foo: 123,
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10] },
+    }],
+    ['naive-start-time', {
+      id: 'bad-naive-clock',
+      startTime: '2026-12-08T08:00:00',
+      protocol: { actions: [] },
+      observe: { atMin: [0, 10] },
+    }],
+  ]) {
+    const sPath = writeScenario(`${label}.json`, data);
+    await assert.rejects(
+      () => runM6Comparison({ scenarioPath: sPath, durationMin: 10 }),
+      Error,
+      `expected rejection for ${label}`,
+    );
+  }
+});

@@ -6,8 +6,8 @@ import { heartbeatSeconds, readManifest } from '../gateway/config.js';
 import { applyHeartbeatResult, createFieldRegistry } from '../gateway/operations.js';
 import { createBodyRunner } from '../gateway/runner.js';
 import { isPlainObject as isRecord } from '../json-safe.js';
-import { resolveCatalogIntake } from '../lib/food-catalog.js';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
+import { buildScenarioActionsByMinute } from './scenario-actions.mjs';
 
 const defaultScenarioUrl = new URL('../scenarios/m1-water-240.json', import.meta.url);
 const defaultManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
@@ -140,7 +140,7 @@ function parseTimezoneInput(raw) {
   return { kind: 'iana', timeZone: trimmed, label: trimmed };
 }
 
-function parseStartTimeAndTimezone(rawStartTime, rawTimezone, profileTimezoneOffsetMin) {
+export function parseStartTimeAndTimezone(rawStartTime, rawTimezone, profileTimezoneOffsetMin) {
   const tzSpec = parseTimezoneInput(rawTimezone);
   const hasExplicitStartTime = rawStartTime !== undefined && rawStartTime !== null;
 
@@ -286,6 +286,14 @@ function readRequiredFlagValue(argv, index, flagName) {
   return argv[index + 1];
 }
 
+function parseSignalList(raw) {
+  const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (list.length === 0) {
+    throw new Error('--signals requires at least one non-empty signal');
+  }
+  return list;
+}
+
 export function parseArgs(argv) {
   let useManifest = false;
   let manifestArg = null;
@@ -318,15 +326,13 @@ export function parseArgs(argv) {
       manifestArg = value || null;
       continue;
     }
-    if (arg === '--signals' && argv[i + 1] !== undefined) {
-      extraSignals.push(...argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean));
+    if (arg === '--signals') {
+      extraSignals.push(...parseSignalList(readRequiredFlagValue(argv, i, '--signals')));
       i += 1;
       continue;
     }
     if (arg.startsWith('--signals=')) {
-      extraSignals.push(
-        ...arg.slice('--signals='.length).split(',').map((s) => s.trim()).filter(Boolean),
-      );
+      extraSignals.push(...parseSignalList(arg.slice('--signals='.length)));
       continue;
     }
     if (arg === '--start-time') {
@@ -384,44 +390,103 @@ export function parseArgs(argv) {
   };
 }
 
-function applyBaseline(parts, baseline) {
-  for (const [path, value] of Object.entries(baseline ?? {})) {
-    const [partId, field] = path.split('.');
+function buildDeclaredFieldsMap(modules) {
+  const declared = new Map();
+  for (const mod of modules) {
+    declared.set(
+      mod.id,
+      new Set([
+        ...Object.keys(mod.fields ?? {}),
+        ...Object.keys(mod.initialState ?? {}),
+      ]),
+    );
+  }
+  return declared;
+}
+
+function splitTwoPartRef(ref, contextLabel) {
+  if (typeof ref !== 'string') {
+    throw new Error(`${contextLabel} "${String(ref)}" must be a "partId.field" string`);
+  }
+  const segments = ref.split('.');
+  if (segments.length !== 2 || !segments[0] || !segments[1]) {
+    throw new Error(`${contextLabel} "${ref}" must be a two-part "partId.field" reference`);
+  }
+  return segments;
+}
+
+function applyBaseline(parts, baseline, declaredFieldsByPart) {
+  if (baseline === undefined || baseline === null) return;
+  if (!isRecord(baseline)) {
+    throw new Error('scenario.baseline must be a plain object');
+  }
+  for (const [path, value] of Object.entries(baseline)) {
+    const [partId, field] = splitTwoPartRef(path, 'scenario.baseline key');
+    const fields = declaredFieldsByPart.get(partId);
+    if (!fields) {
+      throw new Error(`scenario.baseline key "${path}" references unloaded part "${partId}"`);
+    }
+    if (!fields.has(field)) {
+      throw new Error(`scenario.baseline key "${path}" references undeclared field "${field}" on "${partId}"`);
+    }
+    if (value === undefined) {
+      throw new Error(`scenario.baseline key "${path}" must not be undefined`);
+    }
     parts[partId] ??= {};
     parts[partId][field] = value;
   }
 }
 
-function expandScenarioAction(action) {
-  const hasPreset = action.presetId !== undefined || action.mealId !== undefined || action.foodId !== undefined;
-  if (!hasPreset) return [action];
-  const resolved = resolveCatalogIntake({
-    type: action.type,
-    presetId: action.presetId ?? action.mealId ?? action.foodId,
-    portionScale: action.portionScale,
-    foodScale: action.foodScale,
-    drinkScale: action.drinkScale,
-    ...(Object.hasOwn(action, 'drinkId') ? { drinkId: action.drinkId } : {}),
-    durationMin: action.durationMin,
-  });
-  if (resolved.status !== 'hit') {
-    throw new Error(
-      `Failed to resolve scenario preset action at atMin=${action.atMin}: ${resolved.error ?? resolved.reason}`,
-    );
+function resolveAndValidateSignals(scenarioSignals, defaultSignals, extraSignals, declaredFieldsByPart, { mode }) {
+  if (scenarioSignals !== undefined && !Array.isArray(scenarioSignals)) {
+    throw new Error('scenario.observe.signals must be an array');
   }
-  return resolved.actions.map((item) => ({ atMin: action.atMin, ...item }));
-}
+  const merged = [];
+  const pushUnique = (sig) => {
+    if (!merged.includes(sig)) merged.push(sig);
+  };
+  for (const sig of scenarioSignals ?? []) pushUnique(sig);
+  for (const sig of defaultSignals) {
+    const [partId] = splitTwoPartRef(sig, 'default signal');
+    if (declaredFieldsByPart.has(partId)) pushUnique(sig);
+  }
+  for (const sig of extraSignals) pushUnique(sig);
 
-function buildActionsByMinute(actions) {
-  const actionsByMinute = new Map();
-  for (const rawAction of actions ?? []) {
-    for (const action of expandScenarioAction(rawAction)) {
-      const bucket = actionsByMinute.get(action.atMin) ?? [];
-      bucket.push(action);
-      actionsByMinute.set(action.atMin, bucket);
+  for (const sig of merged) {
+    const [partId, field] = splitTwoPartRef(sig, 'observe signal');
+    const fields = declaredFieldsByPart.get(partId);
+    if (!fields) {
+      const hint = mode === 'legacy'
+        ? ' (legacy mode only loads the 5-module subset; use --manifest to load full body modules)'
+        : '';
+      throw new Error(`Signal "${sig}" references unloaded part "${partId}"${hint}`);
+    }
+    if (!fields.has(field)) {
+      throw new Error(`Signal "${sig}" references undeclared field "${field}" on "${partId}"`);
     }
   }
-  return actionsByMinute;
+  return merged;
+}
+
+function collectObservationMinutes(observe) {
+  if (!isRecord(observe)) {
+    throw new Error('scenario.observe must be a plain object');
+  }
+  const minutes = new Set();
+  for (const key of ['atMin', 'postMealMin']) {
+    const rawList = observe[key];
+    if (rawList === undefined) continue;
+    if (!Array.isArray(rawList)) {
+      throw new Error(`scenario.observe.${key} must be an array`);
+    }
+    for (const entry of rawList) {
+      if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0) {
+        throw new Error(`scenario.observe.${key} entries must be non-negative integers, got ${String(entry)}`);
+      }
+      minutes.add(entry);
+    }
+  }
+  return minutes;
 }
 
 function formatReplayConfig(options) {
@@ -435,7 +500,7 @@ function formatReplayConfig(options) {
   };
 }
 
-async function runLegacyReplay(scenario, replayOptions) {
+async function runLegacyReplay(scenario, { extraSignals = [] } = {}, replayOptions) {
   if (replayOptions.profile !== null || replayOptions.parameters !== null) {
     setWorkerParameterConfig({
       profile: replayOptions.profile,
@@ -451,23 +516,28 @@ async function runLegacyReplay(scenario, replayOptions) {
     import('../organs/human-organs/brain/interoception.ts'),
   ]);
 
+  const declaredFieldsByPart = buildDeclaredFieldsMap(legacyModules);
   const parts = {};
   for (const module of legacyModules) {
     parts[module.id] = structuredClone(module.initialState);
   }
-  applyBaseline(parts, scenario.baseline);
+  applyBaseline(parts, scenario.baseline, declaredFieldsByPart);
 
-  const observationMinutes = new Set([
-    ...(scenario.observe.atMin ?? []),
-    ...(scenario.observe.postMealMin ?? []),
-  ]);
+  const observationMinutes = collectObservationMinutes(scenario.observe);
+  const signals = resolveAndValidateSignals(
+    scenario.observe.signals,
+    [],
+    extraSignals,
+    declaredFieldsByPart,
+    { mode: 'legacy' },
+  );
   const maxRound = Math.max(0, ...observationMinutes);
-  const actionsByMinute = buildActionsByMinute(scenario.protocol.actions);
+  const actionsByMinute = buildScenarioActionsByMinute(scenario.protocol?.actions, { maxRound });
 
   const observations = [];
   function observe(simMin) {
     const entry = { simMin };
-    for (const signal of scenario.observe.signals) {
+    for (const signal of signals) {
       const [partId, field] = signal.split('.');
       entry[signal] = parts[partId]?.[field] ?? null;
     }
@@ -524,26 +594,21 @@ async function runManifestReplay(scenario, { manifestArg, extraSignals }, replay
       : { nsfw: null };
     const modules = await runner.describe(describeConfig);
     const registry = createFieldRegistry(modules);
+    const declaredFieldsByPart = buildDeclaredFieldsMap(modules);
     const parts = Object.fromEntries(modules.map(({ id, initialState }) => [id, initialState]));
-    applyBaseline(parts, scenario.baseline);
+    applyBaseline(parts, scenario.baseline, declaredFieldsByPart);
 
-    const signals = [...scenario.observe.signals];
-    for (const defaultSignal of ['bodyFluid.waterVolumeMl', 'thermoregulation.coreTemperatureC']) {
-      const [partId] = defaultSignal.split('.');
-      if (registry.has(partId) && !signals.includes(defaultSignal)) {
-        signals.push(defaultSignal);
-      }
-    }
-    for (const signal of extraSignals) {
-      if (!signals.includes(signal)) signals.push(signal);
-    }
+    const observationMinutes = collectObservationMinutes(scenario.observe);
+    const signals = resolveAndValidateSignals(
+      scenario.observe.signals,
+      ['bodyFluid.waterVolumeMl', 'thermoregulation.coreTemperatureC'],
+      extraSignals,
+      declaredFieldsByPart,
+      { mode: 'manifest' },
+    );
 
-    const observationMinutes = new Set([
-      ...(scenario.observe.atMin ?? []),
-      ...(scenario.observe.postMealMin ?? []),
-    ]);
     const maxRound = Math.max(0, ...observationMinutes);
-    const actionsByMinute = buildActionsByMinute(scenario.protocol.actions);
+    const actionsByMinute = buildScenarioActionsByMinute(scenario.protocol?.actions, { maxRound });
 
     const observations = [];
     const notifications = [];
@@ -602,7 +667,7 @@ if (isMain) {
   const replayOptions = resolveReplayOptions(scenario, args);
   const result = args.useManifest
     ? await runManifestReplay(scenario, args, replayOptions)
-    : await runLegacyReplay(scenario, replayOptions);
+    : await runLegacyReplay(scenario, args, replayOptions);
 
   process.stdout.write(JSON.stringify(result, null, 2));
 }

@@ -286,3 +286,137 @@ test('manifest replay consumes m6-standard-meal-75g.json across all 15 timestamp
     }
   }
 });
+
+test('dsh-ny2: replay rejects out-of-window atMin, invalid baseline keys, and bad --signals flags in both modes', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const writeScenario = (name, scenario) => {
+    const p = join(dir, name);
+    writeFileSync(p, JSON.stringify(scenario));
+    return p;
+  };
+  const runReplay = (args) => execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', ...args],
+    { cwd: root, encoding: 'utf8', stdio: 'pipe' },
+  );
+
+  // 1. Out-of-window / invalid atMin rejected in both legacy and manifest modes
+  for (const badAtMin of [-1, 10, 15, 1.5]) {
+    const sPath = writeScenario(`bad-atmin-${String(badAtMin)}.json`, {
+      id: 'bad-atmin',
+      protocol: { actions: [{ atMin: badAtMin, type: 'drink', volumeMl: 100 }] },
+      observe: { atMin: [5, 10], signals: ['stomach.volumeMl'] },
+    });
+    assert.throws(() => runReplay([sPath]), /atMin|integer/i, `legacy atMin=${badAtMin}`);
+    assert.throws(() => runReplay(['--manifest', sPath]), /atMin|integer/i, `manifest atMin=${badAtMin}`);
+  }
+
+  // 2. applyBaseline rejects 3-segment paths, 1-segment paths, unloaded parts, undeclared fields, and non-object baseline
+  for (const [label, baseline] of [
+    ['three-part', { 'climate.bed.inBed': true }],
+    ['one-part', { stomach: 1 }],
+    ['empty-segment', { '.volumeMl': 1 }],
+    ['unknown-part', { nonexistentPart: { a: 1 } }],
+    ['unknown-part-ref', { 'nonexistentPart.field': 1 }],
+    ['undeclared-field', { 'stomach.madeUpField': 10 }],
+    ['non-object', ['stomach.volumeMl']],
+  ]) {
+    const sPath = writeScenario(`bad-baseline-${label}.json`, {
+      id: `bad-baseline-${label}`,
+      baseline,
+      protocol: { actions: [] },
+      observe: { atMin: [1], signals: ['stomach.volumeMl'] },
+    });
+    assert.throws(() => runReplay(['--manifest', sPath]), /baseline/i, `manifest baseline=${label}`);
+  }
+  const legacyBadBaseline = writeScenario('legacy-bad-baseline.json', {
+    id: 'legacy-bad-baseline',
+    baseline: { 'glucose.concentrationMgDl': 90 },
+    protocol: { actions: [] },
+    observe: { atMin: [1], signals: ['stomach.volumeMl'] },
+  });
+  assert.throws(() => runReplay([legacyBadBaseline]), /unloaded part "glucose"/i);
+
+  // 3. --signals flag validation & legacy support
+  assert.throws(() => runReplay(['--signals']), /requires a value/i);
+  assert.throws(() => runReplay(['--signals=', 'scenarios/m1-water-240.json']), /at least one/i);
+  assert.throws(
+    () => runReplay(['--signals', 'glucose.concentrationMgDl', 'scenarios/m1-water-240.json']),
+    /--manifest/i,
+  );
+  assert.throws(
+    () => runReplay(['--manifest', '--signals', 'stomach.noSuchField', 'scenarios/m1-water-240.json']),
+    /undeclared field "noSuchField"/i,
+  );
+
+  const legacyWithSignals = JSON.parse(
+    runReplay(['--signals', 'stomachGhrelin.relativeConcentration,interoception.hunger', 'scenarios/m1-water-240.json']),
+  );
+  assert.equal(typeof legacyWithSignals.observations[0]['stomachGhrelin.relativeConcentration'], 'number');
+  assert.equal(legacyWithSignals.observations[0]['interoception.hunger'], 50);
+
+  const manifestWithSignals = JSON.parse(
+    runReplay(['--manifest', '--signals', 'sleep.sleepPressureMm', 'scenarios/m1-water-240.json']),
+  );
+  assert.equal(typeof manifestWithSignals.observations[0]['sleep.sleepPressureMm'], 'number');
+});
+
+test('dsh-ny2: replay expands items/description deterministically, validates direct intake, passes through non-intake, and rejects silent drops', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const writeScenario = (name, scenario) => {
+    const p = join(dir, name);
+    writeFileSync(p, JSON.stringify(scenario));
+    return p;
+  };
+  const runManifest = (sPath) => JSON.parse(execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', '--manifest', sPath],
+    { cwd: root, encoding: 'utf8', stdio: 'pipe' },
+  ));
+
+  // Valid items[] & deterministic description combo expansion + non-intake passthrough
+  const comboPath = writeScenario('combo-and-env.json', {
+    id: 'combo-and-env',
+    protocol: {
+      actions: [
+        { atMin: 0, type: 'set_environment', op: 'set_exposure', environment: 'outdoor_sheltered', customNote: 'ok' },
+        { atMin: 0, type: 'eat', items: [{ presetId: 'steamed_rice_bowl_150g' }, { presetId: 'whole_milk_250ml' }] },
+        { atMin: 2, type: 'eat', description: '吃了二两面加一个水煮蛋配一杯豆浆' },
+      ],
+    },
+    observe: {
+      atMin: [5, 15],
+      signals: ['stomach.carbohydrateG', 'smallIntestine.lactoseG', 'climate.exposure'],
+    },
+  });
+  const comboRes = runManifest(comboPath);
+  const atFive = comboRes.observations.find((o) => o.simMin === 5);
+  const atFifteen = comboRes.observations.find((o) => o.simMin === 15);
+  assert.ok(atFive['stomach.carbohydrateG'] > 40);
+  assert.ok(atFifteen['stomach.carbohydrateG'] > 100);
+  assert.ok(atFive['smallIntestine.lactoseG'] > 0);
+  assert.equal(atFive['climate.exposure']?.environment, 'outdoor_sheltered');
+
+  // Silent-swallow failure cases
+  const badActions = [
+    ['orphan-modifier', { atMin: 0, type: 'eat', portionScale: 1.5 }],
+    ['conflicting-override', { atMin: 0, type: 'eat', presetId: 'steamed_rice_bowl_150g', energyKcal: 999 }],
+    ['unknown-catalog-key', { atMin: 0, type: 'eat', presetId: 'steamed_rice_bowl_150g', scale: 2 }],
+    ['non-intake-with-preset', { atMin: 0, type: 'exercise', intensity: 0.5, durationMin: 10, presetId: 'steamed_rice_bowl_150g' }],
+    ['unknown-description', { atMin: 0, type: 'eat', description: '一碗看不见的红烧肉' }],
+    ['bad-direct-eat', { atMin: 0, type: 'eat', volumeMl: 0, energyKcal: 100, mealKind: 'solid' }],
+    ['unknown-direct-key', { atMin: 0, type: 'eat', volumeMl: 200, energyKcal: 100, carbG: 20, mealKind: 'solid' }],
+  ];
+  for (const [label, action] of badActions) {
+    const sPath = writeScenario(`bad-act-${label}.json`, {
+      id: `bad-act-${label}`,
+      protocol: { actions: [action] },
+      observe: { atMin: [5], signals: ['stomach.volumeMl'] },
+    });
+    assert.throws(() => runManifest(sPath), Error, `expected rejection for ${label}`);
+  }
+});

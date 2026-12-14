@@ -5,7 +5,10 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { createBody } from '../gateway/creation.js';
+import { isPlainObject as isRecord } from '../json-safe.js';
 import { heartbeat as produceRenalGlucose } from '../organs/human-organs/kidney/gluconeogenesis.ts';
+import { parseStartTimeAndTimezone } from './replay.mjs';
+import { buildScenarioActionsByMinute } from './scenario-actions.mjs';
 
 export const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 export const defaultScenarioPath = join(repoRoot, 'scenarios', 'm6-standard-meal-75g.json');
@@ -26,7 +29,7 @@ export function loadScenario(scenarioPath = defaultScenarioPath) {
   return JSON.parse(readFileSync(scenarioPath, 'utf8'));
 }
 
-export function buildControlCreationSpec(targetDir, parameterOverrides = {}) {
+export function buildControlCreationSpec(targetDir, parameterOverrides = {}, timezoneOffsetMin = null) {
   const manifest = JSON.parse(readFileSync(join(repoRoot, 'body-modules.json'), 'utf8'));
   const toCreationPath = (entry) => relative(targetDir, resolve(repoRoot, entry));
   return {
@@ -37,11 +40,100 @@ export function buildControlCreationSpec(targetDir, parameterOverrides = {}) {
         ? toCreationPath(entry)
         : { ...entry, path: toCreationPath(entry.path) }
     )),
-    profile: { weightKg: 75, heightCm: 170 },
+    profile: {
+      weightKg: 75,
+      heightCm: 170,
+      ...(timezoneOffsetMin !== null ? { timezoneOffsetMin } : {}),
+    },
     parameters: { ...parameterOverrides },
     catchUpMinutes: manifest.catchUpMinutes ?? 720,
     scriptTimeoutMs: manifest.scriptTimeoutMs ?? 10_000,
   };
+}
+
+const M6_ALLOWED_SCENARIO_KEYS = new Set([
+  'id',
+  'protocol',
+  'observe',
+  'source',
+  'note',
+  'expected',
+  'startTime',
+  'timezone',
+]);
+const M6_UNSUPPORTED_SEMANTIC_KEYS = new Set(['baseline', 'profile', 'parameters']);
+const M6_ALLOWED_OBSERVE_KEYS = new Set(['atMin', 'signals']);
+
+function validateM6Scenario(scenario) {
+  if (!isRecord(scenario)) {
+    throw new Error('M6 scenario must be a plain JSON object');
+  }
+  if (typeof scenario.id !== 'string' || !scenario.id.trim()) {
+    throw new Error('M6 scenario requires a non-empty string id');
+  }
+  for (const key of Object.keys(scenario)) {
+    if (M6_UNSUPPORTED_SEMANTIC_KEYS.has(key)) {
+      throw new Error(
+        `M6 verifier does not support scenario.${key} (controlled comparison arms fix creation profile/parameters/baseline); use tools/replay.mjs instead`,
+      );
+    }
+    if (!M6_ALLOWED_SCENARIO_KEYS.has(key)) {
+      throw new Error(`Unsupported top-level key "${key}" in M6 scenario "${scenario.id}"`);
+    }
+  }
+  if (!isRecord(scenario.protocol)) {
+    throw new Error(`M6 scenario "${scenario.id}" requires a protocol object`);
+  }
+  if (!isRecord(scenario.observe)) {
+    throw new Error(`M6 scenario "${scenario.id}" requires an observe object`);
+  }
+  for (const key of Object.keys(scenario.observe)) {
+    if (key === 'postMealMin') {
+      throw new Error(
+        `M6 verifier does not support scenario.observe.postMealMin in "${scenario.id}"; use scenario.observe.atMin`,
+      );
+    }
+    if (!M6_ALLOWED_OBSERVE_KEYS.has(key)) {
+      throw new Error(`Unsupported key "observe.${key}" in M6 scenario "${scenario.id}"`);
+    }
+  }
+  if (!Array.isArray(scenario.observe.atMin)) {
+    throw new Error(`M6 scenario "${scenario.id}" requires observe.atMin array`);
+  }
+  for (const minute of scenario.observe.atMin) {
+    if (typeof minute !== 'number' || !Number.isInteger(minute) || minute < 0) {
+      throw new Error(`M6 scenario "${scenario.id}" observe.atMin entries must be non-negative integers`);
+    }
+  }
+  if (scenario.startTime !== undefined || scenario.timezone !== undefined) {
+    return parseStartTimeAndTimezone(scenario.startTime, scenario.timezone, undefined);
+  }
+  return null;
+}
+
+function buildLowResponseCreationSpecWithTimezone(sourceCreationPath, targetDir, timezoneOffsetMin) {
+  if (timezoneOffsetMin === null || timezoneOffsetMin === undefined) {
+    return sourceCreationPath;
+  }
+  const sourceDir = dirname(resolve(sourceCreationPath));
+  const raw = JSON.parse(readFileSync(sourceCreationPath, 'utf8'));
+  const toTargetRelative = (entry) => relative(targetDir, resolve(sourceDir, entry));
+  const patched = {
+    ...raw,
+    startupScripts: (raw.startupScripts ?? []).map(toTargetRelative),
+    scripts: (raw.scripts ?? []).map((entry) => (
+      typeof entry === 'string'
+        ? toTargetRelative(entry)
+        : { ...entry, path: toTargetRelative(entry.path) }
+    )),
+    profile: {
+      ...(isRecord(raw.profile) ? raw.profile : {}),
+      timezoneOffsetMin,
+    },
+  };
+  const patchedPath = join(targetDir, 'low-response.body-create.json');
+  writeFileSync(patchedPath, JSON.stringify(patched, null, 2));
+  return patchedPath;
 }
 
 function sumMuscleRegionField(parts, field) {
@@ -200,14 +292,10 @@ async function runSingleArm({
     const baselineGlucoseMgDl = initial.glucose.concentrationMgDl;
     const baselineInsulinPmolL = initial.pancreasEndocrine.insulinPmolL;
 
-    const actions = scenario.protocol?.actions ?? [];
-    const actionsByMinute = new Map();
-    for (let i = 0; i < actions.length; i += 1) {
-      const action = actions[i];
-      const bucket = actionsByMinute.get(action.atMin) ?? [];
-      bucket.push({ id: `${scenario.id}-act-${i + 1}`, ...action });
-      actionsByMinute.set(action.atMin, bucket);
-    }
+    const actionsByMinute = buildScenarioActionsByMinute(scenario.protocol?.actions, {
+      maxRound: totalMinutes,
+      assignIdPrefix: scenario.id,
+    });
 
     const observeSet = new Set(scenario.observe?.atMin ?? []);
     const totals = {
@@ -532,8 +620,19 @@ export async function runM6Comparison({
   const workDir = mkdtempSync(join(scratchBase, 'm6-compare.'));
   try {
     const scenario = loadScenario(scenarioPath);
+    const clock = validateM6Scenario(scenario);
+    const effectiveNowMs = clock?.hasExplicitStartTime ? clock.startWallTimeMs : nowMs;
+    const timezoneOffsetMin = clock?.timezoneOffsetMin ?? null;
     const controlCreationPath = join(workDir, 'control.body-create.json');
-    writeFileSync(controlCreationPath, JSON.stringify(buildControlCreationSpec(workDir), null, 2));
+    writeFileSync(
+      controlCreationPath,
+      JSON.stringify(buildControlCreationSpec(workDir, {}, timezoneOffsetMin), null, 2),
+    );
+    const effectiveLowCreationPath = buildLowResponseCreationSpecWithTimezone(
+      lowResponseCreationPath,
+      workDir,
+      timezoneOffsetMin,
+    );
 
     const controlArm = await runSingleArm({
       name: 'control',
@@ -541,16 +640,16 @@ export async function runM6Comparison({
       statePath: join(workDir, 'control', 'body-state.json'),
       scenario,
       totalMinutes: durationMin,
-      nowMs,
+      nowMs: effectiveNowMs,
       restartAtMinute,
     });
     const lowArm = await runSingleArm({
       name: 'lowResponse',
-      creationPath: lowResponseCreationPath,
+      creationPath: effectiveLowCreationPath,
       statePath: join(workDir, 'low-response', 'body-state.json'),
       scenario,
       totalMinutes: durationMin,
-      nowMs,
+      nowMs: effectiveNowMs,
       restartAtMinute,
     });
 
@@ -673,13 +772,23 @@ export async function runM6IncretinSwitchComparison({
   const workDir = mkdtempSync(join(scratchBase, 'm6-incretin-switch.'));
   try {
     const scenario = loadScenario(scenarioPath);
+    const clock = validateM6Scenario(scenario);
+    const effectiveNowMs = clock?.hasExplicitStartTime ? clock.startWallTimeMs : nowMs;
+    const timezoneOffsetMin = clock?.timezoneOffsetMin ?? null;
     const offCreationPath = join(workDir, 'incretin-off.body-create.json');
     const onCreationPath = join(workDir, 'incretin-on.body-create.json');
     writeFileSync(
       offCreationPath,
-      JSON.stringify(buildControlCreationSpec(workDir, { 'pancreasEndocrine.insulin.incretinGain': 0 }), null, 2),
+      JSON.stringify(
+        buildControlCreationSpec(workDir, { 'pancreasEndocrine.insulin.incretinGain': 0 }, timezoneOffsetMin),
+        null,
+        2,
+      ),
     );
-    writeFileSync(onCreationPath, JSON.stringify(buildControlCreationSpec(workDir), null, 2));
+    writeFileSync(
+      onCreationPath,
+      JSON.stringify(buildControlCreationSpec(workDir, {}, timezoneOffsetMin), null, 2),
+    );
 
     const offArm = await runSingleArm({
       name: 'incretinOff',
@@ -687,7 +796,7 @@ export async function runM6IncretinSwitchComparison({
       statePath: join(workDir, 'incretin-off', 'body-state.json'),
       scenario,
       totalMinutes: durationMin,
-      nowMs,
+      nowMs: effectiveNowMs,
       restartAtMinute,
     });
     const onArm = await runSingleArm({
@@ -696,7 +805,7 @@ export async function runM6IncretinSwitchComparison({
       statePath: join(workDir, 'incretin-on', 'body-state.json'),
       scenario,
       totalMinutes: durationMin,
-      nowMs,
+      nowMs: effectiveNowMs,
       restartAtMinute,
     });
 
@@ -747,7 +856,10 @@ function parseCliArgs(argv) {
   let outPath = null;
   let mode = 'insulin-response';
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--out' && argv[i + 1]) {
+    if (argv[i] === '--out') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('-')) {
+        throw new Error('--out requires a file path');
+      }
       outPath = resolve(argv[i + 1]);
       i += 1;
     } else if (argv[i] === '--incretin-switch') {
