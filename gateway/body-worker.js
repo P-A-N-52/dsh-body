@@ -263,14 +263,17 @@ async function heartbeat({
   publishedParts = {},
 }) {
   await describeModules();
-  freezeJson(snapshot);
+  const mountedParts = Object.fromEntries(
+    Object.entries(snapshot.parts).filter(([partId]) => modules.has(partId)),
+  );
+  const mountedSnapshot = freezeJson({ ...snapshot, parts: mountedParts });
   freezeJson(actions);
   freezeJson(cues);
   freezeJson(publishedParts);
 
   function read(id) {
-    if (id === undefined) return snapshot;
-    return Object.hasOwn(snapshot.parts, id) ? snapshot.parts[id] : undefined;
+    if (id === undefined) return mountedSnapshot;
+    return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
   }
 
   const contexts = new Map();
@@ -303,7 +306,7 @@ async function heartbeat({
     }
     const functions = Object.create(null);
     for (const [alias, path] of inject) {
-      const value = readStatePath(snapshot.parts, path);
+      const value = readStatePath(mountedParts, path);
       functions[alias] = () => value;
     }
     contexts.set(id, Object.freeze({ ...common, functions: Object.freeze(functions) }));
@@ -347,7 +350,7 @@ async function heartbeat({
       if (advance != null) {
         await advance(Object.freeze({ ...contexts.get(id), write, notify, add, transfer }));
       } else {
-        write(await step(snapshot, dt, actions));
+        write(await step(mountedSnapshot, dt, actions));
       }
       if (part !== undefined) updates.push([id, part]);
     });

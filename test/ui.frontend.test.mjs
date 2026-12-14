@@ -595,6 +595,24 @@ test('Spec 1: body-map degrades to non-human trait matrix, skips interoception/b
   assert.ok(frozenPart);
   assert.equal(frozenPart.frozen, true);
 
+  // Retired parts from overview.retiredParts render real field values rather than null
+  const activeOnlyState = {
+    simulatedSeconds: 120,
+    parts: {
+      interoception: state.parts.interoception,
+      brainNotify: state.parts.brainNotify,
+      dragonWings: state.parts.dragonWings,
+    },
+  };
+  const retiredCatalog = buildPartsCatalog(schema, activeOnlyState, timeline, {
+    includeFrozen: true,
+    retiredParts: { legacyTail: { tempC: 39.2 } },
+  });
+  const retiredPart = retiredCatalog.find((p) => p.id === 'legacyTail');
+  assert.ok(retiredPart);
+  assert.equal(retiredPart.frozen, true);
+  assert.equal(retiredPart.fields.find((f) => f.name === 'tempC')?.value, 39.2);
+
   // Field role layering
   assert.equal(inferFieldRole('dragonWings', 'stamina', schema.modules[2].fields.stamina), 'stock');
   assert.equal(inferFieldRole('dragonWings', 'fatigueRate', schema.modules[2].fields.fatigueRate), 'flux');

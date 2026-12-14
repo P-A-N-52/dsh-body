@@ -11,6 +11,16 @@ export { id, actionTypes, initialState, fields, heartbeat } from ${JSON.stringif
 `;
 }
 
+function interoceptionStubSource() {
+  return `
+export const id = 'interoception';
+export const actionTypes = [];
+export const initialState = { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 0 };
+export const fields = {};
+export function heartbeat() {}
+`;
+}
+
 test('a v1 checkpoint migrates to v2 without losing a pending action', async (t) => {
   const seed = {
     wallTimeMs: Date.now(),
@@ -169,7 +179,10 @@ test('catch-up does not spend the online notification chance or backoff step', a
     },
   });
   const app = await launch(t, {
-    modules: { 'brain-notify.mjs': brainNotifySource() },
+    modules: {
+      'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
+    },
     seed,
     catchUpMinutes: 3,
     heartbeatIntervalMs: interval,

@@ -5,7 +5,7 @@ import { createManagedBodyRegistry } from '../gateway/body-admin.js';
 import { isPlainObject } from '../json-safe.js';
 import { resolveBodySpecs } from '../multibody.js';
 import { createNotificationPump } from '../notifications.js';
-import { createBodyTools, formatBodyFeelingsContext, isWardrobeQuery } from '../tools.js';
+import { createBodyTools, formatBodyFeelingsContext, isWardrobeQuery, readRetiredPartIds } from '../tools.js';
 import { createOpenClawActionTranslator } from './translator.js';
 
 const DEFAULT_NOTIFICATION_INTERVAL_MS = 1000;
@@ -536,6 +536,7 @@ export function createOpenClawBodyPlugin({
                 nsfwLactation: scopedNsfwLactation,
                 dormant: false,
                 active: true,
+                retiredPartIds: readRetiredPartIds(scoped),
               });
               if (base) dynamicParts.push(base);
               if (scopedNsfwSexual) dynamicParts.push(NSFW_SEXUAL_CONTEXT_NOTICE);

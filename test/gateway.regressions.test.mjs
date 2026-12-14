@@ -19,6 +19,16 @@ export { id, actionTypes, initialState, fields, heartbeat } from ${JSON.stringif
 `;
 }
 
+function interoceptionStubSource() {
+  return `
+export const id = 'interoception';
+export const actionTypes = [];
+export const initialState = { hunger: 0, fullness: 0, thirst: 0, urinaryUrgency: 0 };
+export const fields = {};
+export function heartbeat() {}
+`;
+}
+
 // Counts every heartbeat invocation in a file (worker restarts included) and
 // throws 'planned failure' on the configured invocation numbers.
 function roundFlakySource({ countPath, failures = 0, failOn = [] } = {}) {
@@ -425,6 +435,7 @@ test('a failed catch-up batch retries online without delivering its historical n
     modules: {
       'flaky.mjs': flakySource({ startedPath, releasePath, countPath, failures: 2 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed,
     catchUpMinutes: 1,
@@ -644,6 +655,7 @@ test('bounded recovery: a failed in-flight retry stays within budget while the r
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: recoverySeed({ clock, interval }),
     catchUpMinutes: 2,
@@ -680,6 +692,7 @@ test('bounded recovery: consecutive retry failures neither consume budget nor le
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failures: 2 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: recoverySeed({ clock, interval }),
     catchUpMinutes: 2,
@@ -715,6 +728,7 @@ test('bounded recovery: a failure in the second replay round keeps the remaining
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failOn: [2] }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: recoverySeed({ clock, interval }),
     catchUpMinutes: 2,
@@ -809,6 +823,7 @@ test('bounded recovery: a restart mid-recovery continues with the persisted rema
     modules: {
       'flaky.mjs': roundFlakySource({ countPath }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed,
     catchUpMinutes: 2,
@@ -874,6 +889,7 @@ test('bounded recovery: a later restart extends the cutoff without re-granting b
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failOn: [1] }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: laterRestartRecoverySeed({ cutoff, interval }),
     catchUpMinutes: 2,
@@ -912,6 +928,7 @@ test('bounded recovery: a forced tick advances one round even with a frozen cloc
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: recoverySeed({ clock, interval }),
     catchUpMinutes: 2,
@@ -983,6 +1000,7 @@ test('resuming from a pause abandons recovery metadata and suppression', async (
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     catchUpMinutes: 2,
     heartbeatIntervalMs: interval,
@@ -1029,6 +1047,7 @@ test('binding out of dormancy abandons recovery metadata and suppression', async
     modules: {
       'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
       'brain-notify.mjs': brainNotifySource(),
+      'interoception.mjs': interoceptionStubSource(),
     },
     seed: { ...recoverySeed({ clock, interval }), boundSessionId: 'session-a' },
     catchUpMinutes: 2,

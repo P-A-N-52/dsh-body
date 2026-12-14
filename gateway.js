@@ -30,6 +30,7 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     // 服务器构造先于 runtime 就绪（beforeCommit 需要其 listen），路由闭包全部惰性委托。
     isReady: () => runtimeReady,
     getSnapshot: () => runtime.getSnapshot(),
+    getRetiredParts: () => runtime.getRetiredParts(),
     getNotifications: () => runtime.getNotifications(),
     getReceipt: (id) => runtime.getReceipt(id),
     getHealth: () => runtime.getHealth(http.port),
@@ -105,6 +106,7 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     'getTranslatedAction',
     'getSnapshot',
     'getState',
+    'getRetiredParts',
     'getSchema',
     'getConfig',
     'listActions',

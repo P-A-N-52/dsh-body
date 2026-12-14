@@ -6,7 +6,7 @@ import { createBodyViewService, createViewRpcDispatcher } from './gateway/view-s
 import { createBodyHotReloader } from './gateway/watcher.js';
 import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
-import { formatBodyFeelingsContext, isWardrobeQuery, registerBodyTools } from './tools.js';
+import { formatBodyFeelingsContext, isWardrobeQuery, readRetiredPartIds, registerBodyTools } from './tools.js';
 
 export const name = 'dsh-body';
 export const inject = ['tools', 'agents'];
@@ -714,6 +714,7 @@ export async function apply(ctx, config = {}) {
             nsfwLactation: scopedNsfwLactation,
             dormant: false,
             active: true,
+            retiredPartIds: readRetiredPartIds(scoped),
           });
           const parts = [];
           if (base) parts.push(base);

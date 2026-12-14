@@ -2308,6 +2308,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       const filteredCatalog = buildPartsCatalog(overview.schema, overview.state, timeline, {
         hideSensitive: uiState.hideSensitive,
         includeFrozen: true,
+        retiredParts: overview.retiredParts,
       });
 
       const byGroup = new Map();
@@ -2733,6 +2734,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     const partsCatalog = buildPartsCatalog(overview.schema, overview.state, timeline, {
       hideSensitive: uiState.hideSensitive,
       includeFrozen: true,
+      retiredParts: overview.retiredParts,
     });
     const causal = buildCausalEvents(overview.actions, overview.history, overview.schema);
 

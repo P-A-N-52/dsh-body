@@ -9,6 +9,20 @@ import { maxRecentSexualCues } from './sexual-cues.js';
 
 export const preparedCheckpointVersion = 3;
 export const defaultMaxCheckpointBytes = 2 * 1024 * 1024;
+export const DISALLOWED_PART_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function fromOwnEntries(entries) {
+  const target = {};
+  for (const [key, value] of entries) {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return target;
+}
 
 class CheckpointTooLargeError extends Error {
   constructor(message) {
@@ -131,6 +145,7 @@ function migrateV1(saved, statePath) {
     ...(saved.nsfwSexual !== undefined ? { nsfwSexual: saved.nsfwSexual } : {}),
     ...(saved.nsfwLactation !== undefined ? { nsfwLactation: saved.nsfwLactation } : {}),
     ...(saved.boundSessionId !== undefined ? { boundSessionId: saved.boundSessionId } : {}),
+    ...(saved.retiredParts !== undefined ? { retiredParts: saved.retiredParts } : {}),
   };
 }
 
@@ -274,7 +289,24 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     throw new Error(`Invalid snapshot in body checkpoint at ${statePath}`);
   }
   for (const [id, part] of Object.entries(snapshot.parts)) {
+    if (!id || DISALLOWED_PART_KEYS.has(id)) {
+      throw new Error(`Invalid body part id ${id} in body checkpoint at ${statePath}`);
+    }
     if (!isRecord(part)) throw new Error(`Body part ${id} is not an object at ${statePath}`);
+  }
+  if (checkpoint.retiredParts !== undefined) {
+    if (!isRecord(checkpoint.retiredParts)) {
+      throw new Error(`Invalid retiredParts in body checkpoint at ${statePath}`);
+    }
+    for (const [id, part] of Object.entries(checkpoint.retiredParts)) {
+      if (!id || DISALLOWED_PART_KEYS.has(id)) {
+        throw new Error(`Invalid retired part id ${id} in body checkpoint at ${statePath}`);
+      }
+      if (!isRecord(part)) {
+        throw new Error(`Retired body part ${id} is not an object at ${statePath}`);
+      }
+      assertJsonValue(part, `retiredParts.${id}`);
+    }
   }
   if (!Array.isArray(checkpoint.pendingActionIds)
     || checkpoint.pendingActionIds.some((id) => typeof id !== 'string' || !id)) {

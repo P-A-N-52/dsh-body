@@ -15,7 +15,9 @@ import { bodyFileReference, bodyFileUrl } from '../lib/body-files.js';
 import { createBodyFacade, readBodiesConfig, resolveBodySpecs } from '../multibody.js';
 import {
   createCheckpointStore,
+  DISALLOWED_PART_KEYS,
   emptyCheckpoint,
+  fromOwnEntries,
   preparedCheckpointVersion,
 } from './checkpoint.js';
 import { inspectReconcilePendingActions } from './actions.js';
@@ -519,10 +521,16 @@ export async function dryRunAssembly({
     const moduleIds = modules.map((m) => m.id);
     const moduleIdSet = new Set(moduleIds);
 
+    const seenFrozenIds = new Set();
     const frozenPartIds = [];
-    if (isRecord(existingCheckpoint?.snapshot?.parts)) {
-      for (const partId of Object.keys(existingCheckpoint.snapshot.parts)) {
-        if (!moduleIdSet.has(partId)) frozenPartIds.push(partId);
+    for (const container of [existingCheckpoint?.snapshot?.parts, existingCheckpoint?.retiredParts]) {
+      if (!isRecord(container)) continue;
+      for (const partId of Object.keys(container)) {
+        if (!partId || DISALLOWED_PART_KEYS.has(partId) || moduleIdSet.has(partId) || seenFrozenIds.has(partId)) {
+          continue;
+        }
+        seenFrozenIds.add(partId);
+        frozenPartIds.push(partId);
       }
     }
     const affectedPendingActionIds = existingCheckpoint
@@ -1556,11 +1564,36 @@ export function createManagedBodyRegistry({
       const backupPath = backupFileIfExists(canonicalTarget, stamp);
       try {
         const latestRaw = readRawCheckpoint(canonicalTarget);
-        const nextParts = { ...(latestRaw.snapshot?.parts ?? {}) };
-        if (payload.purgeFrozenParts === true) {
-          for (const pid of dry.frozenPartIds) {
-            delete nextParts[pid];
+        const newModuleIdSet = new Set(dry.moduleIds);
+        const rawActive = isRecord(latestRaw.snapshot?.parts) ? latestRaw.snapshot.parts : {};
+        const rawRetired = isRecord(latestRaw.retiredParts) ? latestRaw.retiredParts : {};
+        const nextPartsMap = new Map();
+        for (const [pid, part] of Object.entries(rawActive)) {
+          if (pid && !DISALLOWED_PART_KEYS.has(pid) && newModuleIdSet.has(pid)) {
+            nextPartsMap.set(pid, part);
           }
+        }
+        for (const [pid, part] of Object.entries(rawRetired)) {
+          if (pid && !DISALLOWED_PART_KEYS.has(pid) && newModuleIdSet.has(pid) && !nextPartsMap.has(pid)) {
+            nextPartsMap.set(pid, part);
+          }
+        }
+        const nextParts = fromOwnEntries(nextPartsMap.entries());
+
+        let nextRetired = {};
+        if (payload.purgeFrozenParts !== true) {
+          const nextRetiredMap = new Map();
+          for (const [pid, part] of Object.entries(rawRetired)) {
+            if (pid && !DISALLOWED_PART_KEYS.has(pid) && !newModuleIdSet.has(pid)) {
+              nextRetiredMap.set(pid, part);
+            }
+          }
+          for (const [pid, part] of Object.entries(rawActive)) {
+            if (pid && !DISALLOWED_PART_KEYS.has(pid) && !newModuleIdSet.has(pid)) {
+              nextRetiredMap.set(pid, part);
+            }
+          }
+          nextRetired = fromOwnEntries(nextRetiredMap.entries());
         }
 
         const nextCheckpoint = {
@@ -1574,6 +1607,9 @@ export function createManagedBodyRegistry({
             parts: nextParts,
           },
         };
+        const nextFrozenPartIds = Object.keys(nextRetired);
+        if (nextFrozenPartIds.length > 0) nextCheckpoint.retiredParts = nextRetired;
+        else delete nextCheckpoint.retiredParts;
         nextCheckpoint.nsfw = Boolean(nextCheckpoint.nsfwSexual || nextCheckpoint.nsfwLactation);
         delete nextCheckpoint.profile;
         delete nextCheckpoint.parameters;
@@ -1622,7 +1658,7 @@ export function createManagedBodyRegistry({
           restarted: true,
           backupName: backupPath ? basename(backupPath) : null,
           moduleIds: dry.moduleIds,
-          frozenPartIds: payload.purgeFrozenParts === true ? [] : dry.frozenPartIds,
+          frozenPartIds: nextFrozenPartIds,
           warnings: dry.warnings,
         };
       } catch (error) {

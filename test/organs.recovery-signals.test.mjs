@@ -42,15 +42,33 @@ function closeTo(actual, expected, tolerance = 1e-8) {
 
 test('a legacy 45 mm reading with fixed 10% depletion recovers to 30.2 mm across a restart', async (t) => {
   // Hold one region at 90% of its 15 g baseline to isolate decay from glycogen turnover.
+  const muscleHeadStub = `
+export const id = 'muscleHead';
+export const actionTypes = [];
+export const initialState = { glycogenG: 13.5 };
+export const fields = { glycogenG: { unit: 'g', mode: 'absolute' } };
+export function heartbeat() {}
+`;
+  const modules = { ...fatigueModules, 'muscle-head.mjs': muscleHeadStub };
   const parts = { muscleHead: { glycogenG: 13.5 } };
-  const legacy = await launchFatigue(t, { parts: { ...parts, interoception: { muscleFatigueMm: 45 } } });
-  const control = await launchFatigue(t, {
+  const legacy = await launch(t, {
+    modules,
+    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueMm: 45 } } }),
+    gatewayOptions: { now: () => 0 },
+  });
+  const control = await launch(t, {
     // A stored acute burden takes precedence even when the old readout differs.
-    parts: { ...parts, interoception: { muscleFatigueAcuteMm: 40, muscleFatigueMm: 100 } },
+    modules,
+    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueAcuteMm: 40, muscleFatigueMm: 100 } } }),
+    gatewayOptions: { now: () => 0 },
   });
   const halfway = (await advance(legacy, 10)).interoception;
   await legacy.gateway.stop();
-  const restarted = await launchFatigue(t, { statePath: legacy.statePath });
+  const restarted = await launch(t, {
+    modules,
+    statePath: legacy.statePath,
+    gatewayOptions: { now: () => 0 },
+  });
   const recovered = (await advance(restarted, 10)).interoception;
   closeTo(recovered.muscleFatigueMm, 30.1984209979);
   closeTo(halfway.muscleFatigueMm, 36.7480210394);
@@ -197,11 +215,12 @@ test('body_state rejects a frozen thirst projection and resumes without stale re
       .map(relocate),
   }));
   const restarted = await launchThirst(t, { statePath: drinking.statePath, manifest: withoutInteroception });
-  assert.equal(await thirstBand(restarted), 'mild', 'reboot has not advanced the committed clock yet');
+  assert.equal(await thirstBand(restarted), 'strong', 'retiring interoception stops masking hypothalamusThirst immediately on reboot');
   await advance(restarted);
-  assert.equal(await thirstBand(restarted), 'strong', 'the projection expires on the very next commit');
+  assert.equal(await thirstBand(restarted), 'strong', 'the projection remains absent while unmounted');
   const later = await advance(restarted, 14);
-  assert.deepEqual(later.interoception, frozen.interoception, 'the removed producer no longer writes');
+  assert.equal(later.interoception, undefined, 'retired interoception is isolated from snapshot.parts');
+  assert.deepEqual(restarted.state().retiredParts.interoception, frozen.interoception, 'retired interoception stays frozen in retiredParts');
   assert.notEqual(later.hypothalamusThirst.thirst, frozen.hypothalamusThirst.thirst, 'slow drive still updates');
   assert.ok(later.hypothalamusThirst.thirst > 65);
   assert.equal(await thirstBand(restarted), 'strong',

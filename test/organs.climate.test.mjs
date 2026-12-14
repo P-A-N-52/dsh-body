@@ -211,8 +211,9 @@ test('old climate saves fill only missing keys with the specified override prece
       },
     };
     assert.deepEqual(parts(body), {
-      ...preserved, climate: expected, clothing: { ...clothingDefaults, ...savedParts.clothing },
+      climate: expected, clothing: { ...clothingDefaults, ...savedParts.clothing },
     }, label);
+    assert.deepEqual(body.state().retiredParts, preserved, label);
     assert.equal(body.gateway.getState().simulatedSeconds, 360, label);
     assert.equal(body.state().wallTimeMs, now, label);
     assert.deepEqual(body.state().parameters, overrides, label);

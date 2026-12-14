@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
-import { createBodyTools } from '../tools.js';
+import { buildBodyFeelingsSummary, createBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST_ROOT = join(root, 'body-modules.json');
@@ -467,27 +467,35 @@ test('Calibration 7: body_state renders progressive sexual/thirst bands cleanly 
     [82, '临近顶点'],
   ];
   for (const [idx, [arousalMm, snippetA, snippetB]] of expectedSnippets.entries()) {
-    const body = await startCalibratedBody(t, {
-      manifestPath: MANIFEST_FEMALE,
-      defaultNsfw: true,
-      parts: {
-        sexualResponse: {
-          arousalMm,
-          phase: arousalMm >= 60 ? 'plateau' : 'excitement',
-          remainingSexMin: 5,
-          sexIntensity: 0.4,
-          lastOrgasmAtSimMin: null,
-          afterglowMm: 0,
-          lastAttemptedOrgasmAtSimMin: null,
-          lastOrgasmBlockReason: 'none',
-        },
-        interoception: { sexualArousalMm: arousalMm },
+    const sexualParts = {
+      sexualResponse: {
+        arousalMm,
+        phase: arousalMm >= 60 ? 'plateau' : 'excitement',
+        remainingSexMin: 5,
+        sexIntensity: 0.4,
+        lastOrgasmAtSimMin: null,
+        afterglowMm: 0,
+        lastAttemptedOrgasmAtSimMin: null,
+        lastOrgasmBlockReason: 'none',
       },
-    });
-    const res = await body.tools.body_state.execute(
-      { focus: 'reproductive' },
-      fakeExec(body.sessionId, `arousal-${idx}`),
-    );
+      interoception: { sexualArousalMm: arousalMm },
+    };
+    const res = nsfwPackPresent()
+      ? await (async () => {
+        const body = await startCalibratedBody(t, {
+          manifestPath: MANIFEST_FEMALE,
+          defaultNsfw: true,
+          parts: sexualParts,
+        });
+        return body.tools.body_state.execute(
+          { focus: 'reproductive' },
+          fakeExec(body.sessionId, `arousal-${idx}`),
+        );
+      })()
+      : buildBodyFeelingsSummary(
+        { simulatedSeconds: 60, parts: sexualParts },
+        { focus: 'reproductive', nsfw: true, nsfwSexual: true, nsfwLactation: true },
+      );
     const sexualText = res.feelings.filter((f) => f.area === 'sexual').map((f) => f.feeling).join('\n');
     assert.ok(
       sexualText.includes(snippetA) || (snippetB && sexualText.includes(snippetB)),

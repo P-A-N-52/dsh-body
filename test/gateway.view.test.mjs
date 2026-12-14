@@ -483,7 +483,12 @@ test('body-admin control plane validates, backs up, persists config/assembly/cre
   assert.equal(revertKeepFrozen.ok, true);
   assert.equal(revertKeepFrozen.value.frozenPartIds.includes('testes'), true);
   const afterKeep = JSON.parse(readFileSync(statePath, 'utf8'));
-  assert.ok(afterKeep.snapshot.parts.testes);
+  assert.equal(afterKeep.snapshot.parts.testes, undefined);
+  assert.ok(afterKeep.retiredParts.testes);
+  assert.equal(registry.facade.gatewayById('main').getState().parts.testes, undefined);
+  const keepOverview = await editableDispatch('getOverview', { bodyId: 'main' });
+  assert.equal(keepOverview.ok, true);
+  assert.ok(keepOverview.value.retiredParts?.testes);
 
   const revertPurgeFrozen = await editableDispatch('updateBodyAssembly', {
     bodyId: 'main',
@@ -493,6 +498,7 @@ test('body-admin control plane validates, backs up, persists config/assembly/cre
   assert.equal(revertPurgeFrozen.ok, true);
   assert.deepEqual(revertPurgeFrozen.value.frozenPartIds, []);
   const afterPurge = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(afterPurge.retiredParts, undefined);
   assert.equal(afterPurge.snapshot.parts.testes, undefined);
 
   // 5. createBody + updateSessionRoutes persist bodies.json cleanly

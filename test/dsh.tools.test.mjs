@@ -738,7 +738,8 @@ test('body_state returns strictly zero-digit qualitative feelings, honors focus/
     mammaryGlands: { fullnessMm: 86 },
   };
 
-  const { tools: safeTools } = await startBody(t, { parts, defaultNsfw: false });
+  const femaleManifestPath = join(root, 'body-modules.female.json');
+  const { tools: safeTools } = await startBody(t, { manifestPath: femaleManifestPath, parts, defaultNsfw: false });
   const safeAll = await safeTools.body_state.execute({}, fakeExec({ callId: 'safe-all' }));
   assertNoDigits(safeAll, 'safeAll');
   assert.equal(safeAll.status, 'active');
@@ -773,7 +774,7 @@ test('body_state returns strictly zero-digit qualitative feelings, honors focus/
     });
   }
 
-  const { tools: nsfwTools } = await startBody(t, { parts, defaultNsfw: true });
+  const { tools: nsfwTools } = await startBody(t, { manifestPath: femaleManifestPath, parts, defaultNsfw: true });
   const nsfwAll = await nsfwTools.body_state.execute({}, fakeExec({ callId: 'nsfw-all' }));
   assertNoDigits(nsfwAll, 'nsfwAll');
   assert.ok(nsfwAll.feelings.some((f) => f.area === 'sexual'));
@@ -1399,7 +1400,18 @@ test('body_state emits zero-digit qualitative feedback across newly exposed repr
   assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('牵扯')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('收紧')));
   assert.ok(femaleState.feelings.some((f) => f.area === 'reproductive' && f.feeling.includes('充盈')));
-  assert.ok(femaleState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('余韵尚存')));
+  if (nsfwPackPresent()) {
+    assert.ok(femaleState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('余韵尚存')));
+  } else {
+    const resolutionSummary = buildBodyFeelingsSummary({
+      simulatedSeconds: 60,
+      parts: {
+        sexualResponse: { phase: 'resolution', afterglowMm: 60, arousalMm: 45 },
+        interoception: { libidoMm: 55 },
+      },
+    }, { nsfw: true, nsfwSexual: true, nsfwLactation: true });
+    assert.ok(resolutionSummary.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('余韵尚存')));
+  }
   assert.ok(femaleState.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('乳汁')));
 
   const male = await startBody(t, {

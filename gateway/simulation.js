@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isPlainObject as isRecord } from '../json-safe.js';
 import { defaultClimate, legacyAirTemperature } from '../organs/body-inputs/climate-state.js';
 import { setAction } from './actions.js';
-import { emptyCheckpoint } from './checkpoint.js';
+import { DISALLOWED_PART_KEYS, emptyCheckpoint, fromOwnEntries } from './checkpoint.js';
 import { heartbeatSeconds } from './config.js';
 import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { formatError } from './runner.js';
@@ -346,14 +346,38 @@ export function createBodySimulation({
     }
 
     const { catchUpError: _ignored, ...reconciled } = actions.reconcile(current);
+    const mountedIds = new Set(modules.map(({ id }) => id));
+    const savedActive = reconciled.snapshot.parts;
+    const savedRetired = isRecord(reconciled.retiredParts) ? reconciled.retiredParts : {};
+
+    const nextRetiredMap = new Map();
+    for (const [id, part] of Object.entries(savedRetired)) {
+      if (id && !DISALLOWED_PART_KEYS.has(id) && !mountedIds.has(id)) nextRetiredMap.set(id, part);
+    }
+    for (const [id, part] of Object.entries(savedActive)) {
+      if (id && !DISALLOWED_PART_KEYS.has(id) && !mountedIds.has(id)) nextRetiredMap.set(id, part);
+    }
+    const nextRetired = fromOwnEntries(nextRetiredMap.entries());
+
     const initialParts = Object.fromEntries(modules.map(({ id, initialState }) => [id, initialState]));
-    const loadedParts = Object.fromEntries(modules.map(({ id, initialState }) => [
-      id, withDefaults(initialState, reconciled.snapshot.parts[id], `Body part ${id}`),
-    ]));
+    const loadedParts = fromOwnEntries(modules.map(({ id, initialState }) => {
+      const existingPart = Object.hasOwn(savedActive, id)
+        ? savedActive[id]
+        : (Object.hasOwn(savedRetired, id) ? savedRetired[id] : undefined);
+      return [id, withDefaults(initialState, existingPart, `Body part ${id}`)];
+    }));
     let climateTemperatureMigration = null;
     if (saved !== null) {
-      const savedClimate = saved.snapshot.parts.climate ?? {};
-      const savedClothing = saved.snapshot.parts.clothing ?? {};
+      const savedClimate = (
+        Object.hasOwn(savedActive, 'climate')
+          ? savedActive.climate
+          : (Object.hasOwn(savedRetired, 'climate') ? savedRetired.climate : undefined)
+      ) ?? {};
+      const savedClothing = (
+        Object.hasOwn(savedActive, 'clothing')
+          ? savedActive.clothing
+          : (Object.hasOwn(savedRetired, 'clothing') ? savedRetired.clothing : undefined)
+      ) ?? {};
       if (Object.hasOwn(initialParts.climate ?? {}, 'airTemperatureC') && !Object.hasOwn(savedClimate, 'airTemperatureC')) {
         const { airTemperatureC, conflict } = legacyAirTemperature(reconciled.parameters);
         loadedParts.climate.airTemperatureC = airTemperatureC;
@@ -375,13 +399,15 @@ export function createBodySimulation({
     const highestPendingEffectiveAt = reconciled.pendingActionIds.length
       ? Math.max(...reconciled.pendingActionIds.map((id) => reconciled.actions[id].effectiveAt))
       : 0;
+    const { retiredParts: _oldRetired, ...reconciledBase } = reconciled;
     const seeded = {
-      ...reconciled,
+      ...reconciledBase,
       notifications: reconciled.notifications ?? [],
       lastEffectiveAt: Math.max(reconciled.lastEffectiveAt ?? 0, highestPendingEffectiveAt, 0),
+      ...(Object.keys(nextRetired).length > 0 ? { retiredParts: nextRetired } : {}),
       snapshot: {
         ...reconciled.snapshot,
-        parts: { ...reconciled.snapshot.parts, ...loadedParts },
+        parts: loadedParts,
       },
     };
 

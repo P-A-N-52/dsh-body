@@ -633,6 +633,7 @@ export function startBodyRuntime({
       fatal: simulation.isFatal(),
       dormant: simulation.isDormant(checkpoint),
       requireBinding,
+      sleepMounted: checkpoint.active === true ? loadedModuleIds.includes('sleep') : true,
       nsfw: activeNsfw(checkpoint),
       nsfwSexual: activeNsfwSexual(checkpoint),
       nsfwLactation: activeNsfwLactation(checkpoint),
@@ -671,6 +672,9 @@ export function startBodyRuntime({
     },
     getState() {
       return structuredClone(requireReady().snapshot);
+    },
+    getRetiredParts() {
+      return structuredClone(requireReady().retiredParts ?? {});
     },
     getSchema,
     getConfig,
@@ -768,6 +772,7 @@ export function createBodyAdapter(runtime) {
     getTranslatedAction: (primaryId, requestDigest) => runtime.getTranslatedAction(primaryId, requestDigest),
     getSnapshot: () => runtime.getSnapshot(),
     getState: () => runtime.getState(),
+    getRetiredParts: () => runtime.getRetiredParts(),
     getSessionView: (sessionId) => runtime.getSessionView(sessionId),
     getReceipt: (id) => runtime.getReceipt(id),
     getAction: (id) => runtime.getAction(id),

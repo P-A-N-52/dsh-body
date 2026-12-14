@@ -129,8 +129,12 @@ export function createRemoteGatewayClient({
       cachedBoundSessionId = typeof health?.boundSessionId === 'string' ? health.boundSessionId : null;
       return health;
     },
-    async getState() {
-      return requestJson('/state');
+    async getState({ includeFrozen = false } = {}) {
+      return requestJson(includeFrozen ? '/state?includeFrozen=1' : '/state');
+    },
+    async getRetiredParts() {
+      const state = await requestJson('/state?includeFrozen=1');
+      return isRecord(state?.retiredParts) ? state.retiredParts : {};
     },
     async getSchema() {
       return requestJson('/schema');
@@ -821,10 +825,11 @@ export function createBodyViewService(rawFacade, {
     const health = typeof entry.gateway.getHealth === 'function'
       ? await entry.gateway.getHealth()
       : null;
-    const [schema, config, state, capabilities, history, actions, pendingNotifications, notificationHistory] = await Promise.all([
+    const [schema, config, state, retiredParts, capabilities, history, actions, pendingNotifications, notificationHistory] = await Promise.all([
       readSchema(entry, health),
       readConfig(entry),
       entry.gateway.getState(),
+      typeof entry.gateway.getRetiredParts === 'function' ? entry.gateway.getRetiredParts() : {},
       typeof entry.gateway.getCapabilities === 'function' ? entry.gateway.getCapabilities() : {},
       typeof entry.gateway.getStateHistory === 'function'
         ? entry.gateway.getStateHistory({ limit: historyLimit })
@@ -841,6 +846,7 @@ export function createBodyViewService(rawFacade, {
     ]);
 
     const historyList = Array.isArray(history) ? history : [];
+    const retiredMap = isRecord(retiredParts) ? retiredParts : {};
     const actionsList = Array.isArray(actions) ? actions : [];
     const pendingList = Array.isArray(pendingNotifications) ? pendingNotifications : [];
     const notifHistList = Array.isArray(notificationHistory) ? notificationHistory : [];
@@ -854,6 +860,7 @@ export function createBodyViewService(rawFacade, {
       health?.nsfwLactation ? '1' : '0',
       health?.boundSessionId ?? '',
       health?.moduleIds?.length ?? 0,
+      Object.keys(retiredMap).sort().join(','),
       historyList.length,
       lastHist?.simulatedSeconds ?? '',
       actionsList.length,
@@ -881,6 +888,7 @@ export function createBodyViewService(rawFacade, {
       schema,
       config,
       state,
+      retiredParts: retiredMap,
       capabilities: isRecord(capabilities) ? capabilities : {},
       history: historyList,
       actions: actionsList,

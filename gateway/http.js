@@ -30,6 +30,7 @@ function methodNotAllowed(response, allow) {
 export function createBodyHttpServer({
   isReady,
   getSnapshot,
+  getRetiredParts = () => ({}),
   getNotifications,
   getReceipt,
   getHealth,
@@ -270,6 +271,10 @@ export function createBodyHttpServer({
     }
     if (pathname === '/state') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
+      const includeFrozen = parsedUrl.searchParams.get('includeFrozen');
+      if (includeFrozen === '1' || includeFrozen === 'true') {
+        return reply(response, 200, { ...getSnapshot(), retiredParts: getRetiredParts() });
+      }
       return reply(response, 200, getSnapshot());
     }
     if (pathname === '/schema') {

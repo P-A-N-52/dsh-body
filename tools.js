@@ -407,14 +407,20 @@ function validateAction(args, extraActionTypes = [], { nsfwSexual = false, nsfwL
   return validateStructuredAction(args, extraActionTypes, { nsfwSexual, nsfwLactation });
 }
 
-function collectCustomSensations(parts, nsfwEnabled) {
+export function readRetiredPartIds(target) {
+  if (typeof target?.getRetiredParts !== 'function') return null;
+  const retired = target.getRetiredParts();
+  return isPlainRecord(retired) ? new Set(Object.keys(retired)) : null;
+}
+
+function collectCustomSensations(parts, nsfwEnabled, retiredPartIds = null) {
   const entries = new Map();
   const interoception = readPart(parts, 'interoception');
   const rawInteroSensations = interoception?.sensations;
 
   if (isPlainRecord(parts)) {
     for (const partId of Object.keys(parts).sort()) {
-      if (partId === 'interoception' || DISALLOWED_PART_KEYS.has(partId)) continue;
+      if (partId === 'interoception' || DISALLOWED_PART_KEYS.has(partId) || retiredPartIds?.has(partId)) continue;
       const partObj = readPart(parts, partId);
       if (!partObj || !isPlainRecord(partObj.sensations)) continue;
       for (const key of Object.keys(partObj.sensations).sort()) {
@@ -439,6 +445,7 @@ function collectCustomSensations(parts, nsfwEnabled) {
       if (!entry) continue;
       const dotIndex = fullKey.indexOf('.');
       const partId = dotIndex > 0 ? fullKey.slice(0, dotIndex) : fullKey;
+      if (retiredPartIds?.has(partId)) continue;
       if (!entries.has(fullKey)) {
         entries.set(fullKey, {
           partId,
@@ -454,7 +461,7 @@ function collectCustomSensations(parts, nsfwEnabled) {
   return [...entries.values()];
 }
 
-function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled }) {
+function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled, retiredPartIds = null }) {
   const parts = isPlainRecord(snapshot?.parts) ? snapshot.parts : {};
   const intero = readPart(parts, 'interoception');
   const sleepPart = readPart(parts, 'sleep');
@@ -1046,6 +1053,7 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled })
   const customSensations = collectCustomSensations(
     parts,
     nsfwSexualEnabled || nsfwLactationEnabled,
+    retiredPartIds,
   );
   for (const item of customSensations) {
     const band = bandOf(item.intensityMm);
@@ -1200,7 +1208,7 @@ export function isWardrobeQuery(type, op) {
 
 export function buildBodyFeelingsSummary(
   snapshot,
-  { focus = 'all', part, nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
+  { focus = 'all', part, nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true, retiredPartIds = null } = {},
 ) {
   const nsfwEnabled = Boolean(nsfwSexual ?? nsfw) || Boolean(nsfwLactation ?? nsfw);
   const nsfwSexualEnabled = Boolean(nsfwSexual ?? nsfw);
@@ -1261,7 +1269,7 @@ export function buildBodyFeelingsSummary(
     };
   }
 
-  const evaluation = evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled });
+  const evaluation = evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled, retiredPartIds });
   const { status, exercising, sleeping, feelings } = evaluation;
   const clothingPart = readPart(parts, 'clothing');
   const climatePart = readPart(parts, 'climate');
@@ -1441,7 +1449,7 @@ export function buildBodyFeelingsSummary(
 
 export function formatBodyFeelingsContext(
   snapshot,
-  { nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true } = {},
+  { nsfw = false, nsfwSexual, nsfwLactation, dormant = false, active = true, retiredPartIds = null } = {},
 ) {
   const result = buildBodyFeelingsSummary(snapshot, {
     focus: 'all',
@@ -1450,6 +1458,7 @@ export function formatBodyFeelingsContext(
     nsfwLactation,
     dormant,
     active,
+    retiredPartIds,
   });
   if (result.status === 'dormant' || result.status === 'paused') return '';
   return sanitizeNoDigits(`[身体背景感受] ${result.summary}`, '[身体背景感受] 浑身平稳舒坦。');
@@ -2195,6 +2204,7 @@ export function createBodyTools(gateway, options = {}) {
         nsfwLactation: bindStatus.nsfwLactation,
         dormant,
         active,
+        retiredPartIds: readRetiredPartIds(target),
       });
     },
   };
