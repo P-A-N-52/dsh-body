@@ -168,7 +168,11 @@ test('legacy catch-up uses compatibility defaults instead of the new body scene 
       assert.deepEqual(actual.clothing.wornLayerIds, fixture.layers);
       assert.equal(balance.airTemperatureC, fixture.expected.airTemperatureC);
       assert.equal(balance.relativeHumidityPct, fixture.expected.relativeHumidityPct);
-      assert.equal(balance.dryExchangeMultiplier, fixture.layers.length ? 0.85 : 1);
+      const expectedDryMult = 1 / (
+        1 + (balance.baseConductanceKcalMinPerC + balance.vasodilationConductanceKcalMinPerC)
+        * (4184 / 60) * balance.garmentThermal.effectiveResistanceM2KW / balance.garmentThermal.bodySurfaceAreaM2
+      );
+      close(balance.dryExchangeMultiplier, expectedDryMult, 'series dry multiplier');
       assert.equal(balance.evaporationMultiplier, fixture.layers.length ? 0.8 : 1);
       assert.equal(balance.dryHeatLossKcal, stockDryHeatLossKcal);
     });
@@ -216,17 +220,25 @@ test('cold room layering changes the next dry exchange without changing same-rou
   const b = verifyHeatRound(coat1, coat2);
   assert.equal(a.paidSweatMl, 0);
   assert.equal(b.paidSweatMl, 0);
-  close(b.dryExchangeMultiplier, 0.4675, 'dry layers multiply');
+  const bsa = b.garmentThermal.bodySurfaceAreaM2;
+  const kcalToWatt = 4184 / 60;
+  const shirtDryMult = 1 / (1 + (a.baseConductanceKcalMinPerC + a.vasodilationConductanceKcalMinPerC) * kcalToWatt * 0.015 / bsa);
+  const stackedDryMult = 1 / (1 + (b.baseConductanceKcalMinPerC + b.vasodilationConductanceKcalMinPerC) * kcalToWatt * (0.015 + 0.065) / bsa);
+  close(a.dryExchangeMultiplier, shirtDryMult, 'single shirt dry multiplier');
+  close(b.dryExchangeMultiplier, stackedDryMult, 'dry layers combine in series');
   close(b.evaporationMultiplier, 0.36, 'evaporation layers multiply separately');
-  close(b.dryHeatLossKcal, a.dryHeatLossKcal * 0.55, 'dry insulation');
+  assert.ok(b.dryHeatLossKcal < a.dryHeatLossKcal, 'adding jacket must reduce dry heat loss');
+  close(b.dryHeatLossKcal, a.dryHeatLossKcal * (stackedDryMult / shirtDryMult), 'dry insulation ratio');
   assert.ok(coreOf(shirt2) < coreOf(coat2) && coreOf(coat2) < coreOf(coat1),
     `both must lose net heat: shirt ${a.netHeatKcal} kcal, coat ${b.netHeatKcal} kcal`);
   await action(coat, { id: 'off', type: 'remove_layer', layerId: 'jacket' });
   const coat3 = await coat.advance();
   assert.deepEqual(coat3.clothing.wornLayerIds, ['tshirt']);
-  close(verifyHeatRound(coat2, coat3).dryExchangeMultiplier, 0.4675, 'removal still uses old layers');
+  const coat3Heat = verifyHeatRound(coat2, coat3);
+  close(coat3Heat.dryExchangeMultiplier, 1 / (1 + (coat3Heat.baseConductanceKcalMinPerC + coat3Heat.vasodilationConductanceKcalMinPerC) * kcalToWatt * (0.015 + 0.065) / bsa), 'removal still uses old layers');
   const coat4 = await coat.advance();
-  close(verifyHeatRound(coat3, coat4).dryExchangeMultiplier, 0.85, 'removal changes the following round');
+  const coat4Heat = verifyHeatRound(coat3, coat4);
+  close(coat4Heat.dryExchangeMultiplier, 1 / (1 + (coat4Heat.baseConductanceKcalMinPerC + coat4Heat.vasodilationConductanceKcalMinPerC) * kcalToWatt * 0.015 / bsa), 'removal changes the following round');
   t.diagnostic(JSON.stringify({ shirtLoss: a.dryHeatLossKcal, coatLoss: b.dryHeatLossKcal,
     cores: [coreOf(coat1), coreOf(shirt2), coreOf(coat2), coreOf(coat3), coreOf(coat4)] }));
 });
@@ -499,7 +511,11 @@ test('human-lipid preset settles a paced fat drink alongside the climate, clothi
   const second = await body.advance();
   const heat = verifyHeatRound(first, second);
   assert.equal(heat.paidSweatMl, 2);
-  close(heat.dryExchangeMultiplier, 0.4675, 'layered dry exchange');
+  const expectedSeriesMult = 1 / (
+    1 + (heat.baseConductanceKcalMinPerC + heat.vasodilationConductanceKcalMinPerC)
+    * (4184 / 60) * (0.015 + 0.065) / heat.garmentThermal.bodySurfaceAreaM2
+  );
+  close(heat.dryExchangeMultiplier, expectedSeriesMult, 'layered dry exchange');
   close(heat.evaporationMultiplier, 0.36, 'layered evaporation');
   close(heat.evaporatedSweatMl, 0.170950, 'humid evaporation with two layers', 1e-6);
   assert.ok(second.intestinalLipid.lumenTgG > 0);

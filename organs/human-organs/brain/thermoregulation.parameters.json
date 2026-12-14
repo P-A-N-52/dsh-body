@@ -629,6 +629,42 @@
       "note": "足部冷热感相对增益；design"
     },
     {
+      "id": "thermoregulation.garmentResistance.cotton_tshirt_raccuglia2018",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "纯棉短袖整身等效附加干热阻；design 工程量级，非 ISO 9920 实测；裸 tshirt 层亦复用该值"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.polyester_sport_shirt_raccuglia2018",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "涤纶运动短袖整身等效附加干热阻；design 工程量级，与纯棉短袖保持同一中性干热阻，不虚构纤维差异"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.blend_tshirt_uncalibrated",
+      "unit": "m²·K/W",
+      "value": 0.015,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "混纺短袖整身等效附加干热阻；design 工程量级，非实测"
+    },
+    {
+      "id": "thermoregulation.garmentResistance.jacket_design",
+      "unit": "m²·K/W",
+      "value": 0.065,
+      "status": "design",
+      "range": [0, 0.2],
+      "source": null,
+      "note": "外套夹克整身等效附加干热阻；design 工程量级，非实测；裸 jacket 层亦复用该值"
+    },
+    {
       "id": "thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated",
       "unit": "m²·K/W",
       "value": 0.03,

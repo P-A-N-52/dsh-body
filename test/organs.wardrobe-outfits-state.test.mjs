@@ -11,8 +11,7 @@ import {
   getWardrobePackSpec,
   resolveCurrentlyWornDisplayNames,
 } from '../lib/wardrobe.js';
-import { evaluateClothingThermalInterface } from '../lib/wardrobe-thermal.js';
-import { clothingMultipliers } from '../organs/body-inputs/clothing.ts';
+import { wornByZone } from '../lib/wardrobe-slots.js';
 import { createBodyTools, formatBodyFeelingsContext } from '../tools.js';
 import { seedStarterWardrobeArchive } from '../tools/seed-starter-wardrobe.mjs';
 import { checkpoint, makeTempDir } from '../test-support/harness.mjs';
@@ -218,14 +217,14 @@ test('real mix-and-match outfits: blouse+skirt+cardigan -> remove cardigan -> sw
   assert.ok(layeredState.summary.endsWith('\n穿着：连裤袜、连衣裙、针织开衫'));
   const clothingNow = body.gateway.getState().parts.clothing;
   assert.deepEqual(clothingNow.wornLayerIds, [], 'uncalibrated items must not inject fake thermalLayerIds');
-  const thermalIface = evaluateClothingThermalInterface({
-    wornLayerIds: clothingNow.wornLayerIds,
-    wardrobe: clothingNow.wardrobe,
-    multipliersResolver: clothingMultipliers,
-  });
-  assert.deepEqual(thermalIface.byZone.hipsThighs.layersPresent, ['base', 'mid']);
-  assert.deepEqual(thermalIface.byZone.chest.layersPresent, ['mid', 'outer']);
-  assert.equal(thermalIface.activeWholeBodyMultipliers.dryExchangeMultiplier, 1);
+  const zoneMap = wornByZone(clothingNow.wardrobe);
+  assert.deepEqual(zoneMap.hipsThighs.map(s => s.instanceId), ['everyday-tights', 'everyday-dress']);
+  assert.deepEqual(zoneMap.chest.map(s => s.instanceId), ['everyday-dress', 'everyday-cardigan']);
+  // Tick once more so thermoregulation settles with the worn ensemble.
+  await body.gateway.tick();
+  const heatNow = body.gateway.getState().parts.thermoregulation.heatBalance;
+  assert.ok(heatNow.dryExchangeMultiplier < 1);
+  assert.equal(heatNow.evaporationMultiplier, 1);
 
   // Step 5: switch to nightgown -> stop Gateway -> restart from saved body-state.json -> body_state still reports nightgown!
   for (const act of [

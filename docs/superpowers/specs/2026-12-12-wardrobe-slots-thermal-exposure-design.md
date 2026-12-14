@@ -2,6 +2,8 @@
 
 状态：用户已确认分步执行以下五部分。关联 `dsh-3pv`、`dsh-bu7`、`dsh-4jk`。
 
+> **2026-12-14 修订（`dsh-wb0`）**：干热阻计算已合并为单一串联热阻通道——三款短袖、`jacket_design` 及未覆盖的抽象 `tshirt`/`jacket` 层亦通过 `thermoregulation.garmentResistance.*` 计入串联干热阻（不再维护重复的 `dryExchangeMultiplier` 表；蒸发透过倍率仍保留独立通道）；同时 `resistances` 与 `zoneParams` 对齐，老 v3 冻结快照缺键时回退到设计默认值（显式 `null` 与 `hairband_design` 仍为未知），并修复 `remove_layer({ layerId })` 未检查同层在穿实例的问题。
+
 ## 目标与现状
 
 用户希望能自由搭配女仆装、不同款泳衣和连体黑丝；一件可占多处，某些单品互斥；每层衣物在冷热反应中有自己的贡献。衣柜操作、体感和热平衡是消费者。实施顺序为衣柜与穿脱 → 穿着的热效应 → 冷热暴露和恢复，场景贯通三者。与并行的 CLI 分开交付，入口沿用 `body_act`、`body_state`、Gateway。

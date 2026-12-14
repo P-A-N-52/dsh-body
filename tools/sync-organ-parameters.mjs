@@ -74,7 +74,7 @@ const fileNotes = {
   'reward.parameters.json': '一般奖赏仍运行，性相关信号路径受 `nsfw` 门控。',
   'uterus.parameters.json': '月经请求/痛经依赖卵巢周期输入；月经不随 `nsfw` 关闭，性反应收缩和充血路径则关闭。',
   'water.parameters.json': '普通与女性的入口使用同一 core 和同一份参数；女性清单追加月经与乳汁水出口。',
-  'clothing.parameters.json': '只有存档 `wornLayerIds` 里穿戴的层参与透过率乘积；`wear_layer` / `remove_layer` 动作改穿戴状态，未穿戴层不参与热交换。',
+  'clothing.parameters.json': '只有存档 `wornLayerIds` 里穿戴的层参与蒸发透过率乘积（干热阻已统一收口至 `thermoregulation.garmentResistance.*`）；`wear_layer` / `remove_layer` / `wardrobe` 动作改穿戴状态，未穿戴层不参与热交换。',
 };
 const profileOnlyNotes = {
   'organs/human-compartments/body-composition': '该部位不通过 `parameters` 覆盖：输入只来自存档顶层 `profile`（如 `profile.bodyFatPercent`），不是下文的参数 ID；具体口径见下文手写说明。',

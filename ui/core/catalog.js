@@ -422,6 +422,36 @@ export const PRIMARY_INTEROCEPTION_FIELDS = new Set([
  * 声明式生命体征卡片定义（附工程静息基线，严格不冒充临床阈值）。
  * 仅当当前身体确实挂载了对应器官和字段时才会自动显示。
  */
+const LEGACY_TEMPLATE_LAYERS = {
+  cotton_tshirt_raccuglia2018: 'tshirt',
+  polyester_sport_shirt_raccuglia2018: 'tshirt',
+  blend_tshirt_uncalibrated: 'tshirt',
+  jacket_design: 'jacket',
+};
+
+export function countWornClothingItems(clothing) {
+  if (!clothing || typeof clothing !== 'object') return null;
+  const wardrobe = clothing.wardrobe;
+  const layers = clothing.wornLayerIds;
+  if (!wardrobe && !Array.isArray(layers)) return null;
+  const coveredLayers = new Set();
+  let count = 0;
+  if (wardrobe && typeof wardrobe === 'object' && !Array.isArray(wardrobe)) {
+    for (const item of Object.values(wardrobe)) {
+      if (!item || item.location !== 'worn') continue;
+      count += 1;
+      const mapped = LEGACY_TEMPLATE_LAYERS[item.templateId];
+      if (mapped) coveredLayers.add(mapped);
+    }
+  }
+  if (Array.isArray(layers)) {
+    for (const layerId of new Set(layers)) {
+      if (!coveredLayers.has(layerId)) count += 1;
+    }
+  }
+  return count;
+}
+
 export const VITAL_CARD_SPECS = [
   {
     id: 'vital-sleep',
@@ -533,10 +563,10 @@ export const VITAL_CARD_SPECS = [
     precision: 1,
     subOf(state) {
       const rh = state?.parts?.climate?.relativeHumidityPct;
-      const layers = state?.parts?.clothing?.wornLayerIds;
+      const garmentCount = countWornClothingItems(state?.parts?.clothing);
       const bits = [];
       if (typeof rh === 'number') bits.push(`湿度 ${Math.round(rh)}%`);
-      if (Array.isArray(layers)) bits.push(`衣层 ${layers.length}`);
+      if (garmentCount !== null) bits.push(`衣层 ${garmentCount}`);
       return bits.join(' · ');
     },
   },

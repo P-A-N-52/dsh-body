@@ -364,6 +364,8 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
     thermal[`${prefix}.sensitivity`] = [gain, '1'];
   }
   for (const [templateId, value] of Object.entries({
+    cotton_tshirt_raccuglia2018: 0.015, polyester_sport_shirt_raccuglia2018: 0.015,
+    blend_tshirt_uncalibrated: 0.015, jacket_design: 0.065,
     blend_long_sleeve_uncalibrated: 0.03, hoodie_uncalibrated: 0.045, denim_jeans_uncalibrated: 0.04,
     athletic_shorts_uncalibrated: 0.012, blouse_shirt_uncalibrated: 0.015, knit_cardigan_uncalibrated: 0.035,
     aline_skirt_uncalibrated: 0.015, one_piece_dress_uncalibrated: 0.025, tights_uncalibrated: 0.01,

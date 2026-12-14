@@ -12,7 +12,7 @@ import { makeTempDir } from '../test-support/harness.mjs';
 import { buildClientBundle } from '../tools/build-client.mjs';
 import { mountBodyMonitor } from '../ui/core/app.js';
 import { renderBodyRegionMap, summarizeBodyRegions } from '../ui/core/body-map.js';
-import { inferFieldRole } from '../ui/core/catalog.js';
+import { countWornClothingItems, inferFieldRole } from '../ui/core/catalog.js';
 import {
   alignActionsToWindow,
   buildCausalEvents,
@@ -715,4 +715,62 @@ test('mountBodyMonitor exposes admin sub-tabs only when editable=true and skips 
   await ctrl.refresh({ forceRender: true });
   assert.equal(root.textContent.includes('编辑体型与参数'), false);
   assert.match(root.textContent, /只读/);
+});
+
+test('vital-climate counts worn wardrobe garments and deduplicates legacy wornLayerIds', () => {
+  assert.equal(countWornClothingItems({ wornLayerIds: [], wardrobe: {} }), 0);
+  assert.equal(
+    countWornClothingItems({
+      wornLayerIds: [],
+      wardrobe: {
+        'starter-hoodie': { instanceId: 'starter-hoodie', templateId: 'hoodie_uncalibrated', location: 'worn' },
+        'starter-jeans': { instanceId: 'starter-jeans', templateId: 'denim_jeans_uncalibrated', location: 'stored' },
+      },
+    }),
+    1,
+  );
+  assert.equal(
+    countWornClothingItems({
+      wornLayerIds: ['tshirt'],
+      wardrobe: {
+        'starter-cotton-tshirt': { instanceId: 'starter-cotton-tshirt', templateId: 'cotton_tshirt_raccuglia2018', location: 'worn' },
+        'starter-hoodie': { instanceId: 'starter-hoodie', templateId: 'hoodie_uncalibrated', location: 'worn' },
+      },
+    }),
+    2,
+  );
+  assert.equal(
+    countWornClothingItems({
+      wornLayerIds: ['tshirt'],
+      wardrobe: {
+        'starter-cotton-tshirt': { instanceId: 'starter-cotton-tshirt', templateId: 'cotton_tshirt_raccuglia2018', location: 'worn' },
+      },
+    }),
+    1,
+  );
+
+  const schema = {
+    modules: [
+      { id: 'climate', fields: { airTemperatureC: { unit: '°C', mode: 'absolute' }, relativeHumidityPct: { unit: '%', mode: 'absolute' } } },
+      { id: 'clothing', fields: { wornLayerIds: { unit: 'list', mode: 'absolute' }, wardrobe: { unit: 'record', mode: 'absolute' } } },
+    ],
+  };
+  const state = {
+    simulatedSeconds: 60,
+    parts: {
+      climate: { airTemperatureC: 16, relativeHumidityPct: 50 },
+      clothing: {
+        wornLayerIds: [],
+        wardrobe: {
+          'starter-hoodie': { instanceId: 'starter-hoodie', templateId: 'hoodie_uncalibrated', location: 'worn' },
+        },
+      },
+    },
+  };
+  const timeline = buildHistoryTimeline([], state);
+  const catalog = buildPartsCatalog(schema, state, timeline);
+  const vitals = collectVitalCards(catalog, state, timeline);
+  const climateCard = vitals.find((v) => v.partId === 'climate');
+  assert.ok(climateCard);
+  assert.equal(climateCard.sub, '湿度 50% · 衣层 1');
 });

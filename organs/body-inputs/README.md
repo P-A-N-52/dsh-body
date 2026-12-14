@@ -70,13 +70,11 @@
 
 参数文件：[`clothing.parameters.json`](clothing.parameters.json)。入口及清单：[`clothing.ts`](clothing.ts)（[默认](../../body-modules.json) / [女性](../../body-modules.female.json) / [男性](../../body-modules.male.json) / [可选清单 human-lipid](../presets/human-lipid/body-modules.json)）；[`thermoregulation.ts`](../human-organs/brain/thermoregulation.ts)（[默认](../../body-modules.json) / [女性](../../body-modules.female.json) / [男性](../../body-modules.male.json) / [可选清单 human-lipid](../presets/human-lipid/body-modules.json)）。读取脚本：[`clothing.ts`](clothing.ts)。
 
-只有存档 `wornLayerIds` 里穿戴的层参与透过率乘积；`wear_layer` / `remove_layer` 动作改穿戴状态，未穿戴层不参与热交换。
+只有存档 `wornLayerIds` 里穿戴的层参与蒸发透过率乘积（干热阻已统一收口至 `thermoregulation.garmentResistance.*`）；`wear_layer` / `remove_layer` / `wardrobe` 动作改穿戴状态，未穿戴层不参与热交换。
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `clothing.tshirt.dryExchangeMultiplier` | `0.85` | `1` | `design` | 无 | — |
 | `clothing.tshirt.evaporationMultiplier` | `0.8` | `1` | `design` | 无 | — |
-| `clothing.jacket.dryExchangeMultiplier` | `0.55` | `1` | `design` | 无 | — |
 | `clothing.jacket.evaporationMultiplier` | `0.45` | `1` | `design` | 无 | — |
 | `clothing.exposure.sebumGPerM2Min` | `0.001` | `g/(m²·min)` | `design` | 无 | — |
 | `clothing.exposure.flakesGPerM2Min` | `0.0005` | `g/(m²·min)` | `design` | 无 | — |
@@ -97,13 +95,11 @@
 
 ## 可调衣层参数
 
-[`clothing.parameters.json`](clothing.parameters.json) 的有限目录为 `tshirt`（短袖内层）、`jacket`（外套）。倍率是无量纲工程默认，均 `status: design`、`source: null`，不是服装的实测 clo 或湿阻。按身体可在存档 `parameters` 给出数值覆盖，重启加载，不改变已经穿戴的 ID；可分别调保温和透湿：
+[`clothing.parameters.json`](clothing.parameters.json) 对有限旧热层 `tshirt`（短袖内层）、`jacket`（外套）保留蒸发透过倍率；干交换热阻已统一收口至 [`thermoregulation.parameters.json`](../human-organs/brain/thermoregulation.parameters.json) 的 `thermoregulation.garmentResistance.*`（全部模板与未覆盖的抽象 `tshirt`/`jacket` 均走串联干热阻，不再维护独立乘率表）。倍率是无量纲工程默认，均 `status: design`、`source: null`，不是服装的实测湿阻。按身体可在存档 `parameters` 给出数值覆盖，重启加载，不改变已经穿戴的 ID：
 
 | 参数 ID | 默认 | 单位 | 适用条件 |
 | --- | ---: | --- | --- |
-| `clothing.tshirt.dryExchangeMultiplier` | 0.85 | `1` | 穿 `tshirt`，干交换倍率 `(0, 1]` |
 | `clothing.tshirt.evaporationMultiplier` | 0.8 | `1` | 穿 `tshirt`，蒸发透过倍率 `[0, 1]` |
-| `clothing.jacket.dryExchangeMultiplier` | 0.55 | `1` | 穿 `jacket`，干交换倍率 `(0, 1]` |
 | `clothing.jacket.evaporationMultiplier` | 0.45 | `1` | 穿 `jacket`，蒸发透过倍率 `[0, 1]` |
 
-两类倍率各自连乘；空列表各为 1，同时穿短袖和外套时分别为 `0.4675` / `0.36`。量化工程检查及证据限制见[热平衡验收记录](thermal-replay.md)。温湿度与衣层在第 N 轮提交，皮肤请求和热账最早 N+1 才能读到；皮肤的运动出汗因子读温度，衣层和湿度作用于[体温热账](../human-organs/brain/README.md#thermoregulation)的交换，不反算汗液支付量。
+蒸发倍率连乘；空列表为 1，同时穿短袖和外套时为 `0.36`。量化工程检查及证据限制见[热平衡验收记录](thermal-replay.md)。温湿度与衣层在第 N 轮提交，皮肤请求和热账最早 N+1 才能读到；皮肤的运动出汗因子读温度，衣层和湿度作用于[体温热账](../human-organs/brain/README.md#thermoregulation)的交换，不反算汗液支付量。

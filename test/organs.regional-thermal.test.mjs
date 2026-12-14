@@ -114,9 +114,10 @@ test('contract exports include regionalThermal and thermalExposure fields', () =
   assertJsonValue(initialState);
 });
 
-test('per-garment dry resistance parameters exist for non-legacy templates', () => {
+test('per-garment dry resistance parameters exist for all garment templates except hairband', () => {
   const ids = Object.fromEntries(parameterFile.parameters.map((p) => [p.id, p]));
   for (const templateId of [
+    'cotton_tshirt_raccuglia2018', 'polyester_sport_shirt_raccuglia2018', 'blend_tshirt_uncalibrated', 'jacket_design',
     'blend_long_sleeve_uncalibrated', 'hoodie_uncalibrated', 'denim_jeans_uncalibrated',
     'bodystocking_footed_thin_design', 'tights_uncalibrated', 'tights_fleece_design',
     'underwear_top_design', 'short_socks_design', 'shoes_design',
@@ -133,7 +134,7 @@ test('per-garment dry resistance parameters exist for non-legacy templates', () 
 
 // ---- pure dry-path resolution ----------------------------------------------
 
-test('garments with legacy thermalLayerId never take the resistance path (no double counting)', () => {
+test('all worn garments and uncovered legacy layers unify onto the resistance path without double counting', () => {
   const garments = [
     wornGarment('tee', 'cotton_tshirt_raccuglia2018'),
     wornGarment('jk', 'jacket_design'),
@@ -144,20 +145,33 @@ test('garments with legacy thermalLayerId never take the resistance path (no dou
     wornLayerIds: ['tshirt', 'jacket'],
     resistances: {
       denim_jeans_uncalibrated: 0.05,
-      jacket_design: 0.99, // 即使在参数里给了值也必须被 legacy 通道遮蔽
-      cotton_tshirt_raccuglia2018: 0.99,
+      jacket_design: 0.065,
+      cotton_tshirt_raccuglia2018: 0.015,
     },
   });
+  // tee 和 jk 已在 wardrobe 中存在，wornLayerIds 里的 'tshirt'/'jacket' 不得重复计入。
+  assert.equal(resolved.instances.length, 3);
   const tee = resolved.instances.find((entry) => entry.instanceId === 'tee');
   const jk = resolved.instances.find((entry) => entry.instanceId === 'jk');
   const jeans = resolved.instances.find((entry) => entry.instanceId === 'jeans');
-  assert.equal(tee.path, 'legacy');
-  assert.equal(jk.path, 'legacy');
-  assert.equal(tee.ignoredResistance, true);
+  assert.equal(tee.path, 'resistance');
+  assert.equal(jk.path, 'resistance');
   assert.equal(jeans.path, 'resistance');
+  assert.equal(tee.resistanceWholeBodyM2KW, 0.015);
+  assert.equal(jk.resistanceWholeBodyM2KW, 0.065);
   assert.equal(jeans.resistanceWholeBodyM2KW, 0.05);
-  // 连体衣跨槽只计一次：ΣRᵢ 内每件至多一项。
-  assert.equal(resolved.sumResistanceM2KW, 0.05);
+  assert.ok(Math.abs(resolved.sumResistanceM2KW - 0.13) < 1e-12);
+
+  // 无对应在穿实例的抽象 layerId 仍按虚拟层计入一次。
+  const bareLayer = resolveGarmentThermal({
+    wardrobe: {},
+    wornLayerIds: ['tshirt'],
+    resistances: { cotton_tshirt_raccuglia2018: 0.015 },
+  });
+  assert.equal(bareLayer.instances.length, 1);
+  assert.equal(bareLayer.instances[0].instanceId, 'layer:tshirt');
+  assert.equal(bareLayer.instances[0].isBareLayer, true);
+  assert.equal(bareLayer.sumResistanceM2KW, 0.015);
 });
 
 test('a bodystocking spanning four slots contributes its resistance exactly once', () => {
@@ -187,17 +201,17 @@ test('missing resistance keys report the garment as unknown instead of fabricati
 
 // ---- bare legacy heat balance stays bit-for-bit ----------------------------
 
-test('bare body in still air keeps the legacy heat balance bit-for-bit', () => {
+test('bare body in still air keeps the bare heat balance bit-for-bit', () => {
   const written = round({ state: { coreTemperatureC: 37 }, climate: climate() });
   const restingLoss = 0.104167 * 12;
   assert.ok(Math.abs(written.coreTemperatureC - (37 + (1.25 - restingLoss) / 60)) < 1e-12);
   assert.equal(written.heatBalance.dryExchangeMultiplier, 1);
   assert.equal(written.heatBalance.windFactor, 1);
-  assert.equal(written.heatBalance.garmentThermal.mode, 'legacy');
+  assert.equal(written.heatBalance.garmentThermal.mode, 'bare');
   assert.equal(written.heatBalance.garmentThermal.sumResistanceM2KW, 0);
 });
 
-test('legacy tshirt/jacket multipliers stay bit-for-bit without new-resistance garments', () => {
+test('tshirt and jacket unify dry thermal resistance while preserving separate evaporation multipliers', () => {
   const clothing = clothingState({
     garments: [wornGarment('tee', 'cotton_tshirt_raccuglia2018'), wornGarment('jk', 'jacket_design')],
     wornLayerIds: ['tshirt', 'jacket'],
@@ -207,9 +221,16 @@ test('legacy tshirt/jacket multipliers stay bit-for-bit without new-resistance g
     climate: climate({ airTemperatureC: 16 }),
     clothing,
   });
-  assert.ok(Math.abs(written.heatBalance.dryExchangeMultiplier - 0.4675) < 1e-12);
-  assert.ok(Math.abs(written.heatBalance.evaporationMultiplier - 0.36) < 1e-12);
-  assert.equal(written.heatBalance.garmentThermal.mode, 'legacy');
+  const heat = written.heatBalance;
+  const expectedDryMult = 1 / (
+    1 + (heat.baseConductanceKcalMinPerC + heat.vasodilationConductanceKcalMinPerC)
+    * (4184 / 60) * 0.08 / heat.garmentThermal.bodySurfaceAreaM2
+  );
+  assert.ok(Math.abs(heat.dryExchangeMultiplier - expectedDryMult) < 1e-12);
+  assert.ok(Math.abs(heat.evaporationMultiplier - 0.36) < 1e-12);
+  assert.equal(heat.garmentThermal.mode, 'resistance');
+  assert.ok(Math.abs(heat.garmentThermal.sumResistanceM2KW - 0.08) < 1e-12);
+  assert.equal(heat.garmentThermal.contributions.length, 2);
 });
 
 test('only legacy moisture replay keeps the original whole-body multiplier for a wet shirt', () => {
@@ -655,4 +676,22 @@ test('unit driver without a comfort band leaves vasoconstriction null on extremi
   assert.equal(written.regionalThermal.hands.vasoconstriction, null);
   assert.equal(written.regionalThermal.feet.vasoconstriction, null);
   assert.equal(written.regionalThermal.chest.vasoconstriction, null);
+});
+
+test('real gateway: explicit null resistance override still marks a garment unknown instead of falling back', async (t) => {
+  const seed = {
+    ...checkpoint({ wallTimeMs: 0, parts: {} }),
+    parameters: {
+      'thermoregulation.circadianAmplitudeC': 0,
+      'thermoregulation.garmentResistance.hoodie_uncalibrated': null,
+    },
+  };
+  const { gateway } = await startFullBody(t, { seed });
+  act(gateway, { id: 'seed', type: 'wardrobe', op: 'seed_starter' });
+  act(gateway, { id: 'wear', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' });
+  await gateway.tick();
+  await gateway.tick();
+  const audit = gateway.getState().parts.thermoregulation.heatBalance.garmentThermal;
+  assert.equal(audit.sumResistanceM2KW, 0);
+  assert.deepEqual(audit.unknownInstanceIds, ['starter-hoodie']);
 });

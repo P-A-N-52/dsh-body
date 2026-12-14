@@ -760,8 +760,8 @@ test('old v2/v3 archives boot with missing clothing keys and legacy conflicting 
   const { clothing: clothingV3, thermoregulation } = bodyV3.gateway.getState().parts;
   assert.ok(Number.isFinite(thermoregulation.regionalThermal.abdomen.coldMm));
   const audit = thermoregulation.heatBalance.garmentThermal;
-  assert.equal(audit.sumResistanceM2KW, 0);
-  assert.ok(audit.unknownInstanceIds.includes('legacy-tights'));
+  assert.ok(Math.abs(audit.sumResistanceM2KW - 0.04) < 1e-12);
+  assert.deepEqual(audit.unknownInstanceIds, []);
 
   // Conflicting legacy combination restored as-is: both thin tops still worn.
   assert.equal(clothingV3.wardrobe['legacy-tee'].location, 'worn');
@@ -831,4 +831,120 @@ test('starter and feminine pack specs keep their original members with valid slo
   act(gateway, { id: 'w-dress-conflict', type: 'wardrobe', op: 'wear', instanceId: 'everyday-dress' });
   await gateway.tick();
   assert.equal(gateway.getState().parts.clothing.wardrobe['everyday-dress'].location, 'stored');
+});
+
+// ---------------------------------------------------------------------------
+// 9. dsh-wb0 acceptance: hoodie wear/remove, compatible stacking, old v3
+//    fallback, and legacy remove_layer(layerId) guard.
+// ---------------------------------------------------------------------------
+test('dsh-wb0: fixed environment compares bare, hoodie, compatible stacking, and removal with wetness non-regression', async (t) => {
+  const seed = {
+    ...checkpoint({ wallTimeMs: now, parts: { climate: { airTemperatureC: 16, relativeHumidityPct: 50 } } }),
+    parameters: {
+      'thermoregulation.circadianAmplitudeC': 0,
+      'bloodOxygen.basalMlMin': 250,
+    },
+  };
+  const { gateway } = await startFullBody(t, { seed });
+  act(gateway, { id: 'seed-all', type: 'wardrobe', op: 'seed_starter' });
+  act(gateway, {
+    id: 'add-jacket',
+    type: 'wardrobe',
+    op: 'add',
+    instanceId: 'starter-jacket',
+    templateId: 'jacket_design',
+    location: 'stored',
+  });
+  // Round 1: bare baseline
+  await gateway.tick();
+  const bareHeat = gateway.getState().parts.thermoregulation.heatBalance;
+  const bareChest = gateway.getState().parts.thermoregulation.regionalThermal.chest.targetSkinTemperatureC;
+  assert.equal(bareHeat.dryExchangeMultiplier, 1);
+  assert.equal(bareHeat.garmentThermal.sumResistanceM2KW, 0);
+
+  // Round 2 -> 3: wear hoodie (action committed at round 2, settles into heatBalance at round 3)
+  act(gateway, { id: 'wear-hoodie', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' });
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-hoodie'].location, 'worn');
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-hoodie'].cleanliness, 'worn_clean');
+  await gateway.tick();
+  const hoodieState = gateway.getState().parts;
+  const hoodieHeat = hoodieState.thermoregulation.heatBalance;
+  const hoodieChest = hoodieState.thermoregulation.regionalThermal.chest.targetSkinTemperatureC;
+  assert.ok(Math.abs(hoodieHeat.garmentThermal.sumResistanceM2KW - 0.045) < 1e-12);
+  assert.ok(hoodieHeat.dryExchangeMultiplier < 1);
+  assert.ok(hoodieHeat.dryHeatLossKcal < bareHeat.dryHeatLossKcal, 'wearing hoodie must reduce dry heat loss');
+  assert.ok(hoodieChest > bareChest, 'wearing hoodie must warm chest target skin temperature');
+  assert.equal(hoodieHeat.evaporationMultiplier, 1);
+
+  // Round 4 -> 5: stack compatible cotton tshirt + jacket on top of hoodie
+  act(gateway, { id: 'wear-tee', type: 'wardrobe', op: 'wear', instanceId: 'starter-cotton-tshirt' });
+  act(gateway, { id: 'wear-jacket', type: 'wardrobe', op: 'wear', instanceId: 'starter-jacket' });
+  await gateway.tick();
+  await gateway.tick();
+  const stackedState = gateway.getState().parts;
+  const stackedHeat = stackedState.thermoregulation.heatBalance;
+  assert.deepEqual(stackedState.clothing.wornLayerIds.slice().sort(), ['jacket', 'tshirt']);
+  assert.ok(Math.abs(stackedHeat.garmentThermal.sumResistanceM2KW - (0.045 + 0.015 + 0.065)) < 1e-12);
+  assert.ok(stackedHeat.dryHeatLossKcal < hoodieHeat.dryHeatLossKcal, 'compatible stacking must insulate more than hoodie alone');
+  assert.ok(Math.abs(stackedHeat.evaporationMultiplier - 0.36) < 1e-12);
+
+  // Legacy remove_layer({ layerId: 'tshirt' }) must NOT strip 'tshirt' while starter-cotton-tshirt stays worn!
+  act(gateway, { id: 'rm-bare-tshirt', type: 'remove_layer', layerId: 'tshirt' });
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt'].location, 'worn');
+  assert.ok(gateway.getState().parts.clothing.wornLayerIds.includes('tshirt'));
+  await gateway.tick();
+  assert.ok(Math.abs(gateway.getState().parts.thermoregulation.heatBalance.evaporationMultiplier - 0.36) < 1e-12);
+
+  // Remove hoodie & jacket & tshirt -> insulation returns to bare baseline; cleanliness stays worn_clean/updated without regression
+  act(gateway, { id: 'rm-hoodie', type: 'wardrobe', op: 'remove', instanceId: 'starter-hoodie', targetLocation: 'stored' });
+  act(gateway, { id: 'rm-jacket', type: 'wardrobe', op: 'remove', instanceId: 'starter-jacket', targetLocation: 'stored' });
+  act(gateway, { id: 'rm-tee', type: 'wardrobe', op: 'remove', instanceId: 'starter-cotton-tshirt', targetLocation: 'stored' });
+  await gateway.tick();
+  await gateway.tick();
+  const afterRemove = gateway.getState().parts;
+  assert.equal(afterRemove.clothing.wardrobe['starter-hoodie'].location, 'stored');
+  assert.equal(afterRemove.clothing.wardrobe['starter-hoodie'].cleanliness, 'worn_clean');
+  assert.equal(afterRemove.thermoregulation.heatBalance.garmentThermal.sumResistanceM2KW, 0);
+  assert.equal(afterRemove.thermoregulation.heatBalance.dryExchangeMultiplier, 1);
+  assert.equal(afterRemove.thermoregulation.heatBalance.evaporationMultiplier, 1);
+});
+
+test('dsh-wb0: old v3 frozen snapshot missing garmentResistance keys still warms on wearing hoodie and reverts on removal', async (t) => {
+  const dir = makeTempDir();
+  const creationPath = join(dir, 'body-create.json');
+  const v3StatePath = join(dir, 'v3-hoodie.json');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(creationPath, JSON.stringify(buildControlCreationSpec(dir)));
+  const created = await createBody({ creationPath, statePath: v3StatePath, now: () => now });
+  assert.ok(created.moduleIds.includes('clothing'));
+
+  const v3raw = JSON.parse(readFileSync(v3StatePath, 'utf8'));
+  const thermalFile = Object.values(v3raw.bodyDefinition.parameterFiles).find(file => 'thermoregulation.setpointC' in file);
+  for (const key of Object.keys(thermalFile)) {
+    if (/^thermoregulation\.(garmentResistance|zone)\./.test(key)) delete thermalFile[key];
+  }
+  v3raw.snapshot.parts.climate.airTemperatureC = 16;
+  v3raw.snapshot.parts.climate.relativeHumidityPct = 50;
+
+  const body = await startFullBody(t, { seed: v3raw });
+  act(body.gateway, { id: 'seed', type: 'wardrobe', op: 'seed_starter' });
+  await body.gateway.tick();
+  const bareLoss = body.gateway.getState().parts.thermoregulation.heatBalance.dryHeatLossKcal;
+
+  act(body.gateway, { id: 'wear-hoodie', type: 'wardrobe', op: 'wear', instanceId: 'starter-hoodie' });
+  await body.gateway.tick();
+  await body.gateway.tick();
+  const wornBalance = body.gateway.getState().parts.thermoregulation.heatBalance;
+  assert.ok(Math.abs(wornBalance.garmentThermal.sumResistanceM2KW - 0.045) < 1e-12);
+  assert.ok(wornBalance.dryExchangeMultiplier < 1);
+  assert.ok(wornBalance.dryHeatLossKcal < bareLoss);
+
+  act(body.gateway, { id: 'rm-hoodie', type: 'wardrobe', op: 'remove', instanceId: 'starter-hoodie', targetLocation: 'stored' });
+  await body.gateway.tick();
+  await body.gateway.tick();
+  const removedBalance = body.gateway.getState().parts.thermoregulation.heatBalance;
+  assert.equal(removedBalance.garmentThermal.sumResistanceM2KW, 0);
+  assert.equal(removedBalance.dryExchangeMultiplier, 1);
 });

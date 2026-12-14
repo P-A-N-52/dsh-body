@@ -15,8 +15,8 @@ test('verify-raccuglia-2018-clothing closes all 50 exercise sweat rounds across 
     assert.ok(acct.requestMinusPaidMl < 1e-9, `request vs paid mismatch: ${acct.requestMinusPaidMl}`);
     assert.ok(acct.paidMinusClothingG < 1e-9, `paid vs clothing mismatch: ${acct.paidMinusClothingG}`);
     assert.ok(sample.conservation.absErrorG < 1e-9);
-    // All 50 exercise rounds at I=0.7 settle to ~202.18 g (~107.43 g/m² BSA), fixing the 5.54 g round-52 lag.
-    assert.ok(Math.abs(acct.clothingSweatInG - 202.182879) < 1e-3);
+    // All 50 exercise rounds at I=0.7 settle to ~196.47 g (~104.40 g/m² BSA) under the dsh-wb0 unified 0.015 m²·K/W T-shirt resistance.
+    assert.ok(Math.abs(acct.clothingSweatInG - 196.467144) < 1e-3);
   }
 });
 
@@ -31,7 +31,7 @@ test('whole-body sweat deficit diagnosis is deterministic and separates the 1-ro
 
   // 1. Confirm round-52 off-by-1 gap equals the exact 50th paid sweat pending at end of R52, and closes at R53.
   assert.ok(Math.abs((r07.sweatPipelineAccounting.clothingAtRound53G - r07.sweatPipelineAccounting.clothingAtRound52G) - r07.sweatPipelineAccounting.pendingPaidAtRound52Ml) < 1e-9);
-  assert.ok(r07.sweatPipelineAccounting.pendingPaidAtRound52Ml > 5.5 && r07.sweatPipelineAccounting.pendingPaidAtRound52Ml < 5.6);
+  assert.ok(r07.sweatPipelineAccounting.pendingPaidAtRound52Ml > 5.3 && r07.sweatPipelineAccounting.pendingPaidAtRound52Ml < 5.45);
   assert.ok(r07.sweatPipelineAccounting.paidMinusClothingRound53G < 1e-9);
   assert.ok(r10.sweatPipelineAccounting.paidMinusClothingRound53G < 1e-9);
   assert.ok(r07.sweatPipelineAccounting.conservationAbsErrorG < 1e-9);

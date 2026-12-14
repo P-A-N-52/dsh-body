@@ -195,9 +195,9 @@ test('whole-body insulation uses this body’s surface area, a single serial res
   await gateway.tick();
   const { heatBalance: heat, regionalThermal: regions } = gateway.getState().parts.thermoregulation;
   assert.equal(heat.garmentThermal.bodySurfaceAreaM2, 1.5);
-  assert.equal(heat.garmentThermal.sumResistanceM2KW, 0.02);
-  const base = heat.dryExchangeMultiplier * (heat.baseConductanceKcalMinPerC + heat.vasodilationConductanceKcalMinPerC);
-  const expected = base / (1 + base * (4184 / 60) * 0.02 / 1.5) * (heat.coreTemperatureStartC - heat.airTemperatureC);
+  assert.ok(Math.abs(heat.garmentThermal.sumResistanceM2KW - 0.085) < 1e-12);
+  const bare = heat.baseConductanceKcalMinPerC + heat.vasodilationConductanceKcalMinPerC;
+  const expected = bare / (1 + bare * (4184 / 60) * 0.085 / 1.5) * (heat.coreTemperatureStartC - heat.airTemperatureC);
   assert.ok(Math.abs(heat.dryHeatLossKcal - expected) < 1e-10);
   assert.ok(regions.chest.garmentResistanceM2KW > regions.lowerLegs.garmentResistanceM2KW);
   assert.ok(regions.face && regions.neck && regions.head);

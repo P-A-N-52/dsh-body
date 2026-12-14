@@ -9,11 +9,7 @@ import { heartbeatSeconds, readManifest } from '../gateway/config.js';
 import { applyHeartbeatResult, createFieldRegistry } from '../gateway/operations.js';
 import { createBodyRunner } from '../gateway/runner.js';
 import { summarizeGarmentInstance } from '../lib/wardrobe.js';
-import {
-  ISO_9920_REFERENCE,
-  LEGACY_WHOLE_BODY_THERMAL_AUDIT,
-  evaluateClothingThermalInterface,
-} from '../lib/wardrobe-thermal.js';
+import { wornByZone } from '../lib/wardrobe-slots.js';
 import {
   buildOpenMeteoUrl,
   containsRawIpFieldOrValue,
@@ -23,7 +19,6 @@ import {
   resolveCoarseLocation,
   toOutdoorWeatherAction,
 } from '../lib/weather.js';
-import { clothingMultipliers } from '../organs/body-inputs/clothing.ts';
 import { createBodyTools } from '../tools.js';
 import { RACCUGLIA_DESIGN_SCENARIO_INPUTS, sweatConservationErrorG } from '../tools/verify-raccuglia-2018-clothing.mjs';
 import { makeTempDir } from '../test-support/harness.mjs';
@@ -917,19 +912,15 @@ test('weather action requires a complete pair in nested or flat form, location p
   assert.equal(gateway.getState().parts.clothing.wardrobe['starter-cotton-tshirt'].dryingRateStatus, 'explicit_design_rate');
 });
 
-test('design resistances reduce dry heat loss alongside the legacy multiplier and leave ISO 9920 values uncalibrated', async (t) => {
-  assert.equal(ISO_9920_REFERENCE.standard, 'ISO 9920:2007');
-  assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.tshirt.dryExchangeMultiplier, 0.85);
-  assert.equal(LEGACY_WHOLE_BODY_THERMAL_AUDIT.layers.jacket.evaporationMultiplier, 0.45);
-
+test('unified garment resistance reduces dry heat loss alongside independent evaporation multipliers', async (t) => {
   const legacyOnly = await startFullBody(t);
-  const withUncalibrated = await startFullBody(t);
+  const withWardrobe = await startFullBody(t);
 
-  // Body A: legacy tshirt only.
+  // Body A: bare tshirt layer only.
   legacyOnly.gateway.submitAction({ id: 'env-a', type: 'set_environment', airTemperatureC: 16, relativeHumidityPct: 50 });
   legacyOnly.gateway.submitAction({ id: 'wear-a', type: 'wear_layer', layerId: 'tshirt' });
 
-  // Body B: starter cotton tshirt + uncalibrated hoodie + uncalibrated jeans + uncalibrated blend long-sleeve.
+  // Body B: starter cotton tshirt + hoodie + jeans + blend long-sleeve.
   for (const act of [
     { id: 'env-b', type: 'set_environment', airTemperatureC: 16, relativeHumidityPct: 50 },
     { id: 'seed-b', type: 'wardrobe', op: 'seed_starter' },
@@ -938,46 +929,23 @@ test('design resistances reduce dry heat loss alongside the legacy multiplier an
     { id: 'wear-b3', type: 'wardrobe', op: 'wear', instanceId: 'starter-denim-jeans' },
     { id: 'wear-b4', type: 'wardrobe', op: 'wear', instanceId: 'starter-blend-long-sleeve' },
   ]) {
-    withUncalibrated.gateway.submitAction(act);
+    withWardrobe.gateway.submitAction(act);
   }
 
   for (let i = 0; i < 5; i += 1) {
     await legacyOnly.gateway.tick();
-    await withUncalibrated.gateway.tick();
+    await withWardrobe.gateway.tick();
   }
 
-  const dressed = withUncalibrated.gateway.getState().parts.thermoregulation.heatBalance;
+  const dressed = withWardrobe.gateway.getState().parts.thermoregulation.heatBalance;
   const legacy = legacyOnly.gateway.getState().parts.thermoregulation.heatBalance;
-  assert.equal(dressed.dryExchangeMultiplier, legacy.dryExchangeMultiplier);
+  assert.ok(dressed.dryExchangeMultiplier < legacy.dryExchangeMultiplier);
   assert.equal(dressed.evaporationMultiplier, legacy.evaporationMultiplier);
-  assert.equal(dressed.garmentThermal.contributions.filter(entry => entry.path === 'legacy').length, 1);
-  assert.equal(dressed.garmentThermal.contributions.filter(entry => entry.path === 'resistance').length, 3);
+  assert.equal(dressed.garmentThermal.contributions.filter(entry => entry.path === 'resistance').length, 4);
   assert.ok(dressed.dryHeatLossKcal < legacy.dryHeatLossKcal);
 
-  // Inspect compatible ISO 9920 ensemble interface.
-  const clothingB = withUncalibrated.gateway.getState().parts.clothing;
-  const iface = evaluateClothingThermalInterface({
-    wornLayerIds: clothingB.wornLayerIds,
-    wardrobe: clothingB.wardrobe,
-    multipliersResolver: clothingMultipliers,
-  });
-  assert.equal(iface.compatibilityMode, 'legacy_whole_body_multipliers');
-  assert.equal(iface.activeWholeBodyMultipliers.dryExchangeMultiplier, 0.85);
-  assert.equal(iface.activeWholeBodyMultipliers.evaporationMultiplier, 0.8);
-  assert.deepEqual(iface.legacyMappedWornInstanceIds, ['starter-cotton-tshirt']);
-  assert.deepEqual(
-    iface.uncalibratedWornInstanceIds.sort(),
-    ['starter-blend-long-sleeve', 'starter-denim-jeans', 'starter-hoodie'],
-  );
-  assert.equal(iface.byLayer.mid.length, 1);
-  assert.equal(iface.byLayer.mid[0].iso9920.intrinsicInsulationClo.value, null);
-  assert.equal(iface.byLayer.mid[0].iso9920.intrinsicInsulationClo.status, 'unknown');
-  assert.ok(iface.byZone.hipsThighs.instanceIds.includes('starter-denim-jeans'));
-  assert.ok(iface.byZone.lowerLegs.instanceIds.includes('starter-denim-jeans'));
-  assert.equal(iface.iso9920.ensembleIntrinsicInsulationClo, null);
-
-  // Stacked tshirt + jacket preserves exact 0.4675 / 0.36.
-  const stacked = evaluateClothingThermalInterface({ wornLayerIds: ['tshirt', 'jacket'], multipliersResolver: clothingMultipliers });
-  assert.ok(Math.abs(stacked.activeWholeBodyMultipliers.dryExchangeMultiplier - 0.4675) < 1e-12);
-  assert.ok(Math.abs(stacked.activeWholeBodyMultipliers.evaporationMultiplier - 0.36) < 1e-12);
+  const clothingB = withWardrobe.gateway.getState().parts.clothing;
+  const byZone = wornByZone(clothingB.wardrobe);
+  assert.ok(byZone.hipsThighs.some(slot => slot.instanceId === 'starter-denim-jeans'));
+  assert.ok(byZone.chest.some(slot => slot.instanceId === 'starter-hoodie'));
 });

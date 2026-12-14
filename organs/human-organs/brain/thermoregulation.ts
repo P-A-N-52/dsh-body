@@ -15,9 +15,10 @@
  *
  * 分区体感（design）：`regionalThermal` 按 12 个分区（七个皮肤分区 + 头、面、颈、手、足）
  * 输出皮温代理与方向分开的 coldMm/heatMm（0–100），详见 lib/regional-thermal.js。
- * 分区皮温供体感与腹冷反应读取，不回灌全身热账。逐件干热阻 Rᵢ（整身等效，
- * m²·K/W）经 `thermoregulation.garmentResistance.<templateId>` 注入；命中 legacy
- * tshirt/jacket 通道沿用乘率，其他单件按整身等效热阻串联。湿衣保温折减系数为 design。
+ * 分区皮温供体感与腹冷反应读取，不回灌全身热账。逐件干热阻 Rᵢ（整身等效，m²·K/W）经
+ * `thermoregulation.garmentResistance.<templateId>` 注入，所有单件及未覆盖的抽象
+ * `tshirt`/`jacket` 统一按整身等效串联热阻计算，蒸发倍率仍独立由 `clothing.parameters.json` 维护。
+ * 湿衣保温折减系数为 design。
  * SRC-LUO-2020（skin/references/notes/luo-2020.md，摘要）仅支持局部冷热感受有差异；
  * SRC-HELLAND-2025（skeletal-muscle/references/notes/helland-2025.md，结果）仅支持湿衣冷暴露方向。
  * 露天 10 m 风速仅为设计代理，保留观测高度，日晒负荷无输入。
@@ -29,9 +30,11 @@
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
-  getNumericParameterOverride,
   getBodyProfile,
+  getNumericParameterOverride,
+  getParameterOverride,
   getThermalProfile,
+  hasParameterOverride,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -213,14 +216,23 @@ const maxCoreTemperatureC = 45;
 const kcalPerMinToWatt = 4184 / 60;
 
 // ---------------------------------------------------------------------------
-// 分区/热阻模型参数。老 v3 冻结快照缺这些键时回落到下列 design 冻结值（逐件
-// resistance 键除外：缺键即未知，spec 口径），新体可在参数文件或个体覆盖中调整。
+// 分区/热阻模型参数。老 v3 冻结快照缺这些键时回落到下列 design 冻结值，新体可在参数
+// 文件或个体覆盖中调整；显式 null 覆盖或 unset（如 hairband_design）照实保持 null。
 // ---------------------------------------------------------------------------
 function parameter(values: Record<string, unknown>, key: string, fallback: number): number;
-function parameter(values: Record<string, unknown>, key: string): number | null;
-function parameter(values: Record<string, unknown>, key: string, fallback: number | null = null) {
-  const value = getNumericParameterOverride(key) ?? values[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+function parameter(values: Record<string, unknown>, key: string, fallback: number | null, allowNull: true): number | null;
+function parameter(values: Record<string, unknown>, key: string, fallback: number | null = null, allowNull = false): number | null {
+  if (hasParameterOverride(key)) {
+    const override = getParameterOverride(key);
+    if (typeof override === 'number' && Number.isFinite(override)) return override;
+    return allowNull ? null : fallback;
+  }
+  if (Object.hasOwn(values, key)) {
+    const value = values[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    return allowNull ? null : fallback;
+  }
+  return fallback;
 }
 
 const zoneParams = {
@@ -329,30 +341,34 @@ if (zoneParams.wetRetentionAtSaturation < 0 || zoneParams.wetRetentionAtSaturati
 if (zoneParams.windGainPerMs < 0) throw new RangeError('thermoregulation.windGainPerMs must be non-negative');
 
 const resistances = {
-  blend_long_sleeve_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated'),
-  hoodie_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.hoodie_uncalibrated'),
-  denim_jeans_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.denim_jeans_uncalibrated'),
-  athletic_shorts_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.athletic_shorts_uncalibrated'),
-  blouse_shirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blouse_shirt_uncalibrated'),
-  knit_cardigan_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.knit_cardigan_uncalibrated'),
-  aline_skirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.aline_skirt_uncalibrated'),
-  one_piece_dress_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.one_piece_dress_uncalibrated'),
-  tights_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.tights_uncalibrated'),
-  nightgown_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.nightgown_uncalibrated'),
-  underwear_top_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_top_design'),
-  underwear_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_bottom_design'),
-  bodystocking_footed_thin_design: parameter(parameters, 'thermoregulation.garmentResistance.bodystocking_footed_thin_design'),
-  tights_fleece_design: parameter(parameters, 'thermoregulation.garmentResistance.tights_fleece_design'),
-  bikini_top_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_top_design'),
-  bikini_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_bottom_design'),
-  swimsuit_sport_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_sport_onepiece_design'),
-  swimsuit_skirt_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_skirt_onepiece_design'),
-  sun_shirt_design: parameter(parameters, 'thermoregulation.garmentResistance.sun_shirt_design'),
-  maid_dress_design: parameter(parameters, 'thermoregulation.garmentResistance.maid_dress_design'),
-  apron_design: parameter(parameters, 'thermoregulation.garmentResistance.apron_design'),
-  hairband_design: parameter(parameters, 'thermoregulation.garmentResistance.hairband_design'),
-  short_socks_design: parameter(parameters, 'thermoregulation.garmentResistance.short_socks_design'),
-  shoes_design: parameter(parameters, 'thermoregulation.garmentResistance.shoes_design'),
+  cotton_tshirt_raccuglia2018: parameter(parameters, 'thermoregulation.garmentResistance.cotton_tshirt_raccuglia2018', 0.015, true),
+  polyester_sport_shirt_raccuglia2018: parameter(parameters, 'thermoregulation.garmentResistance.polyester_sport_shirt_raccuglia2018', 0.015, true),
+  blend_tshirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blend_tshirt_uncalibrated', 0.015, true),
+  jacket_design: parameter(parameters, 'thermoregulation.garmentResistance.jacket_design', 0.065, true),
+  blend_long_sleeve_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated', 0.03, true),
+  hoodie_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.hoodie_uncalibrated', 0.045, true),
+  denim_jeans_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.denim_jeans_uncalibrated', 0.04, true),
+  athletic_shorts_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.athletic_shorts_uncalibrated', 0.012, true),
+  blouse_shirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.blouse_shirt_uncalibrated', 0.015, true),
+  knit_cardigan_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.knit_cardigan_uncalibrated', 0.035, true),
+  aline_skirt_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.aline_skirt_uncalibrated', 0.015, true),
+  one_piece_dress_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.one_piece_dress_uncalibrated', 0.025, true),
+  tights_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.tights_uncalibrated', 0.01, true),
+  nightgown_uncalibrated: parameter(parameters, 'thermoregulation.garmentResistance.nightgown_uncalibrated', 0.02, true),
+  underwear_top_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_top_design', 0.005, true),
+  underwear_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.underwear_bottom_design', 0.005, true),
+  bodystocking_footed_thin_design: parameter(parameters, 'thermoregulation.garmentResistance.bodystocking_footed_thin_design', 0.02, true),
+  tights_fleece_design: parameter(parameters, 'thermoregulation.garmentResistance.tights_fleece_design', 0.045, true),
+  bikini_top_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_top_design', 0.004, true),
+  bikini_bottom_design: parameter(parameters, 'thermoregulation.garmentResistance.bikini_bottom_design', 0.004, true),
+  swimsuit_sport_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_sport_onepiece_design', 0.01, true),
+  swimsuit_skirt_onepiece_design: parameter(parameters, 'thermoregulation.garmentResistance.swimsuit_skirt_onepiece_design', 0.012, true),
+  sun_shirt_design: parameter(parameters, 'thermoregulation.garmentResistance.sun_shirt_design', 0.015, true),
+  maid_dress_design: parameter(parameters, 'thermoregulation.garmentResistance.maid_dress_design', 0.03, true),
+  apron_design: parameter(parameters, 'thermoregulation.garmentResistance.apron_design', 0.008, true),
+  hairband_design: parameter(parameters, 'thermoregulation.garmentResistance.hairband_design', null, true),
+  short_socks_design: parameter(parameters, 'thermoregulation.garmentResistance.short_socks_design', 0.01, true),
+  shoes_design: parameter(parameters, 'thermoregulation.garmentResistance.shoes_design', 0.02, true),
 };
 const { weightKg, heightCm } = getBodyProfile();
 const bodySurfaceAreaM2 = computeMostellerBsaM2(weightKg, heightCm);
@@ -436,7 +452,7 @@ export function heartbeat(io: IO): void {
     ? clamp(climate.relativeHumidityPct, 0, 100) : defaultClimate.relativeHumidityPct;
   const clothing = io.read('clothing');
   const wornLayerIds = Array.isArray(clothing?.wornLayerIds) ? clothing.wornLayerIds : [];
-  const { dryExchangeMultiplier, evaporationMultiplier } = clothingMultipliers(wornLayerIds);
+  const { evaporationMultiplier } = clothingMultipliers(wornLayerIds);
   const physicalActivity = io.read('physicalActivity');
   const activityIntensity = physicalActivity && finiteOr(physicalActivity.intensity, 0) > 0
     && finiteOr(physicalActivity.remainingExerciseMin, 0) > 0
@@ -454,9 +470,8 @@ export function heartbeat(io: IO): void {
     : null;
   const windFactor = windSpeed10mMs === null ? 1 : 1 + zoneParams.windGainPerMs * windSpeed10mMs;
 
-  const { zoneInputs, garmentThermal, wetMultiplier } = garmentInsulation(
+  const { zoneInputs, garmentThermal } = garmentInsulation(
     clothing, resistances, zoneParams, bodySurfaceAreaM2,
-    (layerId: string) => clothingMultipliers([layerId]).dryExchangeMultiplier,
   );
   const vaporPressureDeficitKpa = Math.max(0,
     saturationPressureKpa(evaporationReferenceTemperatureC)
@@ -470,10 +485,11 @@ export function heartbeat(io: IO): void {
     vasodilationGain * Math.max(0, coreTemperatureStartC - effectiveSetpointC), 0, maxVasodilationKcalMin,
   ) / vasodilationReferenceGradientC;
 
-  // 整身等效热阻以 m²·K/W 计，导度换成 W/K 后串联，保留温差符号。
-  const base = dryExchangeMultiplier * wetMultiplier * (baseConductanceKcalMinPerC + vasodilationConductanceKcalMinPerC);
-  const series = 1 + base * kcalPerMinToWatt * garmentThermal.effectiveResistanceM2KW / bodySurfaceAreaM2;
-  const dryHeatLossKcal = (base / series) * (coreTemperatureStartC - airTemperatureC) * dtMin;
+  // 整身等效热阻以 m²·K/W 计，统一与裸体基础/舒张导度串联，保留温差符号；无附加热阻时倍率精确为 1。
+  const bareConductance = baseConductanceKcalMinPerC + vasodilationConductanceKcalMinPerC;
+  const series = 1 + bareConductance * kcalPerMinToWatt * garmentThermal.effectiveResistanceM2KW / bodySurfaceAreaM2;
+  const dryExchangeMultiplier = 1 / series;
+  const dryHeatLossKcal = bareConductance * dryExchangeMultiplier * (coreTemperatureStartC - airTemperatureC) * dtMin;
   const shiveringHeatKcal = shiveringKcalMin(coreTemperatureStartC, effectiveSetpointC) * dtMin;
   const metabolicHeatKcal = metabolicFactor * oxygenConsumptionMlMin * dtMin;
   const netHeatKcal = metabolicHeatKcal + shiveringHeatKcal - dryHeatLossKcal - evaporativeHeatLossKcal;

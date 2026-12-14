@@ -513,10 +513,10 @@ test('sebum and flakes deposit on the innermost layer by default without any moi
 test('legacy explicit moistureConfig replay stays bit-for-bit frozen without exposure keys', async () => {
   const report = await runRaccuglia2018Verification();
 
-  // Golden values captured from the pre-change implementation (legacy frozen path).
-  assert.equal(report.cotton.conservation.sweatInG, 202.18287933415084);
-  assert.equal(report.cotton.garmentRetention.simulatedTotalSweatG, 34.41554985960418);
-  assert.equal(report.polyester.garmentRetention.simulatedTotalSweatG, 34.41554985960418);
+  // Golden values updated for dsh-wb0 unified 0.015 m²·K/W T-shirt dry resistance (cotton === polyester).
+  assert.equal(report.cotton.conservation.sweatInG, 196.467144285763);
+  assert.equal(report.cotton.garmentRetention.simulatedTotalSweatG, 33.443903432706975);
+  assert.equal(report.polyester.garmentRetention.simulatedTotalSweatG, 33.443903432706975);
   assert.ok(report.cotton.conservation.absErrorG < 1e-9);
 
   const heavyInputs = {

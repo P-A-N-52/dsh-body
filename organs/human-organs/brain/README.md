@@ -372,6 +372,10 @@
 | `thermoregulation.zone.feet.bandHalfC` | `2.5` | `°C` | `design` | 无 | — |
 | `thermoregulation.zone.feet.tauMin` | `12` | `min` | `design` | 无 | — |
 | `thermoregulation.zone.feet.sensitivity` | `1` | `1` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.cotton_tshirt_raccuglia2018` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.polyester_sport_shirt_raccuglia2018` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.blend_tshirt_uncalibrated` | `0.015` | `m²·K/W` | `design` | 无 | — |
+| `thermoregulation.garmentResistance.jacket_design` | `0.065` | `m²·K/W` | `design` | 无 | — |
 | `thermoregulation.garmentResistance.blend_long_sleeve_uncalibrated` | `0.03` | `m²·K/W` | `design` | 无 | — |
 | `thermoregulation.garmentResistance.hoodie_uncalibrated` | `0.045` | `m²·K/W` | `design` | 无 | — |
 | `thermoregulation.garmentResistance.denim_jeans_uncalibrated` | `0.04` | `m²·K/W` | `design` | 无 | — |
@@ -454,13 +458,11 @@
 
 参数文件：[`clothing.parameters.json`](../../body-inputs/clothing.parameters.json)。入口及清单：[`thermoregulation.ts`](thermoregulation.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`clothing.ts`](../../body-inputs/clothing.ts)。
 
-只有存档 `wornLayerIds` 里穿戴的层参与透过率乘积；`wear_layer` / `remove_layer` 动作改穿戴状态，未穿戴层不参与热交换。
+只有存档 `wornLayerIds` 里穿戴的层参与蒸发透过率乘积（干热阻已统一收口至 `thermoregulation.garmentResistance.*`）；`wear_layer` / `remove_layer` / `wardrobe` 动作改穿戴状态，未穿戴层不参与热交换。
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `clothing.tshirt.dryExchangeMultiplier` | `0.85` | `1` | `design` | 无 | — |
 | `clothing.tshirt.evaporationMultiplier` | `0.8` | `1` | `design` | 无 | — |
-| `clothing.jacket.dryExchangeMultiplier` | `0.55` | `1` | `design` | 无 | — |
 | `clothing.jacket.evaporationMultiplier` | `0.45` | `1` | `design` | 无 | — |
 | `clothing.exposure.sebumGPerM2Min` | `0.001` | `g/(m²·min)` | `design` | 无 | — |
 | `clothing.exposure.flakesGPerM2Min` | `0.0005` | `g/(m²·min)` | `design` | 无 | — |
@@ -699,7 +701,7 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 
 ### 单件保温、局部冷热和恢复
 
-`heatBalance.garmentThermal` 列出每件干热路径、未知件、按 `profile` 身高体重算出的 Mosteller 面积 A（m²）和整身等效附加热阻（m²·K/W）。旧短袖与夹克乘率只用一次；在穿实例另将倍率折算为局部阻力，限定在覆盖部位。其他款式的热阻为 `design`，按覆盖、厚薄及面料用途估计，发饰保留未知。跨槽整件只加一次。湿衣按本区水量与参考容量的比值折减阻力，整件按覆盖面积加权。旧式定量回放（显式 `moistureConfig` 不含 `exposure`）保留原短袖和夹克的全身倍率，湿感仍按局部含水计算。设乘过旧倍率的基础与舒张总导度为 G₀（W/K），以 G₀ / (1 + G₀ × ΣR / A) 计算串联导度，再按带符号温差交换热量。
+`heatBalance.garmentThermal` 列出每件干热路径、未知件、按 `profile` 身高体重算出的 Mosteller 面积 A（m²）和整身等效附加热阻（m²·K/W）。所有衣柜单品（含三款短袖与 `jacket_design`）及未被在穿实例覆盖的抽象 `tshirt`/`jacket` 层均统一走 `thermoregulation.garmentResistance.*` 串联干热阻（老 v3 冻结快照缺键时回退设计默认；显式 `null` 或 `hairband_design` 仍保持未知）；蒸发透过倍率仍独立由 `clothing.parameters.json` 维护。跨槽整件只加一次。湿衣按本区水量与参考容量的比值折减阻力，整件按覆盖面积加权。旧式定量回放（显式 `moistureConfig` 不含 `exposure`）保留整身干热阻不随含水折减，湿感仍按局部含水计算。设裸体基础与舒张总导度为 G₀（W/K），以等效干交换倍率 D = 1 / (1 + G₀ × ΣR_eff / A) 与 G₀ 相乘计算串联导度，再按带符号温差交换热量。
 
 `regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。
 
@@ -727,7 +729,7 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 | `effectiveSetpointC` | `°C` | `setpointC + feverSetpointOffsetC`；寒战和舒张使用该点 |
 | `heatBalance` | 记录 | 最近一次积分的水热观测（无记录时 `null`），不回写水量或其他器官 |
 
-以轮初核心温 `C`、气候 `Ta/RH`、已付汗量 `W`、衣层干倍率 `D` 和蒸发倍率 `P` 计算（`dtMin = io.dt / 60`）：
+以轮初核心温 `C`、气候 `Ta/RH`、已付汗量 `W`、等效干交换倍率 `D = 1 / (1 + G₀ × ΣR_eff / A)` 和蒸发倍率 `P` 计算（`dtMin = io.dt / 60`）：
 
 ```text
 Kvas        = clamp(vasodilationGain × (C − effectiveSetpointC), 0, maxVasodilationKcalMin) / 12
@@ -742,7 +744,7 @@ Qnet        = Qmet + Qshiv − Qdry − Qevap
 coreTemperatureC = clamp(C + Qnet / heatCapacityKcalPerC, 25, 45)
 ```
 
-`psat(T)` 为 Magnus 工程近似 `0.61094 × exp(17.625 × T / (243.04 + T))` kPa（公式奇点以下回退 0，极端温度不作物理外推）。参考面不是皮温。氧耗缺省按体重缩放 `250 mL/min`，汗缺省为 0；衣层独立连乘及气候默认见[身体热平衡输入](../../body-inputs/README.md)。干项等温为 0、空气更热时为负。未受限实汗、空层且无舒张（或梯度恰为 12 °C）时沿用旧单轮热账；其余不保证轨迹逐点相等。
+`psat(T)` 为 Magnus 工程近似 `0.61094 × exp(17.625 × T / (243.04 + T))` kPa（公式奇点以下回退 0，极端温度不作物理外推）。参考面不是皮温。氧耗缺省按体重缩放 `250 mL/min`，汗缺省为 0；蒸发倍率连乘及气候默认见[身体热平衡输入](../../body-inputs/README.md)。干项等温为 0、空气更热时为负。未受限实汗、空层且无舒张（或梯度恰为 12 °C）时沿用旧单轮热账；其余不保证轨迹逐点相等。
 
 `heatBalance` 记录 `dtMin`（min）、`coreTemperatureStartC` / `effectiveSetpointC` / `airTemperatureC`（°C）、`relativeHumidityPct`（%）、`heatCapacityKcalPerC`（kcal/°C）、`dryExchangeMultiplier` / `evaporationMultiplier`（1）、`baseConductanceKcalMinPerC` / `vasodilationConductanceKcalMinPerC`（kcal/(min·°C)）、`vaporPressureDeficitKpa`（kPa）、`paidSweatMl`（轮初，即上轮已付）、`evaporationLimitMl` / `evaporatedSweatMl`（mL/轮）、`metabolicHeatKcal` / `shiveringHeatKcal` / `dryHeatLossKcal` / `evaporativeHeatLossKcal` / `netHeatKcal`（kcal/轮）、`clamped`（是否改动积分结果）。请求和支付仍由该轮的 `skin.sweatRequestMl` / `skin.sweatVolumeMl` 分别观测：第 N 轮请求，N+1 轮扣体液，N+2 轮用其算蒸发，未蒸发不留存也不返还。
 

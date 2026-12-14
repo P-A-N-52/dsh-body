@@ -306,13 +306,11 @@ type IO = {
 
 const parameters = loadParameters(new URL('./clothing.parameters.json', import.meta.url));
 const layers = new Map(['tshirt', 'jacket'].map((layerId) => {
-  const dry = requireParameter(parameters, `clothing.${layerId}.dryExchangeMultiplier`);
   const evaporation = requireParameter(parameters, `clothing.${layerId}.evaporationMultiplier`);
-  if (!Number.isFinite(dry) || dry <= 0 || dry > 1
-    || !Number.isFinite(evaporation) || evaporation < 0 || evaporation > 1) {
-    throw new Error(`clothing.${layerId}: expected dry multiplier in (0, 1] and evaporation multiplier in [0, 1]`);
+  if (!Number.isFinite(evaporation) || evaporation < 0 || evaporation > 1) {
+    throw new Error(`clothing.${layerId}: expected evaporation multiplier in [0, 1]`);
   }
-  return [layerId, { dry, evaporation }] as const;
+  return [layerId, { evaporation }] as const;
 }));
 
 // 旧 v3 冻结文件缺新键时允许身体单独指定；未指定则停用对应功能。
@@ -348,15 +346,13 @@ if (exposureChemistryEnabled && (Object.values(exposureCoefficients).some(value 
 if (wearCueCooldownMin !== null && wearCueCooldownMin < 0) throw new Error('clothing.wearCueCooldownMin must be nonnegative');
 
 export function clothingMultipliers(wornLayerIds: readonly string[] = []) {
-  let dryExchangeMultiplier = 1;
   let evaporationMultiplier = 1;
   for (const layerId of new Set(wornLayerIds)) {
     const layer = layers.get(layerId);
     if (!layer) continue;
-    dryExchangeMultiplier *= layer.dry;
     evaporationMultiplier *= layer.evaporation;
   }
-  return { dryExchangeMultiplier, evaporationMultiplier };
+  return { evaporationMultiplier };
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1293,7 +1289,12 @@ export function heartbeat(io: IO): void {
         changed = true;
         continue;
       }
-      if (typeof action.layerId === 'string' && layers.has(action.layerId) && worn.delete(action.layerId)) {
+      if (
+        typeof action.layerId === 'string'
+        && layers.has(action.layerId)
+        && !hasOtherWornWithLayer(wardrobe, '', action.layerId)
+        && worn.delete(action.layerId)
+      ) {
         changed = true;
       }
       continue;
