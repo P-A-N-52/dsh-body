@@ -271,6 +271,7 @@ export function stripTranslatorInputFields(args) {
   delete copy.foodScale;
   delete copy.drinkScale;
   delete copy.drinkId;
+  delete copy.items;
   return copy;
 }
 
@@ -1008,6 +1009,7 @@ export function createBodyActionTranslator({
     type,
     description,
     presetId,
+    items,
     portionScale,
     foodScale,
     drinkScale,
@@ -1019,11 +1021,13 @@ export function createBodyActionTranslator({
   }, exec) {
     const isIntake = type === 'eat' || type === 'drink';
     const hasExplicitPreset = presetId !== undefined;
+    const hasExplicitItems = items !== undefined;
+    const hasExplicitCatalog = hasExplicitPreset || hasExplicitItems;
     const hasConflictingNumericOverrides = Object.keys(explicitConstraints).some(
       (key) => key !== 'durationMin',
     );
-    if (isIntake && (hasExplicitPreset || (!hasConflictingNumericOverrides && isNonEmptyString(description)))) {
-      if (hasExplicitPreset && hasConflictingNumericOverrides) {
+    if (isIntake && (hasExplicitCatalog || (!hasConflictingNumericOverrides && isNonEmptyString(description)))) {
+      if (hasExplicitCatalog && hasConflictingNumericOverrides) {
         return {
           ok: false,
           statusCode: 400,
@@ -1033,6 +1037,7 @@ export function createBodyActionTranslator({
       const catalogMatch = resolveCatalogIntake({
         type,
         presetId,
+        ...(hasExplicitItems ? { items } : {}),
         description,
         portionScale,
         foodScale,
@@ -1059,11 +1064,11 @@ export function createBodyActionTranslator({
           error: catalogMatch.error,
         };
       }
-      if (hasExplicitPreset) {
+      if (hasExplicitCatalog) {
         return {
           ok: false,
           statusCode: catalogMatch.statusCode ?? 404,
-          error: catalogMatch.error ?? `Unknown food/meal preset "${String(presetId)}"`,
+          error: catalogMatch.error ?? `Unknown food/meal preset "${String(presetId ?? '')}"`,
         };
       }
     }

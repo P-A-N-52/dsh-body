@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-12-08.1",
-  "note": "最小版本化食物与套餐目录。宏量营养与乳糖/咖啡因按 USDA FoodData Central 标准份量给出；食物食团体积与饮品含水率为工程估计（estimated / design）；水源钠等未限定成分标 unknown（null），不以 0 冒充。记录字段与入模字段分离，现有体液/胃肠/睡眠算法仅读取入模字段。",
+  "catalogVersion": "2026-12-14.1",
+  "note": "版本化固定份量饮食与套餐目录。每项单品声明明确克数/毫升及生重/熟重/体积口径（portion.basis）；营养字段严格区分 known / estimated / unknown（null），未查明或因配方波动的成分不以 0 冒充；记录字段与入模字段分离。",
   "items": [
     {
       "id": "breakfast_toast_egg",
@@ -11,6 +11,12 @@
       "mealKind": "solid",
       "defaultDurationMin": 10,
       "portionLabel": "全麦吐司2片(56g)+水煮蛋1个(50g)",
+      "portion": {
+        "amount": 106,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "即食熟重（全麦吐司 2 片 56 g + 去壳水煮蛋 1 个 50 g）"
+      },
       "aliases": [
         "吐司鸡蛋",
         "全麦吐司鸡蛋",
@@ -47,12 +53,22 @@
       "mealKind": "liquid",
       "defaultDurationMin": 5,
       "portionLabel": "普通全脂牛奶 250 mL",
+      "portion": {
+        "amount": 250,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体成品容积（250 mL 全脂牛奶，约 258 g）"
+      },
       "aliases": [
+        "牛奶",
+        "一杯牛奶",
         "普通奶",
         "普通牛奶",
         "全脂牛奶",
         "regular milk",
-        "whole milk"
+        "whole milk",
+        "milk",
+        "a glass of milk"
       ],
       "sourceNote": "USDA FoodData Central 全脂牛奶 3.25% 脂肪约 258 g/250 mL；含水率约 88% 为记录值（estimated），现有体液模型仍按 drink.volumeMl = 250 mL 入模不变。",
       "modeled": {
@@ -83,9 +99,16 @@
       "mealKind": "liquid",
       "defaultDurationMin": 5,
       "portionLabel": "无乳糖全脂牛奶 250 mL",
+      "portion": {
+        "amount": 250,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体成品容积（250 mL 无乳糖全脂牛奶，约 258 g）"
+      },
       "aliases": [
         "无乳糖奶",
         "无乳糖牛奶",
+        "一杯无乳糖牛奶",
         "舒化奶",
         "lactose-free milk",
         "lactose free milk"
@@ -119,8 +142,15 @@
       "mealKind": "liquid",
       "defaultDurationMin": 5,
       "portionLabel": "现煮黑咖啡 240 mL（无糖无奶）",
+      "portion": {
+        "amount": 240,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体成品容积（240 mL 现煮黑咖啡，无糖无奶）"
+      },
       "aliases": [
         "黑咖啡",
+        "一杯黑咖啡",
         "美式黑咖啡",
         "纯黑咖啡",
         "美式咖啡",
@@ -156,10 +186,19 @@
       "mealKind": "liquid",
       "defaultDurationMin": 2,
       "portionLabel": "白水 250 mL",
+      "portion": {
+        "amount": 250,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体成品容积（250 mL 饮用水）"
+      },
       "aliases": [
         "白水",
+        "一杯白水",
         "白开水",
+        "一杯白开水",
         "纯水",
+        "一杯水",
         "plain water",
         "water"
       ],
@@ -181,6 +220,659 @@
         "fiberG": { "value": 0, "status": "known" },
         "sodiumMg": { "value": null, "status": "unknown" },
         "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "steamed_rice_bowl_150g",
+      "name": "一碗米饭（熟重 150 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 10,
+      "portionLabel": "蒸白米饭 1 小碗（熟重 150 g）",
+      "portion": {
+        "amount": 150,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "煮熟即食熟重（150 g 白米饭，约相当于生米 55 g）"
+      },
+      "aliases": [
+        "米饭",
+        "白米饭",
+        "一碗米饭",
+        "一碗白米饭",
+        "碗米饭",
+        "steamed rice",
+        "white rice",
+        "bowl of rice"
+      ],
+      "sourceNote": "USDA FoodData Central 熟白米饭（FDC 169756，150 g 熟重）；foodVolumeMl 与含水率为估算，常见家用小碗熟米饭固定口径。",
+      "modeled": {
+        "volumeMl": 180,
+        "energyKcal": 195,
+        "carbohydrateG": 42.3,
+        "fatG": 0.4
+      },
+      "nutrition": {
+        "portionG": { "value": 150, "status": "known" },
+        "foodVolumeMl": { "value": 180, "status": "estimated" },
+        "waterMl": { "value": 103, "status": "estimated" },
+        "energyKcal": { "value": 195, "status": "known" },
+        "carbohydrateG": { "value": 42.3, "status": "known" },
+        "proteinG": { "value": 4, "status": "known" },
+        "fatG": { "value": 0.4, "status": "known" },
+        "fiberG": { "value": 0.6, "status": "known" },
+        "sodiumMg": { "value": 2, "status": "estimated" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "dry_noodles_100g",
+      "name": "二两面（干挂面生重 100 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 12,
+      "portionLabel": "二两面（干挂面生重 100 g，煮熟沥水清面）",
+      "portion": {
+        "amount": 100,
+        "unit": "g",
+        "basis": "dry_raw",
+        "basisLabel": "干重/生重（干挂面称量 100 g = 二两，煮熟清面食用；不与鲜湿面或熟重混算）",
+        "servedWeightNote": "煮熟沥水后熟重约 250–280 g；宏量与能量按 100 g 干挂面计，不含高油浇头或含盐汤底。"
+      },
+      "aliases": [
+        "二两面",
+        "二两干面",
+        "二两挂面",
+        "干挂面 100g",
+        "干面 100g",
+        "100g干面",
+        "清汤挂面二两",
+        "two liang dry noodles",
+        "100g dry noodles"
+      ],
+      "sourceNote": "干挂面每 100 g 生重参考约 350 kcal / 72 g 碳水（随小麦粉灰分与工艺略有波动标 estimated）；食团体积按煮熟沥水状态估算 280 mL；食盐/碱添加未限定，sodiumMg 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 280,
+        "energyKcal": 350,
+        "carbohydrateG": 72,
+        "fatG": 1.5
+      },
+      "nutrition": {
+        "portionG": { "value": 100, "status": "known" },
+        "foodVolumeMl": { "value": 280, "status": "estimated" },
+        "waterMl": { "value": 165, "status": "estimated" },
+        "energyKcal": { "value": 350, "status": "estimated" },
+        "carbohydrateG": { "value": 72, "status": "estimated" },
+        "proteinG": { "value": 11.5, "status": "estimated" },
+        "fatG": { "value": 1.5, "status": "estimated" },
+        "fiberG": { "value": 2.5, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "fresh_wet_noodles_100g",
+      "name": "二两鲜湿面（鲜面生重 100 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 12,
+      "portionLabel": "二两鲜湿面（鲜湿生面 100 g，煮熟沥水清面）",
+      "portion": {
+        "amount": 100,
+        "unit": "g",
+        "basis": "wet_raw",
+        "basisLabel": "鲜湿生重（鲜湿生面条称量 100 g = 二两，煮熟清面食用；严禁与干挂面混算）",
+        "servedWeightNote": "煮熟沥水后熟重约 190–220 g；鲜面含水率较高，营养按 100 g 鲜湿生重计，不含浇头或高盐汤底。"
+      },
+      "aliases": [
+        "二两鲜面",
+        "二两湿面",
+        "二两鲜湿面",
+        "二两生湿面",
+        "鲜湿面 100g",
+        "100g鲜面"
+      ],
+      "sourceNote": "鲜湿切面每 100 g 生重参考约 284 kcal / 60 g 碳水（含水与配方波动标 estimated）；食团体积按煮熟沥水估算 220 mL；sodiumMg 未限定标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 220,
+        "energyKcal": 284,
+        "carbohydrateG": 60,
+        "fatG": 0.7
+      },
+      "nutrition": {
+        "portionG": { "value": 100, "status": "known" },
+        "foodVolumeMl": { "value": 220, "status": "estimated" },
+        "waterMl": { "value": 120, "status": "estimated" },
+        "energyKcal": { "value": 284, "status": "estimated" },
+        "carbohydrateG": { "value": 60, "status": "estimated" },
+        "proteinG": { "value": 8.3, "status": "estimated" },
+        "fatG": { "value": 0.7, "status": "estimated" },
+        "fiberG": { "value": 1.5, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "cooked_plain_noodles_200g",
+      "name": "一碗清面（熟重 200 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 12,
+      "portionLabel": "煮熟沥水白面条 1 碗（熟重 200 g，无浇头）",
+      "portion": {
+        "amount": 200,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "煮熟即食熟重（沥水熟白面 200 g，不含拌料或汤底）"
+      },
+      "aliases": [
+        "一碗清面",
+        "清面",
+        "白面条",
+        "熟面 200g",
+        "200g熟面",
+        "plain cooked noodles"
+      ],
+      "sourceNote": "煮熟小麦白面条 200 g 熟重参考值（estimated）；不含调料油盐，sodiumMg 未限定标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 230,
+        "energyKcal": 276,
+        "carbohydrateG": 56,
+        "fatG": 1.2
+      },
+      "nutrition": {
+        "portionG": { "value": 200, "status": "known" },
+        "foodVolumeMl": { "value": 230, "status": "estimated" },
+        "waterMl": { "value": 130, "status": "estimated" },
+        "energyKcal": { "value": 276, "status": "estimated" },
+        "carbohydrateG": { "value": 56, "status": "estimated" },
+        "proteinG": { "value": 9.6, "status": "estimated" },
+        "fatG": { "value": 1.2, "status": "estimated" },
+        "fiberG": { "value": 2, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "boiled_egg_50g",
+      "name": "水煮蛋 1 个（去壳熟重 50 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 3,
+      "portionLabel": "水煮鸡蛋 1 个（去壳熟重 50 g）",
+      "portion": {
+        "amount": 50,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "去壳可食熟重（水煮鸡蛋 1 个，50 g）"
+      },
+      "aliases": [
+        "水煮蛋",
+        "白水煮蛋",
+        "煮鸡蛋",
+        "鸡蛋",
+        "一个水煮蛋",
+        "一个鸡蛋",
+        "boiled egg",
+        "hard boiled egg"
+      ],
+      "sourceNote": "USDA FoodData Central 水煮全蛋 1 个 50 g（FDC 173424）；foodVolumeMl 与 waterMl 为记录估算。",
+      "modeled": {
+        "volumeMl": 55,
+        "energyKcal": 78,
+        "carbohydrateG": 0.6,
+        "fatG": 5.3
+      },
+      "nutrition": {
+        "portionG": { "value": 50, "status": "known" },
+        "foodVolumeMl": { "value": 55, "status": "estimated" },
+        "waterMl": { "value": 37, "status": "estimated" },
+        "energyKcal": { "value": 78, "status": "known" },
+        "carbohydrateG": { "value": 0.6, "status": "known" },
+        "proteinG": { "value": 6.3, "status": "known" },
+        "fatG": { "value": 5.3, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": 62, "status": "known" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "steamed_bun_100g",
+      "name": "白馒头 1 个（熟重 100 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 8,
+      "portionLabel": "中号白馒头 1 个（熟重 100 g）",
+      "portion": {
+        "amount": 100,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "蒸熟即食熟重（标准中号白馒头 1 个 100 g）"
+      },
+      "aliases": [
+        "馒头",
+        "白馒头",
+        "一个馒头",
+        "一个白馒头",
+        "steamed bun",
+        "mantou"
+      ],
+      "sourceNote": "普通蒸白馒头 100 g 熟重参考值（estimated）；未限碱/盐工艺，sodiumMg 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 150,
+        "energyKcal": 223,
+        "carbohydrateG": 47,
+        "fatG": 1.1
+      },
+      "nutrition": {
+        "portionG": { "value": 100, "status": "known" },
+        "foodVolumeMl": { "value": 150, "status": "estimated" },
+        "waterMl": { "value": 44, "status": "estimated" },
+        "energyKcal": { "value": 223, "status": "estimated" },
+        "carbohydrateG": { "value": 47, "status": "estimated" },
+        "proteinG": { "value": 7, "status": "estimated" },
+        "fatG": { "value": 1.1, "status": "estimated" },
+        "fiberG": { "value": 1.3, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "pork_baozi_80g",
+      "name": "鲜肉包子 1 个（熟重 80 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 6,
+      "portionLabel": "鲜肉包子 1 个（熟重 80 g）",
+      "portion": {
+        "amount": 80,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "蒸熟即食熟重（鲜肉馅包子 1 个 80 g）"
+      },
+      "aliases": [
+        "肉包",
+        "肉包子",
+        "鲜肉包",
+        "鲜肉包子",
+        "一个肉包",
+        "一个肉包子",
+        "pork bun",
+        "pork baozi"
+      ],
+      "sourceNote": "标准猪肉大葱/鲜肉包 80 g 熟重估算值（馅料肥瘦与调味差异大标 estimated）；钠含量因调味差异较大标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 120,
+        "energyKcal": 182,
+        "carbohydrateG": 24,
+        "fatG": 6.4
+      },
+      "nutrition": {
+        "portionG": { "value": 80, "status": "known" },
+        "foodVolumeMl": { "value": 120, "status": "estimated" },
+        "waterMl": { "value": 40, "status": "estimated" },
+        "energyKcal": { "value": 182, "status": "estimated" },
+        "carbohydrateG": { "value": 24, "status": "estimated" },
+        "proteinG": { "value": 7.2, "status": "estimated" },
+        "fatG": { "value": 6.4, "status": "estimated" },
+        "fiberG": { "value": 0.8, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "plain_congee_300g",
+      "name": "白粥 1 碗（熟重 300 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "mixed",
+      "defaultDurationMin": 8,
+      "portionLabel": "白米粥 1 碗（熟重 300 g）",
+      "portion": {
+        "amount": 300,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "煮熟即食熟重（白米稀饭 1 碗 300 g，含米汤）"
+      },
+      "aliases": [
+        "白粥",
+        "大米粥",
+        "白米粥",
+        "稀饭",
+        "一碗白粥",
+        "一碗稀饭",
+        "plain congee",
+        "rice porridge"
+      ],
+      "sourceNote": "常规稠度白米粥 300 g 熟重估算值（约米水比 1:8 煮成，标 estimated）；煮粥用水钠未限定标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 300,
+        "energyKcal": 138,
+        "carbohydrateG": 30,
+        "fatG": 0.9
+      },
+      "nutrition": {
+        "portionG": { "value": 300, "status": "known" },
+        "foodVolumeMl": { "value": 300, "status": "estimated" },
+        "waterMl": { "value": 264, "status": "estimated" },
+        "energyKcal": { "value": 138, "status": "estimated" },
+        "carbohydrateG": { "value": 30, "status": "estimated" },
+        "proteinG": { "value": 3.3, "status": "estimated" },
+        "fatG": { "value": 0.9, "status": "estimated" },
+        "fiberG": { "value": 0.3, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "unsweetened_soy_milk_250ml",
+      "name": "无糖豆浆 250 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "原味无糖热豆浆 250 mL",
+      "portion": {
+        "amount": 250,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体成品容积（250 mL 原味无糖豆浆）"
+      },
+      "aliases": [
+        "豆浆",
+        "无糖豆浆",
+        "纯豆浆",
+        "一杯豆浆",
+        "一杯无糖豆浆",
+        "soy milk",
+        "unsweetened soy milk"
+      ],
+      "sourceNote": "原味未加糖豆浆 250 mL 参考估值（大豆固形物随加水比例波动标 estimated）；乳糖与咖啡因确定为 0（known）；水源钠未限定标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 250,
+        "energyKcal": 82,
+        "carbohydrateG": 4.5,
+        "fatG": 4
+      },
+      "nutrition": {
+        "portionG": { "value": 255, "status": "estimated" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 235, "status": "estimated" },
+        "energyKcal": { "value": 82, "status": "estimated" },
+        "carbohydrateG": { "value": 4.5, "status": "estimated" },
+        "proteinG": { "value": 7.5, "status": "estimated" },
+        "fatG": { "value": 4, "status": "estimated" },
+        "fiberG": { "value": 1.5, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "plain_yogurt_200ml",
+      "name": "原味全脂酸奶 200 mL",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "原味无额外加糖全脂酸奶 200 mL（206 g）",
+      "portion": {
+        "amount": 200,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "液体/半流体成品容积（200 mL 原味全脂酸奶，约 206 g）"
+      },
+      "aliases": [
+        "酸奶",
+        "原味酸奶",
+        "一杯酸奶",
+        "plain yogurt",
+        "yogurt"
+      ],
+      "sourceNote": "USDA FoodData Central 原味全脂酸奶 206 g；发酵残留乳糖随菌种发酵程度变化，故意标 estimated（7.5 g）而不按 exact known 入乳糖不耐受链。",
+      "modeled": {
+        "volumeMl": 200,
+        "energyKcal": 126,
+        "carbohydrateG": 9.6,
+        "fatG": 6.7
+      },
+      "nutrition": {
+        "portionG": { "value": 206, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 181, "status": "estimated" },
+        "energyKcal": { "value": 126, "status": "known" },
+        "carbohydrateG": { "value": 9.6, "status": "known" },
+        "proteinG": { "value": 7.2, "status": "known" },
+        "fatG": { "value": 6.7, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": 95, "status": "known" },
+        "lactoseG": { "value": 7.5, "status": "estimated" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "cola_can_330ml",
+      "name": "可乐 1 罐（330 mL）",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 5,
+      "portionLabel": "经典含糖碳酸可乐 1 易拉罐（330 mL）",
+      "portion": {
+        "amount": 330,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "标准罐装液体容积（330 mL 含糖可乐，约 343 g）"
+      },
+      "aliases": [
+        "可乐",
+        "一罐可乐",
+        "罐装可乐",
+        "冰可乐",
+        "cola",
+        "coke"
+      ],
+      "sourceNote": "标准 330 mL 含糖可乐参考值（与场景 p1-cola-330 的 330 mL / 140 kcal 一致）；咖啡因按 ~32 mg/罐估算（estimated）。",
+      "modeled": {
+        "volumeMl": 330,
+        "energyKcal": 140,
+        "carbohydrateG": 35,
+        "fatG": 0
+      },
+      "nutrition": {
+        "portionG": { "value": 343, "status": "known" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 307, "status": "estimated" },
+        "energyKcal": { "value": 140, "status": "known" },
+        "carbohydrateG": { "value": 35, "status": "known" },
+        "proteinG": { "value": 0, "status": "known" },
+        "fatG": { "value": 0, "status": "known" },
+        "fiberG": { "value": 0, "status": "known" },
+        "sodiumMg": { "value": 15, "status": "estimated" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 32, "status": "estimated" }
+      }
+    },
+    {
+      "id": "apple_medium_180g",
+      "name": "苹果 1 个（可食生重 180 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 8,
+      "portionLabel": "中等苹果 1 个（去核生鲜可食部 180 g）",
+      "portion": {
+        "amount": 180,
+        "unit": "g",
+        "basis": "raw_as_eaten",
+        "basisLabel": "生食去核可食部重量（中等富士/红苹果 1 个 180 g）"
+      },
+      "aliases": [
+        "苹果",
+        "一个苹果",
+        "红苹果",
+        "apple"
+      ],
+      "sourceNote": "USDA FoodData Central 带皮生苹果可食部 180 g（FDC 171688）；carbohydrateG 为总碳水参考值（含果糖与纤维差异）。",
+      "modeled": {
+        "volumeMl": 190,
+        "energyKcal": 94,
+        "carbohydrateG": 24.9,
+        "fatG": 0.3
+      },
+      "nutrition": {
+        "portionG": { "value": 180, "status": "known" },
+        "foodVolumeMl": { "value": 190, "status": "estimated" },
+        "waterMl": { "value": 154, "status": "estimated" },
+        "energyKcal": { "value": 94, "status": "known" },
+        "carbohydrateG": { "value": 24.9, "status": "known" },
+        "proteinG": { "value": 0.5, "status": "known" },
+        "fatG": { "value": 0.3, "status": "known" },
+        "fiberG": { "value": 4.3, "status": "known" },
+        "sodiumMg": { "value": 2, "status": "known" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "banana_medium_118g",
+      "name": "香蕉 1 根（去皮生重 118 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 4,
+      "portionLabel": "中等香蕉 1 根（去皮可食生重 118 g）",
+      "portion": {
+        "amount": 118,
+        "unit": "g",
+        "basis": "raw_as_eaten",
+        "basisLabel": "生食去皮可食部重量（中等香蕉 1 根 118 g）"
+      },
+      "aliases": [
+        "香蕉",
+        "一根香蕉",
+        "banana"
+      ],
+      "sourceNote": "USDA FoodData Central 生香蕉去皮可食部 118 g（FDC 173944）。",
+      "modeled": {
+        "volumeMl": 120,
+        "energyKcal": 105,
+        "carbohydrateG": 27,
+        "fatG": 0.4
+      },
+      "nutrition": {
+        "portionG": { "value": 118, "status": "known" },
+        "foodVolumeMl": { "value": 120, "status": "estimated" },
+        "waterMl": { "value": 88, "status": "estimated" },
+        "energyKcal": { "value": 105, "status": "known" },
+        "carbohydrateG": { "value": 27, "status": "known" },
+        "proteinG": { "value": 1.3, "status": "known" },
+        "fatG": { "value": 0.4, "status": "known" },
+        "fiberG": { "value": 3.1, "status": "known" },
+        "sodiumMg": { "value": 1, "status": "known" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "fried_chicken_nuggets_100g",
+      "name": "炸鸡块 1 份（熟重 100 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 8,
+      "portionLabel": "裹粉炸鸡块 1 份（熟重 100 g）",
+      "portion": {
+        "amount": 100,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "油炸熟重（裹粉炸鸡块 1 份 100 g）"
+      },
+      "aliases": [
+        "炸鸡",
+        "炸鸡块",
+        "一份炸鸡",
+        "一份炸鸡块",
+        "fried chicken",
+        "chicken nuggets"
+      ],
+      "sourceNote": "快餐常见裹粉油炸鸡块 100 g 熟重参考估算（estimated）；腌料含乳清或配方未知故 sodiumMg 与 lactoseG 均标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 135,
+        "energyKcal": 296,
+        "carbohydrateG": 16.3,
+        "fatG": 18.8
+      },
+      "nutrition": {
+        "portionG": { "value": 100, "status": "known" },
+        "foodVolumeMl": { "value": 135, "status": "estimated" },
+        "waterMl": { "value": 47, "status": "estimated" },
+        "energyKcal": { "value": 296, "status": "estimated" },
+        "carbohydrateG": { "value": 16.3, "status": "estimated" },
+        "proteinG": { "value": 15.6, "status": "estimated" },
+        "fatG": { "value": 18.8, "status": "estimated" },
+        "fiberG": { "value": 0.9, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": null, "status": "unknown" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "beef_burger_150g",
+      "name": "牛肉汉堡 1 个（熟重 150 g）",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 10,
+      "portionLabel": "经典单层牛肉汉堡 1 个（成品熟重 150 g）",
+      "portion": {
+        "amount": 150,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "即食成品熟重（单层牛肉汉堡 1 个 150 g）"
+      },
+      "aliases": [
+        "汉堡",
+        "牛肉汉堡",
+        "一个汉堡",
+        "一个牛肉汉堡",
+        "beef burger",
+        "hamburger"
+      ],
+      "sourceNote": "快餐单层牛肉汉堡 150 g 成品估算值（estimated）；酱汁与奶酪有无未限定，sodiumMg 与 lactoseG 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 220,
+        "energyKcal": 395,
+        "carbohydrateG": 36,
+        "fatG": 19.2
+      },
+      "nutrition": {
+        "portionG": { "value": 150, "status": "known" },
+        "foodVolumeMl": { "value": 220, "status": "estimated" },
+        "waterMl": { "value": 72, "status": "estimated" },
+        "energyKcal": { "value": 395, "status": "estimated" },
+        "carbohydrateG": { "value": 36, "status": "estimated" },
+        "proteinG": { "value": 19.5, "status": "estimated" },
+        "fatG": { "value": 19.2, "status": "estimated" },
+        "fiberG": { "value": 1.8, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": null, "status": "unknown" },
         "caffeineMg": { "value": 0, "status": "known" }
       }
     }
@@ -223,6 +915,57 @@
         "breakfast with lactose-free milk"
       ],
       "sourceNote": "与普通奶早餐入模体积、能量、碳水、脂肪完全相同，仅记录字段 lactoseG 为 0 g（known）。"
+    },
+    {
+      "id": "breakfast_chinese_baozi_soymilk",
+      "name": "中式早餐（包子鸡蛋配豆浆）",
+      "actionType": "eat",
+      "portionLabel": "鲜肉包子 2 个(160 g) + 水煮蛋 1 个(50 g) + 无糖豆浆 250 mL",
+      "components": [
+        { "itemId": "pork_baozi_80g", "scale": 2 },
+        { "itemId": "boiled_egg_50g", "scale": 1 },
+        { "itemId": "unsweetened_soy_milk_250ml", "scale": 1 }
+      ],
+      "aliases": [
+        "包子豆浆早餐",
+        "中式早餐",
+        "肉包配豆浆"
+      ],
+      "sourceNote": "多单品固定份量组合套餐：主食与饮品分别生成动作结算，不重计；肉包 sodiumMg 未知会沿汇总传播为 unknown。"
+    },
+    {
+      "id": "noodle_egg_meal",
+      "name": "二两面加蛋套餐",
+      "actionType": "eat",
+      "portionLabel": "二两面（干挂面生重 100 g）+ 水煮蛋 1 个(50 g)",
+      "components": [
+        { "itemId": "dry_noodles_100g", "scale": 1 },
+        { "itemId": "boiled_egg_50g", "scale": 1 }
+      ],
+      "aliases": [
+        "二两面加蛋",
+        "二两面加水煮蛋",
+        "二两面配水煮蛋",
+        "二两面配鸡蛋"
+      ],
+      "sourceNote": "二两干挂面生重 100 g 煮熟清面配水煮蛋 1 个；可额外搭配饮品（drinkId）。"
+    },
+    {
+      "id": "congee_egg_mantou_meal",
+      "name": "清淡早餐（白粥馒头鸡蛋）",
+      "actionType": "eat",
+      "portionLabel": "白粥 1 碗(300 g) + 白馒头 1 个(100 g) + 水煮蛋 1 个(50 g)",
+      "components": [
+        { "itemId": "plain_congee_300g", "scale": 1 },
+        { "itemId": "steamed_bun_100g", "scale": 1 },
+        { "itemId": "boiled_egg_50g", "scale": 1 }
+      ],
+      "aliases": [
+        "白粥馒头鸡蛋",
+        "清淡中式早餐",
+        "稀饭馒头鸡蛋"
+      ],
+      "sourceNote": "三项固体/混合主食组合套餐，按分动作结算并汇总营养。"
     }
   ]
 }

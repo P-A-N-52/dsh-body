@@ -5,16 +5,18 @@
 ## 1. 当前实现
 
 ### 1.1 版本化食物与套餐目录与确定性解析
-- 目录文件：[lib/food-presets.json](../lib/food-presets.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-08.1"`）。
+- 目录文件：[lib/food-presets.json](../lib/food-presets.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-14.1"`）。
 - 解析与发现模块：[lib/food-catalog.js](../lib/food-catalog.js)。
-- 当前内置样例：
-  - 单品（5 项）：`breakfast_toast_egg`（吐司鸡蛋主食）、`whole_milk_250ml`（普通全脂牛奶 250 mL）、`lactose_free_milk_250ml`（无乳糖全脂牛奶 250 mL）、`black_coffee_240ml`（黑咖啡 240 mL）、`plain_water_250ml`（白水 250 mL）。
-  - 套餐（2 份）：`breakfast_regular_milk`（普通奶早餐）、`breakfast_lactose_free_milk`（无乳糖奶早餐）。
-- 解析能力：
-  - 支持 `presetId` / `mealId` / `foodId` 或确定性自然语言别名（如 `"普通奶早餐"`、`"半份无乳糖奶早餐，饮品换成黑咖啡"`、`"2杯白水"`）。
-  - 支持正数份量缩放（`portionScale` / `foodScale` / `drinkScale`）与套餐饮品替换（`drinkId` 换为目录内饮品，或 `null`/`"none"` 去饮品）。
-  - 套餐拆分为独立的食物 `eat` 与饮品 `drink` 动作提交，不把饮品的体积、能量、碳水或脂肪混入 `eat`，杜绝重计。
-  - 命中目录直接绕过 LLM（无 `ctx.llm` 也可成功）；显式 `presetId` 未命中返回 `404`，非法缩放/替换/类型冲突返回 `400`；自然语言未命中目录保留现有 `action-translator.js` LLM 路径，LLM 不可用或校验失败时仍显式报错、不编造数值。
+- 当前内置样例（20 项固定份量单品 + 5 份套餐）：
+  - 原有基础项：`breakfast_toast_egg`（吐司鸡蛋主食）、`whole_milk_250ml`（普通全脂牛奶 250 mL，已挂 `"牛奶"`/`"一杯牛奶"` 别名）、`lactose_free_milk_250ml`（无乳糖全脂牛奶 250 mL）、`black_coffee_240ml`（黑咖啡 240 mL）、`plain_water_250ml`（白水 250 mL）。
+  - 扩充固定份量日常与中式项：`steamed_rice_bowl_150g`（一碗米饭 150 g 熟重）、`dry_noodles_100g`（二两面：干挂面生重 100 g 煮熟清面）、`fresh_wet_noodles_100g`（二两鲜湿面：鲜湿面生重 100 g 煮熟清面）、`cooked_plain_noodles_200g`（一碗清面 200 g 熟重）、`boiled_egg_50g`（水煮蛋 50 g）、`steamed_bun_100g`（白馒头 100 g）、`pork_baozi_80g`（鲜肉包子 80 g）、`plain_congee_300g`（白粥 300 g）、`unsweetened_soy_milk_250ml`（无糖豆浆 250 mL）、`plain_yogurt_200ml`（原味全脂酸奶 200 mL，发酵乳糖标 `estimated` 不触发精确乳糖链）、`cola_can_330ml`（可乐 330 mL）、`apple_medium_180g`（苹果 180 g）、`banana_medium_118g`（香蕉 118 g）、`fried_chicken_nuggets_100g`（炸鸡块 100 g）、`beef_burger_150g`（牛肉汉堡 150 g）。
+  - 套餐（5 份，支持新 `components` 多单品数组及向后兼容旧 `foodItemId`/`drinkItemId`）：`breakfast_regular_milk`、`breakfast_lactose_free_milk`、`breakfast_chinese_baozi_soymilk`（肉包×2+水煮蛋+豆浆）、`noodle_egg_meal`（二两面+水煮蛋）、`congee_egg_mantou_meal`（白粥+馒头+水煮蛋）。
+- 口径与解析能力：
+  - 每个单品均须声明结构化 `portion: { amount, unit: 'g' | 'mL', basis, basisLabel, servedWeightNote? }`（`FOOD_PORTION_BASES`: `dry_raw` / `wet_raw` / `cooked_as_served` / `raw_as_eaten` / `liquid_volume`），例如「二两面」明确按 `dry_raw` 100 g 干挂面计，并与 `wet_raw` 鲜湿面、`cooked_as_served` 熟重清面分条区分、绝不混算。
+  - 支持 `presetId` / `mealId` / `foodId`、临时组合数组 `items: [{ presetId, portionScale? }]` 或确定性自然语言（如 `"普通奶早餐"`、`"半份无乳糖奶早餐，饮品换成黑咖啡"`、`"半碗米饭"`、`"2个水煮蛋"`、`"二两面加一个水煮蛋配一杯豆浆"`；多品项组合采用全命中才绕过 LLM 的 all-or-nothing 规则，任一段未命中整体回落 LLM）。
+  - 支持正数份量缩放（`portionScale` / `foodScale` / `drinkScale`、常见中文份/杯/碗/个/罐等量词）与套餐饮品替换（`drinkId` 换为目录内饮品，或 `null`/`"none"` 去饮品）。
+  - 多组分套餐与 `items` 组合拆分为独立的 `eat` / `drink` 动作提交，不把饮品与主食的体积、能量、碳水或脂肪混算，杜绝重计；缺失数据严格保持 `unknown: null`。
+  - 命中目录直接绕过 LLM（无 `ctx.llm` 也可成功）；显式 `presetId`/`items` 未命中返回 `404`，非法缩放/替换/类型冲突返回 `400`；自然语言未命中目录保留现有 `action-translator.js` LLM 路径，LLM 不可用或校验失败时仍显式报错、不编造数值。
 
 ### 1.2 营养来源标记（`known` / `estimated` / `unknown`）与记录/入模分离
 - 契约与校验：[lib/intake.ts](../lib/intake.ts)。

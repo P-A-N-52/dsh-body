@@ -828,7 +828,7 @@ test('body_act retries once on invalid LLM translator output, refuses without in
 
   mode = 'timeout';
   const timedOut = await tools.body_act.execute(
-    { type: 'eat', description: '吃苹果' },
+    { type: 'eat', description: '吃了一碗蛋炒饭' },
     makeAgentExec({ sessionId: 's1', callId: 'timeout-eat' }),
   );
   assert.equal(timedOut.ok, false);
@@ -917,7 +917,7 @@ test('apply(ctx) wires translator using agentDefaultModel fallback and stores hi
   );
 
   const actResult = await registeredTools.get('body_act').execute(
-    { type: 'eat', description: '吃了一碗白米饭' },
+    { type: 'eat', description: '吃了一碗红烧排骨盖饭' },
     { agent: { session: { id: 'live-session' } }, callId: 'meal-1', signal: new AbortController().signal },
   );
   assert.equal(actResult.ok, true);
@@ -930,7 +930,7 @@ test('apply(ctx) wires translator using agentDefaultModel fallback and stores hi
   assert.equal(existsSync(logPath), true);
   const logDoc = JSON.parse(readFileSync(logPath, 'utf8'));
   assert.equal(logDoc.byType.eat.length, 1);
-  assert.equal(logDoc.byType.eat[0].description, '吃了一碗白米饭');
+  assert.equal(logDoc.byType.eat[0].description, '吃了一碗红烧排骨盖饭');
 });
 
 test('body_act returns digit-free tasteFeedback on intake without storing it, drops digit-bearing tasteFeedback, and translates lactation actions when nsfw is enabled', async (t) => {
@@ -1091,6 +1091,30 @@ test('catalog hits bypass ctx.llm, misses preserve LLM translation with provenan
   assert.equal(hitDrink.ok, true);
   assert.equal(hitDrink.statusCode, 202);
   assert.equal(calls.length, 0);
+
+  for (const [type, description, callId] of [
+    ['eat', '吃二两面', 'cat-hiy-noodle'],
+    ['eat', '一碗米饭', 'cat-hiy-rice'],
+    ['drink', '一杯牛奶', 'cat-hiy-milk'],
+    ['eat', '一碗米饭配一杯牛奶', 'cat-hiy-combo'],
+  ]) {
+    const hiyHit = await tools.body_act.execute(
+      { type, description },
+      makeAgentExec({ sessionId: 'sess-cat', callId }),
+    );
+    assert.equal(hiyHit.ok, true, description);
+    assert.equal(hiyHit.statusCode, 202, description);
+    assert.equal(calls.length, 0, `${description} must bypass ctx.llm`);
+  }
+
+  // Partial combo containing an unlisted dish must fall back to ctx.llm instead of dropping it
+  const partialCombo = await tools.body_act.execute(
+    { type: 'eat', description: '一碗米饭配红烧肉' },
+    makeAgentExec({ sessionId: 'sess-cat', callId: 'cat-hiy-miss-combo' }),
+  );
+  assert.equal(partialCombo.ok, true);
+  assert.equal(calls.length, 1);
+  calls.length = 0;
 
   // Explicit unknown presetId fails explicitly (404) without calling LLM.
   const badPreset = await tools.body_act.execute(

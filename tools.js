@@ -1765,37 +1765,40 @@ export function createBodyTools(gateway, options = {}) {
       const isIntakeType = input.type === 'eat' || input.type === 'drink';
       const explicitPresetRaw = input.presetId ?? input.mealId ?? input.foodId;
       const hasExplicitPreset = explicitPresetRaw !== undefined;
+      const hasExplicitItems = input.items !== undefined;
+      const hasExplicitCatalog = hasExplicitPreset || hasExplicitItems;
       const hasDrinkId = Object.hasOwn(input, 'drinkId') && input.drinkId !== undefined;
       const hasCatalogModifier = input.portionScale !== undefined
         || input.foodScale !== undefined
         || input.drinkScale !== undefined
         || hasDrinkId;
 
-      if ((hasExplicitPreset || hasCatalogModifier) && !isIntakeType) {
+      if ((hasExplicitCatalog || hasCatalogModifier) && !isIntakeType) {
         return {
           ok: false,
           statusCode: 400,
-          receipt: { error: 'presetId, portionScale, and drinkId are only supported for eat or drink actions' },
+          receipt: { error: 'presetId, items, portionScale, and drinkId are only supported for eat or drink actions' },
         };
       }
-      if (hasCatalogModifier && !hasExplicitPreset && rawDescription === '') {
+      if (hasCatalogModifier && !hasExplicitCatalog && rawDescription === '') {
         return {
           ok: false,
           statusCode: 400,
-          receipt: { error: 'portionScale and drinkId require presetId or a matching catalog description' },
+          receipt: { error: 'portionScale and drinkId require presetId, items, or a matching catalog description' },
         };
       }
 
-      if ((isIntakeType && hasExplicitPreset) || (isTranslatable && rawDescription !== '' && !hasCompleteDirectFields(input))) {
+      if ((isIntakeType && hasExplicitCatalog) || (isTranslatable && rawDescription !== '' && !hasCompleteDirectFields(input))) {
         const overrideInvalid = validateOptionalNumericOverrides(input);
         if (overrideInvalid !== null) {
           return { ok: false, statusCode: 400, receipt: { error: overrideInvalid } };
         }
 
         const explicitConstraints = extractExplicitOverrides(input);
-        const catalogRequest = (hasExplicitPreset || hasCatalogModifier)
+        const catalogRequest = (hasExplicitCatalog || hasCatalogModifier)
           ? {
             ...(hasExplicitPreset ? { presetId: explicitPresetRaw } : {}),
+            ...(hasExplicitItems ? { items: input.items } : {}),
             ...(input.portionScale !== undefined ? { portionScale: input.portionScale } : {}),
             ...(input.foodScale !== undefined ? { foodScale: input.foodScale } : {}),
             ...(input.drinkScale !== undefined ? { drinkScale: input.drinkScale } : {}),
@@ -1851,8 +1854,8 @@ export function createBodyTools(gateway, options = {}) {
         const hasConflictingNumericOverrides = Object.keys(explicitConstraints).some(
           (key) => key !== 'durationMin',
         );
-        if (isIntakeType && (hasExplicitPreset || (!hasConflictingNumericOverrides && rawDescription !== ''))) {
-          if (hasExplicitPreset && hasConflictingNumericOverrides) {
+        if (isIntakeType && (hasExplicitCatalog || (!hasConflictingNumericOverrides && rawDescription !== ''))) {
+          if (hasExplicitCatalog && hasConflictingNumericOverrides) {
             return {
               ok: false,
               statusCode: 400,
@@ -1864,6 +1867,7 @@ export function createBodyTools(gateway, options = {}) {
           const catalogMatch = resolveCatalogIntake({
             type: input.type,
             ...(hasExplicitPreset ? { presetId: explicitPresetRaw } : {}),
+            ...(hasExplicitItems ? { items: input.items } : {}),
             ...(rawDescription !== '' ? { description: rawDescription } : {}),
             portionScale: input.portionScale,
             foodScale: input.foodScale,
@@ -1879,11 +1883,11 @@ export function createBodyTools(gateway, options = {}) {
               statusCode: catalogMatch.statusCode ?? 400,
               receipt: { error: catalogMatch.error },
             };
-          } else if (hasExplicitPreset) {
+          } else if (hasExplicitCatalog) {
             return {
               ok: false,
               statusCode: catalogMatch.statusCode ?? 404,
-              receipt: { error: catalogMatch.error ?? `Unknown food/meal preset "${String(explicitPresetRaw)}"` },
+              receipt: { error: catalogMatch.error ?? `Unknown food/meal preset "${String(explicitPresetRaw ?? '')}"` },
             };
           } else if (hasCatalogModifier) {
             return {

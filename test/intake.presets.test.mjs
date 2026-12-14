@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import {
   FOOD_CATALOG_VERSION,
+  FOOD_PORTION_BASES,
   getFoodCatalog,
   getFoodPreset,
   listFoodPresets,
@@ -20,6 +21,7 @@ import {
   parseIntake,
   readIntakePayload,
   readIntakeRecord,
+  readKnownLactoseG,
   validateRecordedNutrition,
 } from '../lib/intake.ts';
 import { checkpoint } from '../test-support/harness.mjs';
@@ -362,4 +364,150 @@ test('real Gateway gives identical state for black-coffee drink swap vs separate
   for (const partId of ['stomach', 'smallIntestine', 'bodyFluid', 'sleep', 'pineal', 'interoception']) {
     assert.deepEqual(bodyPreset.gateway.getState().parts[partId], bodyDirect.gateway.getState().parts[partId]);
   }
+});
+
+test('dsh-hiy: fixed-portion presets enforce weight/volume basis, distinguish noodle weights, mark unknowns as null, and support multi-item combos', async (t) => {
+  const catalog = getFoodCatalog();
+  assert.ok(catalog.items.length >= 20);
+  assert.ok(catalog.meals.length >= 5);
+
+  for (const item of catalog.items) {
+    assert.ok(item.portion && typeof item.portion.amount === 'number' && item.portion.amount > 0, item.id);
+    assert.ok(['g', 'mL'].includes(item.portion.unit), item.id);
+    assert.ok(FOOD_PORTION_BASES.includes(item.portion.basis), item.id);
+    assert.ok(typeof item.portion.basisLabel === 'string' && item.portion.basisLabel.length > 0, item.id);
+  }
+
+  // 1. 「二两面」区分干挂面生重、鲜湿面生重与熟重清面，绝不混算
+  const dryNoodles = resolveCatalogIntake({ description: '吃了二两面' });
+  const freshNoodles = resolveCatalogIntake({ description: '二两鲜面' });
+  const cookedNoodles = resolveCatalogIntake({ description: '一碗清面' });
+  assert.equal(dryNoodles.status, 'hit');
+  assert.equal(dryNoodles.presetId, 'dry_noodles_100g');
+  assert.equal(dryNoodles.portion.basis, 'dry_raw');
+  assert.equal(dryNoodles.portion.amount, 100);
+  assert.equal(dryNoodles.actions[0].energyKcal, 350);
+  assert.equal(dryNoodles.actions[0].carbohydrateG, 72);
+  assert.equal(dryNoodles.actions[0].recordedNutrition.fields.sodiumMg.status, 'unknown');
+  assert.equal(dryNoodles.actions[0].recordedNutrition.fields.sodiumMg.value, null);
+
+  assert.equal(freshNoodles.status, 'hit');
+  assert.equal(freshNoodles.presetId, 'fresh_wet_noodles_100g');
+  assert.equal(freshNoodles.portion.basis, 'wet_raw');
+  assert.equal(freshNoodles.actions[0].energyKcal, 284);
+
+  assert.equal(cookedNoodles.status, 'hit');
+  assert.equal(cookedNoodles.presetId, 'cooked_plain_noodles_200g');
+  assert.equal(cookedNoodles.portion.basis, 'cooked_as_served');
+  assert.equal(cookedNoodles.actions[0].energyKcal, 276);
+
+  // 2. 「一碗米饭」「一杯牛奶」「水煮蛋」与中文量词缩放（含半碗/两碗/无空格后缀）
+  const rice = resolveCatalogIntake({ description: '想吃一碗米饭' });
+  assert.equal(rice.status, 'hit');
+  assert.equal(rice.presetId, 'steamed_rice_bowl_150g');
+  assert.equal(rice.portion.amount, 150);
+  assert.equal(rice.portion.basis, 'cooked_as_served');
+
+  for (const [phrase, expectedId, expectedScale] of [
+    ['半碗米饭', 'steamed_rice_bowl_150g', 0.5],
+    ['米饭半碗', 'steamed_rice_bowl_150g', 0.5],
+    ['2碗米饭', 'steamed_rice_bowl_150g', 2],
+    ['两个水煮蛋', 'boiled_egg_50g', 2],
+    ['水煮蛋2个', 'boiled_egg_50g', 2],
+    ['喝了一杯牛奶', 'whole_milk_250ml', 1],
+    ['2份二两面', 'dry_noodles_100g', 2],
+  ]) {
+    const res = resolveCatalogIntake({ description: phrase });
+    assert.equal(res.status, 'hit', phrase);
+    assert.equal(res.presetId, expectedId, phrase);
+    assert.equal(res.portionScale, expectedScale, phrase);
+  }
+  assert.equal(resolveCatalogIntake({ description: '米饭0碗' }).status, 'error');
+
+  // 3. 「一杯牛奶」走 whole_milk_250ml（known 乳糖）；「原味酸奶」标 estimated，不驱动精确乳糖链；高热量快餐缺项标 unknown
+  const milkHit = resolveCatalogIntake({ description: '一杯牛奶' });
+  assert.equal(readKnownLactoseG(milkHit.actions[0]), 12.4);
+  const yogurtHit = resolveCatalogIntake({ description: '一杯酸奶' });
+  assert.equal(yogurtHit.actions[0].recordedNutrition.fields.lactoseG.status, 'estimated');
+  assert.equal(readKnownLactoseG(yogurtHit.actions[0]), null);
+  const nuggetsHit = resolveCatalogIntake({ description: '一份炸鸡块' });
+  assert.equal(nuggetsHit.actions[0].recordedNutrition.fields.sodiumMg.status, 'unknown');
+  assert.equal(nuggetsHit.actions[0].recordedNutrition.fields.sodiumMg.value, null);
+  assert.equal(nuggetsHit.actions[0].recordedNutrition.fields.lactoseG.status, 'unknown');
+  assert.equal(nuggetsHit.actions[0].recordedNutrition.fields.lactoseG.value, null);
+
+  // 4. 多组分套餐（components）与自由组合 items + 自然语言全命中组合
+  const baoziMeal = resolveCatalogIntake({ presetId: 'breakfast_chinese_baozi_soymilk' });
+  assert.equal(baoziMeal.status, 'hit');
+  assert.equal(baoziMeal.actions.length, 3);
+  assert.deepEqual(baoziMeal.actions.map((a) => a.type), ['eat', 'eat', 'drink']);
+  assert.equal(baoziMeal.summary.modeled.energyKcal, 182 * 2 + 78 + 82);
+  assert.equal(baoziMeal.summary.recorded.fields.sodiumMg.status, 'unknown');
+  assert.equal(baoziMeal.summary.recorded.fields.sodiumMg.value, null);
+
+  const noodleEggWithSoy = resolveCatalogIntake({ presetId: 'noodle_egg_meal', drinkId: 'unsweetened_soy_milk_250ml' });
+  assert.equal(noodleEggWithSoy.status, 'hit');
+  assert.equal(noodleEggWithSoy.actions.length, 3);
+  assert.equal(noodleEggWithSoy.substitutedDrinkId, 'unsweetened_soy_milk_250ml');
+  assert.equal(resolveCatalogIntake({ presetId: 'noodle_egg_meal', drinkId: null }).status, 'error');
+
+  const itemsCombo = resolveCatalogIntake({
+    type: 'eat',
+    items: [
+      { presetId: 'dry_noodles_100g' },
+      { presetId: 'boiled_egg_50g' },
+      { presetId: 'unsweetened_soy_milk_250ml' },
+    ],
+  });
+  assert.equal(itemsCombo.status, 'hit');
+  assert.equal(itemsCombo.kind, 'combo');
+  assert.equal(itemsCombo.matchedBy, 'items');
+  assert.equal(itemsCombo.actions.length, 3);
+  assert.equal(itemsCombo.summary.modeled.energyKcal, 350 + 78 + 82);
+  assert.equal(itemsCombo.summary.modeled.drinkVolumeMl, 250);
+  assert.equal(itemsCombo.summary.modeled.foodVolumeMl, 335);
+
+  const nlCombo = resolveCatalogIntake({ type: 'eat', description: '吃了二两面加两个水煮蛋配一杯豆浆' });
+  assert.equal(nlCombo.status, 'hit');
+  assert.equal(nlCombo.kind, 'combo');
+  assert.equal(nlCombo.matchedBy, 'description');
+  assert.equal(nlCombo.actions.length, 3);
+  assert.equal(nlCombo.summary.modeled.energyKcal, 350 + 78 * 2 + 82);
+
+  // All-or-nothing safety: partial match with unknown dish misses cleanly rather than dropping items
+  assert.equal(resolveCatalogIntake({ description: '一碗米饭配红烧肉' }).status, 'miss');
+  assert.equal(resolveCatalogIntake({ description: '吃了一碗牛肉面' }).status, 'miss');
+  assert.equal(resolveCatalogIntake({ description: '喝了两口温水' }).status, 'miss');
+
+  // 5. Real Gateway execution via body_act with NL combo and structured items[] bypasses LLM
+  let llmCalls = 0;
+  const { gateway } = await startRealBody(t);
+  const tools = createBodyTools(gateway, {
+    translator: {
+      async translate() {
+        llmCalls += 1;
+        throw new Error('LLM should not be called for combo catalog hits');
+      },
+    },
+  });
+  const actNl = await tools.body_act.execute(
+    { type: 'eat', description: '二两面加一个水煮蛋配一杯牛奶' },
+    fakeExec({ sessionId: 'sess-hiy', callId: 'nl-combo-1' }),
+  );
+  assert.equal(actNl.ok, true);
+  assert.equal(actNl.statusCode, 202);
+  assert.equal(actNl.receipt.receipts.length, 3);
+  assert.equal(llmCalls, 0);
+
+  const actItems = await tools.body_act.execute(
+    {
+      type: 'eat',
+      items: [{ presetId: 'steamed_rice_bowl_150g' }, { presetId: 'whole_milk_250ml' }],
+    },
+    fakeExec({ sessionId: 'sess-hiy', callId: 'items-combo-1' }),
+  );
+  assert.equal(actItems.ok, true);
+  assert.equal(actItems.statusCode, 202);
+  assert.equal(actItems.receipt.receipts.length, 2);
+  assert.equal(llmCalls, 0);
 });
