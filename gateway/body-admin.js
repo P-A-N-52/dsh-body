@@ -18,6 +18,7 @@ import {
   emptyCheckpoint,
   preparedCheckpointVersion,
 } from './checkpoint.js';
+import { inspectReconcilePendingActions } from './actions.js';
 import { readManifest, readManifestFile, restoreBodyManifest, saveBodyManifest } from './config.js';
 import { jsonValuesEqual } from './logs.js';
 import { createBodyRunner } from './runner.js';
@@ -417,6 +418,35 @@ function resolveTrustedScriptEntry(entry, allowedExtraUrls = new Set()) {
   return typeof entry === 'string' ? normalizedRef : { ...entry, path: normalizedRef };
 }
 
+function formatPendingActionWarnings(affected) {
+  if (!Array.isArray(affected) || affected.length === 0) return [];
+  const warnings = [];
+  let noHandlerCount = 0;
+  let invalidPayloadCount = 0;
+  const disabledReasons = [];
+  let disabledCount = 0;
+  for (const item of affected) {
+    if (item.failedReason === 'invalid-payload') {
+      invalidPayloadCount += 1;
+    } else if (typeof item.failedReason === 'string' && item.failedReason.endsWith('-disabled')) {
+      disabledCount += 1;
+      if (!disabledReasons.includes(item.failedReason)) disabledReasons.push(item.failedReason);
+    } else {
+      noHandlerCount += 1;
+    }
+  }
+  if (noHandlerCount > 0) {
+    warnings.push(`当前有 ${noHandlerCount} 条待执行动作在重启后将失去处理者（标为 failed/no-handler）`);
+  }
+  if (disabledCount > 0) {
+    warnings.push(`当前有 ${disabledCount} 条待执行动作因类别开关关闭，重启后将被取消（标为 failed/${disabledReasons.join(', ')}）`);
+  }
+  if (invalidPayloadCount > 0) {
+    warnings.push(`当前有 ${invalidPayloadCount} 条待执行动作因载荷无效，重启后将标为 failed/invalid-payload`);
+  }
+  return warnings;
+}
+
 /**
  * Dry-run 装配预演：在独立临时 Worker 中运行 describe + createFieldRegistry + inject_fluid 配对检查，
  * 并扫描对既有存档冻结部位和待处理动作的影响，完全不修改磁盘文件或运行中 Gateway。
@@ -488,27 +518,25 @@ export async function dryRunAssembly({
     const { parts: initialParts, profile: effectiveProfile } = await runner.createInitialParts();
     const moduleIds = modules.map((m) => m.id);
     const moduleIdSet = new Set(moduleIds);
-    const actionTypeSet = new Set(modules.flatMap((m) => m.actionTypes ?? []));
 
     const frozenPartIds = [];
-    const affectedPendingActionIds = [];
     if (isRecord(existingCheckpoint?.snapshot?.parts)) {
       for (const partId of Object.keys(existingCheckpoint.snapshot.parts)) {
         if (!moduleIdSet.has(partId)) frozenPartIds.push(partId);
       }
-      for (const actId of existingCheckpoint.pendingActionIds ?? []) {
-        const rec = existingCheckpoint.actions?.[actId];
-        if (rec && !actionTypeSet.has(rec.type)) {
-          affectedPendingActionIds.push({ id: actId, type: rec.type });
-        }
-      }
     }
+    const affectedPendingActionIds = existingCheckpoint
+      ? inspectReconcilePendingActions({
+          checkpoint: existingCheckpoint,
+          modules,
+          isNsfwSexualEnabled: () => Boolean(nsfwSexual),
+          isNsfwLactationEnabled: () => Boolean(nsfwLactation),
+        })
+      : [];
     if (frozenPartIds.length > 0) {
       warnings.push(`以下 ${frozenPartIds.length} 个部位卸载后将保留为 [已卸载 · 冻结历史]：${frozenPartIds.join(', ')}`);
     }
-    if (affectedPendingActionIds.length > 0) {
-      warnings.push(`当前有 ${affectedPendingActionIds.length} 条待执行动作在重启后将失去处理者（标为 failed/no-handler）`);
-    }
+    warnings.push(...formatPendingActionWarnings(affectedPendingActionIds));
 
     return {
       ok: true,
@@ -820,6 +848,7 @@ async function preflightReloadBody({
       manifest,
       modules: [],
       moduleIds: [],
+      affectedPendingActionIds: [],
       active: false,
       nextParameterFiles: null,
     };
@@ -850,6 +879,15 @@ async function preflightReloadBody({
       throw new Error('Installed module IDs differ from the saved body definition. Rebuild the body or reinstall its modules.');
     }
     const nextParameterFiles = captureFromDisk ? await runner.captureParameters() : null;
+    const affectedPendingActionIds = effectiveSaved?.pendingActionIds?.length
+      ? inspectReconcilePendingActions({
+          checkpoint: effectiveSaved,
+          modules,
+          isNsfwSexualEnabled: () => effNsfwSexual,
+          isNsfwLactationEnabled: () => effNsfwLactation,
+        })
+      : [];
+    configWarnings = [...configWarnings, ...formatPendingActionWarnings(affectedPendingActionIds)];
     return {
       isV3,
       saved: diskSaved,
@@ -860,6 +898,7 @@ async function preflightReloadBody({
       manifest,
       modules,
       moduleIds: modules.map(({ id }) => id),
+      affectedPendingActionIds,
       active: effectiveActive,
       nextParameterFiles,
     };
@@ -1227,15 +1266,50 @@ export function createManagedBodyRegistry({
 
   async function validateBodyChange(payload = {}) {
     const kind = payload.kind ?? 'config';
-    if (kind === 'config') {
-      const check = validateConfigPatch(payload, { allowEnvelopeKeys: true });
-      return { ok: check.ok, errors: check.errors, warnings: check.warnings };
-    }
-
     const existingEntry = payload.bodyId ? getEntry(payload.bodyId) : null;
     const spec = payload.bodyId ? specsById.get(payload.bodyId) : null;
     const statePath = existingEntry?.gateway?.getStatePath?.() ?? spec?.statePath ?? null;
     const existingCheckpoint = statePath ? readRawCheckpoint(statePath) : null;
+
+    if (kind === 'config') {
+      const check = validateConfigPatch(payload, { allowEnvelopeKeys: true });
+      if (!check.ok || !payload.bodyId || !statePath || !existsSync(statePath)) {
+        return { ok: check.ok, errors: check.errors, warnings: check.warnings };
+      }
+      const touchesGateOrEnable = payload.nsfw !== undefined
+        || payload.nsfwSexual !== undefined
+        || payload.nsfwLactation !== undefined
+        || payload.active === true;
+      if ((existingCheckpoint?.pendingActionIds?.length ?? 0) > 0 && touchesGateOrEnable) {
+        const configPatch = {};
+        for (const [k, v] of Object.entries(payload)) {
+          if (ALLOWED_CONFIG_KEYS.has(k) && v !== undefined) configPatch[k] = v;
+        }
+        try {
+          const preflight = await preflightReloadBody({
+            spec: { ...spec, id: payload.bodyId, statePath },
+            configPatch,
+          });
+          const mergedWarnings = [...new Set([...check.warnings, ...(preflight.configWarnings ?? [])])];
+          return {
+            ok: true,
+            errors: check.errors,
+            warnings: mergedWarnings,
+            ...(preflight.affectedPendingActionIds?.length
+              ? { affectedPendingActionIds: preflight.affectedPendingActionIds }
+              : {}),
+          };
+        } catch (error) {
+          return {
+            ok: false,
+            errors: [formatPreflightError(error)],
+            warnings: check.warnings,
+          };
+        }
+      }
+      return { ok: check.ok, errors: check.errors, warnings: check.warnings };
+    }
+
     const allowedExtraUrls = collectAllowedUrlsFromBody(existingCheckpoint, spec);
 
     let scripts = payload.scripts;
@@ -1247,14 +1321,36 @@ export function createManagedBodyRegistry({
       startupScripts = startupScripts ?? preset.startupScripts;
     }
 
+    const curCfg = existingEntry?.gateway?.getConfig?.();
+    const resolvedNsfwSexual = payload.nsfwSexual !== undefined
+      ? Boolean(payload.nsfwSexual)
+      : Boolean(
+          existingCheckpoint?.nsfwSexual
+          ?? existingCheckpoint?.nsfw
+          ?? curCfg?.nsfwSexual
+          ?? spec?.nsfwSexual
+          ?? spec?.nsfw
+          ?? false,
+        );
+    const resolvedNsfwLactation = payload.nsfwLactation !== undefined
+      ? Boolean(payload.nsfwLactation)
+      : Boolean(
+          existingCheckpoint?.nsfwLactation
+          ?? existingCheckpoint?.nsfw
+          ?? curCfg?.nsfwLactation
+          ?? spec?.nsfwLactation
+          ?? spec?.nsfw
+          ?? false,
+        );
+
     const dry = await dryRunAssembly({
       scripts,
       startupScripts: startupScripts ?? ['startup/reset-parts.js'],
       thermalDefaults: payload.thermalDefaults ?? {},
       profile: payload.profile ?? null,
       parameters: payload.parameters ?? {},
-      nsfwSexual: Boolean(payload.nsfwSexual),
-      nsfwLactation: Boolean(payload.nsfwLactation),
+      nsfwSexual: resolvedNsfwSexual,
+      nsfwLactation: resolvedNsfwLactation,
       existingCheckpoint,
       allowedExtraUrls,
     });
@@ -1291,8 +1387,9 @@ export function createManagedBodyRegistry({
       }
 
       // Preflight in temporary worker BEFORE stopping live gateway so invalid values never pollute state or interrupt service
+      let preflight;
       try {
-        await preflightReloadBody({
+        preflight = await preflightReloadBody({
           spec: { ...spec, id: bodyId, statePath },
           configPatch,
         });
@@ -1382,11 +1479,12 @@ export function createManagedBodyRegistry({
         entries = entries.map((e, i) => (i === idx ? { id: bodyId, gateway: nextGw } : e));
         refreshFacade();
 
+        const mergedWarnings = [...new Set([...check.warnings, ...(preflight.configWarnings ?? [])])];
         return {
           bodyId,
           restarted: true,
           backupName: backupPath ? basename(backupPath) : null,
-          warnings: check.warnings,
+          warnings: mergedWarnings,
           config: nextGw.getConfig(),
         };
       } catch (error) {

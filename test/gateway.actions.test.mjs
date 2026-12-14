@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkpoint, launch, makeTempDir, until } from '../test-support/harness.mjs';
 import {
@@ -265,4 +265,287 @@ test('nsfw action gating is per category with the legacy nsfw flag as fallback',
     assert.equal(listedSex, expected.sex === 202, `${JSON.stringify(extras)} -> capabilities sex`);
     assert.equal(listedMilk, expected.express_milk === 202, `${JSON.stringify(extras)} -> capabilities express_milk`);
   }
+});
+
+test('dsh-7ih.13: restarting with a disabled nsfw category cancels queued actions (including custom DLC & sex) with receipts and idempotency', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(rootCleanup(dir), { recursive: true, force: true }));
+  function rootCleanup(p) { return p; }
+  const modules = {
+    'sexual-response.mjs': `
+export const id = 'sexualResponse';
+export const actionTypes = ['sex', 'orgasm', 'cuddle_dlc'];
+export const nsfwActionCategories = { nsfwSexual: ['sex', 'orgasm', 'cuddle_dlc'] };
+export const initialState = { rounds: [] };
+export const fields = {};
+export function heartbeat(io) {
+  const prev = io.read('sexualResponse') ?? {};
+  io.write({ ...prev, rounds: [...(prev.rounds ?? []), { t: io.simulatedSeconds, ids: io.actions.map((a) => a.id) }] });
+}
+`,
+    'lactation.mjs': counterSource({ id: 'lactation', actionTypes: ['eat', 'express_milk'] }),
+  };
+
+  let clock = 1_700_000_000_000;
+  const first = await launch(t, {
+    dir,
+    modules,
+    heartbeatIntervalMs: 60_000,
+    gatewayOptions: { now: () => clock, defaultNsfw: true, defaultNsfwSexual: true, defaultNsfwLactation: true },
+  });
+
+  const qEat = await first.post('/actions', { id: 'q-eat', type: 'eat' });
+  const qSex = await first.post('/actions', { id: 'q-sex', type: 'sex' });
+  const qDlc = await first.post('/actions', { id: 'q-dlc', type: 'cuddle_dlc' });
+  const qMilk = await first.post('/actions', { id: 'q-milk', type: 'express_milk' });
+  assert.equal(qEat.status, 202);
+  assert.equal(qSex.status, 202);
+  assert.equal(qDlc.status, 202);
+  assert.equal(qMilk.status, 202);
+  await first.gateway.stop();
+
+  const cpPath = first.statePath;
+  const saved = JSON.parse(readFileSync(cpPath, 'utf8'));
+  saved.nsfw = false;
+  saved.nsfwSexual = false;
+  saved.nsfwLactation = false;
+  writeFileSync(cpPath, JSON.stringify(saved));
+
+  const second = await launch(t, {
+    dir,
+    modules,
+    heartbeatIntervalMs: 60_000,
+    gatewayOptions: { now: () => clock },
+  });
+
+  // New gated requests are rejected with 403 while cancelled queued actions return failed receipts
+  const newSex = await second.post('/actions', { id: 'new-sex', type: 'sex' });
+  assert.equal(newSex.status, 403);
+  const newMilk = await second.post('/actions', { id: 'new-milk', type: 'express_milk' });
+  assert.equal(newMilk.status, 403);
+
+  for (const [id, expectedReason] of [
+    ['q-sex', 'nsfwSexual-disabled'],
+    ['q-dlc', 'nsfwSexual-disabled'],
+    ['q-milk', 'nsfwLactation-disabled'],
+  ]) {
+    const receiptRes = await second.get(`/actions/${id}`);
+    assert.equal(receiptRes.status, 200);
+    const receipt = await receiptRes.json();
+    assert.equal(receipt.status, 'failed');
+    assert.equal(receipt.failedReason, expectedReason);
+    assert.equal(receipt.appliedAtSimulatedSeconds, null);
+    assert.equal(receipt.appliedAtWallTimeMs, null);
+
+    // Same id + same payload hits idempotency cache with 200 and failed receipt (not 403)
+    const type = id === 'q-sex' ? 'sex' : id === 'q-dlc' ? 'cuddle_dlc' : 'express_milk';
+    const replay = await second.post('/actions', { id, type });
+    assert.equal(replay.status, 200);
+    const replayBody = await replay.json();
+    assert.equal(replayBody.status, 'failed');
+    assert.equal(replayBody.failedReason, expectedReason);
+
+    // Different payload conflicts (409)
+    const conflict = await second.post('/actions', { id, type, extra: 1 });
+    assert.equal(conflict.status, 409);
+  }
+
+  assert.deepEqual(second.state().pendingActionIds, ['q-eat']);
+  await second.tick();
+  const after = second.state();
+  assert.equal(after.snapshot.simulatedSeconds, 60);
+  assert.deepEqual(after.snapshot.parts.lactation.rounds, [{ t: 60, ids: ['q-eat'] }]);
+  assert.deepEqual(after.snapshot.parts.sexualResponse.rounds, [{ t: 60, ids: ['q-eat'] }]);
+  assert.equal(after.actions['q-eat'].status, 'applied');
+});
+
+test('dsh-7ih.13: restarting with a disabled category prunes blocked actions from failed activeBatch without blocking round completion', async (t) => {
+  // Subcase A: mixed batch [eat, express_milk] -> express_milk cancelled & pruned, eat survives and commits
+  {
+    const dir = makeTempDir();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const startedPath = join(dir, 'control', 'started');
+    const releasePath = join(dir, 'control', 'release');
+    const countPath = join(dir, 'control', 'count');
+    const modules = {
+      'flaky.mjs': flakySource({ actionTypes: ['eat', 'express_milk'], startedPath, releasePath, countPath, failures: 1 }),
+    };
+    const clock = 1_700_000_000_000;
+    const first = await launch(t, {
+      dir,
+      modules,
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock, defaultNsfw: true, defaultNsfwLactation: true },
+    });
+    assert.equal((await first.post('/actions', { id: 'mix-eat', type: 'eat' })).status, 202);
+    assert.equal((await first.post('/actions', { id: 'mix-milk', type: 'express_milk' })).status, 202);
+    const attempt = first.tick();
+    await until(() => first.exists(startedPath));
+    writeFileSync(releasePath, '');
+    await attempt;
+    await first.gateway.stop();
+    assert.deepEqual(first.state().activeBatch.actionIds, ['mix-eat', 'mix-milk']);
+
+    const cpPath = first.statePath;
+    const saved = JSON.parse(readFileSync(cpPath, 'utf8'));
+    saved.nsfwLactation = false;
+    saved.nsfw = false;
+    writeFileSync(cpPath, JSON.stringify(saved));
+
+    const second = await launch(t, {
+      dir,
+      modules,
+      catchUpMinutes: 0,
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock },
+    });
+    const reconciled = second.state();
+    assert.equal(reconciled.actions['mix-milk'].status, 'failed');
+    assert.equal(reconciled.actions['mix-milk'].failedReason, 'nsfwLactation-disabled');
+    assert.deepEqual(reconciled.activeBatch.actionIds, ['mix-eat']);
+    assert.deepEqual(reconciled.pendingActionIds, ['mix-eat']);
+
+    await second.tick();
+    const after = second.state();
+    assert.equal(after.snapshot.simulatedSeconds, 60);
+    assert.deepEqual(after.snapshot.parts.flaky.applied, ['mix-eat']);
+    assert.equal(after.actions['mix-eat'].status, 'applied');
+  }
+
+  // Subcase B: batch containing ONLY [express_milk] -> pruned to [] and round still advances to 60s
+  {
+    const dir = makeTempDir();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const startedPath = join(dir, 'control', 'started');
+    const releasePath = join(dir, 'control', 'release');
+    const countPath = join(dir, 'control', 'count');
+    const modules = {
+      'flaky.mjs': flakySource({ actionTypes: ['express_milk'], startedPath, releasePath, countPath, failures: 1 }),
+    };
+    const clock = 1_700_000_000_000;
+    const first = await launch(t, {
+      dir,
+      modules,
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock, defaultNsfw: true, defaultNsfwLactation: true },
+    });
+    assert.equal((await first.post('/actions', { id: 'only-milk', type: 'express_milk' })).status, 202);
+    const attempt = first.tick();
+    await until(() => first.exists(startedPath));
+    writeFileSync(releasePath, '');
+    await attempt;
+    await first.gateway.stop();
+
+    const cpPath = first.statePath;
+    const saved = JSON.parse(readFileSync(cpPath, 'utf8'));
+    saved.nsfwLactation = false;
+    saved.nsfw = false;
+    writeFileSync(cpPath, JSON.stringify(saved));
+
+    const second = await launch(t, {
+      dir,
+      modules,
+      catchUpMinutes: 0,
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock },
+    });
+    assert.deepEqual(second.state().activeBatch.actionIds, []);
+    assert.equal(second.state().actions['only-milk'].status, 'failed');
+    assert.equal(second.state().actions['only-milk'].failedReason, 'nsfwLactation-disabled');
+
+    await second.tick();
+    const after = second.state();
+    assert.equal(after.snapshot.simulatedSeconds, 60);
+    assert.deepEqual(after.snapshot.parts.flaky.applied, []);
+  }
+});
+
+test('dsh-7ih.13: uninstalling NSFW pack cancels queued sex with no-handler even when physicalActivity stays mounted', async (t) => {
+  const physicalActivitySource = counterSource({ id: 'physicalActivity', actionTypes: ['eat', 'sex'] });
+  const sexualResponseSource = counterSource({ id: 'sexualResponse', actionTypes: ['sex', 'orgasm'] });
+  const clock = 1_700_000_000_000;
+
+  for (const nextNsfwSexual of [true, false]) {
+    const dir = makeTempDir();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const first = await launch(t, {
+      dir,
+      modules: { 'activity.mjs': physicalActivitySource, 'sexual-response.mjs': sexualResponseSource },
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock, defaultNsfw: true, defaultNsfwSexual: true },
+    });
+    assert.equal((await first.post('/actions', { id: 's1', type: 'sex', intensity: 0.6 })).status, 202);
+    await first.gateway.stop();
+
+    const cpPath = first.statePath;
+    const saved = JSON.parse(readFileSync(cpPath, 'utf8'));
+    saved.nsfwSexual = nextNsfwSexual;
+    saved.nsfw = nextNsfwSexual;
+    writeFileSync(cpPath, JSON.stringify(saved));
+
+    const second = await launch(t, {
+      dir,
+      modules: { 'activity.mjs': physicalActivitySource },
+      heartbeatIntervalMs: 60_000,
+      gatewayOptions: { now: () => clock },
+    });
+    const state = second.state();
+    assert.equal(state.actions.s1.status, 'failed');
+    assert.equal(state.actions.s1.failedReason, 'no-handler');
+    assert.deepEqual(state.pendingActionIds, []);
+    await second.tick();
+    assert.deepEqual(second.state().snapshot.parts.physicalActivity.rounds, [{ t: 60, ids: [] }]);
+  }
+});
+
+test('dsh-7ih.13: paused restart preserves queued gated actions until re-enabled', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modules = {
+    'sexual-response.mjs': counterSource({ id: 'sexualResponse', actionTypes: ['eat', 'sex'] }),
+  };
+  const clock = 1_700_000_000_000;
+  const first = await launch(t, {
+    dir,
+    modules,
+    heartbeatIntervalMs: 60_000,
+    gatewayOptions: { now: () => clock, defaultNsfw: true, defaultNsfwSexual: true },
+  });
+  assert.equal((await first.post('/actions', { id: 'p-sex', type: 'sex' })).status, 202);
+  await first.gateway.stop();
+
+  const cpPath = first.statePath;
+  const pausedSaved = JSON.parse(readFileSync(cpPath, 'utf8'));
+  pausedSaved.active = false;
+  pausedSaved.nsfwSexual = false;
+  pausedSaved.nsfw = false;
+  writeFileSync(cpPath, JSON.stringify(pausedSaved));
+
+  const paused = await launch(t, {
+    dir,
+    modules,
+    heartbeatIntervalMs: 60_000,
+    gatewayOptions: { now: () => clock },
+  });
+  assert.equal(paused.state().actions['p-sex'].status, 'queued');
+  assert.deepEqual(paused.state().pendingActionIds, ['p-sex']);
+  assert.equal((await paused.post('/actions', { id: 'new-while-paused', type: 'eat' })).status, 409);
+  await paused.gateway.stop();
+
+  const enabledSaved = JSON.parse(readFileSync(cpPath, 'utf8'));
+  enabledSaved.active = true;
+  writeFileSync(cpPath, JSON.stringify(enabledSaved));
+
+  const resumed = await launch(t, {
+    dir,
+    modules,
+    heartbeatIntervalMs: 60_000,
+    gatewayOptions: { now: () => clock },
+  });
+  const receipt = await (await resumed.get('/actions/p-sex')).json();
+  assert.equal(receipt.status, 'failed');
+  assert.equal(receipt.failedReason, 'nsfwSexual-disabled');
+  assert.equal(receipt.appliedAtSimulatedSeconds, null);
+  assert.equal(receipt.appliedAtWallTimeMs, null);
+  assert.deepEqual(resumed.state().pendingActionIds, []);
 });

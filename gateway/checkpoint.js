@@ -326,6 +326,9 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     if (record.lastError !== null && typeof record.lastError !== 'string') {
       throw new Error(`Invalid lastError for action ${id} at ${statePath}`);
     }
+    if (record.failedReason !== undefined && record.failedReason !== null && typeof record.failedReason !== 'string') {
+      throw new Error(`Invalid failedReason for action ${id} at ${statePath}`);
+    }
     if (record.status === 'queued'
       && (typeof record.type !== 'string' || !record.type || !isRecord(record.action))) {
       throw new Error(`Queued action ${id} is missing its type or payload at ${statePath}`);

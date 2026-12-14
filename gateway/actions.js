@@ -125,6 +125,70 @@ export function createCategoryGate({ sexualActions, lactationActions, isNsfwSexu
   };
 }
 
+// `physicalActivity`（主清单常驻）也声明 `sex`，所以 handler 存在不代表 NSFW 包在：
+// 以「sexualResponse 已装载，或存在常驻模块之外的声明者」判定可用性。
+// capabilities、prepareAction、reconcileActions 与管理端预检共用同一判定源。
+function nsfwPackHandlesAction(type, registeredModuleIds, actionHandlers) {
+  if (registeredModuleIds.has('sexualResponse')) return true;
+  return (actionHandlers.get(type) ?? []).some((moduleId) => moduleId !== 'physicalActivity');
+}
+
+function evaluateActionAvailability(type, checkpoint, { gate, actionHandlers, registeredModuleIds }) {
+  if (gate.categories.nsfwSexual.has(type) && !nsfwPackHandlesAction(type, registeredModuleIds, actionHandlers)) {
+    return { kind: 'nsfw-module-unloaded', failedReason: 'no-handler' };
+  }
+  const blockedCategory = gate.blocks(type, checkpoint);
+  if (blockedCategory !== null) {
+    return { kind: 'category-disabled', category: blockedCategory, failedReason: `${blockedCategory}-disabled` };
+  }
+  if (!actionHandlers.has(type)) {
+    return { kind: 'no-handler', failedReason: 'no-handler' };
+  }
+  return null;
+}
+
+export function inspectReconcilePendingActions({
+  checkpoint,
+  modules,
+  isNsfwSexualEnabled = () => false,
+  isNsfwLactationEnabled = () => false,
+}) {
+  const registeredModuleIds = new Set();
+  const actionHandlers = new Map();
+  const aggregated = aggregateNsfwActions(modules);
+  const gate = createCategoryGate({
+    sexualActions: [...LEGACY_SEXUAL_ACTIONS, ...aggregated.nsfwSexual],
+    lactationActions: [...LEGACY_LACTATION_ACTIONS, ...aggregated.nsfwLactation],
+    isNsfwSexualEnabled,
+    isNsfwLactationEnabled,
+  });
+  for (const { id, actionTypes = [] } of modules) {
+    registeredModuleIds.add(id);
+    for (const type of actionTypes) {
+      if (!actionHandlers.has(type)) actionHandlers.set(type, []);
+      actionHandlers.get(type).push(id);
+    }
+  }
+  const affected = [];
+  for (const id of checkpoint?.pendingActionIds ?? []) {
+    const record = isRecord(checkpoint?.actions) && Object.hasOwn(checkpoint.actions, id)
+      ? checkpoint.actions[id]
+      : null;
+    if (!isRecord(record)) continue;
+    const availability = evaluateActionAvailability(record.type, checkpoint, {
+      gate,
+      actionHandlers,
+      registeredModuleIds,
+    });
+    const failedReason = availability?.failedReason
+      ?? (record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null ? 'invalid-payload' : null);
+    if (failedReason !== null) {
+      affected.push({ id, type: record.type, failedReason });
+    }
+  }
+  return affected;
+}
+
 export function createActionQueue({
   store,
   now,
@@ -141,15 +205,6 @@ export function createActionQueue({
     isNsfwLactationEnabled,
   });
   const registeredModuleIds = new Set();
-
-  // `physicalActivity`（主清单常驻）也声明 `sex`，所以 handler 存在不代表 NSFW 包在：
-  // 以「sexualResponse 已装载，或存在常驻模块之外的声明者」判定可用性。
-  // prepareAction 的 403 unavailable 与 capabilities 的过滤共用这同一判定源，
-  // 避免开关开时 capabilities 广告 sex 而提交却 403 unavailable 的矩阵格不一致。
-  function nsfwPackHandles(type) {
-    if (registeredModuleIds.has('sexualResponse')) return true;
-    return (actionHandlers.get(type) ?? []).some((moduleId) => moduleId !== 'physicalActivity');
-  }
 
   function register(modules) {
     const aggregated = aggregateNsfwActions(modules);
@@ -173,10 +228,8 @@ export function createActionQueue({
   function capabilities() {
     const checkpoint = store.current;
     return Object.fromEntries(
-      [...actionHandlers].filter(([type]) => {
-        if (gate.categories.nsfwSexual.has(type) && !nsfwPackHandles(type)) return false;
-        return gate.blocks(type, checkpoint) === null;
-      })
+      [...actionHandlers]
+        .filter(([type]) => evaluateActionAvailability(type, checkpoint, { gate, actionHandlers, registeredModuleIds }) === null)
         .map(([type, ids]) => [type, [...ids]]),
     );
   }
@@ -272,25 +325,30 @@ export function createActionQueue({
         };
       }
     }
-    if (gate.categories.nsfwSexual.has(action.type)) {
-      if (!nsfwPackHandles(action.type)) {
-        return {
-          statusCode: 403,
-          body: {
-            error: `Action ${action.type} is unavailable because its module is not loaded (the optional NSFW manifest is absent)`,
-            nsfwModuleLoaded: false,
-          },
-        };
-      }
-    }
-    const blockedCategory = gate.blocks(action.type, checkpoint);
-    if (blockedCategory !== null) {
+    const availability = evaluateActionAvailability(action.type, checkpoint, {
+      gate,
+      actionHandlers,
+      registeredModuleIds,
+    });
+    if (availability?.kind === 'nsfw-module-unloaded') {
       return {
         statusCode: 403,
-        body: { error: `Action ${action.type} is disabled when ${blockedCategory} is false`, [blockedCategory]: false },
+        body: {
+          error: `Action ${action.type} is unavailable because its module is not loaded (the optional NSFW manifest is absent)`,
+          nsfwModuleLoaded: false,
+        },
       };
     }
-    if (!actionHandlers.has(action.type)) {
+    if (availability?.kind === 'category-disabled') {
+      return {
+        statusCode: 403,
+        body: {
+          error: `Action ${action.type} is disabled when ${availability.category} is false`,
+          [availability.category]: false,
+        },
+      };
+    }
+    if (availability?.kind === 'no-handler') {
       return {
         statusCode: 422,
         body: {
@@ -405,9 +463,13 @@ export function createActionQueue({
     let changed = false;
     for (const id of current.pendingActionIds) {
       const record = actions[id];
-      let failedReason = null;
-      if (!actionHandlers.has(record.type)) failedReason = 'no-handler';
-      else if (record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null) {
+      const availability = evaluateActionAvailability(record.type, current, {
+        gate,
+        actionHandlers,
+        registeredModuleIds,
+      });
+      let failedReason = availability?.failedReason ?? null;
+      if (failedReason === null && record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null) {
         failedReason = 'invalid-payload';
       }
       if (failedReason !== null) {

@@ -573,3 +573,92 @@ test('parameter catalog exposes source parameter note text in notes so UI keywor
   );
   assert.equal(matches.some((c) => c.id === target.id), true);
 });
+
+test('dsh-7ih.13: validateBodyChange and updateBodyConfig warn about pending actions cancelled by category switch changes', async (t) => {
+  const dir = makeTempDir();
+  const statePath = join(dir, 'body-state.json');
+  const femaleManifest = fileURLToPath(new URL('../body-modules.female.json', import.meta.url));
+  let registry = null;
+  const initialGw = startGateway({
+    bodyId: 'main',
+    manifestPath: femaleManifest,
+    statePath,
+    port: 0,
+    autoTick: false,
+    defaultNsfw: true,
+    defaultNsfwSexual: true,
+    defaultNsfwLactation: true,
+  });
+  t.after(async () => {
+    if (registry) await registry.stop();
+    else await initialGw.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await initialGw.ready;
+
+  registry = createManagedBodyRegistry({
+    entries: [{ id: 'main', gateway: initialGw }],
+    specs: [{
+      id: 'main',
+      manifestPath: femaleManifest,
+      statePath,
+      port: 0,
+      nsfw: true,
+      nsfwSexual: true,
+      nsfwLactation: true,
+    }],
+    defaultId: 'main',
+    sessions: {},
+    hasBodiesConfig: false,
+    rootStatePath: statePath,
+    host: { platform: 'standalone', label: 'Standalone' },
+    requireBinding: false,
+    autoTick: false,
+  });
+  const editableView = createBodyViewService(registry.facade, {
+    host: { platform: 'standalone', label: 'Standalone' },
+    admin: registry,
+  });
+  const dispatch = createViewRpcDispatcher(editableView);
+
+  const enqueueRes = await fetch(`http://127.0.0.1:${initialGw.port}/actions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'milk-q1', type: 'express_milk' }),
+  });
+  assert.equal(enqueueRes.status, 202);
+
+  // Assembly dry-run omitting nsfwSexual/nsfwLactation preserves saved enabled flags and does not emit false disable warning
+  const assemblyDry = await dispatch('validateBodyChange', {
+    kind: 'assembly',
+    bodyId: 'main',
+    presetId: 'adult-female',
+  });
+  assert.equal(assemblyDry.ok, true);
+  assert.equal(assemblyDry.value.ok, true);
+  assert.deepEqual(assemblyDry.value.affectedPendingActionIds, []);
+
+  // Disabling nsfwLactation preflight warns about milk-q1
+  const cfgDry = await dispatch('validateBodyChange', {
+    kind: 'config',
+    bodyId: 'main',
+    nsfwLactation: false,
+  });
+  assert.equal(cfgDry.ok, true);
+  assert.equal(cfgDry.value.ok, true);
+  assert.deepEqual(cfgDry.value.affectedPendingActionIds, [
+    { id: 'milk-q1', type: 'express_milk', failedReason: 'nsfwLactation-disabled' },
+  ]);
+  assert.equal(cfgDry.value.warnings.some((w) => w.includes('nsfwLactation-disabled')), true);
+
+  // Applying updateBodyConfig surfaces the warning and restarts with milk-q1 cancelled
+  const applied = await dispatch('updateBodyConfig', {
+    bodyId: 'main',
+    nsfwLactation: false,
+  });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.value.warnings.some((w) => w.includes('nsfwLactation-disabled')), true);
+  const receipt = await (await fetch(`http://127.0.0.1:${registry.facade.gatewayById('main').port}/actions/milk-q1`)).json();
+  assert.equal(receipt.status, 'failed');
+  assert.equal(receipt.failedReason, 'nsfwLactation-disabled');
+});
