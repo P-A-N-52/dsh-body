@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readManifest } from '../gateway/config.js';
 import { makeTempDir } from '../test-support/harness.mjs';
 
@@ -268,4 +268,21 @@ test('manifest replay runs regular vs lactose-free breakfast scenarios with iden
   assert.ok(atSixty['smallIntestine.absorbedWaterMl'] > 0);
   assert.ok(atSixty['smallIntestine.absorbedCarbohydrateG'] > 0);
   assert.ok(atSixty['bodyFluid.waterVolumeMl'] > atThirty['bodyFluid.waterVolumeMl']);
+});
+
+test('manifest replay consumes m6-standard-meal-75g.json across all 15 timestamps and 16 observe signals', () => {
+  const m6Replay = JSON.parse(execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', '--manifest', 'body-modules.json', 'scenarios/m6-standard-meal-75g.json'],
+    { cwd: root, encoding: 'utf8' },
+  ));
+  const scenario = JSON.parse(readFileSync(join(root, 'scenarios/m6-standard-meal-75g.json'), 'utf8'));
+  assert.equal(m6Replay.scenario, 'm6-standard-meal-75g');
+  assert.deepEqual(m6Replay.observations.map((o) => o.simMin), scenario.observe.atMin);
+  for (const point of m6Replay.observations) {
+    for (const signal of scenario.observe.signals) {
+      assert.equal(typeof point[signal], 'number', `${signal} at simMin=${point.simMin} must be finite`);
+      assert.equal(Number.isFinite(point[signal]), true, `${signal} at simMin=${point.simMin} must be finite`);
+    }
+  }
 });

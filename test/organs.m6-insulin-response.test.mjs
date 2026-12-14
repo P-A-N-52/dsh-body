@@ -121,19 +121,16 @@ test('M6 360-minute standard 75g meal comparison diverges with mass conservation
   assert.ok(control.summary.liver.output0to180G < 180 * 0.096);
   assert.ok(lowResponse.summary.liver.output0to180G < 180 * 0.096);
 
-  // Saved result file matches reproducible run exactly
-  assert.deepEqual(result.comparison, recorded.comparison);
-  assert.deepEqual(result.arms.control.summary, recorded.arms.control.summary);
-  assert.deepEqual(result.arms.lowResponse.summary, recorded.arms.lowResponse.summary);
+  // Saved result file matches reproducible run in full (including metadata and timeSeries)
+  assert.deepEqual(result, recorded);
 });
 
 test('M6 low-response parameters preserve exact fasting baseline and mass conservation over 180 minutes', async (t) => {
   const dir = makeTempDir(t);
   const fastingScenarioPath = join(dir, 'fasting.json');
   writeFileSync(fastingScenarioPath, JSON.stringify({
-    schemaVersion: 1,
     id: 'm6-fasting-baseline',
-    protocol: { fasted: true, actions: [] },
+    protocol: { actions: [] },
     observe: { atMin: [0, 60, 120, 180] },
   }));
 
@@ -213,19 +210,16 @@ test('M6 75g mixed meal incretin switch ON vs OFF reproduces pre-incretin baseli
   assert.ok(incretinOn.summary.liver.output0to180G < incretinOff.summary.liver.output0to180G);
   assert.ok(incretinOn.summary.muscle.uptake0to180G > incretinOff.summary.muscle.uptake0to180G);
 
-  // Saved result matches reproducible run identically
-  assert.deepEqual(result.comparison, recorded.comparison);
-  assert.deepEqual(result.arms.incretinOff.summary, recorded.arms.incretinOff.summary);
-  assert.deepEqual(result.arms.incretinOn.summary, recorded.arms.incretinOn.summary);
+  // Saved result matches reproducible run in full (including metadata and timeSeries)
+  assert.deepEqual(result, recorded);
 });
 
 test('incretin switch ON vs OFF preserves identical fasting baseline over 180 minutes and persists across restart', async (t) => {
   const dir = makeTempDir(t);
   const fastingScenarioPath = join(dir, 'fasting-incretin.json');
   writeFileSync(fastingScenarioPath, JSON.stringify({
-    schemaVersion: 1,
     id: 'm6-incretin-fasting-baseline',
-    protocol: { fasted: true, actions: [] },
+    protocol: { actions: [] },
     observe: { atMin: [0, 60, 120, 180] },
   }));
 
@@ -246,4 +240,6 @@ test('incretin switch ON vs OFF preserves identical fasting baseline over 180 mi
   assert.deepEqual(restarted.comparison, continuous.comparison);
   assert.deepEqual(restarted.arms.incretinOff.summary, continuous.arms.incretinOff.summary);
   assert.deepEqual(restarted.arms.incretinOn.summary, continuous.arms.incretinOn.summary);
+  assert.deepEqual(restarted.arms.incretinOff.timeSeries, continuous.arms.incretinOff.timeSeries);
+  assert.deepEqual(restarted.arms.incretinOn.timeSeries, continuous.arms.incretinOn.timeSeries);
 });
