@@ -316,6 +316,10 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     if (!Number.isSafeInteger(record.effectiveAt) || record.effectiveAt < 0) {
       throw new Error(`Invalid effectiveAt for action ${id} at ${statePath}`);
     }
+    if (record.originalEffectiveAt !== undefined
+      && (!Number.isSafeInteger(record.originalEffectiveAt) || record.originalEffectiveAt < 0)) {
+      throw new Error(`Invalid originalEffectiveAt for action ${id} at ${statePath}`);
+    }
     if (!Number.isSafeInteger(record.attempts) || record.attempts < 0) {
       throw new Error(`Invalid attempts for action ${id} at ${statePath}`);
     }

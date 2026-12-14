@@ -127,8 +127,9 @@ function setActiveFlag(statePath, active) {
 }
 
 test('v1 migration sorts pending actions by effectiveAt', async (t) => {
+  const fixedNow = 1_700_000_000_000;
   const seed = {
-    wallTimeMs: Date.now(),
+    wallTimeMs: fixedNow,
     snapshot: { simulatedSeconds: 0, parts: {} },
     pendingActions: [{ id: 'a', type: 'eat' }, { id: 'b', type: 'eat' }],
     receipts: {
@@ -140,6 +141,7 @@ test('v1 migration sorts pending actions by effectiveAt', async (t) => {
   const app = await launch(t, {
     modules: { 'counter.mjs': counterSource() },
     seed,
+    gatewayOptions: { now: () => fixedNow },
   });
 
   assert.deepEqual(app.state().pendingActionIds, ['b', 'a']);
@@ -1052,4 +1054,184 @@ test('binding out of dormancy abandons recovery metadata and suppression', async
   assert.equal(state.snapshot.simulatedSeconds, 60);
   assert.equal(state.notifications.length, 1);
   assert.equal(state.notifications[0].sessionId, 'session-a');
+});
+
+test('dsh-7ih.10 (G3): skipping old rounds remaps unlocked queued actions and lastEffectiveAt without delaying new actions', async (t) => {
+  const interval = 25;
+  const startClock = 1_700_000_000_000;
+  let clock = startClock;
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const statePath = join(root, 'body-state.json');
+  const launchOpts = {
+    dir: root,
+    statePath,
+    modules: { 'flaky.mjs': roundFlakySource({ countPath: join(root, 'c1') }) },
+    catchUpMinutes: 3,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  };
+  const first = await launch(t, launchOpts);
+  assert.equal(first.state().snapshot.simulatedSeconds, 0);
+
+  // Backlog 10 intervals without ticking, accept a1 (effectiveAt = 660), then stop before catch-up.
+  clock = startClock + 10 * interval;
+  const a1Res = await first.post('/actions', { id: 'a1', type: 'eat' });
+  assert.equal(a1Res.status, 202);
+  assert.equal((await a1Res.json()).effectiveAt, 660);
+  await first.gateway.stop();
+
+  // Restart at the same wall clock with catchUpMinutes=3: skips 7 intervals, runs 3 (sim = 180).
+  const restarted = await launch(t, launchOpts);
+  const afterCatchUp = restarted.state();
+  assert.equal(afterCatchUp.snapshot.simulatedSeconds, 180);
+  assert.equal(afterCatchUp.wallTimeMs, startClock + 10 * interval);
+  assert.equal(afterCatchUp.actions.a1.effectiveAt, 240);
+  assert.equal(afterCatchUp.actions.a1.originalEffectiveAt, 660);
+  assert.equal(afterCatchUp.lastEffectiveAt, 240);
+
+  // Idempotent retry of a1 reflects the remapped effectiveAt and originalEffectiveAt.
+  const retryA1 = await restarted.post('/actions', { id: 'a1', type: 'eat' });
+  assert.equal(retryA1.status, 200);
+  const retryBody = await retryA1.json();
+  assert.equal(retryBody.effectiveAt, 240);
+  assert.equal(retryBody.originalEffectiveAt, 660);
+
+  // New action a2 submitted right after restart schedules at 240 (zero 8-round delay) and settles after a1 in FIFO order.
+  const a2Res = await restarted.post('/actions', { id: 'a2', type: 'eat' });
+  assert.equal(a2Res.status, 202);
+  assert.equal((await a2Res.json()).effectiveAt, 240);
+
+  clock += interval;
+  assert.deepEqual(await restarted.tick(), { ran: true, failed: false });
+  const finalState = restarted.state();
+  assert.equal(finalState.snapshot.simulatedSeconds, 240);
+  assert.deepEqual(finalState.snapshot.parts.flaky.applied, ['a1', 'a2']);
+});
+
+test('dsh-7ih.10 (G3): mid-window action, restart idempotency across failed recovery, and empty-queue catchUpMinutes=0', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const startClock = 1_700_000_000_000;
+  let clock = startClock;
+
+  // Case A: a0 queued at +2 intervals (180), a1 queued at +10 intervals (660), restart with catchUpMinutes=3 (skip 7).
+  // a0 remaps to 60 (runs in catch-up round 1), a1 remaps to 240; order & monotonicity preserved.
+  const dirA = join(root, 'a');
+  mkdirSync(dirA, { recursive: true });
+  const optsA = {
+    dir: dirA,
+    modules: { 'flaky.mjs': roundFlakySource({ countPath: join(dirA, 'c') }) },
+    catchUpMinutes: 3,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  };
+  const bodyA = await launch(t, optsA);
+  clock = startClock + 2 * interval;
+  assert.equal((await bodyA.post('/actions', { id: 'a0', type: 'eat' })).status, 202);
+  clock = startClock + 10 * interval;
+  assert.equal((await bodyA.post('/actions', { id: 'a1', type: 'eat' })).status, 202);
+  await bodyA.gateway.stop();
+
+  const resumedA = await launch(t, optsA);
+  assert.equal(resumedA.state().snapshot.simulatedSeconds, 180);
+  assert.deepEqual(resumedA.state().snapshot.parts.flaky.applied, ['a0']);
+  assert.equal(resumedA.state().actions.a0.originalEffectiveAt, 180);
+  assert.equal(resumedA.state().actions.a1.effectiveAt, 240);
+  assert.equal(resumedA.state().actions.a1.originalEffectiveAt, 660);
+
+  // Case B: failed recovery restart keeps locked activeBatch intact, never double-subtracts initial skip,
+  // and keeps originalEffectiveAt from the first remap across a second skip at final recovery commit.
+  const dirB = join(root, 'b');
+  mkdirSync(join(dirB, 'control'), { recursive: true });
+  const countB = join(dirB, 'control', 'count');
+  const startB = startClock;
+  clock = startB;
+  const optsB = {
+    dir: dirB,
+    modules: { 'flaky.mjs': roundFlakySource({ countPath: countB, failures: 1 }) },
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  };
+  // Seed: activeBatch a1 locked at 60, unlocked a2 queued at 660, wallTimeMs = startB, elapsed = 10 -> catchUp=2 skips 8 (480s).
+  // a1 stays locked at 60, a2 remaps to max(120, 660 - 480) = 180 (originalEffectiveAt = 660).
+  const seedB = {
+    ...recoverySeed({ clock: startB, interval }),
+    wallTimeMs: startB,
+    pendingActionIds: ['a1', 'a2'],
+    actions: {
+      ...recoverySeed({ clock: startB, interval }).actions,
+      a2: {
+        id: 'a2',
+        type: 'eat',
+        status: 'queued',
+        effectiveAt: 660,
+        receivedAtWallTimeMs: startB + 10 * interval,
+        payloadDigest: null,
+        queuedAtSimulatedSeconds: 0,
+        attempts: 0,
+        lastError: null,
+        appliedAtSimulatedSeconds: null,
+        appliedAtWallTimeMs: null,
+        failedReason: null,
+        action: { id: 'a2', type: 'eat' },
+      },
+    },
+    lastEffectiveAt: 660,
+  };
+  clock = startB + 10 * interval;
+  const firstB = await launch(t, { ...optsB, seed: seedB });
+  assert.equal(firstB.state().activeBatch.targetSimulatedSeconds, 60);
+  assert.equal(firstB.state().actions.a2.effectiveAt, 180);
+  assert.equal(firstB.state().actions.a2.originalEffectiveAt, 660);
+  await firstB.gateway.stop();
+
+  // Restart again 4 intervals later: recovery extends cutoff by 4 intervals; initial 8 skipped rounds are NOT subtracted again.
+  clock = startB + 14 * interval;
+  const secondB = await launch(t, optsB);
+  // 1st recovery round commits a1 (sim=60, 1 remaining); 2nd round commits sim=120 and skips the 4 extra intervals (240s).
+  assert.equal(secondB.state().snapshot.simulatedSeconds, 120);
+  assert.deepEqual(secondB.state().snapshot.parts.flaky.applied, ['a1']);
+  // a2 was 180, skipped 4 intervals -> remapped to max(180, 180 - 240) = 180, preserving first originalEffectiveAt = 660.
+  assert.equal(secondB.state().actions.a2.effectiveAt, 180);
+  assert.equal(secondB.state().actions.a2.originalEffectiveAt, 660);
+  clock += interval;
+  await secondB.tick();
+  assert.deepEqual(secondB.state().snapshot.parts.flaky.applied, ['a1', 'a2']);
+
+  // Case C: catchUpMinutes=0 when the only backlogged action becomes failed/no-handler on restart:
+  // empty queue must still shift lastEffectiveAt down so the next action runs at 60s, not 660s.
+  const dirC = join(root, 'c');
+  mkdirSync(dirC, { recursive: true });
+  clock = startClock;
+  const cSeedBody = await launch(t, {
+    dir: dirC,
+    modules: { 'flaky.mjs': roundFlakySource({ countPath: join(dirC, 'c') }) },
+    catchUpMinutes: 0,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  });
+  clock = startClock + 10 * interval;
+  assert.equal((await cSeedBody.post('/actions', { id: 'gone', type: 'eat' })).status, 202);
+  await cSeedBody.gateway.stop();
+
+  const cRestarted = await launch(t, {
+    dir: dirC,
+    modules: { 'other.mjs': `export const id = 'other'; export const initialState = {}; export const actionTypes = ['drink']; export const fields = {}; export function heartbeat() {}` },
+    catchUpMinutes: 0,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  });
+  assert.equal(cRestarted.state().actions.gone.status, 'failed');
+  assert.equal(cRestarted.state().lastEffectiveAt, 60);
+  const nextAct = await cRestarted.post('/actions', { id: 'next', type: 'drink' });
+  assert.equal(nextAct.status, 202);
+  assert.equal((await nextAct.json()).effectiveAt, 60);
 });

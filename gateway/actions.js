@@ -187,6 +187,7 @@ export function createActionQueue({
       type: record.type,
       status: record.status,
       effectiveAt: record.effectiveAt,
+      ...(record.originalEffectiveAt !== undefined ? { originalEffectiveAt: record.originalEffectiveAt } : {}),
       attempts: record.attempts,
       lastError: record.lastError,
       appliedAtSimulatedSeconds: record.appliedAtSimulatedSeconds,

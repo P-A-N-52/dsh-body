@@ -62,6 +62,48 @@ export function createBodySimulation({
     consecutiveFailures: 0,
   };
 
+  function remapPendingAfterWallSkip(current, skippedRounds) {
+    if (!Number.isSafeInteger(skippedRounds) || skippedRounds <= 0) return current;
+    const shiftSeconds = skippedRounds * heartbeatSeconds;
+    const activeIds = new Set(current.activeBatch?.actionIds ?? []);
+    const unlockedFloor = (current.activeBatch?.targetSimulatedSeconds ?? current.snapshot.simulatedSeconds) + heartbeatSeconds;
+    let nextActions = null;
+    let prevEffectiveAt = 0;
+
+    for (const id of current.pendingActionIds) {
+      const record = current.actions[id];
+      if (activeIds.has(id)) {
+        prevEffectiveAt = Math.max(prevEffectiveAt, record.effectiveAt);
+        continue;
+      }
+      const target = Math.max(unlockedFloor, prevEffectiveAt, record.effectiveAt - shiftSeconds);
+      const effectiveAt = Math.max(prevEffectiveAt, Math.min(record.effectiveAt, target));
+      if (effectiveAt < record.effectiveAt) {
+        nextActions ??= { ...current.actions };
+        setAction(nextActions, id, {
+          ...record,
+          effectiveAt,
+          originalEffectiveAt: record.originalEffectiveAt ?? record.effectiveAt,
+        });
+      }
+      prevEffectiveAt = Math.max(prevEffectiveAt, effectiveAt);
+    }
+
+    const effectiveActions = nextActions ?? current.actions;
+    const highestPending = current.pendingActionIds.length
+      ? Math.max(...current.pendingActionIds.map((id) => effectiveActions[id].effectiveAt))
+      : 0;
+    const shiftedLast = Math.max(0, (current.lastEffectiveAt ?? 0) - shiftSeconds);
+    const lastEffectiveAt = Math.max(highestPending, shiftedLast);
+
+    if (!nextActions && lastEffectiveAt === current.lastEffectiveAt) return current;
+    return {
+      ...current,
+      actions: effectiveActions,
+      lastEffectiveAt,
+    };
+  }
+
   function makeBatch(current) {
     const targetSimulatedSeconds = current.snapshot.simulatedSeconds + heartbeatSeconds;
     return {
@@ -150,6 +192,7 @@ export function createBodySimulation({
     // 失败轮不消耗；减到零即恢复结束，下一轮重新成为普通在线轮。
     let wallTimeMs = Math.min(batch.targetWallTimeMs, appliedAtWallTimeMs);
     let recovery = current.recovery;
+    let skipped = 0;
     if (recovery) {
       const remainingRounds = recovery.remainingRounds - 1;
       if (remainingRounds > 0) {
@@ -158,9 +201,11 @@ export function createBodySimulation({
         // 最后一档恢复轮提交时，把截止墙钟前剩余的离线整轮一次性跳过，
         // 保留不足一轮的余量并以真实墙钟为上限；截止之后流逝的在线时间
         // 仍由调度器按普通在线轮推进。
-        const skipped = Math.floor((recovery.cutoffWallTimeMs - wallTimeMs) / heartbeatIntervalMs);
-        if (skipped > 0) {
-          wallTimeMs = Math.min(wallTimeMs + skipped * heartbeatIntervalMs, appliedAtWallTimeMs);
+        const rawSkipped = Math.floor((recovery.cutoffWallTimeMs - wallTimeMs) / heartbeatIntervalMs);
+        if (rawSkipped > 0) {
+          const nextWallTimeMs = Math.min(wallTimeMs + rawSkipped * heartbeatIntervalMs, appliedAtWallTimeMs);
+          skipped = Math.max(0, Math.floor((nextWallTimeMs - wallTimeMs) / heartbeatIntervalMs));
+          wallTimeMs = nextWallTimeMs;
         }
         recovery = undefined;
       }
@@ -176,7 +221,7 @@ export function createBodySimulation({
     };
     if (recovery) next.recovery = recovery;
     else delete next.recovery;
-    return next;
+    return skipped > 0 ? remapPendingAfterWallSkip(next, skipped) : next;
   }
 
   function failBatch(current, error) {
@@ -223,13 +268,16 @@ export function createBodySimulation({
         const budget = Math.min(elapsed, limit);
         const totalRounds = next.activeBatch ? Math.max(1, budget) : budget;
         if (totalRounds > 0) {
+          const skipped = elapsed - totalRounds;
           next = {
             ...next,
-            wallTimeMs: next.wallTimeMs + (elapsed - totalRounds) * heartbeatIntervalMs,
+            wallTimeMs: next.wallTimeMs + skipped * heartbeatIntervalMs,
             recovery: { remainingRounds: totalRounds, cutoffWallTimeMs: nowMs },
           };
+          next = remapPendingAfterWallSkip(next, skipped);
         } else {
           next = { ...next, wallTimeMs: next.wallTimeMs + elapsed * heartbeatIntervalMs };
+          next = remapPendingAfterWallSkip(next, elapsed);
         }
       } else if (nowMs > next.recovery.cutoffWallTimeMs) {
         // 恢复已在进行（重启或上次失败留下的 recovery）：不重发预算、不重新
@@ -340,13 +388,16 @@ export function createBodySimulation({
     const dormantOnBoot = isDormant(seeded);
     const { checkpoint: restored, catchUpError } = (resumedFromPause || dormantOnBoot)
       ? {
-        checkpoint: abandonRecovery({
-          ...seeded,
-          wallTimeMs: startedAtMs,
-          activeBatch: seeded.activeBatch
-            ? { ...seeded.activeBatch, targetWallTimeMs: startedAtMs + heartbeatIntervalMs }
-            : null,
-        }),
+        checkpoint: remapPendingAfterWallSkip(
+          abandonRecovery({
+            ...seeded,
+            wallTimeMs: startedAtMs,
+            activeBatch: seeded.activeBatch
+              ? { ...seeded.activeBatch, targetWallTimeMs: startedAtMs + heartbeatIntervalMs }
+              : null,
+          }),
+          Math.max(0, Math.floor((startedAtMs - seeded.wallTimeMs) / heartbeatIntervalMs)),
+        ),
         catchUpError: null,
       }
       : await catchUp(seeded, startedAtMs, catchUpMinutes);
@@ -588,6 +639,9 @@ export function createBodySimulation({
       throw error;
     }
     const nowMs = now();
+    const skipped = wasDormant && current.active
+      ? Math.max(0, Math.floor((nowMs - current.wallTimeMs) / heartbeatIntervalMs))
+      : 0;
     let next = {
       ...current,
       boundSessionId: sessionId,
@@ -600,7 +654,10 @@ export function createBodySimulation({
         }
         : {}),
     };
-    if (wasDormant && current.active) next = abandonRecovery(next);
+    if (wasDormant && current.active) {
+      next = abandonRecovery(next);
+      next = remapPendingAfterWallSkip(next, skipped);
+    }
     try {
       store.commit(next);
       return next;
