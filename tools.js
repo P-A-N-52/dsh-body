@@ -2199,6 +2199,33 @@ export function createBodyTools(gateway, options = {}) {
     },
   };
 
+  function buildBindResponse({
+    ok,
+    bound,
+    dormant,
+    active,
+    nsfw,
+    nsfwSexual,
+    nsfwLactation,
+    boundSessionId,
+    error,
+    feeling,
+  }) {
+    const response = {
+      ok: Boolean(ok),
+      bound: Boolean(bound),
+      dormant: Boolean(dormant),
+      active: Boolean(active),
+      nsfw: Boolean(nsfw),
+      nsfwSexual: Boolean(nsfwSexual),
+      nsfwLactation: Boolean(nsfwLactation),
+      boundSessionId: typeof boundSessionId === 'string' && boundSessionId !== '' ? boundSessionId : null,
+    };
+    if (typeof error === 'string' && error !== '') response.error = error;
+    if (typeof feeling === 'string' && feeling !== '') response.feeling = feeling;
+    return response;
+  }
+
   const bodyBind = {
     name: 'body_bind',
     description: 'Bind, unbind, or inspect the conversation session attached to this body. '
@@ -2227,6 +2254,8 @@ export function createBodyTools(gateway, options = {}) {
           dormant: { type: 'boolean' },
           active: { type: 'boolean' },
           nsfw: { type: 'boolean' },
+          nsfwSexual: { type: 'boolean' },
+          nsfwLactation: { type: 'boolean' },
           boundSessionId: { oneOf: [{ type: 'string' }, { type: 'null' }] },
           error: { type: 'string' },
           feeling: { type: 'string' },
@@ -2241,106 +2270,121 @@ export function createBodyTools(gateway, options = {}) {
       const action = input.action ?? 'bind';
       const { sessionId, mismatch } = resolveBindTargetSessionId(input, exec);
       if (mismatch) {
-        return {
+        return buildBindResponse({
           ok: false,
           bound: false,
           dormant: true,
           active: true,
           nsfw: false,
+          nsfwSexual: false,
+          nsfwLactation: false,
           boundSessionId: null,
           error: 'Cannot operate on another session',
-        };
+        });
       }
       if (sessionId === null) {
-        return {
+        return buildBindResponse({
           ok: false,
           bound: false,
           dormant: true,
           active: true,
           nsfw: false,
+          nsfwSexual: false,
+          nsfwLactation: false,
           boundSessionId: null,
           error: 'body_bind requires a nonempty sessionId',
-        };
+        });
       }
       const target = resolveScopedGateway(gateway, sessionId);
       if (!target) {
         const hasMappedTarget = typeof gateway?.resolveId === 'function' ? Boolean(gateway.resolveId(sessionId)) : true;
-        return {
+        return buildBindResponse({
           ok: false,
           bound: false,
           dormant: true,
           active: false,
           nsfw: false,
+          nsfwSexual: false,
+          nsfwLactation: false,
           boundSessionId: null,
           error: hasMappedTarget ? 'Target body gateway is unavailable' : 'No body is mapped to this session',
-        };
+        });
       }
       const status = currentBindStatus(target, sessionId);
 
       if (status.bound && status.boundSessionId !== sessionId) {
-        return {
+        return buildBindResponse({
           ok: false,
           bound: false,
           dormant: true,
           active: status.active,
           nsfw: false,
+          nsfwSexual: false,
+          nsfwLactation: false,
           boundSessionId: null,
           error: action === 'unbind'
             ? 'Cannot unbind a body bound to another session'
             : (action === 'bind' ? 'Body is already bound to another session' : 'Body is bound to another session'),
-        };
+        });
       }
 
       if (action === 'status') {
-        return { ok: true, ...status };
+        return buildBindResponse({ ok: true, ...status });
       }
 
       if (action === 'unbind') {
         if (typeof target?.unbindSession !== 'function') {
-          return { ok: false, ...status, error: 'Binding is not supported by this Gateway' };
+          return buildBindResponse({ ok: false, ...status, error: 'Binding is not supported by this Gateway' });
         }
         try {
           const updated = await target.unbindSession(sessionId);
           const boundSessionId = updated?.boundSessionId ?? null;
-          return {
+          const nsfwSexual = Boolean(updated?.nsfwSexual ?? isNsfwSexualEnabled(target));
+          const nsfwLactation = Boolean(updated?.nsfwLactation ?? isNsfwLactationEnabled(target));
+          const nsfw = Boolean(updated?.nsfw ?? (nsfwSexual || nsfwLactation));
+          return buildBindResponse({
             ok: true,
             bound: typeof boundSessionId === 'string' && boundSessionId !== '',
             dormant: Boolean(updated?.dormant ?? target?.isDormant?.() ?? true),
             active: updated?.active !== false,
-            nsfw: Boolean(updated?.nsfw ?? isNsfwEnabled(target)),
+            nsfw,
+            nsfwSexual,
+            nsfwLactation,
             boundSessionId,
-          };
+          });
         } catch (error) {
           const latest = currentBindStatus(target, sessionId);
           if (latest.bound && latest.boundSessionId !== sessionId) {
-            return {
+            return buildBindResponse({
               ok: false,
               bound: false,
               dormant: true,
               active: latest.active,
               nsfw: false,
+              nsfwSexual: false,
+              nsfwLactation: false,
               boundSessionId: null,
               error: 'Cannot unbind a body bound to another session',
-            };
+            });
           }
-          return {
+          return buildBindResponse({
             ok: false,
             ...latest,
             error: error instanceof Error ? error.message : String(error),
-          };
+          });
         }
       }
 
       if (action === 'bind') {
         if (typeof target?.bindSession !== 'function') {
-          return { ok: false, ...status, error: 'Binding is not supported by this Gateway' };
+          return buildBindResponse({ ok: false, ...status, error: 'Binding is not supported by this Gateway' });
         }
         if (!status.active) {
-          return {
+          return buildBindResponse({
             ok: false,
             ...status,
             error: 'Body Gateway is paused (active=false)',
-          };
+          });
         }
         try {
           const updated = await target.bindSession(sessionId);
@@ -2369,7 +2413,7 @@ export function createBodyTools(gateway, options = {}) {
               feeling = undefined;
             }
           }
-          return {
+          return buildBindResponse({
             ok: true,
             bound: typeof boundSessionId === 'string' && boundSessionId !== '',
             dormant,
@@ -2378,34 +2422,36 @@ export function createBodyTools(gateway, options = {}) {
             nsfwSexual,
             nsfwLactation,
             boundSessionId,
-            ...(feeling ? { feeling } : {}),
-          };
+            feeling,
+          });
         } catch (error) {
           const latest = currentBindStatus(target, sessionId);
           if (latest.bound && latest.boundSessionId !== sessionId) {
-            return {
+            return buildBindResponse({
               ok: false,
               bound: false,
               dormant: true,
               active: latest.active,
               nsfw: false,
+              nsfwSexual: false,
+              nsfwLactation: false,
               boundSessionId: null,
               error: 'Body is already bound to another session',
-            };
+            });
           }
-          return {
+          return buildBindResponse({
             ok: false,
             ...latest,
             error: error instanceof Error ? error.message : String(error),
-          };
+          });
         }
       }
 
-      return {
+      return buildBindResponse({
         ok: false,
         ...status,
         error: "action must be 'bind', 'unbind', or 'status'",
-      };
+      });
     },
   };
 

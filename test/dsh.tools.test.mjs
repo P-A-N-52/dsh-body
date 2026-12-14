@@ -905,6 +905,80 @@ test('body_bind binds, unbinds, reports status, and gates dormant body_act with 
   assert.match(invalidAction.error, /bind.*unbind.*status/);
 });
 
+function assertMatchesBindOutputSchema(schema, result, label) {
+  assert.equal(schema.type, 'object');
+  assert.equal(schema.additionalProperties, false);
+  for (const key of schema.required) {
+    assert.ok(Object.hasOwn(result, key), `${label}: missing required key ${key}`);
+  }
+  for (const [key, value] of Object.entries(result)) {
+    assert.ok(Object.hasOwn(schema.properties, key), `${label}: unexpected key ${key}`);
+    const prop = schema.properties[key];
+    if (prop.type) {
+      assert.equal(typeof value, prop.type, `${label}.${key}: expected ${prop.type}, got ${typeof value}`);
+    } else if (prop.oneOf) {
+      const ok = prop.oneOf.some((branch) => (branch.type === 'null' ? value === null : typeof value === branch.type));
+      assert.ok(ok, `${label}.${key}: expected string|null, got ${String(value)}`);
+    }
+  }
+}
+
+test('body_bind satisfies its strict output schema across bind, unbind, status, conflict, paused, unmapped, and missing-session branches', async (t) => {
+  const { gateway, tools } = await startBody(t, { requireBinding: true });
+  const schema = tools.body_bind.output.schema;
+  assert.deepEqual(schema.properties.nsfwSexual, { type: 'boolean' });
+  assert.deepEqual(schema.properties.nsfwLactation, { type: 'boolean' });
+
+  const initialStatus = await tools.body_bind.execute({ action: 'status' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, initialStatus, 'initial-status');
+  assert.equal(initialStatus.ok, true);
+
+  const missingSession = await tools.body_bind.execute({ action: 'status' }, {});
+  assertMatchesBindOutputSchema(schema, missingSession, 'missing-session');
+  assert.equal(missingSession.ok, false);
+
+  const mismatchSession = await tools.body_bind.execute({ action: 'bind', sessionId: 'other' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, mismatchSession, 'mismatch-session');
+  assert.equal(mismatchSession.ok, false);
+
+  const bound = await tools.body_bind.execute({ action: 'bind' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, bound, 'bind');
+  assert.equal(bound.ok, true);
+
+  const boundStatus = await tools.body_bind.execute({ action: 'status' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, boundStatus, 'bound-status');
+  assert.equal(boundStatus.ok, true);
+
+  for (const act of ['bind', 'status', 'unbind']) {
+    const conflict = await tools.body_bind.execute({ action: act }, fakeExec({ sessionId: 's-other' }));
+    assertMatchesBindOutputSchema(schema, conflict, `conflict-${act}`);
+    assert.equal(conflict.ok, false);
+  }
+
+  const unbound = await tools.body_bind.execute({ action: 'unbind' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, unbound, 'unbind');
+  assert.equal(unbound.ok, true);
+  assert.equal(unbound.nsfwSexual, false);
+  assert.equal(unbound.nsfwLactation, false);
+
+  const invalid = await tools.body_bind.execute({ action: 'unknown' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(schema, invalid, 'invalid-action');
+  assert.equal(invalid.ok, false);
+
+  const unmappedTools = createBodyTools({ gatewayForSession: () => null, resolveId: () => null });
+  const unmapped = await unmappedTools.body_bind.execute({ action: 'status' }, fakeExec({ sessionId: 's-none' }));
+  assertMatchesBindOutputSchema(unmappedTools.body_bind.output.schema, unmapped, 'unmapped');
+  assert.equal(unmapped.ok, false);
+
+  const pausedTools = createBodyTools({
+    getHealth: () => ({ active: false, dormant: true, nsfw: false, nsfwSexual: false, nsfwLactation: false, boundSessionId: null }),
+    bindSession: async () => ({}),
+  });
+  const paused = await pausedTools.body_bind.execute({ action: 'bind' }, fakeExec({ sessionId: 's-1' }));
+  assertMatchesBindOutputSchema(pausedTools.body_bind.output.schema, paused, 'paused');
+  assert.equal(paused.ok, false);
+});
+
 test('buildActionPayload overrides id and sessionId', () => {
   const payload = buildActionPayload(
     { id: 'client-id', sessionId: 'client-session', type: 'drink', volumeMl: 200 },
