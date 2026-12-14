@@ -37,7 +37,8 @@
  *   下一轮才上升。
  * - 本核心只持血池、计算自身基础消耗与残余清除，并按入口给出的汇顺序结算各部位上一轮写出的摄糖请求：
  *   1. `E = max(0, M_start − B)` 写成只读字段 `excessMassG`，唯一写者为本部位；肌肉与肝
- *      读取它计算自己的请求，本脚本不反向读取它们的容量或参数。
+ *      读取它计算自己的请求，本脚本不反向读取它们的释放或参数；结算肝汇时只读轮初
+ *      `glycogenCapacityG` / `glycogenG` / `storageG` 作为实际支付的容量上限。
  *   2. `basalDisposedG = min(M_start, basalConsumptionGPerMin × dtMin × clamp(C_start / 50, 0, 1))`
  *      是非胰岛素依赖的基础利用（脑与红细胞，方向背景见 `SRC-DALLAMAN-2007` §III.C.3）；
  *      `excessDisposedG = E × (1 − 2^(−dtMin / residualDisposalHalfTimeMin))` 是超基线残余清除；
@@ -49,7 +50,10 @@
  *      `L_req = liver.storageRequestG`、`U_req = muscleGlucose.uptakeRequestG`；
  *      女性变体在末位追加 `G_req = mammaryGlands.lactoseRequestG`（缺部位按 0）。
  *      设 `M_after = M_start − D`，每个汇 `paid = min(request, 剩余余额)`，前序汇先拿，
- *      后序汇被剩余余额钳位，池不会被透支：
+ *      后序汇被剩余余额钳位，池不会被透支。肝汇另读轮初
+ *      `L_cap = max(0, glycogenCapacityG − glycogenG − storageG)` 并令
+ *      `L_paid = min(L_req, L_cap, 剩余余额)`；容量上限压低支付后，未付克数留在剩余余额里
+ *      供后续汇继续使用，不丢弃。结算顺序：
  *      肾 → 肝 → 肌 → [乳腺]。`liver` 与 `muscleGlucose` 是必需汇，缺部位时 `heartbeat`
  *      抛错；`kidneyGlucose` 与 `mammaryGlands` 是可选汇，缺部位按 0。
  *   4. write 值为转移前质量 `W = M_after`；钳位保证各笔 paid 之和 ≤ W，Gateway 随后从
@@ -60,10 +64,14 @@
  *      正常入口的 Gateway 按 transfer 对键排序实际扣减为肾 → 肝 → 肌；女性变体为
  *      肾 → 肝 → 乳腺 → 肌，但每笔金额已按上述顺序钳位且总额不超过 W，扣减顺序不影响金额
  *      或质量守恒。
- *   5. 本核心不读 `pancreasEndocrine`、不读肝容量或存量，也不拆分份额；组织效率由各部位
- *      按自己的参数决定，总清除量是各部位响应的涌现结果，不再承诺与旧的固定份额轨迹逐位一致。
+ *   5. 本核心不读 `pancreasEndocrine`，也不拆分组织份额；除肝汇的容量字段外不读其他组织
+ *      存量。组织效率由各部位按自己的参数决定，总清除量是各部位响应的涌现结果，不再承诺
+ *      与旧的固定份额轨迹逐位一致。
  * - 已加载汇但请求字段缺失、非有限或为负时抛错使本轮失败，且不写状态、不发起 transfer。
  *   合法 0 请求有效（例如肝满或低血糖），不是缺失。
+ * - 肝汇的 balance 字段三者全部缺失时按“无容量上限的最小汇”兼容旧自定义清单；任一或两个
+ *   缺失、或已存在但非数值/非有限/为负时抛错，不静默当作无限容量或 0。容量上限只用**轮初**
+ *   存量，不预扣本轮 `liver.outputG` 的释放猜测。
  * - 低于基线时本核心不自行生成质量：`liver` 按胰高血糖素信号发起
  *   `liver.glycogenG → glucose.glucoseMassG`，`kidneyGluconeogenesis` 按低血糖/高胰高血糖素
  *   信号发起 `kidneyGluconeogenesis.glucoseOutputG → glucose.glucoseMassG`，两者都经本字段的
@@ -73,7 +81,7 @@
  *   `glucoseMassG` 时按基础质量初始化；负值按 0 读取，不产生负质量或负清除。
  *
  * 入口契约：本核心不导出 `id` / `actionTypes` / `initialState` 值；`createGlucose(sinks)` 接受
- * 按结算顺序排列的汇配置（请求部位/字段、transfer 目标、是否必需），返回该入口的
+ * 按结算顺序排列的汇配置（请求部位/字段、transfer 目标、是否必需、可选 balance 容量字段），返回该入口的
  * `initialState`、`fields` 与 `heartbeat`。`glucoseMassG.transferOut` 由汇配置生成，因此根清单
  * 只声明三汇，女性变体末位多一条 `mammaryGlands.lactoseG`；`transferIn` 固定声明
  * 小肠碳水、肝糖原与肾糖异生产糖三个来源，与各来源的 `transferOut` 逐对校验，缺
@@ -93,12 +101,18 @@ export type GlucoseState = {
   excessMassG: number;
 };
 
+export type GlucoseSinkBalance = {
+  capacityField: string;
+  storedFields: readonly string[];
+};
+
 export type GlucoseSink = {
   requestPart: string;
   requestField: string;
   toPart: string;
   toField: string;
   required: boolean;
+  balance?: GlucoseSinkBalance;
 };
 
 export type GlucoseIO = {
@@ -130,6 +144,15 @@ export type GlucoseFields = {
 export type GlucoseModule = {
   initialState: GlucoseState;
   fields: GlucoseFields;
+  reads: {
+    fields: Array<{
+      source: string;
+      unit: string;
+      optionalPart: boolean;
+      optionalField: boolean;
+      fallback?: unknown;
+    }>;
+  };
   heartbeat(io: GlucoseIO): void;
 };
 
@@ -176,6 +199,35 @@ function requestOf(value: unknown, name: string): number {
   return value;
 }
 
+function balanceOf(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`glucose: ${name} must be a finite non-negative number`);
+  }
+  return value;
+}
+
+function freeCapacityOf(
+  sink: GlucoseSink,
+  part: Readonly<Record<string, unknown>>,
+): number {
+  if (sink.balance === undefined) return Number.POSITIVE_INFINITY;
+  const { capacityField, storedFields } = sink.balance;
+  const fields = [capacityField, ...storedFields];
+  const present = fields.filter((field) => part[field] !== undefined).length;
+  if (present === 0) return Number.POSITIVE_INFINITY;
+  if (present !== fields.length) {
+    throw new Error(
+      `glucose: ${sink.requestPart} balance fields ${fields.join(', ')} must be present together`,
+    );
+  }
+  const capacityG = balanceOf(part[capacityField], `${sink.requestPart}.${capacityField}`);
+  let storedG = 0;
+  for (const field of storedFields) {
+    storedG += balanceOf(part[field], `${sink.requestPart}.${field}`);
+  }
+  return Math.max(0, capacityG - storedG);
+}
+
 export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
   const fields: GlucoseFields = {
     glucoseMassG: {
@@ -194,6 +246,31 @@ export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
     excessMassG: { unit: 'g', mode: 'absolute' },
   };
 
+  // 读取契约按汇配置生成：请求字段继承汇的必需/可选语义；balance 字段作为
+  // 可选字段组参与装配校验，三者全部缺席仍兼容旧的最小汇。
+  const reads = {
+    fields: sinks.flatMap((sink) => {
+      const request = {
+        source: `${sink.requestPart}.${sink.requestField}`,
+        unit: 'g',
+        optionalPart: !sink.required,
+        optionalField: false,
+        ...(sink.required ? {} : { fallback: 0 }),
+      };
+      if (sink.balance === undefined) return [request];
+      return [
+        request,
+        ...[sink.balance.capacityField, ...sink.balance.storedFields].map((field) => ({
+          source: `${sink.requestPart}.${field}`,
+          unit: 'g',
+          optionalPart: !sink.required,
+          optionalField: true,
+          fallback: null,
+        })),
+      ];
+    }),
+  };
+
   function heartbeat(io: GlucoseIO): void {
     const prev = io.read('glucose') ?? glucoseInitialState;
     const startMassG = Math.max(0, finiteOrZero(prev.glucoseMassG));
@@ -209,9 +286,12 @@ export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
             `glucose: ${sink.requestPart} part is required to settle ${sink.requestField} requests`,
           );
         }
-        return 0;
+        return { requestG: 0, freeCapacityG: Number.POSITIVE_INFINITY };
       }
-      return requestOf(part[sink.requestField], `${sink.requestPart}.${sink.requestField}`);
+      return {
+        requestG: requestOf(part[sink.requestField], `${sink.requestPart}.${sink.requestField}`),
+        freeCapacityG: freeCapacityOf(sink, part),
+      };
     });
 
     const basalDisposedG = Math.min(
@@ -223,8 +303,8 @@ export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
     const disposedGlucoseG = Math.min(startMassG, basalDisposedG + excessDisposedG);
     const afterResidualG = startMassG - disposedGlucoseG;
     let remainingG = afterResidualG;
-    const amountsG = requestsG.map((requestG) => {
-      const amountG = Math.min(requestG, remainingG);
+    const amountsG = requestsG.map(({ requestG, freeCapacityG }) => {
+      const amountG = Math.min(requestG, freeCapacityG, remainingG);
       remainingG = Math.max(0, remainingG - amountG);
       return amountG;
     });
@@ -244,5 +324,5 @@ export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
     }
   }
 
-  return { initialState: glucoseInitialState, fields, heartbeat };
+  return { initialState: glucoseInitialState, fields, reads, heartbeat };
 }

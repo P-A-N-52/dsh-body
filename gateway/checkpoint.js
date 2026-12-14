@@ -382,6 +382,17 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     throw new Error(`lastEffectiveAt is behind pending actions at ${statePath}`);
   }
 
+  // 可选恢复进度：未完成的有界恢复用剩余轮数和截止墙钟续跑；旧档没有该字段照常恢复。
+  const recovery = checkpoint.recovery;
+  if (recovery !== undefined
+    && (!isRecord(recovery)
+      || !Number.isSafeInteger(recovery.remainingRounds)
+      || recovery.remainingRounds < 1
+      || !Number.isSafeInteger(recovery.cutoffWallTimeMs)
+      || recovery.cutoffWallTimeMs < 0)) {
+    throw new Error(`Invalid recovery state in body checkpoint at ${statePath}`);
+  }
+
   if (!Array.isArray(checkpoint.notifications)) {
     throw new Error(`Invalid notifications in body checkpoint at ${statePath}`);
   }

@@ -680,6 +680,65 @@ export const fields = {
   hedonicCalmMm: { unit: 'mm', mode: 'absolute' },
 };
 
+// 读取契约（试点）：只声明跨部位读取。轮初字段、上次发布、长期配置、io 函数依赖与
+// 全快照扫描分开列出，避免把时效混在一起。上次发布实际包含 sexualDesire.cueDesireMm
+// 与 thermoregulation.feverSetpointOffsetC（发热设定点偏移，°C）。所有来源都是可选部位；
+// 部位缺席时沿用脚本内的软读默认值，已加载但字段缺失或单位不符拒绝装配。可选包
+// （NSFW 的 sexualResponse / sexualDesire）未安装时这些来源按缺席处理。
+export const reads = {
+  fields: [
+    { source: 'stomachSensory.mechanical', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'stomachSensory.overfullnessMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'stomachGhrelin.relativeConcentration', unit: '1', optionalPart: true, fallback: 1 },
+    { source: 'duodenum.nutrientExposure', unit: 'kcal/min', optionalPart: true, fallback: 0 },
+    { source: 'hypothalamusThirst.thirst', unit: 'mm', optionalPart: true, fallback: null },
+    { source: 'stomach.deliveredWaterMl', unit: 'mL', optionalPart: true, fallback: 0 },
+    { source: 'stomach.lastIntakeAt', unit: 's', optionalPart: true, fallback: null },
+    { source: 'bladder.volumeMl', unit: 'mL', optionalPart: true, fallback: 0 },
+    { source: 'uterus.crampMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'mammaryGlands.fullnessMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'esophagus.chokingMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'sexualResponse.arousalMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'sexualResponse.afterglowMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'bloodOxygen.oxygenDeficit', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'adrenal.cortisolNmolL', unit: 'nmol/L', optionalPart: true, fallback: 0 },
+    { source: 'autonomic.sympatheticMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'reward.wantingMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'reward.hedonicMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'reward.satietyMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'physicalActivity.remainingExerciseMin', unit: 'min', optionalPart: true, fallback: 0 },
+    { source: 'physicalActivity.intensity', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'pineal.melatoninRelative', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'sleep.sleeping', unit: '1', optionalPart: true, fallback: false },
+    { source: 'sleep.sleepPressureMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'sleep.sleepInertiaMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'salivaryGlands.mouthMoistureMm', unit: 'mm', optionalPart: true, fallback: null },
+    { source: 'testes.testosteroneRelative', unit: '1', optionalPart: true, fallback: null },
+    { source: 'ovaries.estradiolPmolL', unit: 'pmol/L', optionalPart: true, fallback: null },
+    { source: 'ovaries.progesteroneNmolL', unit: 'nmol/L', optionalPart: true, fallback: null },
+    { source: 'pituitary.prolactinNgMl', unit: 'ng/mL', optionalPart: true, fallback: 8 },
+    { source: 'glucose.concentrationMgDl', unit: 'mg/dL', optionalPart: true, fallback: null },
+    { source: 'colon.bowelUrgencyMm', unit: 'mm', optionalPart: true, fallback: null },
+    { source: 'colon.stoolG', unit: 'g', optionalPart: true, fallback: 0 },
+    { source: 'thermoregulation.coreTemperatureC', unit: '°C', optionalPart: true, fallback: null },
+    { source: 'thermoregulation.setpointC', unit: '°C', optionalPart: true, fallback: null },
+    { source: 'bloodCalcium.mgDl', unit: 'mg/dL', optionalPart: true, fallback: null },
+    { source: 'heart.heartRatePerMin', unit: '1/min', optionalPart: true, fallback: null },
+    { source: 'blood.systolicMmHg', unit: 'mmHg', optionalPart: true, fallback: null },
+    { source: 'skin.sweatVolumeMl', unit: 'mL', optionalPart: true, fallback: 0 },
+    { source: 'muscleHead.glycogenG', unit: 'g', optionalPart: true, fallback: null },
+    { source: 'muscleTrunk.glycogenG', unit: 'g', optionalPart: true, fallback: null },
+    { source: 'muscleLimbs.glycogenG', unit: 'g', optionalPart: true, fallback: null },
+  ],
+  published: [
+    { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'thermoregulation.feverSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
+  ],
+  config: ['thermalProfile', 'nsfwSexual', 'nsfwLactation', 'parameterOverride'],
+  functions: ['getThermalProfile'],
+  scan: true,
+};
+
 function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }

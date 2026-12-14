@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { canonicalStatePath } from './gateway/state-owner.js';
 
 const DEFAULT_FILE = 'bodies.json';
 const DISALLOWED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -18,14 +19,7 @@ function isValidPort(value) {
 
 function statePathKey(path) {
   // Resolve directory aliases even when the checkpoint and its directory are new.
-  let ancestor = path;
-  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) {
-    ancestor = dirname(ancestor);
-  }
-  const canonical = existsSync(ancestor)
-    ? resolve(realpathSync.native(ancestor), relative(ancestor, path))
-    : path;
-  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  return canonicalStatePath(path);
 }
 
 /**

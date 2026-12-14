@@ -3,7 +3,7 @@ import { FLUID_INJECTION_ACTION, sumFluidInjections } from '../../../lib/fluid-i
 import type { GlucoseIO } from './glucose-core.ts';
 import { heartbeat as settleGlucose } from './glucose.ts';
 
-export { fields, id, initialState } from './glucose.ts';
+export { fields, id, initialState, reads } from './glucose.ts';
 export const actionTypes = [FLUID_INJECTION_ACTION];
 
 export function heartbeat(io: GlucoseIO & { readonly actions: readonly unknown[] }): void {

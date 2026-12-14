@@ -149,6 +149,10 @@ function glucosePoolLedgerG(
     - kidneyOutputG;
 }
 
+function liverConservationG(before, after) {
+  return after.liver.glycogenG - before.liver.glycogenG - before.liver.storageG + after.liver.outputG;
+}
+
 function waterLedgerMl(parts, cumulativeVoidedMl, initialMl, cumulativeSweatMl = 0) {
   return parts.stomach.waterVolumeMl
     + parts.stomach.mealQueue.reduce((sum, meal) => sum + (meal.remainingWaterMl ?? 0), 0)
@@ -632,6 +636,229 @@ test('a full liver requests only its basal-output gap while muscle still takes u
     );
     assert.ok(parts.glucose.glucoseMassG < previousMassG, `round ${round}: mass must fall`);
     previousMassG = parts.glucose.glucoseMassG;
+  }
+});
+
+test('a nearly full liver reserves the pending storage request and never exceeds capacity', async (t) => {
+  silence(t);
+  const startMassG = 50.76;
+  const startConcentrationMgDl = 360;
+  const startExcessG = startMassG - baselineMassG;
+  for (const initialGlycogenG of [99.9, 100, 120]) {
+    const label = `${initialGlycogenG} g liver glycogen`;
+    const { gateway } = await startBody(t, {
+      parts: {
+        glucose: {
+          glucoseMassG: startMassG,
+          concentrationMgDl: startConcentrationMgDl,
+          disposedGlucoseG: 0,
+          excessMassG: startExcessG,
+        },
+        pancreasEndocrine: { insulinPmolL: 60, glucagonRelative: 1 },
+        kidneyGlucose: { excretionRequestG: 0, excretedGlucoseG: 0 },
+        liver: {
+          glycogenCapacityG: initialLiverCapacityG,
+          glycogenG: initialGlycogenG,
+          storageG: 0,
+          storageRequestG: 0,
+          outputG: 0,
+        },
+      },
+    });
+    const cumulative = { disposedG: 0, excretedG: 0, muscleConsumedG: 0, kidneyOutputG: 0 };
+    let sameRoundReleaseAndStorage = false;
+
+    for (let round = 1; round <= 8; round++) {
+      const before = gateway.getState().parts;
+      cumulative.kidneyOutputG += renalOutputG(before);
+      await gateway.tick();
+      const after = gateway.getState().parts;
+      cumulative.disposedG += after.glucose.disposedGlucoseG;
+      cumulative.excretedG += after.kidneyGlucose.excretedGlucoseG;
+      cumulative.muscleConsumedG += muscleSum(after, 'glycogenConsumedG');
+
+      const liverLedgerG = liverConservationG(before, after);
+      assert.ok(
+        Math.abs(liverLedgerG) <= 1e-9,
+        `${label} round ${round}: liver ledger ${liverLedgerG}`,
+      );
+      const poolLedgerG = glucosePoolLedgerG(
+        after,
+        cumulative,
+        startMassG,
+        initialGlycogenG + initialMuscleGlycogenG,
+      );
+      assert.ok(
+        Math.abs(poolLedgerG) <= 1e-9,
+        `${label} round ${round}: glucose pool ledger ${poolLedgerG}`,
+      );
+      assert.ok(after.liver.glycogenG >= 0, `${label} round ${round}: glycogen ${after.liver.glycogenG}`);
+      assert.ok(
+        after.liver.storageG <= before.liver.storageRequestG + 1e-12,
+        `${label} round ${round}: paid ${after.liver.storageG} exceeds request ${before.liver.storageRequestG}`,
+      );
+      if (after.liver.outputG > 0 && after.liver.storageG > 0) sameRoundReleaseAndStorage = true;
+
+      if (initialGlycogenG <= initialLiverCapacityG) {
+        assert.ok(
+          after.liver.glycogenG + after.liver.storageG <= initialLiverCapacityG + 1e-9,
+          `${label} round ${round}: stored ${after.liver.glycogenG + after.liver.storageG} exceeds capacity`,
+        );
+      } else {
+        assert.ok(
+          after.liver.glycogenG > initialLiverCapacityG,
+          `${label} round ${round}: over-capacity archive was truncated to ${after.liver.glycogenG}`,
+        );
+      }
+    }
+
+    if (initialGlycogenG === 99.9) {
+      assert.ok(sameRoundReleaseAndStorage, 'a storage payment and a release must share a round');
+    }
+  }
+});
+
+test('a liver request larger than the source pool pays only what is available and keeps the ledger', async (t) => {
+  silence(t);
+  const startMassG = 1;
+  const initialGlycogenG = 0;
+  const seededRequestG = 40;
+  const seededExcessG = 38.07;
+  const { gateway } = await startBody(t, {
+    parts: {
+      glucose: {
+        glucoseMassG: startMassG,
+        concentrationMgDl: 90,
+        disposedGlucoseG: 0,
+        excessMassG: seededExcessG,
+      },
+      pancreasEndocrine: { insulinPmolL: 60, glucagonRelative: 1 },
+      kidneyGlucose: { excretionRequestG: 0, excretedGlucoseG: 0 },
+      liver: {
+        glycogenCapacityG: initialLiverCapacityG,
+        glycogenG: initialGlycogenG,
+        storageG: 0,
+        storageRequestG: seededRequestG,
+        outputG: 0,
+      },
+    },
+  });
+  const cumulative = { disposedG: 0, excretedG: 0, muscleConsumedG: 0, kidneyOutputG: 0 };
+  let underpaidG = null;
+
+  for (let round = 1; round <= 5; round++) {
+    const before = gateway.getState().parts;
+    cumulative.kidneyOutputG += renalOutputG(before);
+    await gateway.tick();
+    const after = gateway.getState().parts;
+    cumulative.disposedG += after.glucose.disposedGlucoseG;
+    cumulative.excretedG += after.kidneyGlucose.excretedGlucoseG;
+    cumulative.muscleConsumedG += muscleSum(after, 'glycogenConsumedG');
+
+    const liverLedgerG = liverConservationG(before, after);
+    assert.ok(
+      Math.abs(liverLedgerG) <= 1e-9,
+      `round ${round}: liver ledger ${liverLedgerG}`,
+    );
+    const poolLedgerG = glucosePoolLedgerG(
+      after,
+      cumulative,
+      startMassG,
+      initialGlycogenG + initialMuscleGlycogenG,
+    );
+    assert.ok(
+      Math.abs(poolLedgerG) <= 1e-9,
+      `round ${round}: glucose pool ledger ${poolLedgerG}`,
+    );
+    assert.ok(after.liver.glycogenG >= 0, `round ${round}: glycogen ${after.liver.glycogenG}`);
+
+    if (round === 1) {
+      assert.ok(after.liver.storageG > 0, 'the source pool must pay part of the request');
+      assert.ok(
+        after.liver.storageG < seededRequestG,
+        `paid ${after.liver.storageG} must be less than request ${seededRequestG}`,
+      );
+      underpaidG = after.liver.storageG;
+    }
+  }
+
+  assert.ok(underpaidG !== null, 'the source-pool shortfall must be observed');
+});
+
+test('an old oversized storage request is capped by the round-start liver balance', async (t) => {
+  silence(t);
+  const startMassG = 50.76;
+  const startConcentrationMgDl = 360;
+  const startExcessG = startMassG - baselineMassG;
+  const pendingRequestG = 40;
+
+  for (const initialGlycogenG of [99.9, 120]) {
+    const label = `${initialGlycogenG} g old liver`;
+    const expectedCapG = Math.max(0, initialLiverCapacityG - initialGlycogenG);
+    const { gateway } = await startBody(t, {
+      parts: {
+        glucose: {
+          glucoseMassG: startMassG,
+          concentrationMgDl: startConcentrationMgDl,
+          disposedGlucoseG: 0,
+          excessMassG: startExcessG,
+        },
+        pancreasEndocrine: { insulinPmolL: 60, glucagonRelative: 1 },
+        kidneyGlucose: { excretionRequestG: 0, excretedGlucoseG: 0 },
+        liver: {
+          glycogenCapacityG: initialLiverCapacityG,
+          glycogenG: initialGlycogenG,
+          storageG: 0,
+          storageRequestG: pendingRequestG,
+          outputG: 0,
+        },
+      },
+    });
+
+    const cumulative = { disposedG: 0, excretedG: 0, muscleConsumedG: 0, kidneyOutputG: 0 };
+    for (let round = 1; round <= 2; round++) {
+      const before = gateway.getState().parts;
+      cumulative.kidneyOutputG += renalOutputG(before);
+      await gateway.tick();
+      const after = gateway.getState().parts;
+      cumulative.disposedG += after.glucose.disposedGlucoseG;
+      cumulative.excretedG += after.kidneyGlucose.excretedGlucoseG;
+      cumulative.muscleConsumedG += muscleSum(after, 'glycogenConsumedG');
+
+      assert.ok(
+        after.liver.storageG <= expectedCapG + 1e-12,
+        `${label} round ${round}: paid ${after.liver.storageG} exceeds free capacity ${expectedCapG}`,
+      );
+      assert.ok(
+        Math.abs(liverConservationG(before, after)) <= 1e-9,
+        `${label} round ${round}: liver ledger ${liverConservationG(before, after)}`,
+      );
+      const poolLedgerG = glucosePoolLedgerG(
+        after,
+        cumulative,
+        startMassG,
+        initialGlycogenG + initialMuscleGlycogenG,
+      );
+      assert.ok(
+        Math.abs(poolLedgerG) <= 1e-9,
+        `${label} round ${round}: glucose pool ledger ${poolLedgerG}`,
+      );
+      assert.ok(
+        after.liver.glycogenG >= 0,
+        `${label} round ${round}: glycogen ${after.liver.glycogenG}`,
+      );
+      if (initialGlycogenG <= initialLiverCapacityG) {
+        assert.ok(
+          after.liver.glycogenG + after.liver.storageG <= initialLiverCapacityG + 1e-9,
+          `${label} round ${round}: stored ${after.liver.glycogenG + after.liver.storageG} exceeds capacity`,
+        );
+      } else {
+        assert.ok(
+          after.liver.glycogenG > initialLiverCapacityG,
+          `${label} round ${round}: over-capacity archive was truncated`,
+        );
+      }
+    }
   }
 });
 

@@ -136,8 +136,9 @@ function makeManifestDir(t, { manifestPath, includeNsfwPack }) {
       writeFileSync(join(dir, 'organs/human-organs/sexual-response/response.ts'), MINIMAL_RESPONSE_SOURCE);
       writeFileSync(join(dir, 'organs/human-organs/sexual-response/desire.ts'), [
         "export const id = 'sexualDesire';",
-        'export const fields = {};',
-        'export function heartbeat() {}',
+        'export const initialState = { cueDesireMm: 0 };',
+        "export const fields = { cueDesireMm: { unit: 'mm', mode: 'absolute' } };",
+        'export function heartbeat(io) { io.write({ ...io.read(id) }); }',
       ].join('\n'));
       writeFileSync(join(dir, 'body-modules-nsfw.json'), JSON.stringify({
         scripts: [
@@ -254,6 +255,16 @@ test('installing the pack next to the manifest loads the two NSFW parts', async 
   assert.deepEqual(capabilities.sex, ['physicalActivity', 'sexualResponse']);
   assert.deepEqual(capabilities.orgasm, ['sexualResponse']);
 
+  // 开关开：orgasm 在种子唤起 80 上释放（fixture：lastOrgasmAtSimMin 前移、进入 orgasm 相位；
+  // 真实余韵衰减曲线由包仓的器官本体测试覆盖）。sex 动作照常入队并被模块消费
+  // （fixture：excitement 相位 + remainingSexMin/sexIntensity）。同一存档的多次挂载按序排空交接。
+  assert.equal(gateway.submitAction({ id: 'pack-orgasm-80', type: 'orgasm' }).statusCode, 202);
+  await gateway.tick();
+  const afterOrgasm = gateway.getState().parts;
+  assert.equal(afterOrgasm.sexualResponse.lastOrgasmAtSimMin, 1);
+  assert.equal(afterOrgasm.sexualResponse.phase, 'orgasm');
+  await gateway.stop();
+
   // 开关关（defaultNsfw=false）：403 文案为「未开启」，且 capabilities 隐藏。
   const off = await startBody(t, { manifestPath, parts: { sexualResponse: arousalState(80) }, defaultNsfw: false });
   const offCapabilities = off.getCapabilities();
@@ -265,15 +276,6 @@ test('installing the pack next to the manifest loads the two NSFW parts', async 
   assert.deepEqual(offSex.body, { error: 'Action sex is disabled when nsfwSexual is false', nsfwSexual: false });
   await off.stop();
 
-  // 开关开：orgasm 在种子唤起 80 上释放（fixture：lastOrgasmAtSimMin 前移、进入 orgasm 相位；
-  // 真实余韵衰减曲线由包仓的器官本体测试覆盖）。
-  assert.equal(gateway.submitAction({ id: 'pack-orgasm-80', type: 'orgasm' }).statusCode, 202);
-  await gateway.tick();
-  const afterOrgasm = gateway.getState().parts;
-  assert.equal(afterOrgasm.sexualResponse.lastOrgasmAtSimMin, 1);
-  assert.equal(afterOrgasm.sexualResponse.phase, 'orgasm');
-
-  // sex 动作照常入队并被模块消费（fixture：excitement 相位 + remainingSexMin/sexIntensity）。
   const sexGateway = await startBody(t, { manifestPath, defaultNsfw: true });
   assert.equal(
     sexGateway.submitAction({ id: 'pack-sex-1', type: 'sex', intensity: 1, durationMin: 30 }).statusCode,

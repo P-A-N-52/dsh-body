@@ -29,6 +29,8 @@
  * （下限 0.2）的系数是 `design`，`thyroid` 未加载时基础项保持 `basalMlMin` 不变。活动附加氧耗与
  * 消化项仍按原公式，不随 T4 缩放。
  * 可选部位未加载时按缺失处理；已加载但字段缺失、非有限或为负时抛错使本轮失败。
+ * `sleep` 已加载时对已存在的 `sleeping` / `sleepStage` 做类型与枚举校验（`awake`/`light`/
+ * `deep`/`rem`），不把非法值当成“未睡眠”；字段缺失仍按旧档兼容路径处理。
  *
  * 证据：无直接人体来源。250 mL/min 静息氧耗量级、intensity=1 时 1000 mL/min 的附加氧耗、
  * 0.1 的餐后产热占基础氧耗比例、0.6 + 0.4 × T4 的缩放曲线与 97% 基线 SpO2 全部是 `design`、
@@ -75,6 +77,13 @@ type BloodReading = {
   maxOxygenDeliveryMlPerMin?: unknown;
 };
 
+type SleepReading = {
+  sleeping?: unknown;
+  sleepStage?: unknown;
+};
+
+const sleepStages = new Set(['awake', 'light', 'deep', 'rem']);
+
 const parameters = loadParameters(new URL('./oxygen.parameters.json', import.meta.url));
 const basalMlMin = scaleByBodyWeight(
   requireParameter(parameters, 'bloodOxygen.basalMlMin'),
@@ -101,11 +110,28 @@ export const fields = {
   oxygenDeficit: { unit: '1', mode: 'absolute' },
 };
 
+// 读取契约（试点）：装配期按写侧字段注册表校验来源部位、字段与单位。
+// 所有来源都是可选部位；部位缺席时按无该项处理，来源已加载但字段缺失或单位不符拒绝装配。
+// 轮初字段按下列顺序读取；本模块没有上次发布、长期配置或全快照扫描依赖。
+export const reads = {
+  fields: [
+    { source: 'physicalActivity.remainingExerciseMin', unit: 'min', optionalPart: true, fallback: null },
+    { source: 'physicalActivity.intensity', unit: '1', optionalPart: true, fallback: null },
+    { source: 'duodenum.nutrientExposure', unit: 'kcal/min', optionalPart: true, fallback: 0 },
+    { source: 'thyroid.thyroxineRelative', unit: '1', optionalPart: true, fallback: null },
+    { source: 'sleep.sleeping', unit: '1', optionalPart: true, fallback: null },
+    { source: 'sleep.sleepStage', unit: '1', optionalPart: true, fallback: null },
+    { source: 'lungsVentilation.alveolarO2CapacityMlMin', unit: 'mL/min', optionalPart: true, fallback: null },
+    { source: 'blood.maxOxygenDeliveryMlPerMin', unit: 'mL/min', optionalPart: true, fallback: null },
+  ],
+};
+
 type IO = {
   read(id: 'physicalActivity'): Readonly<ActivityReading> | undefined;
   read(id: 'duodenum'): Readonly<DuodenumReading> | undefined;
   read(id: 'lungsVentilation'): Readonly<LungsVentilationReading> | undefined;
   read(id: 'thyroid'): Readonly<ThyroidReading> | undefined;
+  read(id: 'sleep'): Readonly<SleepReading> | undefined;
   read(id: 'blood'): Readonly<BloodReading> | undefined;
   write(next: BloodOxygenState): void;
 };
@@ -227,17 +253,30 @@ function readMaxOxygenDelivery(
   return maxOxygenDeliveryMlPerMin;
 }
 
+export function readSleepMetabolicFactor(
+  sleep: Readonly<SleepReading> | undefined,
+): number {
+  if (sleep === undefined) return 1;
+  if (typeof sleep !== 'object' || sleep === null || Array.isArray(sleep)) {
+    throw new Error('bloodOxygen: sleep must be an object');
+  }
+  if (sleep.sleeping !== undefined && typeof sleep.sleeping !== 'boolean') {
+    throw new Error('bloodOxygen: sleep.sleeping must be a boolean');
+  }
+  if (sleep.sleepStage !== undefined
+    && (typeof sleep.sleepStage !== 'string' || !sleepStages.has(sleep.sleepStage))) {
+    throw new Error('bloodOxygen: sleep.sleepStage must be awake, light, deep or rem');
+  }
+  return sleep.sleeping === true
+    ? sleep.sleepStage === 'deep' ? 0.85 : 0.9
+    : 1;
+}
+
 export function heartbeat(io: IO): void {
   const activity = readActivity(io.read('physicalActivity'));
   const nutrientExposure = readNutrientExposure(io.read('duodenum'));
   const thyroxineRelative = readThyroxineRelative(io.read('thyroid'));
-  const sleep = (io as { read(id: 'sleep'): Readonly<{ sleeping?: unknown; sleepStage?: unknown }> | undefined }).read('sleep');
-  const sleeping = sleep?.sleeping === true;
-  const sleepMetabolicFactor = !sleeping
-    ? 1
-    : sleep?.sleepStage === 'deep'
-      ? 0.85
-      : 0.9;
+  const sleepMetabolicFactor = readSleepMetabolicFactor(io.read('sleep'));
 
   const basalDemandMlMin = (thyroxineRelative === undefined
     ? basalMlMin

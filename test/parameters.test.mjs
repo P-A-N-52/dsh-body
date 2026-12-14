@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  assertPositiveParameter,
   getBodyProfile,
+  getMountedParameterFiles,
   getNsfwCategorySetting,
   getNsfwLactationSetting,
   getNsfwSexualSetting,
@@ -13,8 +15,10 @@ import {
   getParameterOverride,
   getProfileLactating,
   getTimezoneOffsetMin,
+  getOverridesMissingFromParameterFiles,
   hasParameterOverride,
   loadParameters,
+  parameterSource,
   requireParameter,
   scaleByBodyWeight,
   setWorkerParameterConfig,
@@ -1104,6 +1108,39 @@ test('loadParameters validates schemaVersion, owner, parameters array, ids, dupl
     })),
     /status unset and value null must match/,
   );
+});
+
+test('positive parameter checks name their effective source and unused overrides stay diagnosable', (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const waterUrl = new URL('../organs/human-compartments/body-water/water.parameters.json', import.meta.url);
+  const reference = 'organs/human-compartments/body-water/water.parameters.json';
+
+  setWorkerParameterConfig({
+    parameters: {
+      'bodyFluid.deficitScaleMl': 0,
+      'bodyFluid.unknownKey': 1,
+    },
+  });
+  const values = loadParameters(waterUrl);
+  assert.deepEqual(getOverridesMissingFromParameterFiles(), ['bodyFluid.unknownKey']);
+  assert.ok(getMountedParameterFiles().includes(reference));
+  assert.equal(parameterSource('bodyFluid.deficitScaleMl', waterUrl), 'body parameter override');
+  assert.throws(
+    () => assertPositiveParameter('bodyFluid.deficitScaleMl', values['bodyFluid.deficitScaleMl'], waterUrl),
+    /bodyFluid\.deficitScaleMl.*positive.*body parameter override/,
+  );
+  for (const value of [-1, NaN, Infinity, '1', null]) {
+    assert.throws(
+      () => assertPositiveParameter('bodyFluid.deficitScaleMl', value),
+      /bodyFluid\.deficitScaleMl/,
+      String(value),
+    );
+  }
+  assert.equal(assertPositiveParameter('bodyFluid.deficitScaleMl', 0.0001, waterUrl), 0.0001);
+
+  setWorkerParameterConfig({});
+  loadParameters(waterUrl);
+  assert.equal(parameterSource('bodyFluid.deficitScaleMl', waterUrl), reference);
 });
 
 test('setWorkerParameterConfig validates and exposes nsfw setting cleanly', () => {

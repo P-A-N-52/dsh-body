@@ -1,4 +1,5 @@
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { validateReads } from './reads.js';
 
 // A FatalOperationError stops scheduling: the batch is not retried, it is
 // abandoned and reported through /health. Transient failures (script errors,
@@ -112,8 +113,10 @@ function readTransferPair(registry, id, field, unit, ref, direction) {
 
 // Builds the field registry and validates every declaration. Missing fields,
 // fields outside initialState, invalid modes, unpaired transfers and mismatched
-// units all reject startup with the module id and field name.
-export function createFieldRegistry(descriptions) {
+// units all reject startup with the module id and field name. After the
+// write-side pairs are valid, declared reads are checked against the same
+// registry.
+export function createFieldRegistry(descriptions, options = {}) {
   const registry = new Map();
   for (const { id, initialState, fields } of descriptions) {
     if (registry.has(id)) throw new Error(`Body module "${id}" is declared more than once`);
@@ -129,6 +132,7 @@ export function createFieldRegistry(descriptions) {
       }
     }
   }
+  validateReads(descriptions, registry, options);
   return registry;
 }
 

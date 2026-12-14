@@ -7,6 +7,7 @@
   "exports": {
     ".": "./index.js",
     "./client": "./lib/client.js",
+    "./runtime": "./gateway/runtime.js",
     "./openclaw": "./openclaw/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./openclaw.plugin.json": "./openclaw.plugin.json",

@@ -227,7 +227,7 @@ transfer 配对：
 glucose.glucoseMassG → kidneyGlucose.excretedGlucoseG  (g)
 ```
 
-`kidneyGlucose.excretedGlucoseG` 声明 `transferIn: ["glucose.glucoseMassG"]`，`glucose.glucoseMassG` 声明对应的 `transferOut`。这个配对是硬依赖：完整清单不能只加载 `glucose` 而预留一个未加载的 `kidneyGlucose` 槽位。`glucose.glucoseMassG` 还按轮初 `muscleGlucose.uptakeRequestG` 与 `liver.storageRequestG` 向 `muscleGlucose.uptakeG`、`liver.storageG` 支付实际摄糖量，并从 `liver.glycogenG` 接收释放。Gateway 按 transfer 对键排序（`gateway/operations.js:206`），`glucose` 的三个出口等价于肾糖 `X` → 肝储存 `L_paid` → 肌摄糖 `U_paid` 的目标名顺序；肾糖先结算，后两者按请求与剩余余额支付。新分项不改变本节下面的肾糖请求—结算语义。
+`kidneyGlucose.excretedGlucoseG` 声明 `transferIn: ["glucose.glucoseMassG"]`，`glucose.glucoseMassG` 声明对应的 `transferOut`。这个配对是硬依赖：完整清单不能只加载 `glucose` 而预留一个未加载的 `kidneyGlucose` 槽位。`glucose.glucoseMassG` 还按轮初 `muscleGlucose.uptakeRequestG` 与 `liver.storageRequestG` 向 `muscleGlucose.uptakeG`、`liver.storageG` 支付实际摄糖量（肝支付再按轮初 `liver.glycogenCapacityG − liver.glycogenG − liver.storageG` 封顶），并从 `liver.glycogenG` 接收释放。Gateway 按 transfer 对键排序（`gateway/operations.js:206`），`glucose` 的三个出口等价于肾糖 `X` → 肝储存 `L_paid` → 肌摄糖 `U_paid` 的目标名顺序；肾糖先结算，后两者按请求与剩余余额支付。新分项不改变本节下面的肾糖请求—结算语义。
 
 ### 6.2 方程与参数
 
@@ -258,7 +258,7 @@ write.excretedGlucoseG = 0                  // 等待本轮实际 transfer
 
 1. **第 N 轮：** `glucose` 根据轮初质量写出浓度代理 `C` 与用于该读数的 `[Vd, K]`，两者从第 N+1 轮起才对其他部位可见。第 N 轮末的 `glucoseMassG` 已结算清除与 transfer，不是 `C` 的分子。
 2. **第 N+1 轮：** `kidneyGlucose` 仅用配对的 `C`、`[Vd, K]` 和 `io.dt` 写出 `excretionRequestG = R`，不以此时的 `glucoseMassG` 代替采样质量。这笔新请求本轮不会到账。
-3. **第 N+2 轮：** `glucose` 从轮初快照读到 `R`，同时读到 `liver.storageRequestG` 与 `muscleGlucose.uptakeRequestG`。它先算 `E = max(0, M_start − B)` 与自身基础/残余清除 `D = min(M_start, basalDisposed + excessDisposed)`，取 `M_after = M_start − D`；再按“肾 → 肝 → 肌”结算：`X = min(max(0, R), M_after)`、`L_paid = min(liver.storageRequestG, M_after − X)`、`U_paid = min(muscleGlucose.uptakeRequestG, M_after − X − L_paid)`。它 write 转移前质量 `W = M_after`、`disposedGlucoseG = D`、`excessMassG = E`；Gateway 随后把 `X`、`L_paid`、`U_paid` 逐笔 transfer 到 `kidneyGlucose.excretedGlucoseG`、`liver.storageG` 与 `muscleGlucose.uptakeG`。余额不足时后结算者被钳位，质量守恒仍逐轮成立；总轨迹是各部位请求与自身清除的涌现结果，不再承诺与旧的中央分配模型逐位一致。`kidneyGlucose` 本轮 write 仍先把 `excretedGlucoseG` 归 0，transfer 后才为 `X`。
+3. **第 N+2 轮：** `glucose` 从轮初快照读到 `R`，同时读到 `liver.storageRequestG` 与 `muscleGlucose.uptakeRequestG`。它先算 `E = max(0, M_start − B)` 与自身基础/残余清除 `D = min(M_start, basalDisposed + excessDisposed)`，取 `M_after = M_start − D`；再按“肾 → 肝 → 肌”结算：`X = min(max(0, R), M_after)`、`L_cap = max(0, liver.glycogenCapacityG − liver.glycogenG − liver.storageG)`、`L_paid = min(liver.storageRequestG, L_cap, M_after − X)`、`U_paid = min(muscleGlucose.uptakeRequestG, M_after − X − L_paid)`。它 write 转移前质量 `W = M_after`、`disposedGlucoseG = D`、`excessMassG = E`；Gateway 随后把 `X`、`L_paid`、`U_paid` 逐笔 transfer 到 `kidneyGlucose.excretedGlucoseG`、`liver.storageG` 与 `muscleGlucose.uptakeG`。余额不足时后结算者被钳位，质量守恒仍逐轮成立；总轨迹是各部位请求与自身清除的涌现结果，不再承诺与旧的中央分配模型逐位一致。`kidneyGlucose` 本轮 write 仍先把 `excretedGlucoseG` 归 0，transfer 后才为 `X`。
 
 因此，在上述时序中，请求为正且结算轮有可用质量时，从浓度 `C` 提交到首次实际排泄相隔两轮；从请求 `R` 提交到执行只隔一轮。一次自然餐的首次吸收默认发生在第 3 轮，但跨阈轮次由实际轨迹决定，不固定为第 5/6 轮，不能按固定轮次断言肾糖。
 
@@ -309,7 +309,7 @@ transfer 图按来源 → 目标列出；Gateway 按 transfer 对键逐笔结算
 + liver.storageG
 ```
 
-`excretionRequestG`、`liver.storageRequestG` 与 `muscleGlucose.uptakeRequestG` 都不累计；`excretedGlucoseG`、`liver.storageG` 与 `muscleGlucose.uptakeG` 是每轮实际通量，由读取方逐轮求和。池内质量账为 `M_start = M_final + X + (D + L_paid + U_paid)`（不含同轮肝释放），其中 `D` 是 `glucose` 自身残余清除，`L_paid`、`U_paid` 是实际支付、按各自请求与余额钳位，不再来自统一的总清除量。`disposedGlucoseG` 只表示非肌、非肝、非肾残余清除，不包含肾糖、肝储存或肌摄糖；肾糖只计实际 transfer。`muscleGlucose.glycogenG` 是已入账糖原存量，`uptakeG` 是实际支付的在途量，`glycogenConsumedG` 是每轮消耗通量、需累计；三者不能重复加总。`liver.glycogenG − liver.initialGlycogenG` 是肝糖原相对初始禀赋的净变化，`liver.storageG` 是在途储存；`liver.outputG` 是肝→葡萄糖的内部转移记录，不另加。`stomach.solidCarbohydrateG` 仍是胃总碳水的子集，不另加。容差为 `1e-6 g`。水账不含糖项，原 `1e-6 mL` 恒等式不变。
+`excretionRequestG`、`liver.storageRequestG` 与 `muscleGlucose.uptakeRequestG` 都不累计；`excretedGlucoseG`、`liver.storageG` 与 `muscleGlucose.uptakeG` 是每轮实际通量，由读取方逐轮求和。池内质量账为 `M_start = M_final + X + (D + L_paid + U_paid)`（不含同轮肝释放），其中 `D` 是 `glucose` 自身残余清除，`L_paid`、`U_paid` 是实际支付、按各自请求与余额钳位（肝另按轮初容量余额钳位），不再来自统一的总清除量；肝容量不足未付的克数留在血糖池，可被后续肌汇使用。`disposedGlucoseG` 只表示非肌、非肝、非肾残余清除，不包含肾糖、肝储存或肌摄糖；肾糖只计实际 transfer。`muscleGlucose.glycogenG` 是已入账糖原存量，`uptakeG` 是实际支付的在途量，`glycogenConsumedG` 是每轮消耗通量、需累计；三者不能重复加总。`liver.glycogenG − liver.initialGlycogenG` 是肝糖原相对初始禀赋的净变化，`liver.storageG` 是在途储存；`liver.outputG` 是肝→葡萄糖的内部转移记录，不另加。`stomach.solidCarbohydrateG` 仍是胃总碳水的子集，不另加。容差为 `1e-6 g`。水账不含糖项，原 `1e-6 mL` 恒等式不变。
 
 ### 6.6 无尿水与不双计
 

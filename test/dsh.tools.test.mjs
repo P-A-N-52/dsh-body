@@ -1034,6 +1034,61 @@ test('body_state ignores prototype property names and unknown areas cleanly', as
   }
 });
 
+test('tools consume getSessionView when present: view verdicts override legacy health fields', async () => {
+  // 视图与旧式 health/isDormant 字段刻意冲突：视图必须胜出（real gateway 两端本就同源，
+  // 该夹具只验证裁决路径）。fatal 下 body_state 停机、绑定回执无 feeling 且 active 口径取视图。
+  const makeViewGateway = (view) => ({
+    getSessionView: () => view,
+    // 旧式字段全部给出与视图相反的错误答案。
+    getHealth: () => ({ active: false, dormant: true, fatal: null, boundSessionId: 'session-a' }),
+    isDormant: () => true,
+    getBoundSessionId: () => 'session-a',
+    getNsfw: () => false,
+    getNsfwSexual: () => false,
+    getNsfwLactation: () => false,
+    getState: () => ({ simulatedSeconds: 0, parts: {} }),
+    submitAction: () => ({ statusCode: 202, body: { status: 'queued' } }),
+    bindSession: async () => ({ ok: true, active: true, dormant: false, boundSessionId: 'session-a' }),
+    unbindSession: async () => ({ ok: true, active: true, dormant: true, boundSessionId: null }),
+    getCapabilities: () => ({ drink: ['stomach'] }),
+  });
+
+  const fatalTools = createBodyTools(makeViewGateway({
+    active: true, dormant: false, fatal: true, engaged: false, sleeping: false,
+    bound: true, boundToOther: false, nsfw: false, nsfwSexual: false, nsfwLactation: false,
+  }));
+  const fatalState = await fatalTools.body_state.execute({ focus: 'all' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(fatalState.status, 'paused');
+  assert.ok(fatalState.summary.includes('停机'));
+  const fatalStatus = await fatalTools.body_bind.execute({ action: 'status' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(fatalStatus.active, true, 'bind status must read active from the session view');
+  const fatalBind = await fatalTools.body_bind.execute({ action: 'bind' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(fatalBind.ok, true);
+  assert.equal(fatalBind.feeling, undefined, 'fatal view must suppress the bind-time feeling');
+
+  const healthyView = {
+    active: true, dormant: false, fatal: false, engaged: true, sleeping: false,
+    bound: true, boundToOther: false, nsfw: false, nsfwSexual: false, nsfwLactation: false,
+  };
+  const healthyTools = createBodyTools(makeViewGateway(healthyView));
+  const healthyState = await healthyTools.body_state.execute({ focus: 'all' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(healthyState.status, 'active', 'legacy health.active=false must not override the engaged view');
+  const healthyStatus = await healthyTools.body_bind.execute({ action: 'status' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(healthyStatus.dormant, false, 'legacy isDormant()=true must not override the view');
+
+  // 无 getSessionView 的 legacy fake 保持原兼容语义。
+  const legacyTools = createBodyTools({
+    isDormant: () => true,
+    getNsfw: () => false,
+    getState: () => ({ simulatedSeconds: 0, parts: {} }),
+    submitAction: () => ({ statusCode: 202, body: { status: 'queued' } }),
+    bindSession: async () => ({ ok: true, active: true, dormant: false, boundSessionId: 'session-a' }),
+    unbindSession: async () => ({ ok: true, active: true, dormant: true, boundSessionId: null }),
+  });
+  const legacyState = await legacyTools.body_state.execute({ focus: 'all' }, fakeExec({ sessionId: 'session-a' }));
+  assert.equal(legacyState.status, 'dormant');
+});
+
 test('body_act dynamically exposes extra capability actionTypes while keeping built-in validation strict', async () => {
   const submitted = [];
   let nsfw = false;

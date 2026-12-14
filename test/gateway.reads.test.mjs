@@ -1,0 +1,921 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startGateway } from '../gateway.js';
+import { createBody } from '../gateway/creation.js';
+import { createFieldRegistry } from '../gateway/operations.js';
+import { checkpoint } from '../test-support/harness.mjs';
+import { loadParameters } from '../lib/parameters.js';
+import * as bloodOxygen from '../organs/human-compartments/blood-oxygen/oxygen.ts';
+import * as physicalActivity from '../organs/human-organs/skeletal-muscle/activity.ts';
+import * as glucose from '../organs/human-compartments/glucose/glucose.ts';
+import * as femaleGlucose from '../organs/human-compartments/glucose/glucose.female.ts';
+import * as injectionGlucose from '../organs/human-compartments/glucose/glucose.injection.ts';
+import * as interoception from '../organs/human-organs/brain/interoception.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const real = (path) => join(root, path);
+const glucosePath = real('organs/human-compartments/glucose/glucose.ts');
+const femaleGlucosePath = real('organs/human-compartments/glucose/glucose.female.ts');
+const interoceptionPath = real('organs/human-organs/brain/interoception.ts');
+const activityPath = real('organs/human-organs/skeletal-muscle/activity.ts');
+const oxygenPath = real('organs/human-compartments/blood-oxygen/oxygen.ts');
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-reads.'));
+  const gateways = [];
+  t.after(async () => {
+    for (const gateway of gateways) await gateway.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    dir,
+    track(gateway) {
+      gateways.push(gateway);
+      return gateway;
+    },
+  };
+}
+
+function writeJson(path, value) {
+  writeFileSync(path, JSON.stringify(value));
+}
+
+function scriptPath(dir, path) {
+  return relative(dir, path).split('\\').join('/');
+}
+
+function writeManifest(dir, scripts, name = 'body-modules.json') {
+  const manifestPath = join(dir, name);
+  writeJson(manifestPath, {
+    schemaVersion: 1,
+    scripts,
+    catchUpMinutes: 0,
+    scriptTimeoutMs: 10_000,
+  });
+  return manifestPath;
+}
+
+function writeCreation(dir, name, scripts) {
+  const creationPath = join(dir, `${name}.json`);
+  writeJson(creationPath, { schemaVersion: 1, scripts });
+  return creationPath;
+}
+
+function noopStub({ id, initialState, fields }) {
+  return `export const id = ${JSON.stringify(id)};
+export const initialState = ${JSON.stringify(initialState)};
+export const fields = ${JSON.stringify(fields)};
+export function heartbeat() {}
+`;
+}
+
+function prepareGlucoseFixture(t, options = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-reads.'));
+  const moduleDir = join(dir, 'stubs');
+  const gateways = [];
+  t.after(async () => {
+    for (const gateway of gateways) await gateway.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function write(name, source) {
+    const path = join(moduleDir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, source);
+  }
+
+  write('small-intestine.mjs', noopStub({
+    id: 'smallIntestine',
+    initialState: { carbohydrateG: 0 },
+    fields: {
+      carbohydrateG: {
+        unit: 'g',
+        mode: 'absolute',
+        transferOut: ['glucose.glucoseMassG'],
+      },
+    },
+  }));
+  write('kidney-gluconeogenesis.mjs', noopStub({
+    id: 'kidneyGluconeogenesis',
+    initialState: { glucoseOutputG: 0 },
+    fields: {
+      glucoseOutputG: {
+        unit: 'g',
+        mode: 'absolute',
+        transferOut: ['glucose.glucoseMassG'],
+      },
+    },
+  }));
+  write('kidney-glucose.mjs', noopStub({
+    id: 'kidneyGlucose',
+    initialState: { excretionRequestG: 0, excretedGlucoseG: 0 },
+    fields: {
+      excretionRequestG: { unit: 'g', mode: 'absolute' },
+      excretedGlucoseG: {
+        unit: 'g',
+        mode: 'absolute',
+        transferIn: ['glucose.glucoseMassG'],
+      },
+    },
+  }));
+  const liverInitialState = {
+    glycogenG: 80,
+    storageG: 0,
+    glycogenCapacityG: 100,
+    ...(options.omitLiverRequest ? {} : { storageRequestG: 0 }),
+  };
+  const liverFields = {
+    glycogenG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferOut: ['glucose.glucoseMassG'],
+    },
+    storageG: {
+      unit: 'g',
+      mode: 'absolute',
+      transferIn: ['glucose.glucoseMassG'],
+    },
+    glycogenCapacityG: { unit: 'g', mode: 'absolute' },
+    ...(options.omitLiverRequest
+      ? {}
+      : { storageRequestG: { unit: options.liverUnit ?? 'g', mode: 'absolute' } }),
+  };
+  write('liver.mjs', noopStub({ id: 'liver', initialState: liverInitialState, fields: liverFields }));
+  write('muscle-glucose.mjs', noopStub({
+    id: 'muscleGlucose',
+    initialState: { uptakeG: 0, uptakeRequestG: 0 },
+    fields: {
+      uptakeG: {
+        unit: 'g',
+        mode: 'absolute',
+        transferIn: ['glucose.glucoseMassG'],
+      },
+      uptakeRequestG: { unit: 'g', mode: 'absolute' },
+    },
+  }));
+  if (options.mammary) {
+    write('mammary-glands.mjs', noopStub({
+      id: 'mammaryGlands',
+      initialState: { lactoseRequestG: 0, lactoseG: 0 },
+      fields: {
+        lactoseRequestG: { unit: 'g', mode: 'absolute' },
+        lactoseG: {
+          unit: 'g',
+          mode: 'absolute',
+          transferIn: ['glucose.glucoseMassG'],
+        },
+      },
+    }));
+  }
+
+  const scripts = [
+    './stubs/small-intestine.mjs',
+    './stubs/kidney-gluconeogenesis.mjs',
+    './stubs/kidney-glucose.mjs',
+    './stubs/liver.mjs',
+    './stubs/muscle-glucose.mjs',
+    ...(options.mammary ? ['./stubs/mammary-glands.mjs'] : []),
+    scriptPath(dir, options.glucosePath ?? glucosePath),
+  ];
+  return {
+    dir,
+    scripts,
+    creationPath: writeCreation(dir, 'body-create', scripts),
+    manifestPath: writeManifest(dir, scripts),
+    track(gateway) {
+      gateways.push(gateway);
+      return gateway;
+    },
+    rewriteLiver(fields, initialState = liverInitialState) {
+      write('liver.mjs', noopStub({ id: 'liver', initialState, fields }));
+    },
+  };
+}
+
+function rejectReadContract(promise, { part, field }) {
+  return assert.rejects(promise, (error) => {
+    assert.match(error.message, /consumer.*source.*value/);
+    assert.match(error.message, new RegExp(part));
+    assert.match(error.message, new RegExp(field));
+    return true;
+  });
+}
+
+test('reads declarations reject malformed optional fallbacks and unknown sections', () => {
+  const base = {
+    id: 'probe',
+    initialState: { value: 0 },
+    fields: { value: { unit: '1', mode: 'absolute' } },
+  };
+  assert.throws(
+    () => createFieldRegistry([{
+      ...base,
+      reads: { fields: [{ source: 'probe.value', unit: '1', optionalPart: true }] },
+    }]),
+    /fallback/,
+  );
+  assert.throws(
+    () => createFieldRegistry([{
+      ...base,
+      reads: { fields: [{ source: 'probe.value', unit: '1', fallback: 0 }] },
+    }]),
+    /required reads must not declare a fallback/,
+  );
+  assert.throws(
+    () => createFieldRegistry([{ ...base, reads: { scans: true } }]),
+    /unknown key/,
+  );
+  for (const key of ['optionalPart', 'optionalField']) {
+    assert.throws(
+      () => createFieldRegistry([{
+        ...base,
+        reads: { fields: [{ source: 'probe.value', unit: '1', [key]: null, fallback: null }] },
+      }]),
+      new RegExp(`${key} must be a boolean`),
+    );
+  }
+  assert.throws(
+    () => createFieldRegistry([{ ...base, reads: { functions: ['missingFunction'] } }], {
+      ioFunctions: new Set(['getThermalProfile']),
+    }),
+    /not exposed by the io interface/,
+  );
+  assert.doesNotThrow(() => createFieldRegistry([{
+    ...base,
+    reads: { functions: ['getThermalProfile'] },
+  }], { ioFunctions: new Set(['getThermalProfile']) }));
+  assert.throws(
+    () => createFieldRegistry([{
+      ...base,
+      reads: { fields: [{ source: 'absent.value', unit: '1' }] },
+    }]),
+    /consumer.*source.*value/,
+  );
+  assert.doesNotThrow(() => createFieldRegistry([{
+    ...base,
+    reads: { fields: [{ source: 'probe.value', unit: '1', optionalPart: true, fallback: null }] },
+  }]));
+  assert.doesNotThrow(() => createFieldRegistry([{
+    ...base,
+    reads: { fields: [{ source: 'absent.value', unit: '1', optionalPart: true, fallback: 0 }] },
+  }]));
+});
+
+test('assembly rejects a declared io function outside the actual io interface', async (t) => {
+  const app = fixture(t);
+  writeFileSync(join(app.dir, 'probe.mjs'), `
+export const id = 'probe';
+export const actionTypes = [];
+export const initialState = { value: 0 };
+export const fields = { value: { unit: '1', mode: 'absolute' } };
+export const reads = { functions: ['missingFunction'] };
+export function heartbeat() {}
+`);
+  const creationPath = writeCreation(app.dir, 'probe', ['./probe.mjs']);
+  const statePath = join(app.dir, 'probe-state.json');
+  await assert.rejects(
+    createBody({ creationPath, statePath }),
+    /missingFunction.*not exposed by the io interface/,
+  );
+  assert.equal(existsSync(statePath), false);
+});
+
+test('creation rejects a required read whose source field is missing', async (t) => {
+  const app = prepareGlucoseFixture(t, { omitLiverRequest: true });
+  const statePath = join(app.dir, 'body-state.json');
+  await rejectReadContract(createBody({ creationPath: app.creationPath, statePath }), {
+    part: 'glucose',
+    field: 'liver.storageRequestG',
+  });
+  assert.equal(existsSync(statePath), false);
+});
+
+test('creation rejects a mounted source with the wrong read unit', async (t) => {
+  const app = prepareGlucoseFixture(t, { liverUnit: 'kg' });
+  const statePath = join(app.dir, 'body-state.json');
+  await rejectReadContract(createBody({ creationPath: app.creationPath, statePath }), {
+    part: 'glucose',
+    field: 'liver.storageRequestG',
+  });
+});
+
+test('v2 restore rejects the same required read contract', async (t) => {
+  const app = prepareGlucoseFixture(t, { omitLiverRequest: true });
+  const statePath = join(app.dir, 'body-state.json');
+  writeJson(statePath, checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }));
+  const gateway = app.track(startGateway({
+    manifestPath: app.manifestPath,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await rejectReadContract(gateway.ready, { part: 'glucose', field: 'liver.storageRequestG' });
+});
+
+test('v3 restore rejects a read unit conflict and keeps the checkpoint bytes', async (t) => {
+  const app = prepareGlucoseFixture(t);
+  const statePath = join(app.dir, 'body-state.json');
+  await createBody({ creationPath: app.creationPath, statePath });
+  app.rewriteLiver(
+    {
+      glycogenG: { unit: 'g', mode: 'absolute', transferOut: ['glucose.glucoseMassG'] },
+      storageG: { unit: 'g', mode: 'absolute', transferIn: ['glucose.glucoseMassG'] },
+      glycogenCapacityG: { unit: 'g', mode: 'absolute' },
+      storageRequestG: { unit: 'kg', mode: 'absolute' },
+    },
+  );
+  const saved = readFileSync(statePath, 'utf8');
+  const gateway = app.track(startGateway({
+    manifestPath: null,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await rejectReadContract(gateway.ready, { part: 'glucose', field: 'liver.storageRequestG' });
+  assert.equal(readFileSync(statePath, 'utf8'), saved);
+});
+
+test('an optional source may be absent while a mounted source is still validated', async (t) => {
+  const app = fixture(t);
+
+  const absentCreation = writeCreation(app.dir, 'absent-interoception', [scriptPath(app.dir, interoceptionPath)]);
+  const absentState = join(app.dir, 'absent-state.json');
+  await createBody({ creationPath: absentCreation, statePath: absentState });
+  const absentGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: absentState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await absentGateway.ready;
+  assert.deepEqual(await absentGateway.tick(), { ran: true, failed: false });
+  assert.ok(Number.isFinite(absentGateway.getState().parts.interoception.dyspneaMm));
+  const absentSchema = absentGateway.getSchema();
+  assert.deepEqual(absentSchema.reads.config, [
+    { consumer: 'interoception', name: 'thermalProfile', validation: 'shape-only' },
+    { consumer: 'interoception', name: 'nsfwSexual', validation: 'shape-only' },
+    { consumer: 'interoception', name: 'nsfwLactation', validation: 'shape-only' },
+    { consumer: 'interoception', name: 'parameterOverride', validation: 'shape-only' },
+  ]);
+  assert.deepEqual(absentSchema.reads.functions, [
+    { consumer: 'interoception', name: 'getThermalProfile', validation: 'io-interface' },
+  ]);
+  assert.deepEqual(absentSchema.reads.scans, [
+    { consumer: 'interoception', kind: 'snapshot', validation: 'shape-only' },
+  ]);
+  assert.deepEqual(
+    absentSchema.reads.declared
+      .filter((entry) => entry.timing === 'last-published')
+      .map((entry) => entry.source),
+    ['sexualDesire.cueDesireMm', 'thermoregulation.feverSetpointOffsetC'],
+  );
+
+  writeFileSync(join(app.dir, 'blood-oxygen-wrong.mjs'), noopStub({
+    id: 'bloodOxygen',
+    initialState: { oxygenDeficit: 0 },
+    fields: { oxygenDeficit: { unit: 's', mode: 'absolute' } },
+  }));
+  const wrongUnitCreation = writeCreation(app.dir, 'wrong-unit-interoception', [
+    './blood-oxygen-wrong.mjs',
+    scriptPath(app.dir, interoceptionPath),
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: wrongUnitCreation,
+    statePath: join(app.dir, 'wrong-unit-state.json'),
+  }), { part: 'interoception', field: 'bloodOxygen.oxygenDeficit' });
+
+  writeFileSync(join(app.dir, 'blood-oxygen-missing.mjs'), noopStub({
+    id: 'bloodOxygen',
+    initialState: { spo2Percent: 97 },
+    fields: { spo2Percent: { unit: '%', mode: 'absolute' } },
+  }));
+  const missingFieldCreation = writeCreation(app.dir, 'missing-field-interoception', [
+    './blood-oxygen-missing.mjs',
+    scriptPath(app.dir, interoceptionPath),
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: missingFieldCreation,
+    statePath: join(app.dir, 'missing-field-state.json'),
+  }), { part: 'interoception', field: 'bloodOxygen.oxygenDeficit' });
+
+  writeFileSync(join(app.dir, 'blood-oxygen-wrong.mjs'), noopStub({
+    id: 'bloodOxygen',
+    initialState: { oxygenDeficit: 0 },
+    fields: { oxygenDeficit: { unit: 's', mode: 'absolute' } },
+  }));
+  const manifestPath = writeManifest(app.dir, [
+    './blood-oxygen-wrong.mjs',
+    scriptPath(app.dir, interoceptionPath),
+  ], 'wrong-unit-manifest.json');
+  const v2State = join(app.dir, 'wrong-unit-v2.json');
+  writeJson(v2State, checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }));
+  const v2Gateway = app.track(startGateway({
+    manifestPath,
+    statePath: v2State,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await rejectReadContract(v2Gateway.ready, {
+    part: 'interoception',
+    field: 'bloodOxygen.oxygenDeficit',
+  });
+});
+
+test('schema projects declared consumers, read timing and fields without declared consumers', async (t) => {
+  const app = fixture(t);
+  writeFileSync(join(app.dir, 'legacy.mjs'), `
+export const id = 'legacy';
+export const actionTypes = [];
+export const initialState = { value: 0 };
+export const fields = { value: { unit: '1', mode: 'absolute' } };
+export function heartbeat(io) { io.write({ ...io.read('legacy') }); }
+`);
+  const manifestPath = writeManifest(app.dir, [
+    scriptPath(app.dir, activityPath),
+    scriptPath(app.dir, oxygenPath),
+    './legacy.mjs',
+  ]);
+  const statePath = join(app.dir, 'schema-state.json');
+  writeJson(statePath, checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }));
+  const gateway = app.track(startGateway({
+    manifestPath,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await gateway.ready;
+  const schema = gateway.getSchema();
+
+  assert.deepEqual(schema.reads.coverage.declaredModules, ['physicalActivity', 'bloodOxygen']);
+  assert.match(schema.reads.coverage.note, /not proven unread/);
+  assert.deepEqual(
+    schema.reads.declared.filter((entry) => entry.consumer === 'physicalActivity'),
+    [
+      {
+        consumer: 'physicalActivity',
+        source: 'sexualResponse.remainingSexMin',
+        unit: 'min',
+        timing: 'round-start',
+        optionalPart: true,
+        optionalField: false,
+        fallback: null,
+        validation: 'assembly',
+      },
+      {
+        consumer: 'physicalActivity',
+        source: 'sexualResponse.arousalMm',
+        unit: 'mm',
+        timing: 'round-start',
+        optionalPart: true,
+        optionalField: false,
+        fallback: null,
+        validation: 'assembly',
+      },
+      {
+        consumer: 'physicalActivity',
+        source: 'sexualResponse.lastOrgasmAtSimMin',
+        unit: 'min',
+        timing: 'round-start',
+        optionalPart: true,
+        optionalField: false,
+        fallback: null,
+        validation: 'assembly',
+      },
+      {
+        consumer: 'physicalActivity',
+        source: 'pituitary.prolactinNgMl',
+        unit: 'ng/mL',
+        timing: 'round-start',
+        optionalPart: true,
+        optionalField: false,
+        fallback: null,
+        validation: 'assembly',
+      },
+    ],
+  );
+  assert.deepEqual(
+    schema.reads.declared.filter((entry) => entry.consumer === 'bloodOxygen').map((entry) => entry.source),
+    [
+      'physicalActivity.remainingExerciseMin',
+      'physicalActivity.intensity',
+      'duodenum.nutrientExposure',
+      'thyroid.thyroxineRelative',
+      'sleep.sleeping',
+      'sleep.sleepStage',
+      'lungsVentilation.alveolarO2CapacityMlMin',
+      'blood.maxOxygenDeliveryMlPerMin',
+    ],
+  );
+  assert.deepEqual(schema.reads.config, [
+    { consumer: 'physicalActivity', name: 'nsfwSexual', validation: 'shape-only' },
+  ]);
+  assert.deepEqual(schema.reads.functions, []);
+  assert.deepEqual(schema.reads.scans, []);
+  assert.deepEqual(schema.reads.fieldsWithoutDeclaredConsumer, [
+    'bloodOxygen.oxygenConsumptionMlMin',
+    'bloodOxygen.oxygenSupplyMlMin',
+    'bloodOxygen.spo2Percent',
+    'bloodOxygen.oxygenDeficit',
+    'legacy.value',
+  ]);
+  assert.doesNotThrow(() => JSON.stringify(schema));
+});
+
+test('a female glucose body projects the generated sink reads through getSchema', async (t) => {
+  const app = prepareGlucoseFixture(t, { mammary: true, glucosePath: femaleGlucosePath });
+  const statePath = join(app.dir, 'female-state.json');
+  await createBody({ creationPath: app.creationPath, statePath });
+  const gateway = app.track(startGateway({
+    manifestPath: null,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await gateway.ready;
+  const schema = gateway.getSchema();
+  assert.deepEqual(schema.reads.declared.filter((entry) => entry.consumer === 'glucose'), [
+    {
+      consumer: 'glucose',
+      source: 'kidneyGlucose.excretionRequestG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: true,
+      optionalField: false,
+      fallback: 0,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'liver.storageRequestG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: false,
+      optionalField: false,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'liver.glycogenCapacityG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'liver.glycogenG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'liver.storageG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'muscleGlucose.uptakeRequestG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: false,
+      optionalField: false,
+      validation: 'assembly',
+    },
+    {
+      consumer: 'glucose',
+      source: 'mammaryGlands.lactoseRequestG',
+      unit: 'g',
+      timing: 'round-start',
+      optionalPart: true,
+      optionalField: false,
+      fallback: 0,
+      validation: 'assembly',
+    },
+  ]);
+  assert.equal(schema.reads.fieldsWithoutDeclaredConsumer.includes('liver.storageRequestG'), false);
+});
+
+test('the real blood oxygen script reads the declared fields in declaration order', () => {
+  const parameters = loadParameters(new URL(
+    '../organs/human-compartments/blood-oxygen/oxygen.parameters.json',
+    import.meta.url,
+  ));
+  const seen = [];
+  const writes = [];
+  bloodOxygen.heartbeat({
+    read(partId) {
+      seen.push(partId);
+      if (partId === 'physicalActivity') return { remainingExerciseMin: 30, intensity: 0.5 };
+      return undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write(next) { writes.push(next); },
+  });
+  assert.deepEqual(seen, [
+    'physicalActivity',
+    'duodenum',
+    'thyroid',
+    'sleep',
+    'lungsVentilation',
+    'blood',
+  ]);
+  assert.deepEqual(bloodOxygen.reads.fields.map((entry) => entry.source), [
+    'physicalActivity.remainingExerciseMin',
+    'physicalActivity.intensity',
+    'duodenum.nutrientExposure',
+    'thyroid.thyroxineRelative',
+    'sleep.sleeping',
+    'sleep.sleepStage',
+    'lungsVentilation.alveolarO2CapacityMlMin',
+    'blood.maxOxygenDeliveryMlPerMin',
+  ]);
+  assert.deepEqual(writes, [{
+    oxygenConsumptionMlMin: parameters['bloodOxygen.basalMlMin']
+      + parameters['bloodOxygen.activityGainMlMin'] * 0.5,
+    oxygenSupplyMlMin: parameters['bloodOxygen.basalMlMin']
+      + parameters['bloodOxygen.activityGainMlMin'] * 0.5,
+    spo2Percent: parameters['bloodOxygen.baselineSpo2Percent'],
+    oxygenDeficit: 0,
+  }]);
+});
+
+test('blood oxygen validates present sleep values instead of treating them as absent', () => {
+  const parameters = loadParameters(new URL(
+    '../organs/human-compartments/blood-oxygen/oxygen.parameters.json',
+    import.meta.url,
+  ));
+  const basal = parameters['bloodOxygen.basalMlMin'];
+  function round(sleep) {
+    const writes = [];
+    bloodOxygen.heartbeat({
+      read(partId) {
+        return partId === 'sleep' ? sleep : undefined;
+      },
+      actions: [],
+      dt: 60,
+      simulatedSeconds: 60,
+      write(next) { writes.push(next); },
+    });
+    return writes.at(-1);
+  }
+  assert.equal(round({ sleeping: true, sleepStage: 'deep' }).oxygenConsumptionMlMin, basal * 0.85);
+  assert.equal(round({ sleeping: true, sleepStage: 'light' }).oxygenConsumptionMlMin, basal * 0.9);
+  assert.equal(round({ sleeping: false }).oxygenConsumptionMlMin, basal);
+  // REM 与浅睡同属 0.9 档；awake 分期（模块写出的醒态）不进入睡眠代谢折减；
+  // 旧档缺 sleepStage 时按兼容路径只凭 sleeping 折减，不抛错也不按未装载处理。
+  assert.equal(round({ sleeping: true, sleepStage: 'rem' }).oxygenConsumptionMlMin, basal * 0.9);
+  assert.equal(round({ sleeping: false, sleepStage: 'awake' }).oxygenConsumptionMlMin, basal);
+  assert.equal(round({ sleeping: true }).oxygenConsumptionMlMin, basal * 0.9);
+  assert.throws(() => round({ sleeping: 'yes', sleepStage: 'deep' }), /sleep\.sleeping/);
+  assert.throws(() => round({ sleeping: true, sleepStage: 'dozing' }), /sleep\.sleepStage/);
+  assert.throws(() => round('asleep'), /sleep must be an object/);
+  assert.throws(() => round([]), /sleep must be an object/);
+});
+
+test('physical activity validates present sexual fields instead of treating them as absent', () => {
+  function round(parts) {
+    const writes = [];
+    physicalActivity.heartbeat({
+      read: (partId) => parts[partId],
+      actions: [],
+      dt: 60,
+      simulatedSeconds: 60,
+      write(next) { writes.push(next); },
+    });
+    return writes.at(-1);
+  }
+
+  assert.deepEqual(round({
+    physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+    sexualResponse: { remainingSexMin: 10, arousalMm: 50, lastOrgasmAtSimMin: null },
+    pituitary: { prolactinNgMl: 20 },
+  }), { remainingExerciseMin: 29, intensity: 0.5 });
+  assert.deepEqual(round({
+    physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+  }), { remainingExerciseMin: 29, intensity: 0.5 });
+
+  for (const parts of [
+    {
+      physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+      sexualResponse: { remainingSexMin: 10, arousalMm: 'high', lastOrgasmAtSimMin: null },
+    },
+    {
+      physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+      sexualResponse: { remainingSexMin: 10, arousalMm: 50, lastOrgasmAtSimMin: 'never' },
+    },
+    {
+      physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+      pituitary: { prolactinNgMl: Number.NaN },
+    },
+    {
+      physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
+      sexualResponse: { remainingSexMin: -1, arousalMm: 50, lastOrgasmAtSimMin: null },
+    },
+  ]) {
+    assert.throws(() => round(parts), /physicalActivity:/);
+  }
+});
+
+test('female and injection glucose variants run the declared sink reads', () => {
+  const parts = {
+    glucose: { glucoseMassG: 12.69 },
+    kidneyGlucose: { excretionRequestG: 0 },
+    liver: { glycogenCapacityG: 100, glycogenG: 80, storageG: 0, storageRequestG: 0 },
+    muscleGlucose: { uptakeRequestG: 0 },
+    mammaryGlands: { lactoseRequestG: 5 },
+  };
+  const transfers = [];
+  const writes = [];
+  femaleGlucose.heartbeat({
+    read: (partId) => parts[partId],
+    dt: 60,
+    write(next) { writes.push(next); },
+    transfer(...args) { transfers.push(args); },
+  });
+  assert.deepEqual(writes, [{
+    glucoseMassG: 12.69 - 0.12,
+    concentrationMgDl: 90,
+    concentrationBasis: [1.88, 75],
+    disposedGlucoseG: 0.12,
+    excessMassG: 0,
+  }]);
+  assert.deepEqual(transfers, [['glucose', 'glucoseMassG', 'mammaryGlands', 'lactoseG', 5]]);
+
+  assert.deepEqual(femaleGlucose.reads.fields, [
+    {
+      source: 'kidneyGlucose.excretionRequestG',
+      unit: 'g',
+      optionalPart: true,
+      optionalField: false,
+      fallback: 0,
+    },
+    {
+      source: 'liver.storageRequestG',
+      unit: 'g',
+      optionalPart: false,
+      optionalField: false,
+    },
+    {
+      source: 'liver.glycogenCapacityG',
+      unit: 'g',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+    },
+    {
+      source: 'liver.glycogenG',
+      unit: 'g',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+    },
+    {
+      source: 'liver.storageG',
+      unit: 'g',
+      optionalPart: false,
+      optionalField: true,
+      fallback: null,
+    },
+    {
+      source: 'muscleGlucose.uptakeRequestG',
+      unit: 'g',
+      optionalPart: false,
+      optionalField: false,
+    },
+    {
+      source: 'mammaryGlands.lactoseRequestG',
+      unit: 'g',
+      optionalPart: true,
+      optionalField: false,
+      fallback: 0,
+    },
+  ]);
+  assert.deepEqual(glucose.reads.fields.map((entry) => entry.source), [
+    'kidneyGlucose.excretionRequestG',
+    'liver.storageRequestG',
+    'liver.glycogenCapacityG',
+    'liver.glycogenG',
+    'liver.storageG',
+    'muscleGlucose.uptakeRequestG',
+  ]);
+  assert.deepEqual(injectionGlucose.reads, glucose.reads);
+
+  const injectionWrites = [];
+  injectionGlucose.heartbeat({
+    read: (partId) => (partId === 'glucose' ? { glucoseMassG: 12.69 } : parts[partId]),
+    actions: [{ id: 'inject', type: 'inject_fluid', volumeMl: 100, glucoseG: 2 }],
+    dt: 60,
+    write(next) { injectionWrites.push(next); },
+    transfer() {},
+  });
+  assert.equal(injectionWrites[0].glucoseMassG, 12.69 - 0.12 + 2);
+});
+
+test('interoception declares configuration, function, scan and last-published reads separately', () => {
+  assert.equal(interoception.reads.scan, true);
+  assert.deepEqual(interoception.reads.config, [
+    'thermalProfile',
+    'nsfwSexual',
+    'nsfwLactation',
+    'parameterOverride',
+  ]);
+  assert.deepEqual(interoception.reads.functions, ['getThermalProfile']);
+  assert.deepEqual(interoception.reads.published, [
+    {
+      source: 'sexualDesire.cueDesireMm',
+      unit: 'mm',
+      optionalPart: true,
+      fallback: 0,
+    },
+    {
+      source: 'thermoregulation.feverSetpointOffsetC',
+      unit: '°C',
+      optionalPart: true,
+      fallback: 0,
+    },
+  ]);
+});
+
+test('interoception reads every declared published source with the real io', () => {
+  const parts = {
+    bloodOxygen: { oxygenDeficit: 0.2 },
+    wings: {
+      discomfortMm: 100,
+      sensations: { ache: { intensityMm: 60, discomfort: true } },
+    },
+  };
+  function round(cueDesireMm, scannedParts = parts) {
+    const writes = [];
+    const publishedReads = [];
+    interoception.heartbeat({
+      read(partId) {
+        if (partId === undefined) return { simulatedSeconds: 60, parts: scannedParts };
+        return scannedParts[partId];
+      },
+      readPublished(partId) {
+        if (partId === 'sexualDesire') {
+          return {
+            get cueDesireMm() {
+              publishedReads.push('sexualDesire.cueDesireMm');
+              return cueDesireMm;
+            },
+          };
+        }
+        if (partId === 'thermoregulation') {
+          return {
+            get feverSetpointOffsetC() {
+              publishedReads.push('thermoregulation.feverSetpointOffsetC');
+              return 0.5;
+            },
+          };
+        }
+        return undefined;
+      },
+      getThermalProfile: () => ({
+        baselineCoreC: 37,
+        coreBandRelative: false,
+        normalCoreMinC: 36.5,
+        normalCoreMaxC: 37.5,
+      }),
+      dt: 60,
+      simulatedSeconds: 60,
+      write(next) { writes.push(next); },
+    });
+    return { written: writes.at(-1), publishedReads };
+  }
+  const scanned = round(undefined);
+  assert.deepEqual(
+    scanned.publishedReads,
+    interoception.reads.published.map((entry) => entry.source),
+  );
+  assert.deepEqual(
+    { dyspneaMm: scanned.written.dyspneaMm, discomfort: scanned.written.discomfort },
+    { dyspneaMm: 20, discomfort: 100 },
+  );
+  const withoutCue = round(undefined, { bloodOxygen: { oxygenDeficit: 0.2 } });
+  const withCue = round(10, { bloodOxygen: { oxygenDeficit: 0.2 } });
+  assert.equal(withCue.written.libidoMm - withoutCue.written.libidoMm, 10);
+});

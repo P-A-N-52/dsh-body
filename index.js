@@ -531,14 +531,11 @@ export async function apply(ctx, config = {}) {
   }
 
   function isBoundSleepingSession(sessionId) {
+    // 睡眠判定收敛到会话视图：fatal 停机、暂停与休眠下视图必报 sleeping=false，
+    // 宿主不再各自拼接 health+休眠+绑定三件套。
     const scoped = findBoundGateway(sessionId);
-    if (!scoped) return false;
-    const health = scoped.getHealth?.();
-    const boundSessionId = scoped.getBoundSessionId?.() ?? health?.boundSessionId ?? null;
-    if (!health?.active || scoped.isDormant?.() || !boundSessionId || sessionId !== boundSessionId) {
-      return false;
-    }
-    return scoped.getState?.()?.parts?.sleep?.sleeping === true;
+    if (!scoped || typeof scoped.getSessionView !== 'function') return false;
+    return scoped.getSessionView(sessionId).sleeping === true;
   }
 
   const wakeStateByGateway = new WeakMap();
@@ -704,18 +701,13 @@ export async function apply(ctx, config = {}) {
             return '';
           }
           const scoped = findBoundGateway(requestSessionId);
-          const health = scoped?.getHealth?.();
-          const boundSessionId = scoped?.getBoundSessionId?.() ?? health?.boundSessionId ?? null;
-          if (!health?.active || scoped?.isDormant?.() || !boundSessionId || requestSessionId !== boundSessionId) {
-            return '';
-          }
+          const view = typeof scoped?.getSessionView === 'function'
+            ? scoped.getSessionView(requestSessionId)
+            : null;
+          if (!view?.engaged) return '';
           const snapshot = scoped.getState();
-          const scopedNsfwSexual = Boolean(
-            scoped.getNsfwSexual?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
-          );
-          const scopedNsfwLactation = Boolean(
-            scoped.getNsfwLactation?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
-          );
+          const scopedNsfwSexual = view.nsfwSexual;
+          const scopedNsfwLactation = view.nsfwLactation;
           const base = formatBodyFeelingsContext(snapshot, {
             nsfw: scopedNsfwSexual || scopedNsfwLactation,
             nsfwSexual: scopedNsfwSexual,
@@ -727,7 +719,7 @@ export async function apply(ctx, config = {}) {
           if (base) parts.push(base);
           if (scopedNsfwSexual) parts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
           if (scopedNsfwLactation) parts.push(NSFW_LACTATION_CONTEXT_NOTICE);
-          if (snapshot?.parts?.sleep?.sleeping === true) parts.push(SLEEP_CONTEXT_NOTICE);
+          if (view.sleeping) parts.push(SLEEP_CONTEXT_NOTICE);
           return parts.join('\n');
         } catch {
           return '';

@@ -322,14 +322,10 @@ export function createOpenClawBodyPlugin({
       }
 
       function isBoundSleepingSession(sessionId) {
+        // 睡眠判定收敛到会话视图：fatal 停机、暂停与休眠下视图必报 sleeping=false。
         const scoped = findBoundGateway(sessionId);
-        if (!scoped) return false;
-        const health = scoped.getHealth?.();
-        const boundSessionId = scoped.getBoundSessionId?.() ?? health?.boundSessionId ?? null;
-        if (!health?.active || scoped.isDormant?.() || !boundSessionId || sessionId !== boundSessionId) {
-          return false;
-        }
-        return scoped.getState?.()?.parts?.sleep?.sleeping === true;
+        if (!scoped || typeof scoped.getSessionView !== 'function') return false;
+        return scoped.getSessionView(sessionId).sleeping === true;
       }
 
       function getWakeState(scoped) {
@@ -527,16 +523,13 @@ export function createOpenClawBodyPlugin({
         const dynamicParts = [];
         if (scoped) {
           try {
-            const health = scoped.getHealth?.();
-            const boundSessionId = scoped.getBoundSessionId?.() ?? health?.boundSessionId ?? null;
-            if (health?.active && !scoped.isDormant?.() && boundSessionId && sessionId === boundSessionId) {
+            const view = typeof scoped.getSessionView === 'function'
+              ? scoped.getSessionView(sessionId)
+              : null;
+            if (view?.engaged) {
               const snapshot = scoped.getState();
-              const scopedNsfwSexual = Boolean(
-                scoped.getNsfwSexual?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
-              );
-              const scopedNsfwLactation = Boolean(
-                scoped.getNsfwLactation?.() ?? scoped.getNsfw?.() ?? health?.nsfw,
-              );
+              const scopedNsfwSexual = view.nsfwSexual;
+              const scopedNsfwLactation = view.nsfwLactation;
               const base = formatBodyFeelingsContext(snapshot, {
                 nsfw: scopedNsfwSexual || scopedNsfwLactation,
                 nsfwSexual: scopedNsfwSexual,
@@ -547,7 +540,7 @@ export function createOpenClawBodyPlugin({
               if (base) dynamicParts.push(base);
               if (scopedNsfwSexual) dynamicParts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
               if (scopedNsfwLactation) dynamicParts.push(NSFW_LACTATION_CONTEXT_NOTICE);
-              if (snapshot?.parts?.sleep?.sleeping === true) dynamicParts.push(SLEEP_CONTEXT_NOTICE);
+              if (view.sleeping) dynamicParts.push(SLEEP_CONTEXT_NOTICE);
             }
           } catch (error) {
             logger.error?.('[dsh-body] Failed to format body feelings context', error);

@@ -423,6 +423,120 @@ test('unknown promptInjectionMode values silently fall back to merged prependCon
   }
 });
 
+test('OpenClaw plugin stays silent after a fatal halt during startup catch-up', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  const scriptPath = join(dir, 'sleep-fatal-stub.mjs');
+  const manifestPath = join(dir, 'manifest.json');
+
+  // 同 dsh.index 测试：每轮对 absolute 字段 io.add，启动补算第一轮即 fatal。
+  writeFileSync(scriptPath, `
+export const id = 'sleep';
+export const actionTypes = ['sleep', 'wake_up'];
+export const initialState = { sleeping: false, sleepStage: 'awake', sleepInertiaMm: 0, wakeEvent: 'none' };
+export const fields = {
+  sleeping: { unit: '1', mode: 'absolute' },
+  sleepStage: { unit: '1', mode: 'absolute' },
+  sleepInertiaMm: { unit: 'mm', mode: 'absolute' },
+  wakeEvent: { unit: '1', mode: 'absolute' },
+};
+export function heartbeat(io) {
+  const prev = io.read('sleep') ?? initialState;
+  io.write({ ...prev, sleeping: prev.sleeping === true });
+  io.add('sleep', 'sleeping', 1);
+}
+`, 'utf8');
+  writeFileSync(manifestPath, JSON.stringify({
+    schemaVersion: 1,
+    scripts: ['./sleep-fatal-stub.mjs'],
+    catchUpMinutes: 5,
+  }), 'utf8');
+  writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 2,
+    wallTimeMs: Date.now() - 10 * 60 * 1000,
+    snapshot: {
+      simulatedSeconds: 0,
+      parts: {
+        sleep: { sleeping: true, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' },
+      },
+    },
+    pendingActionIds: [],
+    actions: {},
+    activeBatch: null,
+    lastEffectiveAt: 0,
+    notifications: [],
+    startup: null,
+    boundSessionId: 'agent:main:main',
+  }), 'utf8');
+
+  let gatewayRef = null;
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath,
+      manifestPath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      notificationIntervalMs: 5000,
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({
+    autoTick: false,
+    startGatewayImpl(opts) {
+      gatewayRef = startGateway(opts);
+      return gatewayRef;
+    },
+  });
+
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+    // 诊断仍可用：fatal 停机记录完整暴露在 /health。
+    const health = gatewayRef.getHealth();
+    assert.equal(health.status, 'fatal');
+    assert.ok(health.fatal);
+
+    // 停机后 before_prompt_build 只保留认知准则，不再注入实时体感或睡眠行为规则。
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'fatal-msg-1',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+    assert.equal(typeof promptRes.prependContext, 'string');
+    assert.ok(promptRes.prependContext.includes('身体认知与纯感觉交互准则'));
+    // 体感注入是独立的行首文本块；认知准则句中对该词的字面提及不算注入。
+    assert.ok(!/^\[身体背景感受\]/m.test(promptRes.prependContext));
+    assert.ok(!promptRes.prependContext.includes('[睡眠状态行为规则]'));
+
+    // 非豁免工具与发言不再试图唤醒停机身体：直接监视 submitAction 调用面，
+    // fatal 下 /actions 本就 503，查队列不足以证明「从未尝试」。
+    const submitCalls = [];
+    const originalSubmit = gatewayRef.submitAction.bind(gatewayRef);
+    gatewayRef.submitAction = (payload) => {
+      submitCalls.push(payload);
+      return originalSubmit(payload);
+    };
+    await harness.emit('before_tool_call', {
+      toolName: 'read_file',
+      params: { path: 'a.txt' },
+    }, { sessionKey: 'agent:main:main' });
+    await harness.emit('llm_output', {
+      assistantTexts: '嗯',
+    }, { sessionKey: 'agent:main:main' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(submitCalls.length, 0, 'no wake_up submission must even be attempted after a fatal halt');
+    const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.equal(saved.pendingActionIds.length, 0);
+    assert.equal(Object.keys(saved.actions).length, 0);
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('createOpenClawActionTranslator returns 503 when runtime.llm.complete is missing', async () => {
   const dir = createTempDir();
   try {

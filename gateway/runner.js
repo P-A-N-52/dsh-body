@@ -57,8 +57,13 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
       },
       name: 'dsh-body',
     });
-    instance.on('message', ({ label, error, result }) => {
-      if (worker !== instance || !pending) return;
+    instance.on('message', ({ diagnostic, label, error, result }) => {
+      if (worker !== instance) return;
+      if (diagnostic) {
+        console.warn(diagnostic);
+        return;
+      }
+      if (!pending) return;
       if (label) deadline(instance, label);
       else if (error) discard(instance, error);
       else settle(null, result);

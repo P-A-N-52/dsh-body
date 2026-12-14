@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkpoint, launch, makeTempDir, rawRequest } from '../test-support/harness.mjs';
+import { checkpoint, launch, makeTempDir, rawRequest, until } from '../test-support/harness.mjs';
 import {
   counterSource,
   flakySource,
@@ -17,6 +17,113 @@ function brainNotifySource() {
   return `
 export { id, actionTypes, initialState, fields, heartbeat } from ${JSON.stringify(brainNotifyUrl)};
 `;
+}
+
+// Counts every heartbeat invocation in a file (worker restarts included) and
+// throws 'planned failure' on the configured invocation numbers.
+function roundFlakySource({ countPath, failures = 0, failOn = [] } = {}) {
+  return `
+import { readFileSync, writeFileSync } from 'node:fs';
+
+export const id = 'flaky';
+export const actionTypes = ['eat'];
+export const initialState = { rounds: [], applied: [] };
+export const fields = {};
+
+export function heartbeat(io) {
+  let count = 0;
+  try {
+    count = Number(readFileSync(${JSON.stringify(countPath)}, 'utf8')) || 0;
+  } catch {}
+  count += 1;
+  writeFileSync(${JSON.stringify(countPath)}, String(count));
+  const failOn = ${JSON.stringify(failOn)};
+  if (count <= ${failures} || failOn.includes(count)) {
+    throw new Error('planned failure');
+  }
+  const prev = io.read('flaky') ?? {};
+  const rounds = [...(prev.rounds ?? []), { t: io.simulatedSeconds, ids: io.actions.map((action) => action.id) }];
+  io.write({ ...prev, rounds, applied: [...(prev.applied ?? []), ...io.actions.map((action) => action.id)] });
+}
+`;
+}
+
+function recoveryEatAction({ id = 'a1', effectiveAt = 60, wallTimeMs, sessionId = 'session-a' }) {
+  return {
+    id,
+    type: 'eat',
+    action: { id, type: 'eat', sessionId },
+    payloadDigest: 'sha256:test',
+    status: 'queued',
+    effectiveAt,
+    receivedAtWallTimeMs: wallTimeMs,
+    queuedAtSimulatedSeconds: 0,
+    batchId: null,
+    attempts: 0,
+    lastError: null,
+    appliedAtSimulatedSeconds: null,
+    appliedAtWallTimeMs: null,
+    failedReason: null,
+  };
+}
+
+// Ten elapsed rounds offline, a catch-up budget of two and an in-flight batch
+// carrying a1: the exact shape the bounded-recovery contract must bound.
+function recoverySeed({ clock, interval, withInFlight = true }) {
+  const wallTimeMs = clock - 10 * interval;
+  const action = recoveryEatAction({ wallTimeMs });
+  return checkpoint({
+    wallTimeMs,
+    simulatedSeconds: 0,
+    parts: {
+      interoception: { hunger: 70, fullness: 0, thirst: 0, urinaryUrgency: 0 },
+    },
+    pendingActionIds: ['a1'],
+    actions: { a1: action },
+    lastEffectiveAt: 60,
+    activeBatch: withInFlight
+      ? {
+        id: 60,
+        targetSimulatedSeconds: 60,
+        targetWallTimeMs: wallTimeMs + interval,
+        actionIds: ['a1'],
+        attempts: 0,
+        lastError: null,
+        startedAtWallTimeMs: wallTimeMs,
+      }
+      : null,
+  });
+}
+
+// Polls the committed checkpoint until it stops changing for `quietMs`, then
+// returns the settled state. Real auto scheduling is left running the whole time.
+async function waitForSettled(read, { quietMs = 400, timeout = 8000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let lastKey = null;
+  let lastChangeAt = Date.now();
+  for (;;) {
+    const state = read();
+    const key = JSON.stringify([
+      state.snapshot.simulatedSeconds,
+      state.activeBatch === null ? 0 : 1,
+      state.activeBatch?.attempts ?? 0,
+      state.wallTimeMs,
+    ]);
+    if (key !== lastKey) {
+      lastKey = key;
+      lastChangeAt = Date.now();
+    } else if (Date.now() - lastChangeAt >= quietMs) {
+      return state;
+    }
+    if (Date.now() > deadline) throw new Error('timed out waiting for the auto scheduler to settle');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+function setActiveFlag(statePath, active) {
+  const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+  saved.active = active;
+  writeFileSync(statePath, JSON.stringify(saved));
 }
 
 test('v1 migration sorts pending actions by effectiveAt', async (t) => {
@@ -520,4 +627,429 @@ test('expired action records are pruned before checking reserveForAction checkpo
   const state = app.state();
   assert.equal(Object.hasOwn(state.actions, 'old-0'), false);
   assert.equal(Object.hasOwn(state.actions, 'fresh'), true);
+});
+
+test('bounded recovery: a failed in-flight retry stays within budget while the real auto scheduler settles', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: recoverySeed({ clock, interval }),
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: true,
+    gatewayOptions: { now: () => clock },
+  });
+
+  const settled = await waitForSettled(() => app.state());
+  assert.equal(settled.snapshot.simulatedSeconds, 120);
+  assert.deepEqual(settled.notifications, []);
+  assert.deepEqual(settled.snapshot.parts.flaky.applied, ['a1']);
+  assert.equal(settled.recovery, undefined);
+
+  for (let attempt = 0; attempt < 10 && app.state().snapshot.simulatedSeconds < 180; attempt++) {
+    await app.tick();
+  }
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].sessionId, 'session-a');
+});
+
+test('bounded recovery: consecutive retry failures neither consume budget nor leak notifications', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failures: 2 }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: recoverySeed({ clock, interval }),
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: true,
+    gatewayOptions: { now: () => clock },
+  });
+
+  assert.equal(app.state().activeBatch.attempts, 1);
+  const settled = await waitForSettled(() => app.state());
+  assert.equal(settled.snapshot.simulatedSeconds, 120);
+  assert.deepEqual(settled.notifications, []);
+  assert.deepEqual(settled.snapshot.parts.flaky.applied, ['a1']);
+
+  for (let attempt = 0; attempt < 10 && app.state().snapshot.simulatedSeconds < 180; attempt++) {
+    await app.tick();
+  }
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+});
+
+test('bounded recovery: a failure in the second replay round keeps the remaining round suppressed', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failOn: [2] }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: recoverySeed({ clock, interval }),
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: true,
+    gatewayOptions: { now: () => clock },
+  });
+
+  assert.equal(app.state().activeBatch.attempts, 1);
+  assert.equal(app.state().activeBatch.targetSimulatedSeconds, 120);
+  const settled = await waitForSettled(() => app.state());
+  assert.equal(settled.snapshot.simulatedSeconds, 120);
+  assert.deepEqual(settled.notifications, []);
+  assert.deepEqual(settled.snapshot.parts.flaky.applied, ['a1']);
+
+  for (let attempt = 0; attempt < 10 && app.state().snapshot.simulatedSeconds < 180; attempt++) {
+    await app.tick();
+  }
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+});
+
+// Seeds the exact state a partial recovery persists: round one committed with
+// a1, the second round failed once, the wall clock pre-positioned two rounds
+// behind the cutoff and one round of budget left. Old checkpoints ignore the
+// unknown recovery key, so this fixture boots on either implementation.
+function midRecoverySeed({ clock, interval }) {
+  const cutoff = clock;
+  const wallTimeMs = cutoff - 2 * interval;
+  const applied = {
+    ...recoveryEatAction({ wallTimeMs: cutoff - 10 * interval }),
+    status: 'applied',
+    batchId: 60,
+    attempts: 1,
+    appliedAtSimulatedSeconds: 60,
+    appliedAtWallTimeMs: cutoff,
+  };
+  return {
+    ...checkpoint({
+      wallTimeMs,
+      simulatedSeconds: 60,
+      parts: {
+        interoception: { hunger: 70, fullness: 0, thirst: 0, urinaryUrgency: 0 },
+        flaky: { rounds: [{ t: 60, ids: ['a1'] }], applied: ['a1'] },
+        brainNotify: {
+          lastSessionId: 'session-a',
+          sessions: {
+            'session-a': {
+              lastSentAt: null,
+              backoffStep: 1,
+              lastUrgentSentAt: null,
+              urgentBackoffStep: 0,
+              levels: { hunger: 0, fullness: 0, urinary: 0, thirst: 0 },
+              sensations: {},
+            },
+          },
+        },
+      },
+      lastEffectiveAt: 60,
+      activeBatch: {
+        id: 120,
+        targetSimulatedSeconds: 120,
+        targetWallTimeMs: wallTimeMs + 2 * interval,
+        actionIds: [],
+        attempts: 1,
+        lastError: 'planned failure',
+        startedAtWallTimeMs: cutoff,
+        suppressNotifications: true,
+      },
+    }),
+    actions: { a1: applied },
+    recovery: { remainingRounds: 1, cutoffWallTimeMs: cutoff },
+  };
+}
+
+test('bounded recovery: a restart mid-recovery continues with the persisted remaining budget', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  let clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  // More downtime passes before the restart: the rounds beyond the cutoff are
+  // skipped, never replayed under a re-granted budget. The seeded recovery
+  // cutoff is the original boot time, five rounds earlier.
+  const seed = midRecoverySeed({ clock, interval });
+  clock += 5 * interval;
+  const second = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed,
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: true,
+    gatewayOptions: { now: () => clock },
+  });
+  const settled = await waitForSettled(() => second.state());
+  assert.equal(settled.snapshot.simulatedSeconds, 120);
+  assert.deepEqual(settled.notifications, []);
+  assert.deepEqual(settled.snapshot.parts.flaky.applied, ['a1']);
+  assert.equal(settled.recovery, undefined);
+
+  for (let attempt = 0; attempt < 10 && second.state().snapshot.simulatedSeconds < 180; attempt++) {
+    await second.tick();
+  }
+  const state = second.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+});
+
+// The checkpoint a failed recovery persists with its full remaining budget:
+// the wall clock parked two rounds behind the original cutoff and the a1
+// in-flight batch first in line. The later restart happens five rounds after
+// that cutoff, and its boot retry fails once before the scheduler takes over.
+function laterRestartRecoverySeed({ cutoff, interval }) {
+  const wallTimeMs = cutoff - 2 * interval;
+  return {
+    ...checkpoint({
+      wallTimeMs,
+      simulatedSeconds: 0,
+      parts: {
+        interoception: { hunger: 70, fullness: 0, thirst: 0, urinaryUrgency: 0 },
+      },
+      pendingActionIds: ['a1'],
+      actions: { a1: recoveryEatAction({ wallTimeMs }) },
+      lastEffectiveAt: 60,
+      activeBatch: {
+        id: 60,
+        targetSimulatedSeconds: 60,
+        targetWallTimeMs: wallTimeMs + interval,
+        actionIds: ['a1'],
+        attempts: 0,
+        lastError: null,
+        startedAtWallTimeMs: wallTimeMs,
+      },
+    }),
+    recovery: { remainingRounds: 2, cutoffWallTimeMs: cutoff },
+  };
+}
+
+test('bounded recovery: a later restart extends the cutoff without re-granting budget and skips the added downtime', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const cutoff = 1_700_000_000_000;
+  const clock = cutoff + 5 * interval;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failOn: [1] }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: laterRestartRecoverySeed({ cutoff, interval }),
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: true,
+    gatewayOptions: { now: () => clock },
+  });
+
+  const afterBoot = app.state();
+  const settled = await waitForSettled(() => app.state());
+  assert.equal(settled.snapshot.simulatedSeconds, 120);
+  assert.equal(settled.wallTimeMs, clock);
+  assert.deepEqual(settled.notifications, []);
+  assert.deepEqual(settled.snapshot.parts.flaky.applied, ['a1']);
+  assert.equal(settled.recovery, undefined);
+  assert.equal(afterBoot.activeBatch.attempts, 1);
+  assert.equal(afterBoot.recovery.cutoffWallTimeMs, clock);
+
+  await app.tick();
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].sessionId, 'session-a');
+});
+
+test('bounded recovery: a forced tick advances one round even with a frozen clock and spends the persisted budget', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: recoverySeed({ clock, interval }),
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  });
+
+  assert.equal(app.state().activeBatch.attempts, 1);
+
+  await app.tick();
+  let state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 60);
+  assert.deepEqual(state.snapshot.parts.flaky.applied, ['a1']);
+  assert.deepEqual(state.notifications, []);
+
+  await app.tick();
+  state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 120);
+  assert.deepEqual(state.notifications, []);
+  assert.equal(state.recovery, undefined);
+
+  await app.tick();
+  state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 180);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].sessionId, 'session-a');
+
+  await app.tick();
+  state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 240);
+});
+
+test('invalid recovery metadata is rejected at load', async (t) => {
+  const valid = { remainingRounds: 1, cutoffWallTimeMs: 1_700_000_000_000 };
+  for (const recovery of [
+    { ...valid, remainingRounds: 0 },
+    { ...valid, remainingRounds: -1 },
+    { ...valid, remainingRounds: 1.5 },
+    { ...valid, remainingRounds: '2' },
+    { ...valid, cutoffWallTimeMs: -5 },
+    { ...valid, cutoffWallTimeMs: null },
+    { remainingRounds: 1 },
+    'yes',
+  ]) {
+    const seed = { ...checkpoint(), recovery };
+    const app = await launch(t, {
+      modules: { 'counter.mjs': counterSource() },
+      seed,
+      expectReadyReject: true,
+    });
+    assert.ok(app.readyError, String(JSON.stringify(recovery)));
+    assert.match(app.readyError.message, /recovery/i, String(JSON.stringify(recovery)));
+  }
+});
+
+test('resuming from a pause abandons recovery metadata and suppression', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const statePath = join(root, 'state', 'body-state.json');
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const launchOptions = {
+    dir: root,
+    statePath,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock },
+  };
+  const first = await launch(t, {
+    ...launchOptions,
+    seed: recoverySeed({ clock, interval }),
+  });
+  assert.equal(first.state().activeBatch.attempts, 1);
+  assert.equal(first.state().activeBatch.suppressNotifications, true);
+
+  await first.gateway.stop();
+  setActiveFlag(statePath, false);
+  const paused = await launch(t, launchOptions);
+  await paused.gateway.stop();
+
+  setActiveFlag(statePath, true);
+  const resumed = await launch(t, launchOptions);
+  const restored = resumed.state();
+  assert.equal(restored.snapshot.simulatedSeconds, 0);
+  assert.equal(restored.recovery, undefined);
+  assert.equal(restored.activeBatch.suppressNotifications, undefined);
+
+  await resumed.tick();
+  const state = resumed.state();
+  assert.equal(state.snapshot.simulatedSeconds, 60);
+  assert.deepEqual(state.snapshot.parts.flaky.applied, ['a1']);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].sessionId, 'session-a');
+});
+
+test('binding out of dormancy abandons recovery metadata and suppression', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const clock = 1_700_000_000_000;
+  const countPath = join(root, 'control', 'count');
+  mkdirSync(join(root, 'control'), { recursive: true });
+  writeFileSync(join(root, 'control', 'release'), '');
+  const app = await launch(t, {
+    dir: root,
+    modules: {
+      'flaky.mjs': roundFlakySource({ countPath, failures: 1 }),
+      'brain-notify.mjs': brainNotifySource(),
+    },
+    seed: { ...recoverySeed({ clock, interval }), boundSessionId: 'session-a' },
+    catchUpMinutes: 2,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: { now: () => clock, requireBinding: true },
+  });
+
+  assert.equal(app.state().activeBatch.attempts, 1);
+  assert.equal(app.state().recovery !== undefined, true);
+
+  const unbound = await app.post('/unbind', {});
+  assert.equal(unbound.status, 200);
+
+  const bound = await app.post('/bind', { sessionId: 'session-a' });
+  assert.equal(bound.status, 200);
+  const rebound = app.state();
+  assert.equal(rebound.recovery, undefined);
+  assert.equal(rebound.activeBatch.suppressNotifications, undefined);
+
+  await app.tick();
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 60);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].sessionId, 'session-a');
 });

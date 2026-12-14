@@ -1,0 +1,795 @@
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isPlainObject as isRecord } from '../json-safe.js';
+import { bodyFileReference } from '../lib/body-files.js';
+import { createActionQueue } from './actions.js';
+import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVersion } from './checkpoint.js';
+import { readManifest, restoreBodyManifest } from './config.js';
+import { createBodyLogStore, jsonValuesEqual } from './logs.js';
+import { createBodyRunner, formatError } from './runner.js';
+import { projectReads } from './reads.js';
+import { computeSessionView } from './session-view.js';
+import { createSexualCueMatcher, recordSexualCue } from './sexual-cues.js';
+import { createBodySimulation } from './simulation.js';
+import { acquireStateOwner, canonicalStatePath, registerStateOwnerGateway } from './state-owner.js';
+
+const defaultHeartbeatIntervalMs = 60_000;
+const defaultMaxActionRecords = 2000;
+const defaultActionRetentionMs = 30 * 24 * 60 * 60 * 1000;
+const defaultMaxNotifications = 200;
+const defaultMaxStateHistory = 500;
+const defaultMaxNotificationHistory = 500;
+const defaultManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
+
+function normalizeHostMeta(rawHost) {
+  if (rawHost === null || rawHost === undefined) return null;
+  if (!isRecord(rawHost)) {
+    throw new TypeError('host must be an object or null');
+  }
+  const platform = typeof rawHost.platform === 'string' && rawHost.platform.trim()
+    ? rawHost.platform.trim()
+    : 'standalone';
+  const label = typeof rawHost.label === 'string' && rawHost.label.trim()
+    ? rawHost.label.trim()
+    : platform;
+  return { platform, label };
+}
+
+function classifyModuleSource(mod) {
+  let scriptRef = null;
+  let origin = 'external';
+  if (typeof mod.url === 'string' && mod.url) {
+    try {
+      const ref = bodyFileReference(mod.url);
+      if (ref.startsWith('file:')) {
+        scriptRef = `external:${basename(fileURLToPath(mod.url))}`;
+        origin = 'external';
+      } else {
+        scriptRef = ref;
+        if (ref.startsWith('organs/human-organs/sexual-response/')) {
+          origin = 'nsfw-dlc';
+        } else if (ref.startsWith('organs/human-organs/')) {
+          origin = 'builtin-organ';
+        } else if (ref.startsWith('organs/human-compartments/')) {
+          origin = 'builtin-compartment';
+        } else if (ref.startsWith('organs/body-inputs/')) {
+          origin = 'builtin-input';
+        } else if (ref.startsWith('organs/presets/')) {
+          origin = 'builtin-preset';
+        } else if (ref.startsWith('experiments/')) {
+          origin = 'experiment';
+        } else {
+          origin = 'package';
+        }
+      }
+    } catch {
+      scriptRef = null;
+      origin = 'external';
+    }
+  }
+  if (origin !== 'nsfw-dlc' && mod.nsfwActionCategories && Object.keys(mod.nsfwActionCategories).length > 0
+    && (origin === 'external' || scriptRef?.includes('sexual-response'))) {
+    origin = 'nsfw-dlc';
+  }
+  return { origin, scriptRef };
+}
+
+function buildPublicConfig({
+  checkpoint,
+  bodyDefinition,
+  manifest,
+  absoluteManifestPath,
+  bodyId,
+  host,
+  requireBinding,
+  nsfw,
+  nsfwSexual,
+  nsfwLactation,
+}) {
+  const settings = bodyDefinition ?? checkpoint ?? {};
+  const rawProfile = isRecord(settings?.profile) ? settings.profile : null;
+  const profile = {
+    weightKg: typeof rawProfile?.weightKg === 'number' && Number.isFinite(rawProfile.weightKg)
+      ? rawProfile.weightKg
+      : 75,
+    heightCm: typeof rawProfile?.heightCm === 'number' && Number.isFinite(rawProfile.heightCm)
+      ? rawProfile.heightCm
+      : 170,
+    bodyFatPercent: typeof rawProfile?.bodyFatPercent === 'number' && Number.isFinite(rawProfile.bodyFatPercent)
+      ? rawProfile.bodyFatPercent
+      : null,
+    timezoneOffsetMin: typeof rawProfile?.timezoneOffsetMin === 'number' && Number.isFinite(rawProfile.timezoneOffsetMin)
+      ? rawProfile.timezoneOffsetMin
+      : null,
+    lactating: Boolean(rawProfile?.lactating),
+    isDefault: rawProfile === null,
+  };
+  const parameters = isRecord(settings?.parameters) ? structuredClone(settings.parameters) : {};
+  const thermalDefaults = isRecord(manifest?.thermalDefaults) ? structuredClone(manifest.thermalDefaults) : {};
+  return {
+    bodyId: bodyId ?? null,
+    host: host ? { ...host } : null,
+    checkpointVersion: checkpoint?.schemaVersion ?? (bodyDefinition ? preparedCheckpointVersion : 2),
+    sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+    manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+    active: Boolean(checkpoint?.active),
+    requireBinding: Boolean(requireBinding),
+    catchUpMinutes: typeof manifest?.catchUpMinutes === 'number' ? manifest.catchUpMinutes : null,
+    scriptTimeoutMs: typeof manifest?.scriptTimeoutMs === 'number' ? manifest.scriptTimeoutMs : null,
+    profile,
+    parameters,
+    parameterOverrideCount: Object.keys(parameters).length,
+    thermalDefaults,
+    nsfw: Boolean(nsfw),
+    nsfwSexual: Boolean(nsfwSexual),
+    nsfwLactation: Boolean(nsfwLactation),
+  };
+}
+
+function buildPublicSchema({ bodyId, active, loaded, modules, assembly }) {
+  const sanitizedModules = modules.map((mod) => {
+    const { origin, scriptRef } = classifyModuleSource(mod);
+    return {
+      id: mod.id,
+      origin,
+      ...(scriptRef ? { scriptRef } : {}),
+      actionTypes: [...(mod.actionTypes ?? [])],
+      fields: structuredClone(mod.fields ?? {}),
+      ...(mod.display !== undefined ? { display: structuredClone(mod.display) } : {}),
+      ...(Array.isArray(mod.resetOnStart) && mod.resetOnStart.length > 0
+        ? { resetOnStart: [...mod.resetOnStart] }
+        : {}),
+      ...(mod.nsfwActionCategories ? { nsfwActionCategories: structuredClone(mod.nsfwActionCategories) } : {}),
+    };
+  });
+  const transfers = [];
+  for (const mod of sanitizedModules) {
+    for (const [fromField, decl] of Object.entries(mod.fields)) {
+      if (!Array.isArray(decl?.transferOut)) continue;
+      for (const ref of decl.transferOut) {
+        if (typeof ref !== 'string') continue;
+        const dot = ref.indexOf('.');
+        if (dot <= 0 || dot === ref.length - 1) continue;
+        transfers.push({
+          fromPart: mod.id,
+          fromField,
+          toPart: ref.slice(0, dot),
+          toField: ref.slice(dot + 1),
+          unit: decl.unit ?? '',
+        });
+      }
+    }
+  }
+  return {
+    schemaVersion: 1,
+    bodyId: bodyId ?? null,
+    active: Boolean(active),
+    loaded: Boolean(loaded),
+    assembly: assembly ? structuredClone(assembly) : null,
+    modules: sanitizedModules,
+    transfers,
+    reads: projectReads(modules),
+  };
+}
+
+// 适配器真实性令牌：只有 startBodyRuntime 创建的 runtime 才能创建适配器，
+// 防止外部把任意鸭子类型对象塞进共享数据面。
+const genuineRuntimes = new WeakSet();
+
+/**
+ * 独立身体运行内核：时钟、动作队列、绑定、检查点提交与通知，不绑定任何监听端口。
+ * 与 startGateway 共享同一份启动语义——唯一差别是 HTTP 外壳把监听动作注入
+ * beforeCommit 钩子，保证「监听在首次提交之前」的失败语义一致保留。
+ * 生命周期由创建者（owner）管理：stop 排空后清退全部订阅并释放写权。
+ */
+export function startBodyRuntime({
+  bodyId = null,
+  host = null,
+  manifestPath = defaultManifestPath,
+  statePath,
+  heartbeatIntervalMs = defaultHeartbeatIntervalMs,
+  autoTick = true,
+  now = Date.now,
+  maxActionRecords = defaultMaxActionRecords,
+  actionRetentionMs = defaultActionRetentionMs,
+  maxNotifications = defaultMaxNotifications,
+  maxCheckpointBytes = defaultMaxCheckpointBytes,
+  maxStateHistory = defaultMaxStateHistory,
+  maxNotificationHistory = defaultMaxNotificationHistory,
+  requireBinding = false,
+  defaultNsfw = false,
+  defaultNsfwSexual,
+  defaultNsfwLactation,
+  legacyStatePath,
+  coordinateBind,
+  stateOwnerReservation = null,
+  beforeCommit = null,
+} = {}) {
+  if (bodyId !== null && (typeof bodyId !== 'string' || !bodyId.trim())) {
+    throw new TypeError('bodyId must be a nonempty string or null');
+  }
+  const normalizedBodyId = bodyId === null ? null : bodyId.trim();
+  const normalizedHost = normalizeHostMeta(host);
+  if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
+  if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
+  if (defaultNsfwSexual !== undefined && typeof defaultNsfwSexual !== 'boolean') {
+    throw new TypeError('defaultNsfwSexual must be a boolean');
+  }
+  if (defaultNsfwLactation !== undefined && typeof defaultNsfwLactation !== 'boolean') {
+    throw new TypeError('defaultNsfwLactation must be a boolean');
+  }
+  const defaultNsfwSexualFallback = defaultNsfwSexual ?? defaultNsfw;
+  const defaultNsfwLactationFallback = defaultNsfwLactation ?? defaultNsfw;
+  if (legacyStatePath !== undefined && legacyStatePath !== null && typeof legacyStatePath !== 'string') {
+    throw new TypeError('legacyStatePath must be a string or null');
+  }
+  if (typeof statePath !== 'string' || !statePath) {
+    throw new TypeError('statePath is required');
+  }
+  if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 1 || heartbeatIntervalMs > 2_147_483_647) {
+    throw new TypeError('heartbeatIntervalMs must be a positive integer within the timer range');
+  }
+  if (typeof now !== 'function') throw new TypeError('now must be a function');
+  if (!Number.isInteger(maxActionRecords) || maxActionRecords < 1) {
+    throw new TypeError('maxActionRecords must be a positive integer');
+  }
+  if (!Number.isInteger(actionRetentionMs) || actionRetentionMs < 0) {
+    throw new TypeError('actionRetentionMs must be a nonnegative integer');
+  }
+  if (!Number.isInteger(maxNotifications) || maxNotifications < 1) {
+    throw new TypeError('maxNotifications must be a positive integer');
+  }
+  if (!Number.isInteger(maxCheckpointBytes) || maxCheckpointBytes < 1024) {
+    throw new TypeError('maxCheckpointBytes must be an integer of at least 1024');
+  }
+  if (beforeCommit !== null && typeof beforeCommit !== 'function') {
+    throw new TypeError('beforeCommit must be a function or null');
+  }
+  const absoluteManifestPath = manifestPath === null ? null : resolve(manifestPath);
+  // 单写者：读档前独占规范存档（规范路径旁 sidecar 上的 SQLite BEGIN EXCLUSIVE）。
+  // 占用或硬链接等获取失败延后到 boot 经 .ready 拒绝，保持构造函数同步返回；
+  // 受控管理事务经 stateOwnerReservation 在原实例完全释放后显式交接同路径所有权。
+  let owner = null;
+  let ownerError = null;
+  try {
+    owner = acquireStateOwner(statePath, { reservation: stateOwnerReservation });
+  } catch (error) {
+    ownerError = error;
+  }
+  const destination = owner?.canonicalPath ?? canonicalStatePath(statePath);
+  const logStore = createBodyLogStore({
+    statePath: destination,
+    now,
+    maxStateEntries: maxStateHistory,
+    maxNotificationEntries: maxNotificationHistory,
+  });
+  const store = createCheckpointStore({
+    statePath: destination,
+    legacyStatePath: absoluteManifestPath === null ? null
+      : legacyStatePath === undefined ? join(dirname(absoluteManifestPath), 'body-state.json') : legacyStatePath,
+    maxCheckpointBytes,
+    maxActionRecords,
+    actionRetentionMs,
+    now,
+  });
+  let saved;
+  let bodyDefinition;
+  let manifest;
+  let loadError;
+  if (ownerError) {
+    loadError = ownerError;
+  } else {
+    try {
+      saved = store.load();
+      if (saved?.schemaVersion === preparedCheckpointVersion) {
+        bodyDefinition = saved.bodyDefinition;
+        manifest = restoreBodyManifest(bodyDefinition);
+      } else if (absoluteManifestPath === null) {
+        if (saved === null) {
+          throw new Error(`No prepared body checkpoint at ${destination}. Create one with tools/create-body.mjs.`);
+        }
+        throw new Error(`The checkpoint at ${destination} uses the legacy format. Set manifestPath to its manifest or create a v3 checkpoint at a new path.`);
+      }
+    } catch (error) {
+      loadError = error;
+    }
+  }
+  if (!loadError && !manifest) {
+    try {
+      manifest = readManifest(absoluteManifestPath);
+    } catch (error) {
+      owner?.release();
+      throw error;
+    }
+  }
+  const activeNsfw = (checkpoint) => activeNsfwSexual(checkpoint) || activeNsfwLactation(checkpoint);
+  const activeNsfwSexual = (checkpoint) => Boolean(
+    checkpoint?.nsfwSexual ?? checkpoint?.nsfw ?? defaultNsfwSexualFallback,
+  );
+  const activeNsfwLactation = (checkpoint) => Boolean(
+    checkpoint?.nsfwLactation ?? checkpoint?.nsfw ?? defaultNsfwLactationFallback,
+  );
+  const actions = createActionQueue({
+    store,
+    now,
+    heartbeatIntervalMs,
+    requireBinding,
+    isNsfwSexualEnabled: activeNsfwSexual,
+    isNsfwLactationEnabled: activeNsfwLactation,
+  });
+  let runner;
+  try {
+    runner = manifest && createBodyRunner({ ...manifest, parameterFiles: bodyDefinition?.parameterFiles });
+  } catch (error) {
+    owner?.release();
+    throw error;
+  }
+  let stopping = false;
+  let shutdown;
+  let matchSexualCue;
+  let assemblyInfo = {
+    checkpointVersion: bodyDefinition ? preparedCheckpointVersion : (saved?.schemaVersion ?? 2),
+    sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+    manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+    host: normalizedHost,
+  };
+  let publicSchema = buildPublicSchema({
+    bodyId: normalizedBodyId,
+    active: false,
+    loaded: false,
+    modules: [],
+    assembly: assemblyInfo,
+  });
+  let loadedModuleIds = [];
+
+  // 订阅表：只在批次提交成功后按序同步发布；监听器异常相互隔离，绝不回流仿真。
+  const listeners = new Map();
+  let nextListenerId = 0;
+
+  function publishSettled(detail) {
+    if (listeners.size === 0) return;
+    const event = {
+      type: 'settled',
+      actionIds: [...detail.actionIds],
+      notifications: structuredClone(detail.notifications),
+      simulatedSeconds: detail.simulatedSeconds,
+      wallTimeMs: detail.wallTimeMs,
+      targetSimulatedSeconds: detail.targetSimulatedSeconds,
+    };
+    // 发布时快照订阅表：本轮注册的监听器不级联接收同一事件；
+    // 逐项调用前复查成员关系，前序监听器退订的后续监听器不再收到；
+    // 每个监听器拿独立副本，篡改自己那份不影响其他监听器。
+    const snapshot = [...listeners.entries()];
+    for (const [id, listener] of snapshot) {
+      if (listeners.get(id) !== listener) continue;
+      try {
+        const outcome = listener(structuredClone(event));
+        if (outcome && typeof outcome.then === 'function') {
+          outcome.catch((error) => {
+            console.error('Body runtime listener rejected', error);
+          });
+        }
+      } catch (error) {
+        console.error('Body runtime listener failed', error);
+      }
+    }
+  }
+
+  const simulation = createBodySimulation({
+    store,
+    actions,
+    runner,
+    logs: logStore,
+    bodyId: normalizedBodyId,
+    host: normalizedHost,
+    getAssemblyInfo: () => assemblyInfo,
+    getModuleIds: () => loadedModuleIds,
+    now,
+    autoTick,
+    heartbeatIntervalMs,
+    catchUpMinutes: manifest?.catchUpMinutes,
+    maxNotifications,
+    isStopping: () => stopping,
+    requireBinding,
+    getNsfw: activeNsfw,
+    getNsfwSexual: activeNsfwSexual,
+    getNsfwLactation: activeNsfwLactation,
+    onBatchCommitted: publishSettled,
+  });
+
+  async function bindSession(sessionId) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new TypeError('sessionId must be a nonempty string');
+    }
+    const normalized = sessionId.trim();
+    const bind = () => simulation.bind(normalized);
+    const updated = coordinateBind ? await coordinateBind(normalized, bind) : await bind();
+    return {
+      ok: true,
+      active: updated.active,
+      dormant: simulation.isDormant(updated),
+      boundSessionId: updated.boundSessionId ?? null,
+      nsfw: activeNsfw(updated),
+      nsfwSexual: activeNsfwSexual(updated),
+      nsfwLactation: activeNsfwLactation(updated),
+    };
+  }
+
+  async function unbindSession(expectedSessionId = null) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    const updated = await simulation.unbind(expectedSessionId);
+    return {
+      ok: true,
+      active: updated.active,
+      dormant: simulation.isDormant(updated),
+      boundSessionId: updated.boundSessionId ?? null,
+      nsfw: activeNsfw(updated),
+      nsfwSexual: activeNsfwSexual(updated),
+      nsfwLactation: activeNsfwLactation(updated),
+    };
+  }
+
+  function requireReady() {
+    if (!store.current) throw new Error('Body Gateway is not ready');
+    return store.current;
+  }
+
+  function getSchema() {
+    requireReady();
+    return structuredClone(publicSchema);
+  }
+
+  function getConfig() {
+    const checkpoint = requireReady();
+    return buildPublicConfig({
+      checkpoint,
+      bodyDefinition,
+      manifest,
+      absoluteManifestPath,
+      bodyId: normalizedBodyId,
+      host: normalizedHost,
+      requireBinding,
+      nsfw: activeNsfw(checkpoint),
+      nsfwSexual: activeNsfwSexual(checkpoint),
+      nsfwLactation: activeNsfwLactation(checkpoint),
+    });
+  }
+
+  function listActions(options = {}) {
+    requireReady();
+    return actions.list(options);
+  }
+
+  function enqueue(payload) {
+    if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
+    return actions.enqueue(payload, { fatal: simulation.isFatal() });
+  }
+
+  function ackNotification(id, meta = {}) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    const existing = store.current.notifications.find((notification) => notification.id === id) ?? null;
+    const result = store.ackNotification(id);
+    if (result.acked || existing) {
+      logStore.recordNotificationAck(existing ?? { id }, {
+        messageId: typeof meta?.messageId === 'string' && meta.messageId ? meta.messageId : null,
+        ackedAtWallTimeMs: now(),
+        insertedAtWallTimeMs: Number.isSafeInteger(meta?.insertedAtWallTimeMs) && meta.insertedAtWallTimeMs >= 0
+          ? meta.insertedAtWallTimeMs
+          : null,
+      });
+    }
+    return result;
+  }
+
+  function confirmNotificationInserted({
+    messageId = null,
+    notificationId = null,
+    insertedAtWallTimeMs = null,
+  } = {}) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    return logStore.recordNotificationInserted({
+      messageId,
+      notificationId,
+      insertedAtWallTimeMs: Number.isSafeInteger(insertedAtWallTimeMs) && insertedAtWallTimeMs >= 0
+        ? insertedAtWallTimeMs
+        : now(),
+    });
+  }
+
+  function getStateHistory(options = {}) {
+    requireReady();
+    return logStore.getStateHistory(options);
+  }
+
+  function getNotificationHistory(options = {}) {
+    requireReady();
+    return logStore.getNotificationHistory(options);
+  }
+
+  async function boot() {
+    if (loadError) throw loadError;
+    let modules = [];
+    if (saved?.active !== false) {
+      try {
+        const bodySettings = bodyDefinition ?? saved;
+        modules = await runner.describe({
+          profile: bodySettings?.profile ?? null,
+          parameters: bodySettings?.parameters ?? null,
+          nsfw: activeNsfw(saved),
+          nsfwSexual: activeNsfwSexual(saved),
+          nsfwLactation: activeNsfwLactation(saved),
+        });
+        if (bodyDefinition && (modules.length !== bodyDefinition.moduleIds.length
+          || modules.some(({ id }, index) => id !== bodyDefinition.moduleIds[index]))) {
+          throw new Error('Installed module IDs differ from the saved body definition. Rebuild the body or reinstall its modules.');
+        }
+      } catch (error) {
+        throw new Error(`Failed to load body modules: ${formatError(error)}`, { cause: error });
+      }
+      actions.register(modules);
+      const phrases = modules.flatMap(({ sexualCuePhrases = [] }) => sexualCuePhrases);
+      if (phrases.length) matchSexualCue = createSexualCueMatcher(phrases);
+    }
+
+    if (stopping) return null;
+    const initial = await simulation.restore(saved, modules, manifest.initializers);
+    if (stopping) return null;
+
+    loadedModuleIds = initial.active ? modules.map(({ id }) => id) : [];
+    assemblyInfo = {
+      checkpointVersion: initial.schemaVersion ?? (bodyDefinition ? preparedCheckpointVersion : 2),
+      sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
+      manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
+      host: normalizedHost,
+    };
+    publicSchema = buildPublicSchema({
+      bodyId: normalizedBodyId,
+      active: initial.active,
+      loaded: initial.active,
+      modules: initial.active ? modules : [],
+      assembly: assemblyInfo,
+    });
+
+    // 首次提交前的外壳钩子：HTTP 外壳在这里完成监听，监听失败则 boot 拒绝、
+    // store.commit 不会执行，「启动失败不落盘」语义与监听顺序一起保留。
+    if (beforeCommit) {
+      await beforeCommit();
+    }
+    if (stopping) return null;
+    store.commit(initial);
+    if (saved === null || (bodyDefinition && saved.startup === null)) {
+      logStore.recordStateCommit(store.current, { reason: 'boot' });
+    } else if (
+      initial.startup.caughtUpSeconds > 0
+      || !jsonValuesEqual(saved.snapshot?.parts ?? {}, store.current.snapshot.parts)
+    ) {
+      logStore.seedBaseline(saved.snapshot);
+      logStore.recordStateCommit(store.current, {
+        reason: initial.startup.caughtUpSeconds > 0 ? 'catch-up' : 'startup',
+      });
+    } else {
+      logStore.seedBaseline(store.current.snapshot);
+    }
+    const info = {
+      bodyId: normalizedBodyId,
+      port: null,
+      statePath: destination,
+      active: initial.active,
+    };
+    console.log(`DSH Body Runtime ready at ${info.statePath}`);
+    if (!initial.active) {
+      console.log('Body is paused (active=false); no body scripts were loaded');
+    } else if (simulation.isDormant(initial)) {
+      console.log(`Loaded ${modules.length} heartbeat script(s); body is dormant until bound to a session`);
+    } else {
+      console.log(`Loaded ${modules.length} heartbeat script(s) and ${manifest.initializers.length} startup script(s) configured`);
+    }
+    console.log(`Body startup ${JSON.stringify(initial.startup)}`);
+    simulation.start();
+    return info;
+  }
+
+  const ready = boot().catch(async (error) => {
+    await Promise.allSettled([runner?.close()]);
+    // 启动失败即释放写权：继任实例（含受控管理事务的交接预留）可接管同一路径。
+    owner?.release();
+    if (!stopping) throw error;
+    return null;
+  });
+
+  function stop() {
+    stopping = true;
+    shutdown ??= Promise.allSettled([ready, simulation.stop(), runner?.close()])
+      .then(() => {
+        // 排空完成后才释放写权并清退订阅；幂等，且停机窗口内铸造的交接预留会继续占住锁。
+        listeners.clear();
+        owner?.release();
+      });
+    return shutdown;
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== 'function') throw new TypeError('listener must be a function');
+    if (stopping) throw new Error('Body Gateway is stopping');
+    const id = ++nextListenerId;
+    listeners.set(id, listener);
+    let activeSubscription = true;
+    return () => {
+      if (!activeSubscription) return;
+      activeSubscription = false;
+      listeners.delete(id);
+    };
+  }
+
+  function getSessionView(sessionId) {
+    const checkpoint = requireReady();
+    return computeSessionView({
+      checkpoint,
+      fatal: simulation.isFatal(),
+      dormant: simulation.isDormant(checkpoint),
+      requireBinding,
+      nsfw: activeNsfw(checkpoint),
+      nsfwSexual: activeNsfwSexual(checkpoint),
+      nsfwLactation: activeNsfwLactation(checkpoint),
+    }, sessionId);
+  }
+
+  const runtime = {
+    ready,
+    stop,
+    tick: simulation.tick,
+    subscribe,
+    getSessionView,
+    recordSexualCue(input) {
+      const current = requireReady();
+      if (stopping || !matchSexualCue || !activeNsfwSexual(current) || simulation.isFatal()) return false;
+      const next = recordSexualCue(current, input, matchSexualCue);
+      if (!next) return false;
+      store.commit(next);
+      return true;
+    },
+    submitAction(payload) {
+      requireReady();
+      return enqueue(payload);
+    },
+    submitTranslatedActions(payloads, requestDigest) {
+      requireReady();
+      if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
+      return actions.enqueueTranslation(payloads, requestDigest, { fatal: simulation.isFatal() });
+    },
+    getTranslatedAction(primaryId, requestDigest) {
+      requireReady();
+      return actions.lookupTranslation(primaryId, requestDigest);
+    },
+    getSnapshot() {
+      return structuredClone(requireReady().snapshot);
+    },
+    getState() {
+      return structuredClone(requireReady().snapshot);
+    },
+    getSchema,
+    getConfig,
+    listActions,
+    getAction(id) {
+      const { actions: records } = requireReady();
+      return Object.hasOwn(records, id) ? structuredClone(records[id]) : null;
+    },
+    getReceipt(id) {
+      const { actions: records } = requireReady();
+      return Object.hasOwn(records, id) ? structuredClone(records[id]) : null;
+    },
+    getCapabilities() {
+      requireReady();
+      return actions.capabilities();
+    },
+    getNsfwActionCategories() {
+      return actions.getNsfwCategories();
+    },
+    getNotifications() {
+      return structuredClone(requireReady().notifications);
+    },
+    ackNotification,
+    confirmNotificationInserted,
+    getStateHistory,
+    getNotificationHistory,
+    bindSession,
+    unbindSession,
+    getHealth(port = null) {
+      requireReady();
+      return simulation.health(port);
+    },
+    isDormant() {
+      return simulation.isDormant(requireReady());
+    },
+    isFatal() {
+      return simulation.isFatal();
+    },
+    getNsfw() {
+      return activeNsfw(store.current);
+    },
+    getNsfwSexual() {
+      return activeNsfwSexual(store.current);
+    },
+    getNsfwLactation() {
+      return activeNsfwLactation(store.current);
+    },
+    getBoundSessionId() {
+      return store.current?.boundSessionId ?? null;
+    },
+    getStatePath() {
+      return destination;
+    },
+  };
+  genuineRuntimes.add(runtime);
+  registerStateOwnerGateway(runtime, owner);
+  return runtime;
+}
+
+/**
+ * 显式创建共享适配器：提交/读取/绑定/通知确认全部委托 runtime，
+ * subscribe 登记自己的监听器，close 幂等且只摘除自己登记的订阅——
+ * 生命周期始终由 runtime 的 owner 管理，close 后数据面仍可读取。
+ */
+export function createBodyAdapter(runtime) {
+  if (!genuineRuntimes.has(runtime)) {
+    throw new TypeError('createBodyAdapter expects a runtime created by startBodyRuntime');
+  }
+  const unsubscribers = new Set();
+  let closed = false;
+  return {
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const unsubscribe of [...unsubscribers]) unsubscribe();
+      unsubscribers.clear();
+    },
+    subscribe(listener) {
+      if (closed) throw new Error('Body adapter is closed');
+      const unsubscribe = runtime.subscribe(listener);
+      let active = true;
+      const wrapped = () => {
+        if (!active) return;
+        active = false;
+        unsubscribers.delete(wrapped);
+        unsubscribe();
+      };
+      unsubscribers.add(wrapped);
+      return wrapped;
+    },
+    tick: () => runtime.tick(),
+    submitAction: (payload) => runtime.submitAction(payload),
+    recordSexualCue: (input) => runtime.recordSexualCue(input),
+    submitTranslatedActions: (payloads, requestDigest) => runtime.submitTranslatedActions(payloads, requestDigest),
+    getTranslatedAction: (primaryId, requestDigest) => runtime.getTranslatedAction(primaryId, requestDigest),
+    getSnapshot: () => runtime.getSnapshot(),
+    getState: () => runtime.getState(),
+    getSessionView: (sessionId) => runtime.getSessionView(sessionId),
+    getReceipt: (id) => runtime.getReceipt(id),
+    getAction: (id) => runtime.getAction(id),
+    getSchema: () => runtime.getSchema(),
+    getConfig: () => runtime.getConfig(),
+    getCapabilities: () => runtime.getCapabilities(),
+    getNsfwActionCategories: () => runtime.getNsfwActionCategories(),
+    listActions: (options) => runtime.listActions(options),
+    getNotifications: () => runtime.getNotifications(),
+    ackNotification: (id, meta) => runtime.ackNotification(id, meta),
+    confirmNotificationInserted: (payload) => runtime.confirmNotificationInserted(payload),
+    getStateHistory: (options) => runtime.getStateHistory(options),
+    getNotificationHistory: (options) => runtime.getNotificationHistory(options),
+    bindSession: (sessionId) => runtime.bindSession(sessionId),
+    unbindSession: (sessionId) => runtime.unbindSession(sessionId),
+    getHealth: (port) => runtime.getHealth(port),
+    isDormant: () => runtime.isDormant(),
+    isFatal: () => runtime.isFatal(),
+    getBoundSessionId: () => runtime.getBoundSessionId(),
+    getStatePath: () => runtime.getStatePath(),
+    getNsfw: () => runtime.getNsfw(),
+    getNsfwSexual: () => runtime.getNsfwSexual(),
+    getNsfwLactation: () => runtime.getNsfwLactation(),
+  };
+}

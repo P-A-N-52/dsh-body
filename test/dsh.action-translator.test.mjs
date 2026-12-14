@@ -104,8 +104,9 @@ async function startBodyEnv(t, {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-translator-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify(checkpoint({ wallTimeMs: 0, simulatedSeconds: 0 })));
+  const errorLogs = [];
   t.mock.method(console, 'log', () => {});
-  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'error', (...args) => errorLogs.push(args.map(String).join(' ')));
 
   const gateway = startGateway({
     manifestPath,
@@ -126,7 +127,7 @@ async function startBodyEnv(t, {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  return { dir, statePath, gateway, tools, registeredTools };
+  return { dir, statePath, gateway, tools, registeredTools, errorLogs };
 }
 
 test('a translated bundle reuses every receipt across restart and rejects a changed request', async (t) => {
@@ -371,6 +372,255 @@ test('a single eat/drink reclassification preserves explicit fatG and records it
     assert.equal(stomach.explicitFatIntakeG, input.fatG);
     assert.equal(stomach.estimatedFatIntakeG, null);
   }
+});
+
+test('single eat/drink reclassification keeps compatible explicit values, including zero, before target validation', async (t) => {
+  const replies = [
+    [{ type: 'drink', volumeMl: 140, energyKcal: 120, carbohydrateG: 18, fatG: 9, durationMin: 3 }],
+    [{ type: 'eat', volumeMl: 160, energyKcal: 200, carbohydrateG: 25, fatG: 9, mealKind: 'solid', durationMin: 2 }],
+    [
+      { type: 'drink', volumeMl: 140, energyKcal: 120, carbohydrateG: 18, fatG: 9, durationMin: 3 },
+      { type: 'eat', volumeMl: 110, energyKcal: 90, carbohydrateG: 15, fatG: 2, mealKind: 'solid', durationMin: 2 },
+    ],
+  ];
+  let calls = 0;
+  const llm = { stream: () => toolCallStream({ actions: replies[calls++] }) };
+  const { tools, statePath } = await startBodyEnv(t, { llm });
+  const queuedAction = (id) => JSON.parse(readFileSync(statePath, 'utf8')).actions[id].action;
+  const intakeValues = ({ volumeMl, energyKcal, carbohydrateG, fatG, durationMin }) =>
+    [volumeMl, energyKcal, carbohydrateG, fatG, durationMin];
+
+  const eatToDrink = await tools.body_act.execute({
+    type: 'eat',
+    description: '喝了一杯营养标签齐全的奶昔',
+    volumeMl: 250,
+    energyKcal: 170,
+    carbohydrateG: 30,
+    fatG: 4,
+    durationMin: 6,
+  }, makeAgentExec({ callId: 'reclass-eat-drink' }));
+  assert.equal(eatToDrink.statusCode, 202);
+  assert.equal(eatToDrink.receipt.type, 'drink');
+  const drinkAction = queuedAction(eatToDrink.receipt.id);
+  assert.deepEqual(intakeValues(drinkAction), [250, 170, 30, 4, 6]);
+  assert.equal(Object.hasOwn(drinkAction, 'fatGSource'), false);
+  assert.equal(drinkAction.recordedNutrition.source, 'llm');
+  assert.equal(drinkAction.recordedNutrition.fields.foodVolumeMl.status, 'known');
+  for (const key of ['energyKcal', 'carbohydrateG', 'fatG']) {
+    assert.equal(drinkAction.recordedNutrition.fields[key].status, 'known');
+  }
+
+  const drinkToEat = await tools.body_act.execute({
+    type: 'drink',
+    description: '吃了一块无脂蛋糕',
+    energyKcal: 170,
+    carbohydrateG: 30,
+    fatG: 0,
+    durationMin: 6,
+  }, makeAgentExec({ callId: 'reclass-drink-eat' }));
+  assert.equal(drinkToEat.statusCode, 202);
+  assert.equal(drinkToEat.receipt.type, 'eat');
+  const eatAction = queuedAction(drinkToEat.receipt.id);
+  assert.deepEqual(intakeValues(eatAction), [160, 170, 30, 0, 6]);
+  assert.equal(eatAction.mealKind, 'solid');
+  assert.equal(Object.hasOwn(eatAction, 'fatGSource'), false);
+  assert.equal(eatAction.recordedNutrition.fields.foodVolumeMl.status, 'estimated');
+  assert.equal(eatAction.recordedNutrition.fields.fatG.value, 0);
+  assert.equal(eatAction.recordedNutrition.fields.fatG.status, 'known');
+
+  const split = await tools.body_act.execute({
+    type: 'eat',
+    description: '吃了点心还喝了饮品',
+    volumeMl: 250,
+    energyKcal: 170,
+    carbohydrateG: 30,
+    fatG: 4,
+    durationMin: 6,
+  }, makeAgentExec({ callId: 'reclass-split' }));
+  assert.equal(split.statusCode, 202);
+  assert.deepEqual(split.receipt.receipts.map(({ type }) => type), ['drink', 'eat']);
+  assert.deepEqual(intakeValues(queuedAction(split.receipt.receipts[1].id)), [250, 170, 30, 4, 6]);
+  assert.deepEqual(intakeValues(queuedAction(split.receipt.receipts[0].id)), [140, 120, 18, 9, 3]);
+  assert.equal(calls, 3);
+});
+
+test('split intake explicit constraints require exactly one requested-type action without fatG', async (t) => {
+  const replies = [
+    [
+      { type: 'drink', volumeMl: 120, energyKcal: 80, durationMin: 5 },
+      { type: 'drink', volumeMl: 80, energyKcal: 40, durationMin: 4 },
+    ],
+    [
+      { type: 'drink', volumeMl: 130, energyKcal: 90, durationMin: 6 },
+      { type: 'drink', volumeMl: 70, energyKcal: 30, durationMin: 3 },
+    ],
+    [
+      { type: 'eat', volumeMl: 90, energyKcal: 120, mealKind: 'solid', durationMin: 3 },
+      { type: 'eat', volumeMl: 80, energyKcal: 100, mealKind: 'mixed', durationMin: 2 },
+    ],
+    [
+      { type: 'drink', volumeMl: 100, energyKcal: 50, durationMin: 5 },
+      { type: 'eat', volumeMl: 120, energyKcal: 180, mealKind: 'solid', durationMin: 4 },
+    ],
+  ];
+  const prompts = [];
+  const llm = {
+    stream(options) {
+      prompts.push(options.messages[0].content[0].text);
+      return toolCallStream({ actions: replies[prompts.length - 1] });
+    },
+  };
+  const { tools, statePath } = await startBodyEnv(t, { llm });
+  const pending = () => JSON.parse(readFileSync(statePath, 'utf8')).pendingActionIds;
+
+  const rejected = await tools.body_act.execute({
+    type: 'eat',
+    description: '吃了一份无法识别的点心',
+    energyKcal: 0,
+  }, makeAgentExec({ callId: 'split-zero-kcal' }));
+  assert.equal(rejected.statusCode, 502);
+  assert.match(rejected.receipt.error, /energyKcal/);
+  assert.match(rejected.receipt.error, /exactly one eat/);
+  assert.deepEqual(pending(), []);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /energyKcal/);
+
+  const recovered = await tools.body_act.execute({
+    type: 'eat',
+    description: '吃了一份虚构的测试餐',
+    durationMin: 2,
+  }, makeAgentExec({ callId: 'split-duration' }));
+  assert.equal(recovered.statusCode, 202);
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[3], /durationMin/);
+  const queued = JSON.parse(readFileSync(statePath, 'utf8'));
+  const [drinkReceipt, eatReceipt] = recovered.receipt.receipts;
+  assert.deepEqual(queued.pendingActionIds, [drinkReceipt.id, eatReceipt.id]);
+  assert.equal(queued.actions[drinkReceipt.id].action.durationMin, 5);
+  assert.equal(queued.actions[eatReceipt.id].action.durationMin, 2);
+  assert.equal(queued.actions[eatReceipt.id].action.volumeMl, 120);
+});
+
+test('explicit mealKind conflicting with a translated drink retries and rejects without enqueue', async (t) => {
+  const prompts = [];
+  const llm = {
+    stream(options) {
+      prompts.push(options.messages[0].content[0].text);
+      return toolCallStream({ actions: [{ type: 'drink', volumeMl: 120, energyKcal: 130, durationMin: 2 }] });
+    },
+  };
+  const { tools, statePath } = await startBodyEnv(t, { llm });
+  const result = await tools.body_act.execute({
+    type: 'eat',
+    description: '喝了一杯饮料',
+    energyKcal: 170,
+    carbohydrateG: 30,
+    mealKind: 'solid',
+    durationMin: 6,
+  }, makeAgentExec({ callId: 'meal-kind-conflict' }));
+  assert.equal(result.statusCode, 502);
+  assert.match(result.receipt.error, /mealKind/);
+  assert.match(result.receipt.error, /drink/);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /mealKind/);
+  assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')).pendingActionIds, []);
+});
+
+test('requested drink with explicit mealKind retries an ambiguous split to one compatible eat', async (t) => {
+  const prompts = [];
+  let calls = 0;
+  const llm = {
+    stream(options) {
+      prompts.push(options.messages[0].content[0].text);
+      calls += 1;
+      if (calls === 1) {
+        return toolCallStream({
+          actions: [
+            { type: 'eat', volumeMl: 90, energyKcal: 100, mealKind: 'solid', durationMin: 3 },
+            { type: 'eat', volumeMl: 80, energyKcal: 90, mealKind: 'mixed', durationMin: 2 },
+          ],
+        });
+      }
+      return toolCallStream({
+        actions: [
+          { type: 'eat', volumeMl: 160, energyKcal: 200, carbohydrateG: 25, fatG: 9, mealKind: 'solid', durationMin: 2 },
+        ],
+      });
+    },
+  };
+  const { tools, statePath } = await startBodyEnv(t, { llm });
+  const result = await tools.body_act.execute({
+    type: 'drink',
+    description: '吃了一块蛋糕，还喝了一点东西',
+    energyKcal: 170,
+    carbohydrateG: 30,
+    fatG: 4,
+    mealKind: 'solid',
+    durationMin: 6,
+  }, makeAgentExec({ callId: 'meal-kind-drink-split' }));
+  assert.equal(result.statusCode, 202);
+  assert.equal(result.receipt.type, 'eat');
+  assert.equal(calls, 2);
+  assert.match(prompts[1], /mealKind/);
+  assert.match(prompts[1], /one eat/);
+  assert.doesNotMatch(prompts[1], /one drink/);
+
+  const queued = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.deepEqual(queued.pendingActionIds, [result.receipt.id]);
+  assert.deepEqual(Object.keys(queued.actions), [result.receipt.id]);
+  const action = queued.actions[result.receipt.id].action;
+  assert.deepEqual(
+    [action.volumeMl, action.energyKcal, action.carbohydrateG, action.fatG, action.durationMin],
+    [160, 170, 30, 4, 6],
+  );
+  assert.equal(action.mealKind, 'solid');
+  assert.equal(Object.hasOwn(action, 'fatGSource'), false);
+  assert.equal(action.recordedNutrition.fields.fatG.value, 4);
+  assert.equal(action.recordedNutrition.fields.fatG.status, 'known');
+});
+
+test('body_act returns the committed receipt when translation history is unwritable on both paths', async (t) => {
+  let llmCalls = 0;
+  const llm = {
+    stream() {
+      llmCalls += 1;
+      return toolCallStream({ actions: [{ type: 'drink', volumeMl: 150, energyKcal: 60 }] });
+    },
+  };
+  const { dir, statePath, gateway, tools, errorLogs } = await startBodyEnv(t, { llm });
+  const historyPath = join(dir, 'logs', 'by-state', 'body-state.json', 'action-translations.json');
+  mkdirSync(historyPath, { recursive: true });
+
+  const directArgs = { type: 'drink', description: '喝了一小杯水', volumeMl: 100 };
+  const directExec = makeAgentExec({ callId: 'history-direct' });
+  const direct = await tools.body_act.execute(directArgs, directExec);
+  assert.equal(direct.statusCode, 202);
+  const directRetry = await tools.body_act.execute(directArgs, directExec);
+  assert.equal(directRetry.statusCode, 200);
+  assert.equal(directRetry.receipt.id, direct.receipt.id);
+
+  const translatedArgs = { type: 'drink', description: '喝了一杯淡茶' };
+  const translatedExec = makeAgentExec({ callId: 'history-translated' });
+  const translated = await tools.body_act.execute(translatedArgs, translatedExec);
+  assert.equal(translated.statusCode, 202);
+  const translatedRetry = await tools.body_act.execute(translatedArgs, translatedExec);
+  assert.equal(translatedRetry.statusCode, 200);
+  assert.equal(translatedRetry.receipt.id, translated.receipt.id);
+  assert.equal(llmCalls, 1);
+
+  const queued = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.deepEqual(queued.pendingActionIds, [direct.receipt.id, translated.receipt.id]);
+  assert.deepEqual(Object.keys(queued.actions), [direct.receipt.id, translated.receipt.id]);
+  const histories = errorLogs.filter((line) => line.includes(direct.receipt.id) || line.includes(translated.receipt.id));
+  assert.equal(histories.length, 2, errorLogs.join('\n'));
+  assert.ok(histories.some((line) => line.includes(direct.receipt.id) && line.includes('EISDIR')));
+  assert.ok(histories.some((line) => line.includes(translated.receipt.id) && line.includes('EISDIR')));
+  assert.equal(histories.some((line) => line.includes('喝了一小杯水') || line.includes('喝了一杯淡茶')), false);
+
+  await gateway.tick();
+  assert.equal(gateway.getReceipt(direct.receipt.id).status, 'applied');
+  assert.equal(gateway.getReceipt(translated.receipt.id).status, 'applied');
+  assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')).pendingActionIds, []);
 });
 
 test('ambiguous multi-intake fatG translation retries without enqueuing; only a unique matching action can receive it', async (t) => {

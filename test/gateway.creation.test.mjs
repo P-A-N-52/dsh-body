@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { createBody } from '../gateway/creation.js';
+import { checkpoint } from '../test-support/harness.mjs';
 
 const parametersLibrary = new URL('../lib/parameters.js', import.meta.url).href;
+const waterCore = new URL('../organs/human-compartments/body-water/water-core.ts', import.meta.url).href;
+const rootManifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'body-modules.json');
+const waterParametersReference = 'organs/human-compartments/body-water/water.parameters.json';
 
 function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value));
@@ -19,6 +23,36 @@ function fixture(t) {
   const dir = mkdtempSync(join(base, 'creation.'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+function writeProbe(dir, name, source) {
+  writeFileSync(join(dir, name), source);
+}
+
+function writeWaterProbe(dir) {
+  writeProbe(dir, 'water-probe.mjs', `
+import ${JSON.stringify(waterCore)};
+export const id = 'waterProbe';
+export const initialState = { value: 1 };
+export const fields = { value: { mode: 'absolute', unit: '1' } };
+export function heartbeat() {}
+`);
+}
+
+function captureWarnings(t) {
+  const output = [];
+  t.mock.method(console, 'warn', (...args) => {
+    output.push(args.map(String).join(' '));
+  });
+  return output;
+}
+
+async function waitForWarning(output, pattern) {
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && !pattern.test(output.join('\n'))) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return output.join('\n');
 }
 
 test('creation reports missing optional scripts and detects parameter ID conflicts between distinct files', async (t) => {
@@ -230,6 +264,171 @@ export function heartbeat(io) { io.write({ value: value + 1 }); }
     clock += 60_000;
     assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
     assert.deepEqual(gateway.getState().parts, { feature: { value: 8 } });
+  } finally {
+    await gateway.stop();
+  }
+});
+
+test('creation rejects a non-positive effective bodyFluid.deficitScaleMl before writing the checkpoint', async (t) => {
+  const dir = fixture(t);
+  writeWaterProbe(dir);
+  for (const value of [0, -1]) {
+    const creationPath = join(dir, `create-${value}.json`);
+    const statePath = join(dir, `state-${value}.json`);
+    writeJson(creationPath, {
+      schemaVersion: 1,
+      scripts: ['./water-probe.mjs'],
+      parameters: { 'bodyFluid.deficitScaleMl': value },
+    });
+    await assert.rejects(createBody({ creationPath, statePath }), /bodyFluid\.deficitScaleMl/);
+    assert.equal(existsSync(statePath), false);
+  }
+});
+
+test('a positive bodyFluid.deficitScaleMl outside its advisory range creates the body', async (t) => {
+  const dir = fixture(t);
+  writeWaterProbe(dir);
+  const warnings = captureWarnings(t);
+  const creationPath = join(dir, 'body-create.json');
+  const statePath = join(dir, 'body-state.json');
+  writeJson(creationPath, {
+    schemaVersion: 1,
+    scripts: ['./water-probe.mjs'],
+    parameters: { 'bodyFluid.deficitScaleMl': 1 },
+  });
+  await createBody({ creationPath, statePath });
+  const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(saved.bodyDefinition.parameters['bodyFluid.deficitScaleMl'], 1);
+  assert.equal(
+    saved.bodyDefinition.parameterFiles[waterParametersReference]['bodyFluid.deficitScaleMl'],
+    500,
+    'the frozen parameter file keeps its authored value',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.doesNotMatch(
+    warnings.join('\n'),
+    /Parameter override\(s\) not found in imported heartbeat parameter files:[^\n]*bodyFluid\.deficitScaleMl\b/,
+  );
+});
+
+test('creation warns about parameter overrides no mounted parameter file consumes', async (t) => {
+  const dir = fixture(t);
+  const warnings = captureWarnings(t);
+  writeProbe(dir, 'tank.mjs', `
+export const id = 'tank';
+export const initialState = { value: 1 };
+export const fields = { value: { mode: 'absolute', unit: '1' } };
+export function heartbeat() {}
+`);
+  const unmountedCreation = join(dir, 'unmounted.json');
+  const unmountedState = join(dir, 'unmounted-state.json');
+  writeJson(unmountedCreation, {
+    schemaVersion: 1,
+    scripts: ['./tank.mjs'],
+    parameters: { 'liver.maxUptakeRateGPerMin': 0.3 },
+  });
+  await createBody({ creationPath: unmountedCreation, statePath: unmountedState });
+  const unmountedWarning = await waitForWarning(warnings, /liver\.maxUptakeRateGPerMin/);
+  assert.match(
+    unmountedWarning,
+    /Parameter override\(s\) not found in imported heartbeat parameter files: liver\.maxUptakeRateGPerMin/,
+  );
+  assert.match(unmountedWarning, /thermoregulation\.parameters\.json/);
+
+  writeWaterProbe(dir);
+  const wrongKeyCreation = join(dir, 'wrong-key.json');
+  const wrongKeyState = join(dir, 'wrong-key-state.json');
+  writeJson(wrongKeyCreation, {
+    schemaVersion: 1,
+    scripts: ['./water-probe.mjs'],
+    parameters: {
+      'bodyFluid.deficitScaleMl': 1,
+      'bodyFluid.deficitScaleML': 2,
+    },
+  });
+  await createBody({ creationPath: wrongKeyCreation, statePath: wrongKeyState });
+  const wrongKeyWarning = await waitForWarning(warnings, /bodyFluid\.deficitScaleML/);
+  const warningLine = wrongKeyWarning
+    .split('\n')
+    .find((line) => line.includes('bodyFluid.deficitScaleML'));
+  assert.ok(warningLine, 'the unused override warning must be emitted');
+  assert.match(warningLine, /bodyFluid\.deficitScaleML/);
+  assert.doesNotMatch(warningLine, /bodyFluid\.deficitScaleMl\b/);
+  assert.match(wrongKeyWarning, /water\.parameters\.json/);
+
+  writeProbe(dir, 'partial.mjs', `
+import { loadParameters, requireParameter } from ${JSON.stringify(parametersLibrary)};
+const parameters = loadParameters(new URL('./partial.parameters.json', import.meta.url));
+const used = requireParameter(parameters, 'partial.used');
+export const id = 'partial';
+export const initialState = { used };
+export const fields = { used: { mode: 'absolute', unit: '1' } };
+export function heartbeat() {}
+`);
+  writeJson(join(dir, 'partial.parameters.json'), {
+    schemaVersion: 1,
+    owner: 'partial',
+    parameters: [
+      { id: 'partial.used', value: 1, status: 'design' },
+      { id: 'partial.unread', value: 2, status: 'design' },
+    ],
+  });
+  const partialCreation = join(dir, 'partial.json');
+  const partialState = join(dir, 'partial-state.json');
+  writeJson(partialCreation, {
+    schemaVersion: 1,
+    scripts: ['./partial.mjs'],
+    parameters: { 'partial.used': 2, 'partial.unread': 3 },
+  });
+  await createBody({ creationPath: partialCreation, statePath: partialState });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.doesNotMatch(warnings.join('\n'), /partial\.unread/);
+});
+
+test('a non-positive bodyFluid.deficitScaleMl in a v2 checkpoint fails before commit', async (t) => {
+  const dir = fixture(t);
+  const statePath = join(dir, 'body-state.json');
+  const saved = JSON.stringify({
+    ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} }),
+    parameters: { 'bodyFluid.deficitScaleMl': 0 },
+  });
+  writeFileSync(statePath, saved);
+  const gateway = startGateway({
+    statePath,
+    manifestPath: rootManifestPath,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  });
+  try {
+    await assert.rejects(gateway.ready, /bodyFluid\.deficitScaleMl/);
+    assert.equal(readFileSync(statePath, 'utf8'), saved);
+  } finally {
+    await gateway.stop();
+  }
+});
+
+test('a frozen non-positive bodyFluid.deficitScaleMl in a v3 checkpoint fails restore', async (t) => {
+  const dir = fixture(t);
+  writeWaterProbe(dir);
+  const creationPath = join(dir, 'body-create.json');
+  const statePath = join(dir, 'body-state.json');
+  writeJson(creationPath, { schemaVersion: 1, scripts: ['./water-probe.mjs'] });
+  await createBody({ creationPath, statePath });
+  const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+  saved.bodyDefinition.parameterFiles[waterParametersReference]['bodyFluid.deficitScaleMl'] = 0;
+  const serialized = JSON.stringify(saved);
+  writeFileSync(statePath, serialized);
+  const gateway = startGateway({
+    statePath,
+    manifestPath: null,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  });
+  try {
+    await assert.rejects(gateway.ready, /bodyFluid\.deficitScaleMl/);
+    assert.equal(readFileSync(statePath, 'utf8'), serialized);
   } finally {
     await gateway.stop();
   }

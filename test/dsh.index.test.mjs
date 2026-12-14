@@ -542,8 +542,12 @@ test('apply injects sleep behavioral notice in systemPrompt.context and wakes bo
     systemPrompt: promptMock.service,
     withEvents: true,
   });
+  // 单清理钩子：t.after 按注册顺序（FIFO）执行，后注册的 speech harness 清理会排在
+  // 清目录之后，锁文件已删、SQLite COMMIT 必报 disk I/O；先全部 dispose 再清目录。
+  const extraDisposals = [];
   t.after(async () => {
     await disposeAll();
+    for (const dispose of extraDisposals) await dispose();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -608,9 +612,7 @@ test('apply injects sleep behavioral notice in systemPrompt.context and wakes bo
   }));
   const agentsSpeech = new Map([['session-speech-bound', { async inject() {}, async followup() {} }]]);
   const speechHarness = makeContext(home, agentsSpeech, { withEvents: true });
-  t.after(async () => {
-    await speechHarness.disposeAll();
-  });
+  extraDisposals.push(() => speechHarness.disposeAll());
   await apply(speechHarness.ctx, { manifestPath, statePath: statePathSpeech, port: 0 });
   speechHarness.emit('session/event', { id: 'session-speech-bound' }, {
     type: 'assistant/message',
@@ -631,6 +633,118 @@ test('apply injects sleep behavioral notice in systemPrompt.context and wakes bo
   assert.equal(savedSpeech.actions[savedSpeech.pendingActionIds[0]].type, 'wake_up');
   assert.equal(savedSpeech.actions[savedSpeech.pendingActionIds[0]].action.reason, 'speech');
   assert.ok(listeners.get('tools/pre-execute').size >= 1);
+});
+
+test('a fatal halt during startup catch-up silences feelings injection and wake guards while diagnostics stay available', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-index-fatal-'));
+  const home = join(dir, 'profile');
+  const modulesDir = join(dir, 'modules');
+  mkdirSync(modulesDir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+  // 该模块每轮对 absolute 字段发出 io.add，第一轮心跳即触发 FatalOperationError；
+  // 配合过去的 wallTimeMs 与 catchUpMinutes 预算，fatal 在启动补算中落地。
+  writeFileSync(join(modulesDir, 'sleep-fatal-stub.mjs'), `
+    export const id = 'sleep';
+    export const actionTypes = ['sleep', 'wake_up'];
+    export const initialState = { sleeping: false, sleepStage: 'awake', sleepInertiaMm: 0, wakeEvent: 'none' };
+    export const fields = {
+      sleeping: { unit: '1', mode: 'absolute' },
+      sleepStage: { unit: '1', mode: 'absolute' },
+      sleepInertiaMm: { unit: 'mm', mode: 'absolute' },
+      wakeEvent: { unit: '1', mode: 'absolute' },
+    };
+    export function heartbeat(io) {
+      const prev = io.read('sleep') ?? initialState;
+      io.write({ ...prev, sleeping: prev.sleeping === true });
+      io.add('sleep', 'sleeping', 1);
+    }
+  `);
+  const manifestPath = join(dir, 'body-modules.json');
+  writeFileSync(manifestPath, JSON.stringify({
+    startupScripts: [],
+    scripts: ['./modules/sleep-fatal-stub.mjs'],
+    catchUpMinutes: 5,
+    scriptTimeoutMs: 2000,
+  }));
+  const statePath = join(dir, 'state', 'body-state.json');
+  mkdirSync(join(dir, 'state'), { recursive: true });
+  writeFileSync(statePath, JSON.stringify({
+    ...checkpoint({
+      wallTimeMs: Date.now() - 10 * 60 * 1000,
+      simulatedSeconds: 0,
+      parts: {
+        sleep: { sleeping: true, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' },
+      },
+    }),
+    boundSessionId: 'session-fatal-bound',
+  }));
+
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'warn', () => {});
+
+  const promptMock = makeSystemPromptMock();
+  const agents = new Map([['session-fatal-bound', { async inject() {}, async followup() {} }]]);
+  const { ctx, registeredTools, emit, disposeAll } = makeContext(home, agents, {
+    systemPrompt: promptMock.service,
+    withEvents: true,
+  });
+  t.after(async () => {
+    await disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await apply(ctx, { manifestPath, statePath, port: 0 });
+
+  // fatal 已在启动补算中落地，诊断仍然可读。
+  const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(typeof saved.startup?.catchUpError, 'string');
+  assert.ok(saved.startup.catchUpError.length > 0);
+  const haltedState = await registeredTools.get('body_state').execute(
+    { focus: 'all' },
+    { agent: { session: { id: 'session-fatal-bound' } } },
+  );
+  assert.equal(haltedState.status, 'paused');
+  assert.ok(haltedState.summary.includes('停机'));
+
+  // 停机后宿主不得再注入实时体感，也不得再注入睡眠行为规则——
+  // 即使快照里 sleep.sleeping 仍是 true（身体已停表，状态不再有效）。
+  const feelingsContext = promptMock.contexts.get('dsh-body:feelings').text;
+  const fatalText = feelingsContext({ agent: { session: { id: 'session-fatal-bound' } } });
+  assert.equal(fatalText, '');
+
+  // 非豁免工具与发言事件都不再试图唤醒已停机的身体。
+  await Promise.all(emit('tools/pre-execute', {
+    name: 'send_group_message',
+    arguments: { text: 'hello' },
+    agent: { session: { id: 'session-fatal-bound' } },
+  }, async () => ({ kind: 'allow' })));
+  emit('session/event', { id: 'session-fatal-bound' }, {
+    type: 'assistant/message',
+    data: {
+      id: 'msg-fatal-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: '我在呢' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const after = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(after.pendingActionIds.length, 0);
+  assert.equal(Object.keys(after.actions).length, 0);
+
+  // fatal 下重新绑定（迁移/诊断路径）仍可用，但绑定响应不得再附实时体感。
+  await registeredTools.get('body_bind').execute(
+    { action: 'unbind' },
+    { agent: { session: { id: 'session-fatal-bound' } } },
+  );
+  const rebind = await registeredTools.get('body_bind').execute(
+    { action: 'bind' },
+    { agent: { session: { id: 'session-fatal-bound' } } },
+  );
+  assert.equal(rebind.ok, true);
+  assert.equal(rebind.feeling, undefined);
 });
 
 test('apply becomes ready during a pending notification delivery and records its later read receipt', async (t) => {

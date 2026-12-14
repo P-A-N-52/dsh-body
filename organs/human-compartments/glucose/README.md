@@ -40,14 +40,14 @@
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
 | `glucose-core.ts`（共享核心，不是入口） | — | — | — | — |
-| `glucose.ts`（正常入口，三汇） | `glucose` | `glucoseMassG`、`concentrationMgDl`、`concentrationBasis`、`disposedGlucoseG`、`excessMassG` | 自己的轮初状态；轮初 `kidneyGlucose.excretionRequestG`、`liver.storageRequestG`、`muscleGlucose.uptakeRequestG` | `glucose.parameters.json` |
+| `glucose.ts`（正常入口，三汇） | `glucose` | `glucoseMassG`、`concentrationMgDl`、`concentrationBasis`、`disposedGlucoseG`、`excessMassG` | 自己的轮初状态；轮初 `kidneyGlucose.excretionRequestG`、`liver.storageRequestG`、`liver.glycogenCapacityG`、`liver.glycogenG`、`liver.storageG`、`muscleGlucose.uptakeRequestG` | `glucose.parameters.json` |
 | `glucose.female.ts`（女性变体，四汇） | `glucose` | 同上 | 同上，另读轮初 `mammaryGlands.lactoseRequestG` | `glucose.parameters.json`（复用） |
 
 `glucoseMassG` 声明 `transferIn: ["smallIntestine.carbohydrateG", "liver.glycogenG", "kidneyGluconeogenesis.glucoseOutputG"]`；正常入口的 `transferOut` 为 `["kidneyGlucose.excretedGlucoseG", "liver.storageG", "muscleGlucose.uptakeG"]`，女性变体末位再加 `mammaryGlands.lactoseG`。出口目标与入口来源都必须声明。`liver.glycogenG → glucose.glucoseMassG` 的释放由 `liver` 发起，`kidneyGluconeogenesis.glucoseOutputG → glucose.glucoseMassG` 由肾糖异生部位发起，其余三笔（女性变体为四笔）由本隔室发起。Gateway 先应用 write，再把本轮 transfer 按 transfer 对键排序后逐笔应用（`gateway/operations.js:206`）；正常入口的三个出口等价于目标名顺序 `kidneyGlucose.excretedGlucoseG` → `liver.storageG` → `muscleGlucose.uptakeG`，女性变体的金额按“肾 → 肝 → 肌 → 乳腺”钳位，Gateway 的键排序只改变扣减顺序，不改变金额。同一清单不能同时加载 `glucose.ts` 与 `glucose.female.ts`。
 
 完整清单中加载 glucose 时必须同时加载小肠、`liver`、`kidneyGluconeogenesis` 与 `muscleGlucose`；`kidneyGlucose` 是可选汇，但完整清单会加载它。小肠的水与碳水 transfer 又要求胃水链入口、`colon`、`bodyFluid`、`bladder`、[`skin`](../../human-organs/skin/README.md) 与 [`lungs`](../../human-organs/lungs/README.md) 都在清单中（`bodyFluid.waterVolumeMl` 按肾→肺→汗的顺序向膀胱、肺与皮肤三个出口分配轮初水），同时 `muscleGlucose` 声明三个骨骼肌区域，因此根与男性清单完整硬 transfer 闭包为 15 部位：`hydration.ts`、`smallIntestine`、`colon`、`bodyFluid`、`bladder`、`glucose`、`liver`、`kidneyGlucose`、`kidneyGluconeogenesis`、`muscleGlucose`、`muscleHead`、`muscleTrunk`、`muscleLimbs`、`skin`、`lungs`；女性清单再加 `uterus` 与 `mammaryGlands`，为 17 部位。不能只取本隔室单独运行。[`physicalActivity`](../../human-organs/skeletal-muscle/README.md) 只是 `muscleGlucose`、`skin` 与 `lungs` 的普通轮初读取，不在闭包内。
 
-正常入口只读三个请求字段，女性变体另读第四个 `mammaryGlands.lactoseRequestG`；两者都不读 `pancreasEndocrine`，也不读肝容量或存量：残余清除与胰岛素信号无关，肝容量钳位由 `liver` 自己完成。`pancreasEndocrine` 是 `liver` 与 `muscleGlucose` 的软读取：缺失时两部位按归一化因子 `I = 1` 计算请求，加载后读取 `insulinPmolL` 并计算 `I = insulinPmolL / 60`；`glucagonRelative` 由 `liver` 与 `kidneyGluconeogenesis` 读取。`muscleGlucose` 与 `liver` 读轮初 `excessMassG` 和 `insulinPmolL`，写出本轮请求，本隔室下一轮结算；`mammaryGlands` 读轮初 `prolactinNgMl` 写 `lactoseRequestG`。已加载的请求部位在旧档补齐后仍缺字段、非数值、非有限或为负时抛错，不用 0 或参考值掩盖。缺 `liver` 或 `muscleGlucose` 部位时启动报错（transfer 配对不完整），不做“无请求”回退；`kidneyGlucose` 与 `mammaryGlands` 是可选汇，未加载时按 0。
+正常入口读三个请求字段，另读肝的 `glycogenCapacityG`、`glycogenG` 与 `storageG` 作为支付容量上限；女性变体另读第四个 `mammaryGlands.lactoseRequestG`。两者都不读 `pancreasEndocrine`：残余清除与胰岛素信号无关。肝请求容量仍由 `liver` 自己计算，`glucose` 只在实际支付时按轮初余额再钳一次。`pancreasEndocrine` 是 `liver` 与 `muscleGlucose` 的软读取：缺失时两部位按归一化因子 `I = 1` 计算请求，加载后读取 `insulinPmolL` 并计算 `I = insulinPmolL / 60`；`glucagonRelative` 由 `liver` 与 `kidneyGluconeogenesis` 读取。`muscleGlucose` 与 `liver` 读轮初 `excessMassG` 和 `insulinPmolL`，写出本轮请求，本隔室下一轮结算；`mammaryGlands` 读轮初 `prolactinNgMl` 写 `lactoseRequestG`。已加载的请求部位在旧档补齐后仍缺字段、非数值、非有限或为负时抛错，不用 0 或参考值掩盖。缺 `liver` 或 `muscleGlucose` 部位时启动报错（transfer 配对不完整），不做“无请求”回退；`kidneyGlucose` 与 `mammaryGlands` 是可选汇，未加载时按 0。
 
 ## 2. 字段与单位
 
@@ -63,9 +63,9 @@
 | `disposedGlucoseG` | `g` | 本轮 `glucose` 自身基础消耗与超基线残余清除之和（脑/红细胞等非器官组织的表观利用，按 `basalConsumptionGPerMin` 与 `residualDisposalHalfTimeMin` 计算）；不是累计量，不包含肾糖、肝储存或肌摄糖 |
 | `excessMassG` | `g` | `max(0, 轮初 glucoseMassG − baselineMassG)`，供各摄糖部位计算请求的只读信号；不是质量通量，不进入质量账，只有本隔室写 |
 
-`kidneyGlucose.excretedGlucoseG` 由 transfer 单独记录实际肾糖排泄，不并入 `disposedGlucoseG`。`muscleGlucose` 的四个字段不属于本隔室：`uptakeRequestG` 是本轮请求（不是实际通量），`uptakeG` 是 `glucoseMassG` 的 transfer 目标、接收实际支付的 `U_paid` 并在下一轮入账，`glycogenG` 是肌糖原存量，`glycogenConsumedG` 是每轮运动消耗通量。`liver` 的五个字段也不属于本隔室：`storageRequestG` 是本轮储存请求（不是实际通量），`storageG` 是 `glucoseMassG` 的 transfer 目标、接收实际支付的 `L_paid` 并在下一轮并入存量，`glycogenG` 是肝糖原存量，也是 `glucoseMassG.transferIn` 的来源，`glycogenCapacityG` 是容量字段（由 `liver` 自己用于钳制请求），`outputG` 是肝本轮实际释放记录、不进质量账。`kidneyGluconeogenesis.glucoseOutputG` 是 `glucoseMassG` 的另一 transfer 来源，记录本轮肾糖异生产糖并在结算时全部转入血糖；它是通量，不是请求或累计量。`mammaryGlands.lactoseG` 是女性变体的 `glucoseMassG` transfer 目标，接收实际支付的 `G_paid`；`lactoseRequestG` 是请求字段，不进入质量账。请求字段不进入质量账；只有实际到账的 `uptakeG`、`storageG`、`excretedGlucoseG` 与（女性变体）`mammaryGlands.lactoseG` 才代表质量转移。
+`kidneyGlucose.excretedGlucoseG` 由 transfer 单独记录实际肾糖排泄，不并入 `disposedGlucoseG`。`muscleGlucose` 的四个字段不属于本隔室：`uptakeRequestG` 是本轮请求（不是实际通量），`uptakeG` 是 `glucoseMassG` 的 transfer 目标、接收实际支付的 `U_paid` 并在下一轮入账，`glycogenG` 是肌糖原存量，`glycogenConsumedG` 是每轮运动消耗通量。`liver` 的五个字段也不属于本隔室：`storageRequestG` 是本轮储存请求（不是实际通量），`storageG` 是 `glucoseMassG` 的 transfer 目标、接收实际支付的 `L_paid` 并在下一轮并入存量，`glycogenG` 是肝糖原存量、也是 `glucoseMassG.transferIn` 的来源，`glycogenCapacityG` 是容量字段（`liver` 用于钳制请求，`glucose` 用于钳制实际支付），`outputG` 是肝本轮实际释放记录、不进质量账。`kidneyGluconeogenesis.glucoseOutputG` 是 `glucoseMassG` 的另一 transfer 来源，记录本轮肾糖异生产糖并在结算时全部转入血糖；它是通量，不是请求或累计量。`mammaryGlands.lactoseG` 是女性变体的 `glucoseMassG` transfer 目标，接收实际支付的 `G_paid`；`lactoseRequestG` 是请求字段，不进入质量账。请求字段不进入质量账；只有实际到账的 `uptakeG`、`storageG`、`excretedGlucoseG` 与（女性变体）`mammaryGlands.lactoseG` 才代表质量转移。
 
-当前消费者：`pancreasEndocrine`、`kidneyGlucose`、`liver`、`kidneyGluconeogenesis` 与 `interoception`（软读计算低血糖不适 `hypoglycemiaMm`）读取 `concentrationMgDl`；`liver` 与 `muscleGlucose` 读取 `excessMassG`；正常入口读取三个请求字段与肾糖请求，女性变体另读 `mammaryGlands.lactoseRequestG`。本隔室不写其他部位的字段。`hypoglycemiaMm` 现已接入纯定性 `body_state` 与 `brainNotify`（≥ 85 mm 触发高危紧急 `wake`），但不会自动触发进食或补糖动作；原始数值由 `GET /state` / `gateway.getState()` 返回。
+当前消费者：`pancreasEndocrine`、`kidneyGlucose`、`liver`、`kidneyGluconeogenesis` 与 `interoception`（软读计算低血糖不适 `hypoglycemiaMm`）读取 `concentrationMgDl`；`liver` 与 `muscleGlucose` 读取 `excessMassG`；正常入口读取三个请求字段、肾糖请求与肝三个 balance 字段，女性变体另读 `mammaryGlands.lactoseRequestG`。本隔室不写其他部位的字段。`hypoglycemiaMm` 现已接入纯定性 `body_state` 与 `brainNotify`（≥ 85 mm 触发高危紧急 `wake`），但不会自动触发进食或补糖动作；原始数值由 `GET /state` / `gateway.getState()` 返回。
 
 ## 3. 边界、参数与结算方程
 
@@ -93,7 +93,8 @@ M_after = M − D
 R = 轮初 kidneyGlucose.excretionRequestG（未加载按 0）
 X = min(max(0, R), M_after)                              （肾糖）
 L_req = 轮初 liver.storageRequestG
-L_paid = min(max(0, L_req), M_after − X)                 （肝摄糖）
+L_cap = max(0, 轮初 liver.glycogenCapacityG − liver.glycogenG − liver.storageG)
+L_paid = min(max(0, L_req), L_cap, M_after − X)          （肝摄糖）
 U_req = 轮初 muscleGlucose.uptakeRequestG
 U_paid = min(max(0, U_req), M_after − X − L_paid)        （肌摄糖）
 [女性变体] G_req = 轮初 mammaryGlands.lactoseRequestG（未加载按 0）
@@ -109,7 +110,7 @@ transfer（write 后逐笔结算）：
   kidneyGluconeogenesis.glucoseOutputG → glucose.glucoseMassG: output（由 kidneyGluconeogenesis 发起）
 ```
 
-结算顺序“肾 → 肝 → 肌 → [乳腺]”是 `policy`。正常入口与 Gateway 的 transfer 对键排序一致；女性变体的金额按 `G_paid` 最后钳位，Gateway 的键排序只改变扣减顺序，不改变金额。每个请求都由对应部位在上一轮按自身输入计算：肌肉请求受最大速率、半饱和、胰岛素敏感度与运动摄糖约束，肝请求先按同一胰岛素依赖形式计算、再由 `liver` 自己钳到剩余容量，乳腺请求由 `mammaryGlands` 按轮初催乳素与乳汁水请求计算。`glucose` 不重新计算组织请求，也不读取肝容量；余额不足时按上述顺序依次钳位，后结算者拿到较少或 0，不会产生负质量。
+结算顺序“肾 → 肝 → 肌 → [乳腺]”是 `policy`。正常入口与 Gateway 的 transfer 对键排序一致；女性变体的金额按 `G_paid` 最后钳位，Gateway 的键排序只改变扣减顺序，不改变金额。每个请求都由对应部位在上一轮按自身输入计算：肌肉请求受最大速率、半饱和、胰岛素敏感度与运动摄糖约束，肝请求先按同一胰岛素依赖形式计算、再由 `liver` 自己钳到请求容量；`glucose` 结算时再按**轮初** `glycogenCapacityG − glycogenG − storageG` 限制实际支付，防止旧档或旧版本留下的超大未决请求把肝灌过容量。乳腺请求由 `mammaryGlands` 按轮初催乳素与乳汁水请求计算。`glucose` 不重新计算组织请求；余额不足或肝容量不足时按上述顺序依次钳位，后结算者拿到较少或 0，不会产生负质量。肝支付被容量上限压低后，未付克数仍留在血糖池，后续肌肉汇可继续使用，不丢弃。正常肝同时暴露三个 balance 字段；三者全部缺失时按“无容量上限的最小汇”兼容旧自定义清单，部分缺失或非有限/负值会抛错，不静默当作无限或 0。上限只用轮初存量，不预扣本轮 `liver.outputG` 的释放猜测。
 
 `D` 只表示本隔室自身基础利用与残余清除之和，始终 `0 ≤ D ≤ M`；它不是组织摄糖总量，也不随胰岛素信号变化。空腹基线（90 mg/dL）时 `basalDisposed = 0.12 × dtMin`，与肝基础释放（`0.096 g/min`）和肾糖异生基础输出（`0.024 g/min`）合计 `0.120 g/min` 精确平衡，使空腹血糖稳态维持在约 90 mg/dL；低于 50 mg/dL 时基础消耗按 `C / 50` 线性软化以防止池质量变负。`X`、`L_paid`、`U_paid`、`G_paid` 都是实际支付量，各自被轮初请求和可用余额钳制。write 的 `W = M_after` 是只扣自身清除后的转移前质量，不含各笔支付；Gateway 在 write 之后才按 transfer 逐笔扣减，因此提交后的池质量（同轮肝/肾产出之前）为 `W − X − L_paid − U_paid − G_paid = M_after − X − L_paid − U_paid − G_paid`。
 
@@ -117,7 +118,7 @@ transfer（write 后逐笔结算）：
 
 `excessMassG` 只由本隔室写出，其他部位只读不写；它按轮初质量每轮重算，不是累计量。旧档缺该字段时由轮初质量现算。`residualDisposalHalfTimeMin` 与基线质量共同决定残余清除下限：低于基线时 `E = 0`、`D = 0`，本隔室不产生超基线清除，是否回升取决于 `liver` 的真实释放与 `kidneyGluconeogenesis` 的速率受限产糖。
 
-轨迹是涌现的：总清除量由各组织请求与自身残余清除共同决定，**不再承诺与旧的中央分配模型逐位一致**。肝满时 `liver` 自己把 `storageRequestG` 钳到 0，未接收部分自然留在血糖池，血糖下降相应变慢；总清除量不再由单一总量给出。
+轨迹是涌现的：总清除量由各组织请求与自身残余清除共同决定，**不再承诺与旧的中央分配模型逐位一致**。肝满时 `liver` 自己把 `storageRequestG` 钳到 0，`glucose` 支付时也按轮初余额钳到 0；未接收部分自然留在血糖池，血糖下降相应变慢；总清除量不再由单一总量给出。旧档遗留的超大未决请求同样在支付时被余额钳住，肝存量不会被推过容量；未付部分不转移、不丢弃。
 
 ## 4. 时序、异常与旧档
 
@@ -182,7 +183,7 @@ Dalla Man 2007 的 p.1741 §III.A / 式 (1) 定义可及池和 `V_G`，p.1743 Ta
 ## 7. 未建模与未验证
 
 - 不建胰岛素/胰高血糖素的绝对浓度、分泌率、C-peptide、两室动力学、受体或酶促糖原动力学、肝糖异生、脂肪组织、静息糖原周转或慢速组织隔室；`pancreasEndocrine` 只提供两个无量纲相对信号。脂肪组织按同一接口接入是后续项，当前不建模。
-- 各部位自主摄糖：`muscleGlucose` 按最大速率、半饱和与胰岛素敏感度写请求，实际到账经 transfer 进入 `uptakeG`，下一轮入账 `glycogenG`，运动时消耗；`liver` 按同一形式写储存请求并自行钳到 `glycogenCapacityG` 剩余容量，低血糖/胰高血糖素升高时自行释放。总清除轨迹由这些响应与 `glucose` 自身残余清除共同涌现，不由单一清除半时决定。
+- 各部位自主摄糖：`muscleGlucose` 按最大速率、半饱和与胰岛素敏感度写请求，实际到账经 transfer 进入 `uptakeG`，下一轮入账 `glycogenG`，运动时消耗；`liver` 按同一形式写储存请求并自行钳到 `glycogenCapacityG` 剩余容量，`glucose` 支付时再按轮初存量余额钳住实际到账，低血糖/胰高血糖素升高时由 `liver` 自行释放。总清除轨迹由这些响应与 `glucose` 自身残余清除共同涌现，不由单一清除半时决定。
 - 不建脂肪组织、肾糖异生的底物池（乳酸/氨基酸/甘油）、乳酸/Cori 循环、运动类型、MET、能量消耗或运动对胰岛素敏感度的调节；肾糖只作为终端质量汇接入，不建尿糖浓度、尿量、尿渗透压、SGLT、渗透性利尿或 GFR mL/min。
 - 不建乳汁乳糖合成路径、乳糖浓度、乳汁脂肪/蛋白/免疫成分、乳腺解剖、婴儿吸吮或哺乳行为；女性变体只把 `mammaryGlands.lactoseRequestG` 当葡萄糖当量请求，实际不足时按出口顺序钳位。乳腺与乳糖的证据边界归 [`mammaryGlands` README](../../human-organs/mammary-glands/README.md)。
 - 不区分葡萄糖以外的可消化碳水来源，不建消化酶、纤维、脂肪或蛋白质。

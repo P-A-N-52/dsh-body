@@ -8,14 +8,17 @@ import { FLUID_INJECTION_ACTION } from '../lib/fluid-injection.js';
 import {
   getBodyProfile,
   getCapturedParameterFiles,
+  getMountedParameterFiles,
   getProfileBodyFatPercent,
   getProfileLactating,
   getThermalProfile,
   getTimezoneOffsetMin,
+  getOverridesMissingFromParameterFiles,
   setWorkerParameterConfig,
 } from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
 import { createFieldRegistry } from './operations.js';
+import { normalizeReads } from './reads.js';
 import { normalizeNsfwActionCategories } from './actions.js';
 
 // 当本包被宿主安装/打包在含 node_modules 的路径下时，Node 原生类型擦除默认拒绝加载
@@ -63,7 +66,7 @@ function freezeJson(value) {
 }
 
 function describe({
-  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, display, nsfwActionCategories, sexualCuePhrases,
+  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, reads, display, nsfwActionCategories, sexualCuePhrases,
 }) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
@@ -114,6 +117,7 @@ function describe({
     displayCopy = structuredClone(display);
     assertJsonValue(displayCopy, 'display');
   }
+  const readsCopy = normalizeReads(reads, id);
   if (sexualCuePhrases !== undefined && (!Array.isArray(sexualCuePhrases)
     || sexualCuePhrases.some((phrase) => typeof phrase !== 'string' || !phrase.trim()))) {
     throw new Error('sexualCuePhrases must be an array of nonempty strings');
@@ -124,6 +128,7 @@ function describe({
     resetOnStart,
     actionTypes,
     fields: fieldsCopy,
+    ...(readsCopy === undefined ? {} : { reads: readsCopy }),
     ...(displayCopy === undefined ? {} : { display: displayCopy }),
     ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
     ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
@@ -149,8 +154,18 @@ async function runScript(operation, url, run) {
     return await run();
   } catch (error) {
     const cause = error instanceof Error ? error : new Error(String(error));
-    throw new Error(`${label} failed`, { cause });
+    throw new Error(`${label} failed: ${cause.message}`, { cause });
   }
+}
+
+function warnOverridesMissingFromParameterFiles() {
+  const missing = getOverridesMissingFromParameterFiles();
+  if (missing.length === 0) return;
+  const mounted = getMountedParameterFiles();
+  parentPort.postMessage({
+    diagnostic: `Parameter override(s) not found in imported heartbeat parameter files: ${missing.join(', ')}. `
+      + `Mounted parameter files: ${mounted.join(', ') || '(none)'}.`,
+  });
 }
 
 async function describeModules() {
@@ -164,9 +179,22 @@ async function describeModules() {
       modules.set(description.id, { url, heartbeat, step, functions, inject, description, createInitialState });
     });
   }
+  warnOverridesMissingFromParameterFiles();
 
   const loaded = [...modules.values()].map(({ url, description }) => ({ ...description, url }));
-  const registry = createFieldRegistry(loaded);
+  // The declared io functions are checked against the interface actually
+  // exposed to each module: read/readPublished/getThermalProfile are common,
+  // legacy modules also get call, and injected modules get their aliases.
+  const ioFunctions = new Map([...modules.values()].map(({ description, inject }) => [
+    description.id,
+    new Set([
+      'read',
+      'readPublished',
+      'getThermalProfile',
+      ...(inject === null ? ['call'] : inject.map(([alias]) => alias)),
+    ]),
+  ]));
+  const registry = createFieldRegistry(loaded, { ioFunctions });
   const injectionHandlers = loaded.filter(({ actionTypes }) => actionTypes.includes(FLUID_INJECTION_ACTION));
   if (injectionHandlers.length > 0) {
     const water = registry.get('bodyFluid')?.get('waterVolumeMl');

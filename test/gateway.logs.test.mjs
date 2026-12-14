@@ -11,6 +11,16 @@ function makeTempDir() {
   return mkdtempSync(join(tmpdir(), 'dsh-body-logs-'));
 }
 
+function makeGatewayFixture(t) {
+  const dir = makeTempDir();
+  const started = [];
+  t.after(async () => {
+    for (const instance of started) await instance.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, started };
+}
+
 function tickerModuleSource() {
   return `
 export const id = 'ticker';
@@ -46,7 +56,8 @@ export function heartbeat(io) {
 
 test('history failures preserve committed rounds and ACKs, and recovered receipts are retryable', async (t) => {
   const dir = makeTempDir();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // t.after 按注册顺序（FIFO）执行：launch 的 stop 钩子先注册，清目录钩子必须在其后注册，
+  // 否则先删目录再释放 owner 锁，SQLite COMMIT 报 disk I/O。
   const statePath = join(dir, 'body-state.json');
   const logDir = resolveBodyLogDir(statePath);
   const stateLog = join(logDir, 'state-history.jsonl');
@@ -58,6 +69,7 @@ test('history failures preserve committed rounds and ACKs, and recovered receipt
     dir, statePath, modules: { 'ticker.mjs': tickerModuleSource() },
     gatewayOptions: { now: () => clock, heartbeatIntervalMs: 60_000 },
   });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const tick = () => { clock += 60_000; return gateway.tick(); };
   assert.equal(gateway.getHealth().status, 'ok');
   assert.match(gateway.getHealth().history.state.message, /EISDIR/u);
@@ -94,8 +106,7 @@ test('history failures preserve committed rounds and ACKs, and recovered receipt
 });
 
 test('logs/ records state deltas and notification lifecycle and rolls at configured bounds', async (t) => {
-  const dir = makeTempDir();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dir, started } = makeGatewayFixture(t);
   writeFileSync(join(dir, 'ticker.mjs'), tickerModuleSource());
   writeFileSync(join(dir, 'quiet.mjs'), quietModuleSource());
   const manifestPath = join(dir, 'body-modules.json');
@@ -120,7 +131,7 @@ test('logs/ records state deltas and notification lifecycle and rolls at configu
     maxStateHistory: 3,
     maxNotificationHistory: 2,
   });
-  t.after(() => gateway.stop());
+  started.push(gateway);
   const info = await gateway.ready;
 
   const logsDir = join(dir, 'logs', 'by-state', 'body-state.json');
@@ -234,7 +245,7 @@ test('logs/ records state deltas and notification lifecycle and rolls at configu
     maxStateHistory: 3,
     maxNotificationHistory: 2,
   });
-  t.after(() => restarted.stop());
+  started.push(restarted);
   await restarted.ready;
   assert.equal(restarted.getStateHistory().length, 3);
   assert.equal(restarted.getStateHistory().at(-1).simulatedSeconds, 480);
@@ -242,8 +253,7 @@ test('logs/ records state deltas and notification lifecycle and rolls at configu
 });
 
 test('same-directory checkpoints keep state and notification history separate across restarts', async (t) => {
-  const dir = makeTempDir();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dir, started } = makeGatewayFixture(t);
   t.mock.method(console, 'log', () => {});
   const manifestPath = join(dir, 'manifest.json');
   writeFileSync(join(dir, 'ticker.mjs'), tickerModuleSource());
@@ -260,7 +270,7 @@ test('same-directory checkpoints keep state and notification history separate ac
       manifestPath, statePath: join(dir, name === 'alice' ? 'alice.json' : 'alice.json.tmp'), port: 0,
       autoTick: false, now: () => clock, legacyStatePath: null,
     });
-    t.after(() => gateway.stop());
+    started.push(gateway);
     const { url } = await gateway.ready;
     return { gateway, url };
   }
@@ -298,8 +308,7 @@ test('same-directory checkpoints keep state and notification history separate ac
 });
 
 test('logs/ state-history is skipped when a heartbeat commit fails and catchUp logs delta', async (t) => {
-  const dir = makeTempDir();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dir, started } = makeGatewayFixture(t);
 
   const modulePath = join(dir, 'flaky.mjs');
   writeFileSync(modulePath, `
@@ -345,7 +354,7 @@ export function heartbeat(io) {
     now: () => clock,
     maxCheckpointBytes: 2048,
   });
-  t.after(() => gw.stop());
+  started.push(gw);
   await gw.ready;
 
   // Boot ran 1 catch-up tick (failed at tick 2 because blob exceeded 2048 -> catchUpError at count=1)
@@ -362,8 +371,7 @@ export function heartbeat(io) {
 });
 
 test('sync pre-ack receipt via ackNotification metadata marks notification inserted immediately', async (t) => {
-  const dir = makeTempDir();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dir, started } = makeGatewayFixture(t);
   const modulePath = join(dir, 'quiet.mjs');
   writeFileSync(modulePath, quietModuleSource());
   const manifestPath = join(dir, 'body-modules.json');
@@ -391,7 +399,7 @@ test('sync pre-ack receipt via ackNotification metadata marks notification inser
   t.mock.method(console, 'error', () => {});
 
   const gw = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => 2_000 });
-  t.after(() => gw.stop());
+  started.push(gw);
   await gw.ready;
 
   const ack = gw.ackNotification('pre-seeded-n1', {

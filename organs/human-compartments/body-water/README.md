@@ -38,6 +38,8 @@
 
 <!-- organ-parameters:end -->
 
+`bodyFluid.deficitScaleMl` 是 `waterDeficit` 的分母。模块在 import 时按**有效值**（个体覆盖、体重缩放、v3 冻结参数文件）硬校验它为正有限数；0、负数或非数值会让建档或恢复在写存档前失败，错误里会指出来源是身体覆盖还是哪份已挂载参数文件。参数文件的 `range` 只是工程调参建议，不是硬约束：正数即使落在建议范围外也能运行。未出现在心跳模块 import 时加载的参数文件中的个体覆盖只在装配阶段告警（在 `createInitialState` / 启动脚本之前检查），不表示某个键在运行时未被读取，也不阻止建档。
+
 ## 1. 脚本与部位
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
@@ -122,6 +124,7 @@ transfer bodyFluid → mammaryGlands: U_mammary
 
 乳汁水同理：`pituitary` 在第 N 轮写 `prolactinNgMl`，`mammaryGlands` 第 N+1 轮按轮初催乳素浓度、`lactating` / `galactorrhea` 与局部充盈抑制写 `milkRequestMl`，`bodyFluid` 女性变体第 N+2 轮才按该请求把水转入 `mammaryGlands.milkMl`。`lactating = true` 时按 PRL 许可因子与 `1 − DF²` 写规整产奶请求；尚未进入规整泌乳但 `galactorrhea = true` 且 `DF < 0.05` 时写少量溢乳请求；两者都为 false 或 NSFW 关闭时请求为 0。`pituitary` 读取 `lactating` / `stimulationMin` 调节催乳素，不再以 `milkMl` 是否大于 0 作为刺激代理。到账乳汁下一轮并入 `storedMilkMl`，只经 `bodyFluid` 扣一次水。根清单没有乳腺与第五出口，行为不变。
 
+- **旧档参数：** v2 存档顶层的个体覆盖或 v3 存档冻结的 `parameterFiles` 里若 `bodyFluid.deficitScaleMl` 为 0、负数或非数值，恢复会在导入模块时失败并保留原存档，不会带着异常分母继续跑。
 - **旧档：** 启动时只给缺失的 `physicalActivity` 补 `{ remainingExerciseMin: 0, intensity: 0 }`、给缺失的 `skin` 补 `{ sweatRequestMl: 0, sweatVolumeMl: 0 }`、给缺失的 `lungs` 部位或字段补 `{ respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 }`、给缺失的 `colon` 补 `{ residueWaterMl: 0, stoolG: 0, defecatedG: 0, reclaimedWaterMl: 0, bowelUrgencyMm: 0 }`；女性清单还只给缺失的 `ovaries` / `uterus` / `mammaryGlands` 补各自 `initialState`，不反推历史活动、历史出汗、历史呼吸失水、历史周期、历史经量或历史泌乳。既有 `bodyFluid` 水量不被重置；旧 `pituitary` 档缺新字段时由该模块按 `initialState` 补 `prolactinNgMl = 8`、`oxytocinPgMl = 2` 等基线值，不反推历史。
 - **重启：** 保留活动剩余时间/强度、皮肤请求/实际汗液、肺请求/实际失水，以及女性清单的周期日、内膜、上一轮子宫请求、乳腺请求/实际乳汁/胀奶；已发生的汗液、呼吸失水、月经失水与乳汁水已在体液中扣除，不会按历史轮数重复扣水。`skin`、`lungs`、`uterus` 与 `mammaryGlands` 每轮 `write` 先把各自的实际量归 0，存档最后一轮的实际量不会被下一轮重复累计。
 - **无活动：** 默认没有 `exercise` 时 `skin` 请求、`lungs` 请求和两路实际通量都是 0，`bodyFluid` 的肺与汗出口为 0；水账、`waterDeficit` 与口渴轨迹与既有 M3 行为一致。肺切片不自动运动、不自动饮水，也不因时间流逝产生汗液或呼吸失水。

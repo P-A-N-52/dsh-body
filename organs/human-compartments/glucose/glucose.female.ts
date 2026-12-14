@@ -30,6 +30,10 @@ const glucose = createGlucose([
     toPart: 'liver',
     toField: 'storageG',
     required: true,
+    balance: {
+      capacityField: 'glycogenCapacityG',
+      storedFields: ['glycogenG', 'storageG'],
+    },
   },
   {
     requestPart: 'muscleGlucose',
@@ -49,4 +53,5 @@ const glucose = createGlucose([
 
 export const initialState = glucose.initialState;
 export const fields = glucose.fields;
+export const reads = glucose.reads;
 export const heartbeat = glucose.heartbeat;

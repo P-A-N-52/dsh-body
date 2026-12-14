@@ -21,6 +21,7 @@ import {
 import { readManifest, readManifestFile, restoreBodyManifest, saveBodyManifest } from './config.js';
 import { jsonValuesEqual } from './logs.js';
 import { createBodyRunner } from './runner.js';
+import { acquireStateOwner, canonicalStatePath, reserveStateOwner } from './state-owner.js';
 import { applyStartupScripts, startupRecord } from './startup.js';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -869,6 +870,7 @@ async function preflightReloadBody({
 
 /**
  * 冷启动前同步 bodies.json 中声明的 bodies[id].config（独立 Worker 预检通过后才备份并原子写盘）。
+ * 直接改档须持写权：写回前独占规范存档，写完释放交给随后的首次启动获取。
  */
 export async function syncSpecConfigBeforeBoot(spec) {
   if (!spec?.config) return { changed: false };
@@ -876,11 +878,51 @@ export async function syncSpecConfigBeforeBoot(spec) {
   if (!preflight.saved || !preflight.configChanged) {
     return { changed: false };
   }
-  const destination = resolve(spec.statePath);
-  const stamp = Date.now();
-  const backupPath = backupFileIfExists(destination, stamp);
-  atomicWriteJson(destination, preflight.candidateCheckpoint);
-  return { changed: true, backupPath };
+  const owner = acquireStateOwner(spec.statePath);
+  try {
+    const stamp = Date.now();
+    const backupPath = backupFileIfExists(owner.canonicalPath, stamp);
+    atomicWriteJson(owner.canonicalPath, preflight.candidateCheckpoint);
+    return { changed: true, backupPath };
+  } finally {
+    owner.release();
+  }
+}
+
+/**
+ * 单个受控事务的存档写权预留集合，按规范路径索引。预留从铸造到 dispose 持续占住
+ * 写权（与是否已 attach 无关），覆盖排空、替换、回滚与重启全程；事务结束统一
+ * dispose。新目标在写盘/启动前先 acquireTarget 独占保护；同一路径复用同一预留。
+ * 事务互不共享实例，不存在全局清扫，并发事务彼此不可见。
+ */
+function createOwnerReservations() {
+  const reservations = new Map();
+  return {
+    reserveGateway(gateway) {
+      const canonical = gateway.getStatePath?.();
+      if (!canonical) throw new Error('Cannot reserve a state owner for a gateway without a state path');
+      if (!reservations.has(canonical)) {
+        reservations.set(canonical, reserveStateOwner(gateway));
+      }
+      return reservations.get(canonical);
+    },
+    acquireTarget(statePath) {
+      const canonical = canonicalStatePath(statePath);
+      if (reservations.has(canonical)) return reservations.get(canonical);
+      const owner = acquireStateOwner(canonical);
+      const reservation = owner.reserve();
+      owner.release();
+      reservations.set(canonical, reservation);
+      return reservation;
+    },
+    forPath(statePath) {
+      return reservations.get(canonicalStatePath(statePath)) ?? null;
+    },
+    disposeAll() {
+      for (const reservation of reservations.values()) reservation.dispose();
+      reservations.clear();
+    },
+  };
 }
 
 /**
@@ -1040,7 +1082,9 @@ export function createManagedBodyRegistry({
       throw error;
     }
     activeLocks.add(bodyId);
-    const work = Promise.resolve().then(fn).finally(() => {
+    const owners = createOwnerReservations();
+    const work = Promise.resolve().then(() => fn(owners)).finally(() => {
+      owners.disposeAll();
       activeLocks.delete(bodyId);
     });
     return trackInFlight(work);
@@ -1054,7 +1098,9 @@ export function createManagedBodyRegistry({
       throw error;
     }
     globalLock = true;
-    const work = Promise.resolve().then(fn).finally(() => {
+    const owners = createOwnerReservations();
+    const work = Promise.resolve().then(() => fn(owners)).finally(() => {
+      owners.disposeAll();
       globalLock = false;
     });
     return trackInFlight(work);
@@ -1072,6 +1118,7 @@ export function createManagedBodyRegistry({
     defaultNsfw,
     defaultNsfwSexual,
     defaultNsfwLactation,
+    stateOwnerReservation = null,
   }) {
     if (stopped) throw createStoppingError();
     const gw = startGateway({
@@ -1086,6 +1133,7 @@ export function createManagedBodyRegistry({
       defaultNsfwSexual: Boolean(defaultNsfwSexual ?? defaultNsfw),
       defaultNsfwLactation: Boolean(defaultNsfwLactation ?? defaultNsfw),
       legacyStatePath: null,
+      stateOwnerReservation,
       coordinateBind(sessionId, bind) {
         if (!entries.some((e) => e.id === bodyId)) {
           const error = new Error('Body bindings are still starting');
@@ -1130,13 +1178,20 @@ export function createManagedBodyRegistry({
     return nextSpec?.port === undefined ? 0 : nextSpec.port;
   }
 
-  async function restartSingleBody(bodyId, nextSpecOverride = null) {
+  async function restartSingleBody(bodyId, owners, nextSpecOverride = null) {
     const idx = entries.findIndex((e) => e.id === bodyId);
     if (idx < 0) throw new Error(`Unknown body "${bodyId}"`);
     const prevEntry = entries[idx];
     const prevSpec = specsById.get(bodyId);
     const nextSpec = { ...prevSpec, ...(nextSpecOverride ?? {}) };
     const reusePort = resolveReusePort(nextSpec, prevSpec, prevEntry);
+
+    // 停机前预留原实例写权：排空窗口内锁不落地，继任实例凭预留交接同一路径。
+    owners.reserveGateway(prevEntry.gateway);
+
+    // 存档切换时新目标在停机前先独占保护；同一路径复用原实例的预留。
+    const sameState = prevEntry.gateway.getStatePath?.() === canonicalStatePath(nextSpec.statePath);
+    if (!sameState) owners.acquireTarget(nextSpec.statePath);
 
     await prevEntry.gateway.stop();
     if (stopped) throw createStoppingError();
@@ -1149,6 +1204,7 @@ export function createManagedBodyRegistry({
       defaultNsfw: nextSpec.nsfw,
       defaultNsfwSexual: nextSpec.nsfwSexual ?? nextSpec.nsfw,
       defaultNsfwLactation: nextSpec.nsfwLactation ?? nextSpec.nsfw,
+      stateOwnerReservation: owners.forPath(nextSpec.statePath),
     });
 
     specsById.set(bodyId, { ...nextSpec, port: nextGw.port });
@@ -1227,7 +1283,7 @@ export function createManagedBodyRegistry({
       if (ALLOWED_CONFIG_KEYS.has(k) && v !== undefined) configPatch[k] = v;
     }
 
-    return withBodyLock(bodyId, async () => {
+    return withBodyLock(bodyId, async (owners) => {
       const spec = specsById.get(bodyId);
       const statePath = spec?.statePath ?? entry.gateway.getStatePath?.();
       if (!statePath || !existsSync(statePath)) {
@@ -1251,14 +1307,17 @@ export function createManagedBodyRegistry({
         ? spec.port
         : (Number.isInteger(prevPort) && prevPort > 0 ? prevPort : 0);
 
-      // Transaction: stop old gateway first so activeBatch drains & no concurrent writes occur
+      // Transaction: stop old gateway first so activeBatch drains & no concurrent writes occur.
+      // 停机前预留写权，排空、备份写回与回滚全程持有；原子替换落在规范路径。
+      owners.reserveGateway(prevEntry.gateway);
+      const canonicalTarget = canonicalStatePath(statePath);
       await prevEntry.gateway.stop();
       if (stopped) throw createStoppingError();
-      const backupPath = backupFileIfExists(statePath, stamp);
+      const backupPath = backupFileIfExists(canonicalTarget, stamp);
       try {
-        const raw = readRawCheckpoint(statePath);
+        const raw = readRawCheckpoint(canonicalTarget);
         const updated = buildUpdatedCheckpoint({ raw, spec, patch: check.normalized });
-        atomicWriteJson(statePath, updated.nextRaw);
+        atomicWriteJson(canonicalTarget, updated.nextRaw);
 
         // If bodies.json explicitly declares bodies[bodyId].config, keep overlapping declarative keys in sync
         const bodiesFile = resolveBodiesJsonPath();
@@ -1303,11 +1362,12 @@ export function createManagedBodyRegistry({
         const nextGw = await startManagedGateway({
           bodyId,
           manifestPath: updated.isV3 ? null : spec?.manifestPath,
-          statePath,
+          statePath: canonicalTarget,
           port: reusePort,
           defaultNsfw: updated.effectiveNsfw,
           defaultNsfwSexual: updated.effectiveNsfwSexual,
           defaultNsfwLactation: updated.effectiveNsfwLactation,
+          stateOwnerReservation: owners.forPath(canonicalTarget),
         });
 
         const idx = entries.findIndex((e) => e.id === bodyId);
@@ -1331,12 +1391,12 @@ export function createManagedBodyRegistry({
         };
       } catch (error) {
         if (backupPath && existsSync(backupPath)) {
-          copyFileSync(backupPath, statePath);
+          copyFileSync(backupPath, canonicalTarget);
         }
         // Best-effort restore previous gateway
         if (!stopped) {
           try {
-            await restartSingleBody(bodyId);
+            await restartSingleBody(bodyId, owners);
           } catch { /* ignore */ }
         }
         throw error;
@@ -1385,17 +1445,19 @@ export function createManagedBodyRegistry({
       throw err;
     }
 
-    return withBodyLock(bodyId, async () => {
+    return withBodyLock(bodyId, async (owners) => {
       const stamp = Date.now();
       const prevPort = entry.gateway.port;
       const reusePort = Number.isInteger(spec?.port) && spec.port > 0
         ? spec.port
         : (Number.isInteger(prevPort) && prevPort > 0 ? prevPort : 0);
 
+      owners.reserveGateway(entry.gateway);
+      const canonicalTarget = canonicalStatePath(statePath);
       await entry.gateway.stop();
-      const backupPath = backupFileIfExists(statePath, stamp);
+      const backupPath = backupFileIfExists(canonicalTarget, stamp);
       try {
-        const latestRaw = readRawCheckpoint(statePath);
+        const latestRaw = readRawCheckpoint(canonicalTarget);
         const nextParts = { ...(latestRaw.snapshot?.parts ?? {}) };
         if (payload.purgeFrozenParts === true) {
           for (const pid of dry.frozenPartIds) {
@@ -1418,7 +1480,7 @@ export function createManagedBodyRegistry({
         delete nextCheckpoint.profile;
         delete nextCheckpoint.parameters;
 
-        atomicWriteJson(statePath, nextCheckpoint);
+        atomicWriteJson(canonicalTarget, nextCheckpoint);
 
         // If bodies.json exists, clear manifestPath -> null & preserve explicit port
         const bodiesFile = resolveBodiesJsonPath();
@@ -1437,11 +1499,12 @@ export function createManagedBodyRegistry({
         const nextGw = await startManagedGateway({
           bodyId,
           manifestPath: null,
-          statePath,
+          statePath: canonicalTarget,
           port: reusePort,
           defaultNsfw: nextCheckpoint.nsfw,
           defaultNsfwSexual: nextCheckpoint.nsfwSexual,
           defaultNsfwLactation: nextCheckpoint.nsfwLactation,
+          stateOwnerReservation: owners.forPath(canonicalTarget),
         });
 
         const idx = entries.findIndex((e) => e.id === bodyId);
@@ -1466,11 +1529,11 @@ export function createManagedBodyRegistry({
         };
       } catch (error) {
         if (backupPath && existsSync(backupPath)) {
-          copyFileSync(backupPath, statePath);
+          copyFileSync(backupPath, canonicalTarget);
         }
         if (!stopped) {
           try {
-            await restartSingleBody(bodyId);
+            await restartSingleBody(bodyId, owners);
           } catch { /* ignore */ }
         }
         throw error;
@@ -1521,51 +1584,58 @@ export function createManagedBodyRegistry({
       throw err;
     }
 
-    return withBodyLock(bodyId, async () => {
+    return withBodyLock(bodyId, async (owners) => {
       const stamp = Date.now();
-      const runner = createBodyRunner({ ...dry.manifest, parameterFiles: dry.normalizedDefinition.parameterFiles });
-      let snapshot;
-      try {
-        const startup = startupRecord({ startedAtMs: stamp, saved: null, active: true });
-        snapshot = await applyStartupScripts(
-          runner,
-          dry.manifest.initializers,
-          { simulatedSeconds: 0, parts: dry.initialParts },
-          dry.initialParts,
-          dry.modules,
-          startup,
-        );
-      } finally {
-        await runner.close();
+      // 新建存档先保护目标：写入前先独占规范路径的写权并持为预留，交接给首个实例。
+      const targetReservation = owners.acquireTarget(targetStatePath);
+      const canonicalTarget = canonicalStatePath(targetStatePath);
+      let nextGw = null;
+      {
+        const runner = createBodyRunner({ ...dry.manifest, parameterFiles: dry.normalizedDefinition.parameterFiles });
+        let snapshot;
+        try {
+          const startup = startupRecord({ startedAtMs: stamp, saved: null, active: true });
+          snapshot = await applyStartupScripts(
+            runner,
+            dry.manifest.initializers,
+            { simulatedSeconds: 0, parts: dry.initialParts },
+            dry.initialParts,
+            dry.modules,
+            startup,
+          );
+        } finally {
+          await runner.close();
+        }
+
+        const store = createCheckpointStore({ statePath: canonicalTarget });
+        store.create({
+          ...emptyCheckpoint(stamp),
+          schemaVersion: preparedCheckpointVersion,
+          bodyDefinition: dry.normalizedDefinition,
+          nsfw: Boolean(payload.nsfwSexual || payload.nsfwLactation),
+          nsfwSexual: Boolean(payload.nsfwSexual),
+          nsfwLactation: Boolean(payload.nsfwLactation),
+          snapshot,
+        });
+
+        // Allocate explicit non-colliding port (0 when running in ephemeral test mode)
+        const existingPorts = new Set(entries.map((e) => e.gateway.port).filter((p) => Number.isInteger(p) && p > 0));
+        let newPort = 0;
+        if (Number.isInteger(payload.port) && payload.port > 0 && !existingPorts.has(payload.port)) {
+          newPort = payload.port;
+        }
+
+        nextGw = await startManagedGateway({
+          bodyId,
+          manifestPath: null,
+          statePath: canonicalTarget,
+          port: newPort,
+          defaultNsfw: Boolean(payload.nsfwSexual || payload.nsfwLactation),
+          defaultNsfwSexual: Boolean(payload.nsfwSexual),
+          defaultNsfwLactation: Boolean(payload.nsfwLactation),
+          stateOwnerReservation: targetReservation,
+        });
       }
-
-      const store = createCheckpointStore({ statePath: targetStatePath });
-      store.create({
-        ...emptyCheckpoint(stamp),
-        schemaVersion: preparedCheckpointVersion,
-        bodyDefinition: dry.normalizedDefinition,
-        nsfw: Boolean(payload.nsfwSexual || payload.nsfwLactation),
-        nsfwSexual: Boolean(payload.nsfwSexual),
-        nsfwLactation: Boolean(payload.nsfwLactation),
-        snapshot,
-      });
-
-      // Allocate explicit non-colliding port (0 when running in ephemeral test mode)
-      const existingPorts = new Set(entries.map((e) => e.gateway.port).filter((p) => Number.isInteger(p) && p > 0));
-      let newPort = 0;
-      if (Number.isInteger(payload.port) && payload.port > 0 && !existingPorts.has(payload.port)) {
-        newPort = payload.port;
-      }
-
-      const nextGw = await startManagedGateway({
-        bodyId,
-        manifestPath: null,
-        statePath: targetStatePath,
-        port: newPort,
-        defaultNsfw: Boolean(payload.nsfwSexual || payload.nsfwLactation),
-        defaultNsfwSexual: Boolean(payload.nsfwSexual),
-        defaultNsfwLactation: Boolean(payload.nsfwLactation),
-      });
 
       const bodiesMap = snapshotCurrentBodiesMap();
       bodiesMap[bodyId] = {
@@ -1773,7 +1843,7 @@ export function createManagedBodyRegistry({
     invalidateCatalogCaches();
 
     if (!fullReload) {
-      return withBodyLock(bodyId, async () => {
+      return withBodyLock(bodyId, async (owners) => {
         const idx = entries.findIndex((e) => e.id === bodyId);
         if (idx < 0) throw new Error(`Unknown body "${bodyId}"`);
         const prevEntry = entries[idx];
@@ -1835,6 +1905,12 @@ export function createManagedBodyRegistry({
         }
 
         const bindPort = resolveReusePort(targetSpec, prevSpec, prevEntry);
+        // 停机前预留原实例写权；存档切换时新目标在停机与写盘前先独占保护，
+        // 占用冲突在此时失败，服务与文件都尚未被触碰。
+        owners.reserveGateway(prevEntry.gateway);
+        const canonicalTarget = canonicalStatePath(targetSpec.statePath);
+        const sameState = prevEntry.gateway.getStatePath?.() === canonicalTarget;
+        if (!sameState) owners.acquireTarget(canonicalTarget);
         await prevEntry.gateway.stop();
         if (stopped) throw createStoppingError();
 
@@ -1842,7 +1918,7 @@ export function createManagedBodyRegistry({
         let written = null;
         try {
           written = applyReloadCheckpointUpdates({
-            statePath: targetSpec.statePath,
+            statePath: canonicalTarget,
             spec: targetSpec,
             preflight,
             activeOverride,
@@ -1851,11 +1927,12 @@ export function createManagedBodyRegistry({
           const nextGw = await startManagedGateway({
             bodyId,
             manifestPath: preflight.isV3 ? null : targetSpec.manifestPath,
-            statePath: targetSpec.statePath,
+            statePath: canonicalTarget,
             port: bindPort,
             defaultNsfw: targetSpec.nsfw,
             defaultNsfwSexual: targetSpec.nsfwSexual ?? targetSpec.nsfw,
             defaultNsfwLactation: targetSpec.nsfwLactation ?? targetSpec.nsfw,
+            stateOwnerReservation: owners.forPath(canonicalTarget),
           });
 
           specsById.set(bodyId, { ...targetSpec, port: nextGw.port });
@@ -1889,7 +1966,7 @@ export function createManagedBodyRegistry({
           }
           if (!stopped) {
             try {
-              await restartSingleBody(bodyId, prevSpec);
+              await restartSingleBody(bodyId, owners, prevSpec);
             } catch { /* ignore */ }
           }
           throw error;
@@ -1897,7 +1974,7 @@ export function createManagedBodyRegistry({
       });
     }
 
-    return withGlobalLock(async () => {
+    return withGlobalLock(async (owners) => {
       let resolved;
       try {
         resolved = resolveTopologyFromDisk();
@@ -1949,6 +2026,19 @@ export function createManagedBodyRegistry({
       const added = resolved.specs.filter((s) => !prevIds.has(s.id)).map((s) => s.id);
       const reloaded = resolved.specs.filter((s) => prevIds.has(s.id)).map((s) => s.id);
 
+      // 全部停机前为每具在役身体预留写权；新目标在停机与写盘前逐个独占保护，
+      // 占用冲突在此处失败，一切服务与文件尚未被触碰。
+      for (const entry of prevEntries) {
+        if (entry.gateway.getStatePath?.()) owners.reserveGateway(entry.gateway);
+      }
+      const currentCanonicals = new Set(
+        prevEntries.map((entry) => entry.gateway.getStatePath?.()).filter(Boolean),
+      );
+      for (const { spec } of plannedSpecs) {
+        if (!currentCanonicals.has(canonicalStatePath(spec.statePath))) {
+          owners.acquireTarget(spec.statePath);
+        }
+      }
       await Promise.allSettled(prevEntries.map((e) => e.gateway.stop?.()));
       if (stopped) throw createStoppingError();
 
@@ -1958,8 +2048,9 @@ export function createManagedBodyRegistry({
       try {
         for (const { spec, bindPort } of plannedSpecs) {
           const preflight = preflights.get(spec.id);
+          const canonicalTarget = canonicalStatePath(spec.statePath);
           const written = applyReloadCheckpointUpdates({
-            statePath: spec.statePath,
+            statePath: canonicalTarget,
             spec,
             preflight,
             activeOverride,
@@ -1970,11 +2061,12 @@ export function createManagedBodyRegistry({
           const nextGw = await startManagedGateway({
             bodyId: spec.id,
             manifestPath: preflight.isV3 ? null : spec.manifestPath,
-            statePath: spec.statePath,
+            statePath: canonicalTarget,
             port: bindPort,
             defaultNsfw: spec.nsfw,
             defaultNsfwSexual: spec.nsfwSexual ?? spec.nsfw,
             defaultNsfwLactation: spec.nsfwLactation ?? spec.nsfw,
+            stateOwnerReservation: owners.forPath(canonicalTarget),
           });
           startedNext.push({ id: spec.id, gateway: nextGw, spec: { ...spec, port: nextGw.port } });
         }
@@ -2024,14 +2116,16 @@ export function createManagedBodyRegistry({
             const oldSpec = prevSpecsSnapshot.get(prev.id);
             if (!oldSpec) continue;
             try {
+              const restoreCanonical = canonicalStatePath(oldSpec.statePath);
               const oldGw = await startManagedGateway({
                 bodyId: prev.id,
                 manifestPath: oldSpec.manifestPath === undefined ? undefined : oldSpec.manifestPath,
-                statePath: oldSpec.statePath,
+                statePath: restoreCanonical,
                 port: Number.isInteger(oldSpec.port) && oldSpec.port > 0 ? oldSpec.port : 0,
                 defaultNsfw: oldSpec.nsfw,
                 defaultNsfwSexual: oldSpec.nsfwSexual ?? oldSpec.nsfw,
                 defaultNsfwLactation: oldSpec.nsfwLactation ?? oldSpec.nsfw,
+                stateOwnerReservation: owners.forPath(restoreCanonical),
               });
               restoredEntries.push({ id: prev.id, gateway: oldGw });
               specsById.set(prev.id, { ...oldSpec, port: oldGw.port });

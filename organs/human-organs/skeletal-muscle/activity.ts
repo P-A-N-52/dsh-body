@@ -63,8 +63,72 @@ export const fields = {
   intensity: { unit: '1', mode: 'absolute' },
 };
 
+// 读取契约（试点）：装配期校验其他部位的字段与单位。这些部位都是可选的（NSFW 包可未安装），
+// 缺席时按无性活动上下文处理；已加载但字段缺失或单位不符拒绝装配。运行期对已存在的数值字段
+// 显式校验，避免共享判据把它们当作缺失值静默回退。`ovaries` / `testes` 只作部位存在性探测
+// （区分女性/男性路径），不是字段读取，因此不为它们伪造字段声明。
+export const reads = {
+  fields: [
+    { source: 'sexualResponse.remainingSexMin', unit: 'min', optionalPart: true, fallback: null },
+    { source: 'sexualResponse.arousalMm', unit: 'mm', optionalPart: true, fallback: null },
+    { source: 'sexualResponse.lastOrgasmAtSimMin', unit: 'min', optionalPart: true, fallback: null },
+    { source: 'pituitary.prolactinNgMl', unit: 'ng/mL', optionalPart: true, fallback: null },
+  ],
+  config: ['nsfwSexual'],
+};
+
 function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function optionalPart(
+  value: Readonly<Record<string, unknown>> | undefined | null,
+  name: string,
+): Readonly<Record<string, unknown>> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`physicalActivity: ${name} must be an object`);
+  }
+  return value;
+}
+
+function checkPresentFinite(
+  part: Readonly<Record<string, unknown>> | undefined,
+  field: string,
+  name: string,
+  { allowNull = false, nonNegative = false } = {},
+): void {
+  if (part === undefined) return;
+  const value = part[field];
+  if (value === undefined) return;
+  if (allowNull && value === null) return;
+  if (typeof value !== 'number' || !Number.isFinite(value) || (nonNegative && value < 0)) {
+    throw new Error(
+      `physicalActivity: ${name} must be a finite${nonNegative ? ' non-negative' : ''} number${allowNull ? ' or null' : ''}`,
+    );
+  }
+}
+
+function readSexualContext(io: IO): {
+  sexualResponse: Readonly<Record<string, unknown>> | undefined;
+  pituitary: Readonly<Record<string, unknown>> | undefined;
+  ovaries: Readonly<Record<string, unknown>> | undefined;
+  testes: Readonly<Record<string, unknown>> | undefined;
+} {
+  const sexualResponse = optionalPart(io.read('sexualResponse'), 'sexualResponse');
+  const pituitary = optionalPart(io.read('pituitary'), 'pituitary');
+  const ovaries = optionalPart(io.read('ovaries'), 'ovaries');
+  const testes = optionalPart(io.read('testes'), 'testes');
+  checkPresentFinite(sexualResponse, 'remainingSexMin', 'sexualResponse.remainingSexMin', {
+    nonNegative: true,
+  });
+  checkPresentFinite(sexualResponse, 'arousalMm', 'sexualResponse.arousalMm', { nonNegative: true });
+  checkPresentFinite(sexualResponse, 'lastOrgasmAtSimMin', 'sexualResponse.lastOrgasmAtSimMin', {
+    allowNull: true,
+    nonNegative: true,
+  });
+  checkPresentFinite(pituitary, 'prolactinNgMl', 'pituitary.prolactinNgMl', { nonNegative: true });
+  return { sexualResponse, pituitary, ovaries, testes };
 }
 
 function activityReplacement(
@@ -100,7 +164,7 @@ function activityReplacement(
 
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
-  const prevSexual = io.read('sexualResponse');
+  const { sexualResponse: prevSexual, ovaries, testes, pituitary } = readSexualContext(io);
   const dtMin = Math.max(0, finiteOr(io.dt, 0) / 60);
   const remainingExerciseMin = Math.max(0, finiteOr(prev.remainingExerciseMin, 0) - dtMin);
 
@@ -112,9 +176,9 @@ export function heartbeat(io: IO): void {
 
   const releaseInfo = evaluateSexualRelease({
     prevSexual,
-    ovaries: io.read('ovaries'),
-    testes: io.read('testes'),
-    pituitary: io.read('pituitary'),
+    ovaries,
+    testes,
+    pituitary,
     actions: io.actions,
     simulatedSeconds: finiteOr(io.simulatedSeconds, 0),
   });

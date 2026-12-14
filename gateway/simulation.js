@@ -45,6 +45,7 @@ export function createBodySimulation({
   getNsfw = (checkpoint) => Boolean(checkpoint?.nsfw),
   getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
   getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
+  onBatchCommitted = null,
 }) {
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
   let heartbeatWork;
@@ -145,15 +146,37 @@ export function createBodySimulation({
     if (notifications.length > maxNotifications) {
       notifications = notifications.slice(-maxNotifications);
     }
-    return {
+    // 预算在同一次检查点提交中随批次消耗：只有成功提交的恢复轮才减一档，
+    // 失败轮不消耗；减到零即恢复结束，下一轮重新成为普通在线轮。
+    let wallTimeMs = Math.min(batch.targetWallTimeMs, appliedAtWallTimeMs);
+    let recovery = current.recovery;
+    if (recovery) {
+      const remainingRounds = recovery.remainingRounds - 1;
+      if (remainingRounds > 0) {
+        recovery = { ...recovery, remainingRounds };
+      } else {
+        // 最后一档恢复轮提交时，把截止墙钟前剩余的离线整轮一次性跳过，
+        // 保留不足一轮的余量并以真实墙钟为上限；截止之后流逝的在线时间
+        // 仍由调度器按普通在线轮推进。
+        const skipped = Math.floor((recovery.cutoffWallTimeMs - wallTimeMs) / heartbeatIntervalMs);
+        if (skipped > 0) {
+          wallTimeMs = Math.min(wallTimeMs + skipped * heartbeatIntervalMs, appliedAtWallTimeMs);
+        }
+        recovery = undefined;
+      }
+    }
+    const next = {
       ...current,
-      wallTimeMs: Math.min(batch.targetWallTimeMs, appliedAtWallTimeMs),
+      wallTimeMs,
       snapshot: result.snapshot,
       pendingActionIds,
       actions,
       activeBatch: null,
       notifications,
     };
+    if (recovery) next.recovery = recovery;
+    else delete next.recovery;
+    return next;
   }
 
   function failBatch(current, error) {
@@ -175,53 +198,79 @@ export function createBodySimulation({
     };
   }
 
+  // 暂停/休眠重锚放弃本次恢复：recovery 与在途批次上的补算抑制一起清除，
+  // 重锚后重试的在途批次回到普通在线轮语义。
+  function abandonRecovery(current) {
+    const { recovery: _abandoned, ...rest } = current;
+    if (rest.activeBatch?.suppressNotifications) {
+      const { suppressNotifications: _stale, ...batch } = rest.activeBatch;
+      return { ...rest, activeBatch: batch };
+    }
+    return rest;
+  }
+
   async function catchUp(current, nowMs, limit) {
     if (nowMs < current.wallTimeMs) return { checkpoint: { ...current, wallTimeMs: nowMs }, catchUpError: null };
     const elapsed = Math.floor((nowMs - current.wallTimeMs) / heartbeatIntervalMs);
     if (elapsed === 0) return { checkpoint: current, catchUpError: null };
 
     let next = current;
-    let remaining = Math.min(elapsed, limit);
     try {
-      if (next.activeBatch) {
-        const { sexualCue, ...activeBatch } = next.activeBatch;
-        const batch = { ...activeBatch, suppressNotifications: true };
-        next = { ...next, activeBatch: batch, ...(sexualCue ? { pendingSexualCue: true } : {}) };
-        const result = await runHeartbeat(next, batch);
-        next = store.prune(applyBatch(next, result, batch));
-        publishedParts = result.publishedParts;
-        remaining -= 1;
-        if (remaining <= 0) {
-          const elapsedAfter = Math.floor((nowMs - next.wallTimeMs) / heartbeatIntervalMs);
-          return {
-            checkpoint: {
-              ...next,
-              wallTimeMs: next.wallTimeMs + Math.max(0, elapsedAfter) * heartbeatIntervalMs,
-            },
-            catchUpError: null,
+      if (!next.recovery) {
+        // 预算按本次离线窗口一次性拨出：跳过最旧的轮次，把墙钟预置到
+        // “剩余预算刚好跑完回到现在”的位置，并写入可序列化的 recovery。
+        // 在途批次优先且始终算第一档（保留上限 0 语义）。
+        const budget = Math.min(elapsed, limit);
+        const totalRounds = next.activeBatch ? Math.max(1, budget) : budget;
+        if (totalRounds > 0) {
+          next = {
+            ...next,
+            wallTimeMs: next.wallTimeMs + (elapsed - totalRounds) * heartbeatIntervalMs,
+            recovery: { remainingRounds: totalRounds, cutoffWallTimeMs: nowMs },
           };
+        } else {
+          next = { ...next, wallTimeMs: next.wallTimeMs + elapsed * heartbeatIntervalMs };
         }
+      } else if (nowMs > next.recovery.cutoffWallTimeMs) {
+        // 恢复已在进行（重启或上次失败留下的 recovery）：不重发预算、不重新
+        // 预置墙钟，只把截止延展到本次启动——新增的停机整轮在最后一档恢复
+        // 轮提交时按新截止跳过，不留给在线循环当作普通轮重放。
+        next = { ...next, recovery: { ...next.recovery, cutoffWallTimeMs: nowMs } };
       }
 
-      const elapsedAfter = Math.floor((nowMs - next.wallTimeMs) / heartbeatIntervalMs);
-      const replay = Math.min(elapsedAfter, remaining);
-      next = {
-        ...next,
-        wallTimeMs: next.wallTimeMs + (elapsedAfter - replay) * heartbeatIntervalMs,
-      };
-      for (let index = 0; index < replay; index++) {
-        const batch = { ...makeBatch(next), suppressNotifications: true };
-        next = { ...next, activeBatch: batch };
+      while (next.recovery) {
+        let batch;
+        if (next.activeBatch) {
+          // 在途批次优先：统一剥掉 cues、标记补算抑制，并把预定墙钟重锚到
+          // 预置网格的下一轮，避免 applyBatch 的 min() 把墙钟退回跳过之前。
+          const { sexualCue, ...inFlight } = next.activeBatch;
+          batch = {
+            ...inFlight,
+            targetWallTimeMs: next.wallTimeMs + heartbeatIntervalMs,
+            suppressNotifications: true,
+          };
+          next = {
+            ...next,
+            activeBatch: batch,
+            ...(sexualCue ? { pendingSexualCue: true } : {}),
+          };
+        } else {
+          batch = { ...makeBatch(next), suppressNotifications: true };
+          next = { ...next, activeBatch: batch };
+        }
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
         publishedParts = result.publishedParts;
       }
+
       return { checkpoint: next, catchUpError: null };
     } catch (error) {
       if (error?.fatal) {
         recordFatal(error, next.activeBatch?.targetSimulatedSeconds ?? null);
         return { checkpoint: { ...next, activeBatch: null }, catchUpError: truncateError(error) };
       }
+      // 失败不消耗预算：预置墙钟、剩余档位和失败批次一起留在同一份检查点里，
+      // 在线重试或重启都从这里继续。
       return { checkpoint: failBatch(next, error), catchUpError: truncateError(error) };
     }
   }
@@ -291,13 +340,13 @@ export function createBodySimulation({
     const dormantOnBoot = isDormant(seeded);
     const { checkpoint: restored, catchUpError } = (resumedFromPause || dormantOnBoot)
       ? {
-        checkpoint: {
+        checkpoint: abandonRecovery({
           ...seeded,
           wallTimeMs: startedAtMs,
           activeBatch: seeded.activeBatch
             ? { ...seeded.activeBatch, targetWallTimeMs: startedAtMs + heartbeatIntervalMs }
             : null,
-        },
+        }),
         catchUpError: null,
       }
       : await catchUp(seeded, startedAtMs, catchUpMinutes);
@@ -389,7 +438,11 @@ export function createBodySimulation({
       if (!batch) {
         batch = makeBatch(store.current);
         const current = { ...store.current };
-        if (current.pendingSexualCue) {
+        if (current.recovery) {
+          // 在线续跑恢复轮：同样的补算语义——抑制通知、不结算 cues（留到恢复
+          // 结束后首个在线轮），预算在批次提交时由 applyBatch 统一消耗。
+          batch.suppressNotifications = true;
+        } else if (current.pendingSexualCue) {
           batch.sexualCue = true;
           delete current.pendingSexualCue;
         }
@@ -410,7 +463,7 @@ export function createBodySimulation({
         lastError: null,
         consecutiveFailures: 0,
       };
-      committed = { actionIds: batch.actionIds, notifications: result.notifications };
+      committed = { actionIds: batch.actionIds, notifications: result.notifications, targetSimulatedSeconds: batch.targetSimulatedSeconds };
     } catch (error) {
       failed = true;
       if (!isStopping()) {
@@ -446,6 +499,16 @@ export function createBodySimulation({
     if (committed) {
       logs?.recordStateCommit(store.current, { reason: 'heartbeat', actionIds: committed.actionIds });
       logs?.recordNotificationsQueued(committed.notifications);
+      // 订阅发布只挂在线心跳的提交点：恢复轮在启动时整体一次落盘，不逐轮发布。
+      if (onBatchCommitted) {
+        onBatchCommitted({
+          actionIds: committed.actionIds,
+          notifications: committed.notifications,
+          simulatedSeconds: store.current.snapshot.simulatedSeconds,
+          wallTimeMs: store.current.wallTimeMs,
+          targetSimulatedSeconds: committed.targetSimulatedSeconds,
+        });
+      }
     }
     return { ran: true, failed };
   }
@@ -525,7 +588,7 @@ export function createBodySimulation({
       throw error;
     }
     const nowMs = now();
-    const next = {
+    let next = {
       ...current,
       boundSessionId: sessionId,
       ...(wasDormant && current.active
@@ -537,6 +600,7 @@ export function createBodySimulation({
         }
         : {}),
     };
+    if (wasDormant && current.active) next = abandonRecovery(next);
     try {
       store.commit(next);
       return next;

@@ -696,6 +696,49 @@ test('settles kidney, liver, muscle and mammary at their round-start requests', 
   );
 });
 
+test('the liver payment is capped by round-start balance and leaves the unpaid grams to later sinks', () => {
+  const massG = baselineMassG + 30;
+  const state = { glucoseMassG: massG, concentrationMgDl: 0, disposedGlucoseG: 0 };
+  const afterResidualG = settlement({ massG }).afterResidualG;
+  const { transfers } = round(state, {
+    liverRequest: 40,
+    muscleRequest: 1e6,
+    liver: { glycogenCapacityG: 100, glycogenG: 99.9, storageG: 0 },
+  });
+
+  assert.ok(
+    Math.abs(liverTransferG(transfers) - 0.1) < 1e-12,
+    `liver paid ${liverTransferG(transfers)}`,
+  );
+  assert.ok(
+    Math.abs(muscleTransferG(transfers) - (afterResidualG - 0.1)) < 1e-12,
+    `muscle paid ${muscleTransferG(transfers)}`,
+  );
+});
+
+test('partial or invalid liver balance fields fail before write while fully absent fields keep the minimal-sink fallback', () => {
+  const state = { glucoseMassG: baselineMassG + 30, concentrationMgDl: 0, disposedGlucoseG: 0 };
+
+  const minimal = round(state, {
+    liverRequest: 2,
+    liver: { glycogenCapacityG: undefined, glycogenG: undefined, storageG: undefined },
+  });
+  assert.equal(liverTransferG(minimal.transfers), 2);
+
+  for (const [label, liver] of [
+    ['partial capacity', { glycogenCapacityG: undefined }],
+    ['NaN capacity', { glycogenCapacityG: Number.NaN }],
+    ['negative glycogen', { glycogenG: -1 }],
+    ['string storage', { storageG: '0' }],
+    ['null capacity', { glycogenCapacityG: null }],
+  ]) {
+    const { io, writes, transfers } = observeRound(state, { liverRequest: 2, liver });
+    assert.throws(() => heartbeat(io), `${label} must fail the round`);
+    assert.equal(writes.length, 0, `${label} must not write`);
+    assert.equal(transfers.length, 0, `${label} must not transfer`);
+  }
+});
+
 test('the mammary lactose request is settled last and clamped by the remaining pool', () => {
   const massG = baselineMassG + 30;
   const state = { glucoseMassG: massG, concentrationMgDl: 0, disposedGlucoseG: 0 };
@@ -717,7 +760,11 @@ test('the mammary lactose request is settled last and clamped by the remaining p
   const muscleDrains = round(state, { muscleRequest: 1e6, mammaryRequest: 4 });
   assert.equal(mammaryTransferG(muscleDrains.transfers), 0);
 
-  const liverDrains = round(state, { liverRequest: 1e6, mammaryRequest: 4 });
+  const liverDrains = round(state, {
+    liverRequest: 1e6,
+    mammaryRequest: 4,
+    liver: { glycogenCapacityG: 1e9 },
+  });
   assert.equal(mammaryTransferG(liverDrains.transfers), 0);
 
   const renalDrains = round(state, { request: 1e6, mammaryRequest: 4 });
@@ -734,7 +781,11 @@ test('clamps later settlements when the pool cannot pay every request', () => {
   assert.equal(liverTransferG(renalFirst.transfers), 0);
   assert.equal(muscleTransferG(renalFirst.transfers), 0);
 
-  const liverSecond = round(state, { liverRequest: 1e6, muscleRequest: 3 });
+  const liverSecond = round(state, {
+    liverRequest: 1e6,
+    muscleRequest: 3,
+    liver: { glycogenCapacityG: 1e9 },
+  });
   assert.equal(renalTransferG(liverSecond.transfers), 0);
   assert.ok(Math.abs(liverTransferG(liverSecond.transfers) - afterResidualG) < 1e-12);
   assert.equal(muscleTransferG(liverSecond.transfers), 0);
@@ -758,7 +809,14 @@ test('D + L_paid + U_paid + M_paid equals M_start - M_final - X and the pool con
   const cases = [
     { massG: baselineMassG + 30, request: 1, liverRequest: 2, muscleRequest: 3, mammaryRequest: 4 },
     { massG: baselineMassG + 30, request: 1e6, liverRequest: 2, muscleRequest: 3, mammaryRequest: 4 },
-    { massG: baselineMassG + 30, request: 0, liverRequest: 1e6, muscleRequest: 3, mammaryRequest: 4 },
+    {
+      massG: baselineMassG + 30,
+      request: 0,
+      liverRequest: 1e6,
+      muscleRequest: 3,
+      mammaryRequest: 4,
+      liver: { glycogenCapacityG: 1e9 },
+    },
     { massG: baselineMassG + 30, request: 0, liverRequest: 1, muscleRequest: 1e6, mammaryRequest: 4 },
     { massG: baselineMassG + 30, request: 0, liverRequest: 1, muscleRequest: 3, mammaryRequest: 1e6 },
     {
@@ -770,7 +828,7 @@ test('D + L_paid + U_paid + M_paid equals M_start - M_final - X and the pool con
     },
     { massG: 6, request: 1, liverRequest: 1, muscleRequest: 1, mammaryRequest: 1 },
   ];
-  for (const { massG, request, liverRequest, muscleRequest, mammaryRequest } of cases) {
+  for (const { massG, request, liverRequest, muscleRequest, mammaryRequest, liver } of cases) {
     const label = `M ${massG} g, R ${request}, L ${liverRequest}, U ${muscleRequest}, G ${mammaryRequest}`;
     const expected = settlement({ massG, request, liverRequest, muscleRequest, mammaryRequest });
     const { written, transfers, next } = applyRound({
@@ -779,6 +837,7 @@ test('D + L_paid + U_paid + M_paid equals M_start - M_final - X and the pool con
       liverRequest,
       muscleRequest,
       mammaryRequest,
+      liver,
     });
     const renalG = renalTransferG(transfers);
     const liverG = liverTransferG(transfers);

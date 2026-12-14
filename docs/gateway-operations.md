@@ -119,7 +119,96 @@ fatal 的语义：
 - **fatal 不持久化。** `/health` 的 `fatal` 只存在于当前进程；重启后如果模块仍违规，会在下一次心跳再次触发。
 - **不改变既有语义。** 时钟、动作队列、整轮全有或全无提交、启动补算与暂停恢复都不变；操作层只是给提交前加了一步内存应用。
 
-## 7. 测试
+## 7. `reads` 声明（试点）
+
+模块可选导出 `reads`，在装配期把**外部读取**的字段、单位、时效和可选回退写成可校验契约。未导出的旧模块与字符串脚本清单保持原样，不做推断；`fields` 写侧校验和 `transferOut` / `transferIn` 配对校验先执行，读取校验只在其后追加。
+
+```js
+export const reads = {
+  fields: [
+    { source: 'physicalActivity.remainingExerciseMin', unit: 'min', optionalPart: true, fallback: null },
+    { source: 'liver.storageRequestG', unit: 'g', optionalPart: false },
+  ],
+  published: [
+    { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'thermoregulation.feverSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
+  ],
+  config: ['thermalProfile', 'nsfwSexual'],
+  functions: ['getThermalProfile'],
+  scan: true,
+};
+```
+
+| 键 | 含义 | 时效 | 校验级别 |
+| --- | --- | --- | --- |
+| `fields` | 通过 `io.read(id)` 读取的其他部位字段。 | 本轮轮初快照。 | 装配：来源部位、字段与单位。 |
+| `published` | 通过 `io.readPublished(id)` 读取的上次发布值。 | 上一轮已提交值。 | 装配：来源部位、字段与单位。 |
+| `config` | 长期配置名（体温参考、NSFW 开关、运行时参数覆盖等），不是部位字段。 | 启动或运行期配置。 | 仅形状：非空唯一字符串；不校验配置名，没有白名单，也不证明运行时实际读取。 |
+| `functions` | 读取侧函数依赖名。内置接口直接调用，例如 `io.getThermalProfile()`；清单 `inject` 注入的别名通过 `io.functions.<alias>()` 调用。 | 不随时间推进。 | IO 接口：必须是 worker 实际暴露的函数；legacy `call` 与清单 `inject` 别名也纳入。 |
+| `scan` | 是否用 `io.read()` 扫描完整快照（可受任意部位影响）。 | 本轮轮初快照。 | 仅形状：布尔值；实际扫描由模块实现。 |
+
+`fields` / `published` 的 `source` 必须是 `"部位.字段"`。每个条目：
+
+| 键 | 必填 | 含义 |
+| --- | --- | --- |
+| `source` / `unit` | 是 | 引用与期望单位；单位只做字符串一致性比较，不做换算。 |
+| `optionalPart` | 否 | `true` 时来源部位可缺席；缺席按模块自己的 fallback 处理。 |
+| `optionalField` | 否 | `true` 时部位已装载但该字段可缺席（葡萄糖肝 balance 三字段组）。 |
+| `fallback` | 可选读取必填 | 缺席时的回退语义，必须是 JSON-safe 值；来源存在但非法时不得当作缺席。 |
+
+校验规则（装配期，即 `createFieldRegistry` 与 `describeModules()` 共用同一份写侧字段注册表）：
+
+1. 必需来源部位缺席、必需字段未声明，或已声明字段的单位不符，拒绝建档与恢复。错误同时给出 consumer、source、value（单位/字段）三个定位。
+2. `optionalPart: true` 的部位缺席可运行；但部位一旦装载，未标记 `optionalField` 的字段缺失或单位不符仍拒绝装配。
+3. `optionalPart` / `optionalField` 为真的读取必须声明 `fallback`；必需读取不得声明 `fallback`。两者必须是布尔值；显式 `null` 也拒绝，不能当作缺省 `false`。
+4. 来源已装载且字段存在时，装配只核对声明；字段值是否合法由各模块运行期处理。血氧、葡萄糖与肌肉活动会对已存在的数值字段抛错；血氧另对已存在的 `sleep.sleeping` / `sleep.sleepStage` 做类型和枚举校验；`interoception` 的软读仍按脚本文档的缺失默认值处理。非法值不会被静默当作“部位未装载”来绕过装配校验。
+5. `config` / `functions` 是长期配置和函数依赖，不计入轮初/上次发布字段；`scan: true` 表示模块主动读取完整快照，不能由字段列表完整表达。三者分别暴露，避免与字段时效混淆。`config` 与 `scan` 只做形状校验，不硬编码配置白名单；`functions` 按当前 worker 实际暴露的 io 接口校验。
+6. `physicalActivity` 还依赖 `ovaries` / `testes` 两个部位**是否存在**来区分女性/男性判据路径；这是存在性探测，不是字段读取，因此没有伪造字段声明。
+
+`GET /schema` 增量返回 `reads`：
+
+```json
+{
+  "reads": {
+    "coverage": {
+      "declaredModules": ["bloodOxygen", "glucose", "interoception", "physicalActivity"],
+      "note": "Only modules with a reads declaration are covered. A field without a declared consumer is not proven unread: its owner or a module without a declaration may still read it."
+    },
+    "declared": [
+      {
+        "consumer": "bloodOxygen",
+        "source": "physicalActivity.remainingExerciseMin",
+        "unit": "min",
+        "timing": "round-start",
+        "optionalPart": true,
+        "optionalField": false,
+        "fallback": null,
+        "validation": "assembly"
+      },
+      {
+        "consumer": "interoception",
+        "source": "thermoregulation.feverSetpointOffsetC",
+        "unit": "°C",
+        "timing": "last-published",
+        "optionalPart": true,
+        "optionalField": false,
+        "fallback": 0,
+        "validation": "assembly"
+      }
+    ],
+    "config": [{ "consumer": "interoception", "name": "thermalProfile", "validation": "shape-only" }],
+    "functions": [{ "consumer": "interoception", "name": "getThermalProfile", "validation": "io-interface" }],
+    "scans": [{ "consumer": "interoception", "kind": "snapshot", "validation": "shape-only" }],
+    "fieldsWithoutDeclaredConsumer": ["bloodOxygen.spo2Percent"]
+  }
+}
+```
+
+`fieldsWithoutDeclaredConsumer` 只表示“没有模块声明读取它”，**不是全局无人读取**的证明：字段所有者仍可读自身历史，未声明 `reads` 的第三方模块也可能读取。`declared` 保留清单与声明顺序；不推导同轮写入—读取拓扑，所有字段读取仍按轮初快照（`published` 按上次发布）处理。投影中的 `validation` 标明每条契约的校验级别：`assembly` 表示来源部位/字段/单位参与装配校验，`io-interface` 表示函数名按实际 io 接口校验，`shape-only` 表示只校验声明形状（`config` 与 `scan`）。
+
+当前试点只覆盖 `bloodOxygen`、`physicalActivity`、`glucose`（正常、女性、注射变体）与 `interoception`。`interoception` 的上次发布读取实际包含 `sexualDesire.cueDesireMm` 与 `thermoregulation.feverSetpointOffsetC`（°C，fallback 0），测试按真实 `io.readPublished` 调用与声明清单逐项对照。葡萄糖的读取清单由汇配置生成：请求字段继承汇的必需/可选语义，肝 balance 的容量与两个存量字段作为可选字段组。三个字段各自声明 `optionalField: true` 和 `fallback: null`，装配时逐字段检查已声明的单位。**整组完整性由葡萄糖脚本在运行时检查**：三者全缺时兼容无容量上限的旧汇；仅部分缺失或存在非数值、非有限值、负值时，本轮失败。试点之外的模块不声明读取，schema 的 `coverage.declaredModules` 会明确列出实际覆盖范围。
+
+## 8. 测试
 
 `test/gateway.operations.test.mjs` 用真实 Gateway（端口 0、临时存档、`autoTick: false`）覆盖：
 
@@ -134,3 +223,11 @@ fatal 的语义：
 9. 交换两个贡献模块的清单顺序，`add` 结果相同。
 
 既有 `test/gateway.*.test.mjs` 的玩具模块都补了 `export const fields = {};`，行为不变。
+
+`test/gateway.reads.test.mjs` 覆盖读取契约：
+
+1. 建档与恢复分别拒绝缺失的必需来源字段、已装载来源的错误单位，并保留 v3 存档字节；
+2. 可选来源缺席仍可运行，来源已装载但字段缺失/单位不符拒绝装配；
+3. 真实血氧、活动、葡萄糖（正常/女性/注射）与 `interoception` 脚本的可观察 `io` 读取路径和写入结果逐项对照；`interoception` 的上次发布读取与 `reads.published` 全量比对（cue 与发热偏移），血氧对已存在但非法的睡眠字段抛错；
+4. `getSchema()` 的 `reads` 投影保留声明顺序，分开暴露轮初字段、上次发布、配置、函数与全快照扫描，并用 `validation` 标明装配校验、io 接口校验与仅形状校验；
+5. 未导出 `reads` 的旧模块继续工作。

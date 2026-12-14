@@ -1459,9 +1459,36 @@ function renderJson(_args, value) {
   return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
 }
 
-function currentBindStatus(gateway) {
+// 会话视图优先：real gateway 的 getSessionView 把 active/dormant/fatal/绑定归属折叠成
+// 与注入、唤醒完全同源的一份裁决；legacy fake 没有该方法时回退逐字段读取旧式口径，
+// 两者语义对齐但视图优先——同一裁决只有一处事实来源，避免双通道漂移。
+function sessionViewOf(target, sessionId) {
+  if (typeof target?.getSessionView !== 'function') return null;
+  try {
+    return target.getSessionView(sessionId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function currentBindStatus(gateway, sessionId = null) {
   const health = getGatewayHealthSafe(gateway);
   const boundSessionId = health?.boundSessionId ?? gateway?.getBoundSessionId?.() ?? null;
+  const view = sessionViewOf(gateway, sessionId);
+  if (view) {
+    return {
+      // 视图刻意不暴露原始 boundSessionId：归属折叠为 bound/boundToOther，
+      // 「有主与否」取两者并集（空 sessionId 时两者皆 false，bound 失真为 false，
+      // 但所有调用点都带 sessionId，与视图本身的适用域一致）。
+      bound: Boolean(view.bound || view.boundToOther),
+      dormant: Boolean(view.dormant),
+      active: view.active !== false,
+      nsfw: Boolean(view.nsfw),
+      nsfwSexual: Boolean(view.nsfwSexual),
+      nsfwLactation: Boolean(view.nsfwLactation),
+      boundSessionId,
+    };
+  }
   const dormant = Boolean(gateway?.isDormant?.() ?? health?.dormant ?? false);
   const active = health?.active !== false;
   const nsfwSexual = isNsfwSexualEnabled(gateway);
@@ -1479,7 +1506,7 @@ function currentBindStatus(gateway) {
 }
 
 function buildGateErrorResponse(gateway, sessionId = null) {
-  const status = currentBindStatus(gateway);
+  const status = currentBindStatus(gateway, sessionId);
   if (!status.active) {
     return {
       ok: false,
@@ -1509,6 +1536,29 @@ function buildGateErrorResponse(gateway, sessionId = null) {
     };
   }
   return null;
+}
+
+function actionIdsFromReceipt(receipt) {
+  const receipts = Array.isArray(receipt?.receipts) ? receipt.receipts : [receipt];
+  return receipts
+    .map((item) => (typeof item?.id === 'string' && item.id !== '' ? item.id : null))
+    .filter((id) => id !== null);
+}
+
+function historyFailureCode(error) {
+  const code = error?.code ?? error?.name;
+  return typeof code === 'string' && code !== '' ? code : 'UNKNOWN';
+}
+
+async function recordHistoryQuietly(translator, entry, actionIds) {
+  if (typeof translator?.recordHistory !== 'function') return;
+  try {
+    await translator.recordHistory(entry);
+  } catch (error) {
+    console.error(
+      `[dsh-body] post-submit translation history write failed (auxiliary) actionIds=${actionIds.join(',')} code=${historyFailureCode(error)}`,
+    );
+  }
 }
 
 function digestTranslatorCallInput(type, description, explicitConstraints, catalogRequest = null) {
@@ -1899,20 +1949,20 @@ export function createBodyTools(gateway, options = {}) {
           });
         }
 
-        if (accepted && translation.source !== 'catalog' && typeof bodyTranslator?.recordHistory === 'function') {
+        if (accepted && translation.source !== 'catalog') {
           let simulatedSeconds;
           try {
             simulatedSeconds = target.getState?.()?.simulatedSeconds;
           } catch {
             simulatedSeconds = undefined;
           }
-          await bodyTranslator.recordHistory({
+          await recordHistoryQuietly(bodyTranslator, {
             type: input.type,
             description: rawDescription,
             actions: translation.actions,
             ...(typeof simulatedSeconds === 'number' && Number.isFinite(simulatedSeconds) ? { simulatedSeconds } : {}),
             wallTimeMs: Date.now(),
-          });
+          }, actionIdsFromReceipt(response.body));
         }
 
         return {
@@ -1982,23 +2032,20 @@ export function createBodyTools(gateway, options = {}) {
       const receipt = body;
 
       if (statusCode === 202 && isTranslatable && rawDescription !== '') {
-        const bodyTranslator = getTranslator(target);
-        if (typeof bodyTranslator.recordHistory === 'function') {
-          let simulatedSeconds;
-          try {
-            simulatedSeconds = target.getState?.()?.simulatedSeconds;
-          } catch {
-            simulatedSeconds = undefined;
-          }
-          const recordedAction = { type: directInput.type, ...extractExplicitOverrides(directInput) };
-          await bodyTranslator.recordHistory({
-            type: directInput.type,
-            description: rawDescription,
-            actions: [recordedAction],
-            ...(typeof simulatedSeconds === 'number' && Number.isFinite(simulatedSeconds) ? { simulatedSeconds } : {}),
-            wallTimeMs: Date.now(),
-          });
+        let simulatedSeconds;
+        try {
+          simulatedSeconds = target.getState?.()?.simulatedSeconds;
+        } catch {
+          simulatedSeconds = undefined;
         }
+        const recordedAction = { type: directInput.type, ...extractExplicitOverrides(directInput) };
+        await recordHistoryQuietly(getTranslator(target), {
+          type: directInput.type,
+          description: rawDescription,
+          actions: [recordedAction],
+          ...(typeof simulatedSeconds === 'number' && Number.isFinite(simulatedSeconds) ? { simulatedSeconds } : {}),
+          wallTimeMs: Date.now(),
+        }, actionIdsFromReceipt(receipt));
       }
 
       return {
@@ -2116,8 +2163,9 @@ export function createBodyTools(gateway, options = {}) {
             summary: '当前会话未绑定身体，无法感知身体状态。',
           };
       }
-      const health = getGatewayHealthSafe(target);
-      if (health?.fatal) {
+      const view = sessionViewOf(target, sessionId);
+      const fatal = view ? Boolean(view.fatal) : Boolean(getGatewayHealthSafe(target)?.fatal);
+      if (fatal) {
         return {
           status: 'paused',
           focus: sanitizeFocusLabel(rawFocus),
@@ -2125,8 +2173,9 @@ export function createBodyTools(gateway, options = {}) {
           summary: '身体因内部脚本异常已停机，当前无法读取实时体感。',
         };
       }
-      const bindStatus = currentBindStatus(target);
-      if (bindStatus.bound && bindStatus.boundSessionId !== sessionId) {
+      const bindStatus = currentBindStatus(target, sessionId);
+      const boundToOther = view ? Boolean(view.boundToOther) : (bindStatus.bound && bindStatus.boundSessionId !== sessionId);
+      if (boundToOther) {
         return {
           status: 'dormant',
           focus: redactUnownedFocus(rawFocus),
@@ -2226,7 +2275,7 @@ export function createBodyTools(gateway, options = {}) {
           error: hasMappedTarget ? 'Target body gateway is unavailable' : 'No body is mapped to this session',
         };
       }
-      const status = currentBindStatus(target);
+      const status = currentBindStatus(target, sessionId);
 
       if (status.bound && status.boundSessionId !== sessionId) {
         return {
@@ -2262,7 +2311,7 @@ export function createBodyTools(gateway, options = {}) {
             boundSessionId,
           };
         } catch (error) {
-          const latest = currentBindStatus(target);
+          const latest = currentBindStatus(target, sessionId);
           if (latest.bound && latest.boundSessionId !== sessionId) {
             return {
               ok: false,
@@ -2302,7 +2351,11 @@ export function createBodyTools(gateway, options = {}) {
           const nsfwLactation = Boolean(updated?.nsfwLactation ?? isNsfwLactationEnabled(target));
           const nsfw = Boolean(updated?.nsfw ?? (nsfwSexual || nsfwLactation));
           let feeling;
-          if (active && !dormant && typeof target?.getState === 'function') {
+          // fatal 停机后绑定仍可用于迁移/诊断，但不得再生成实时体感——与注入、唤醒同一口径。
+          // 视图存在时 fatal 以视图为准（视图与 health 同源，但视图是宿主决策的唯一口径）。
+          const bindView = sessionViewOf(target, sessionId);
+          const fatal = bindView ? Boolean(bindView.fatal) : Boolean(getGatewayHealthSafe(target)?.fatal);
+          if (active && !dormant && !fatal && typeof target?.getState === 'function') {
             try {
               const summary = formatBodyFeelingsContext(target.getState(), {
                 nsfw,
@@ -2328,7 +2381,7 @@ export function createBodyTools(gateway, options = {}) {
             ...(feeling ? { feeling } : {}),
           };
         } catch (error) {
-          const latest = currentBindStatus(target);
+          const latest = currentBindStatus(target, sessionId);
           if (latest.bound && latest.boundSessionId !== sessionId) {
             return {
               ok: false,

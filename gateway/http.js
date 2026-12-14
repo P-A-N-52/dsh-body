@@ -28,7 +28,10 @@ function methodNotAllowed(response, allow) {
 }
 
 export function createBodyHttpServer({
-  store,
+  isReady,
+  getSnapshot,
+  getNotifications,
+  getReceipt,
   getHealth,
   getSchema,
   getConfig,
@@ -243,8 +246,7 @@ export function createBodyHttpServer({
       request.resume();
       return reply(response, denied.statusCode, denied.body);
     }
-    const checkpoint = store.current;
-    if (!checkpoint) return reply(response, 503, { error: 'Body Gateway is starting', starting: true });
+    if (!isReady()) return reply(response, 503, { error: 'Body Gateway is starting', starting: true });
 
     let parsedUrl;
     try {
@@ -268,7 +270,7 @@ export function createBodyHttpServer({
     }
     if (pathname === '/state') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
-      return reply(response, 200, checkpoint.snapshot);
+      return reply(response, 200, getSnapshot());
     }
     if (pathname === '/schema') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
@@ -290,7 +292,7 @@ export function createBodyHttpServer({
     }
     if (pathname === '/notifications') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
-      return reply(response, 200, checkpoint.notifications);
+      return reply(response, 200, getNotifications());
     }
     if (pathname === '/notifications/ack') {
       if (request.method !== 'POST') return methodNotAllowed(response, 'POST');
@@ -346,7 +348,7 @@ export function createBodyHttpServer({
       } catch {
         return reply(response, 400, { error: 'Invalid action id encoding' });
       }
-      const record = Object.hasOwn(checkpoint.actions, id) ? checkpoint.actions[id] : undefined;
+      const record = getReceipt(id);
       if (!record) return reply(response, 404, { error: 'Unknown action' });
       return reply(response, 200, record);
     }

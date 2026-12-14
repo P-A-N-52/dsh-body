@@ -4,7 +4,7 @@
  * 消费者：`glucose`。本脚本每轮按自己的参数（最大摄糖速率、半饱和超基线量、胰岛素敏感度）
  * 与轮初 `glucose.excessMassG`、`pancreasEndocrine.insulinPmolL`（按基线 60 pmol/L 换算为
  * `insulinRelative = insulinPmolL / 60`）自主计算
- * `storageRequestG`，再按轮初存量把请求钳到剩余容量；`glucose` 下一轮按结算顺序支付，经
+ * `storageRequestG`，再按轮初存量与上一轮未决请求把请求钳到剩余容量；`glucose` 下一轮按结算顺序支付，经
  * transfer 转入 `storageG`。请求与到账分离：`storageRequestG` 是本轮请求，`storageG` 是
  * 已到账、尚未并入存量的实际量（`transferIn`，每轮 write 归 0）。
  *
@@ -18,9 +18,17 @@
  * 皮质醇与交感信号共同决定。
  *
  * 储量上限：`glycogenCapacityG` 是本脚本每轮从参数写出的常量字段，不是 transfer 目标。
- * 请求先按自身速率算，再钳到轮初剩余容量：
- *   remainingCapacityG = max(0, glycogenCapacityG − (prev.glycogenG + prev.storageG))
- * 肝已满时请求为 0，超出部分留在血糖池，由 `glucose` 按其自身残余清除处理。
+ * 请求先按自身速率算，再钳到轮初剩余容量。上一轮写出的 `storageRequestG` 会在同轮由
+ * `glucose` 结算到 `storageG`，所以它尚未进入 `glycogenG + storageG`，也必须预留：
+ *   pendingStorageRequestG = max(0, prev.storageRequestG)
+ *   remainingCapacityG = max(0, glycogenCapacityG
+ *                              − (prev.glycogenG + prev.storageG)
+ *                              − pendingStorageRequestG)
+ * 肝已满时请求为 0，超出部分留在血糖池，由 `glucose` 按其自身残余清除处理。结算按实际
+ * 支付进入 `storageG`；若源池不足、实付小于请求，下一轮预留自动缩到新请求，不保留旧余额。
+ * 已有存量高于容量时不截断，只让新请求为 0，释放逻辑照常。`glucose` 结算时还会按轮初
+ * `glycogenCapacityG − glycogenG − storageG` 再钳一次实际支付，所以旧档留下的超大未决
+ * `storageRequestG` 也不会把存量推过容量；未付克数留在血糖池，不丢弃。
  *
  * 公式（design，`dtMin = io.dt / 60`）：
  *   baselineMgDl = 90，basalInsulinPmolL = 60，referenceInsulinSensitivity = 0.5
@@ -104,6 +112,7 @@ type LiverState = {
 type SavedLiverState = {
   readonly glycogenG?: unknown;
   readonly storageG?: unknown;
+  readonly storageRequestG?: unknown;
 };
 
 type GlucoseReading = {
@@ -335,7 +344,11 @@ export function heartbeat(io: IO): void {
   const rate = Math.min(maxOutputRateGPerMin, Math.max(0, rawRate));
   const releaseG = Math.min(rate * dtMin, availableG);
 
-  const remainingCapacityG = Math.max(0, glycogenCapacityG - availableG);
+  const pendingStorageRequestG = Math.max(0, finiteOrZero(prev.storageRequestG));
+  const remainingCapacityG = Math.max(
+    0,
+    glycogenCapacityG - availableG - pendingStorageRequestG,
+  );
   const insulinResponse = Math.max(0, 1 + insulinSensitivity * (insulinRelative - 1));
   const storageRequestG = Math.min(
     maxUptakeRateGPerMin

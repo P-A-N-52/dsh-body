@@ -606,8 +606,9 @@ export function buildTranslatorSystemPrompt({
     '一致性与拆分原则：',
     '1. 若提供了同身体“相似历史参考”或“近期连续参考”，在相同食物/习惯和连续指代（如“又吃了一口”“把剩下的喝完”）上保持量级与比例严格一致。',
     '2. 若单条吃喝描述里明显同时包含固体餐食和伴随饮品（如“吃了半碗饭，喝了两口可乐”），可拆为有序多条（如 eat + drink，最多 4 条）；单一动作不要无故拆分。',
-    '3. 若调用方给出了 explicitConstraints（如指定了 durationMin），输出须严格遵循。指定 fatG 时，唯一一条摄入可在 eat / drink 间改类；若拆分，必须恰有一条与请求类型相同来承接该克数，不要把这笔克数重复分给配餐。无法明确归属时不要拆分。',
-    '4. 仅当动作包含 eat 或 drink 时，顺手在顶层 tasteFeedback 给出一句简短纯定性、严禁包含任何阿拉伯或全角数字的中文味道与口感反馈（风味、酸甜苦辣咸鲜、冷热温度感、脆嫩滑腻与余味）；非吃喝动作不要填 tasteFeedback，也不要因味觉追加不存在的生理字段。',
+    '3. 若调用方给出了 explicitConstraints（任何字段，包括显式 0 或仅 durationMin），输出须严格遵循。只有唯一一条摄入时可在 eat / drink 间改类，且不得用估计值替换调用方显式值；拆分时必须恰有一条与请求类型相同的摄入动作承接全部显式约束，不要分给配餐或重复分配，没有或有多条同类时会被拒绝并要求重译。',
+    '4. 显式 mealKind 只适用于 eat：若调用方显式给了 mealKind 且请求类型为 drink，不要拆分，必须只返回一条 eat 并承接全部显式约束（无法返回 eat 则请求会被拒绝）；请求类型为 eat 时拆分仍须由唯一 eat 承接；若调用方未给 mealKind，转成 drink 时不要输出 mealKind。',
+    '5. 仅当动作包含 eat 或 drink 时，顺手在顶层 tasteFeedback 给出一句简短纯定性、严禁包含任何阿拉伯或全角数字的中文味道与口感反馈（风味、酸甜苦辣咸鲜、冷热温度感、脆嫩滑腻与余味）；非吃喝动作不要填 tasteFeedback，也不要因味觉追加不存在的生理字段。',
   );
   return lines.join('\n');
 }
@@ -785,6 +786,11 @@ function sanitizeTranslatedAction(rawAction, requestedType, nsfwSwitches, explic
   if (!isIntakeRequest && type !== requestedType) {
     return { error: `Translated action type "${type}" must match requested type "${requestedType}"` };
   }
+  if (type === 'drink' && explicitOverrides.mealKind !== undefined) {
+    return {
+      error: `Explicit mealKind "${String(explicitOverrides.mealKind)}" conflicts with a translated drink target; return eat for this request`,
+    };
+  }
 
   const categories = normalizeNsfwCategoryMap(nsfwSwitches.nsfwCategories);
   const clean = { type };
@@ -851,23 +857,31 @@ export function parseTranslatedPayload(parsedArgs, requestedType, nsfwSwitches, 
     return { error: `${TRANSLATOR_TOOL_NAME} returned too many actions (${rawActions.length} > 4)` };
   }
 
-  const hasExplicitIntakeFat = (requestedType === 'eat' || requestedType === 'drink')
-    && explicitConstraints.fatG !== undefined;
-  if (hasExplicitIntakeFat && rawActions.length > 1
-    && rawActions.filter((action) => action?.type === requestedType).length !== 1) {
-    return { error: `Explicit fatG needs one intake action, or exactly one ${requestedType} when splitting intake` };
+  const explicitKeys = Object.keys(explicitConstraints);
+  const isIntakeRequest = requestedType === 'eat' || requestedType === 'drink';
+  if (isIntakeRequest && rawActions.length > 1
+    && requestedType === 'drink' && explicitConstraints.mealKind !== undefined) {
+    return {
+      error: `Explicit ${explicitKeys.join(', ')} cannot be carried by a requested-drink split with explicit mealKind; return one eat action for this request`,
+    };
   }
+  if (isIntakeRequest && rawActions.length > 1 && explicitKeys.length > 0) {
+    const requestedMatchCount = rawActions.filter((action) => action?.type === requestedType).length;
+    if (requestedMatchCount !== 1) {
+      return {
+        error: `Explicit ${explicitKeys.join(', ')} needs exactly one ${requestedType} action when splitting intake (got ${requestedMatchCount})`,
+      };
+    }
+  }
+  const overrideIndex = rawActions.length === 1
+    ? 0
+    : (explicitKeys.length > 0
+      ? rawActions.findIndex((action) => action?.type === requestedType)
+      : -1);
 
-  const applyExplicitOnSingle = rawActions.length === 1 && rawActions[0]?.type === requestedType;
-  const hasExplicitConstraints = Object.keys(explicitConstraints).length > 0;
-  let appliedExplicitToMatchingType = false;
   const normalized = [];
   for (let i = 0; i < rawActions.length; i += 1) {
-    const applyExplicitHere = applyExplicitOnSingle
-      || (!appliedExplicitToMatchingType && hasExplicitConstraints && rawActions[i]?.type === requestedType);
-    if (applyExplicitHere) appliedExplicitToMatchingType = true;
-    const explicitOverrides = applyExplicitHere ? explicitConstraints
-      : (hasExplicitIntakeFat && rawActions.length === 1 ? { fatG: explicitConstraints.fatG } : {});
+    const explicitOverrides = i === overrideIndex ? explicitConstraints : {};
     const checked = sanitizeTranslatedAction(rawActions[i], requestedType, nsfwSwitches, explicitOverrides);
     if (checked.error) {
       return { error: `actions[${i}]: ${checked.error}` };

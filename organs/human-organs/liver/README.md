@@ -2,7 +2,7 @@
 
 **功能标签：** 代谢（肝糖原代理）。
 
-`liver` 是根/女/男清单加载的肝糖原部位，脚本为 `glycogen.ts`，没有动作、通知，也不写其他部位。它维护五个以克为单位的量：本轮储存请求 `storageRequestG`、本轮实际储存 `storageG`、肝糖原存量 `glycogenG`、常量容量 `glycogenCapacityG` 与本轮实际释放记录 `outputG`。高血糖时 `liver` 自己按轮初 `glucose.excessMassG`、`insulinPmolL` 与本节参数计算储存请求，并先钳到 `glycogenCapacityG − (glycogenG + storageG)` 的剩余容量；下一轮 `glucose` 按请求结算，实际支付经 transfer 进入 `liver.storageG`，再下一轮并入存量。肝满时请求为 0，未接收部分自然留在血糖池，血糖下降相应变慢。糖原输出采用**平滑比例内源产糖（EGP）**：空腹基线（90 mg/dL、`insulinPmolL = 60 pmol/L`、`glucagonRelative = 1`、`cortisolNmolL = 180`）时输出基础速率 `0.096 g/min`（与肾糖异生 `0.024 g/min` 合计 `0.12 g/min` 平衡血糖基础消耗）；餐后高血糖本身（尺度 `124 mg/dL`，参考 `SRC-MEVORACH-1998`）与血浆胰岛素直接抑制（半抑制尺度 `174 pmol/L`，参考 `SRC-RIZZA-1981` 并按 `liver.insulinSensitivity / 0.5` 缩放）在同一个分母内协同压低基础释放，避免高血糖分支继续充当胰岛素代理造成重复抑制；低血糖、高胰高血糖素、交感激活或显著皮质醇应激时按比例增加并乘以 `effectiveCortisol × sympatheticMultiplier`，当轮经 transfer 把 `glycogenG` 转回 `glucose.glucoseMassG`；释放量恒受存量限制。只有肝（以及肾糖异生）向血液放糖，肌肉不参与。它不模拟胆汁生成与排泄、解毒、蛋白合成、脂肪代谢、尿素循环、肝血流或肝糖异生，也不是完整肝功能或糖代谢模型。
+`liver` 是根/女/男清单加载的肝糖原部位，脚本为 `glycogen.ts`，没有动作、通知，也不写其他部位。它维护五个以克为单位的量：本轮储存请求 `storageRequestG`、本轮实际储存 `storageG`、肝糖原存量 `glycogenG`、常量容量 `glycogenCapacityG` 与本轮实际释放记录 `outputG`。高血糖时 `liver` 自己按轮初 `glucose.excessMassG`、`insulinPmolL` 与本节参数计算储存请求，并先钳到 `glycogenCapacityG − (glycogenG + storageG + 上轮未决 storageRequestG)` 的剩余容量；上一轮请求会在同轮由 `glucose` 结算，所以必须先从可请求空间预留。下一轮 `glucose` 按请求结算，并再按轮初 `glycogenCapacityG − glycogenG − storageG` 钳住实际支付（旧档超大未决请求也不会越容量），实际支付经 transfer 进入 `liver.storageG`，再下一轮并入存量；若源池或容量不足、实付小于请求，旧预留不会留到再下一轮，容量按实付自动释放。肝满时请求为 0，未接收部分自然留在血糖池，血糖下降相应变慢。糖原输出采用**平滑比例内源产糖（EGP）**：空腹基线（90 mg/dL、`insulinPmolL = 60 pmol/L`、`glucagonRelative = 1`、`cortisolNmolL = 180`）时输出基础速率 `0.096 g/min`（与肾糖异生 `0.024 g/min` 合计 `0.12 g/min` 平衡血糖基础消耗）；餐后高血糖本身（尺度 `124 mg/dL`，参考 `SRC-MEVORACH-1998`）与血浆胰岛素直接抑制（半抑制尺度 `174 pmol/L`，参考 `SRC-RIZZA-1981` 并按 `liver.insulinSensitivity / 0.5` 缩放）在同一个分母内协同压低基础释放，避免高血糖分支继续充当胰岛素代理造成重复抑制；低血糖、高胰高血糖素、交感激活或显著皮质醇应激时按比例增加并乘以 `effectiveCortisol × sympatheticMultiplier`，当轮经 transfer 把 `glycogenG` 转回 `glucose.glucoseMassG`；释放量恒受存量限制。只有肝（以及肾糖异生）向血液放糖，肌肉不参与。它不模拟胆汁生成与排泄、解毒、蛋白合成、脂肪代谢、尿素循环、肝血流或肝糖异生，也不是完整肝功能或糖代谢模型。
 
 实现状态：脚本、参数、证据笔记（`firth-1986`、`rizza-1981`、`mevorach-1998`）与模块/M6 Gateway 回归测试已落地；`glycogen.parameters.json` 共 12 项参数（其中 `outputGlucoseSuppressionScaleMgDl` 归 `SRC-MEVORACH-1998`，`outputInsulinHalfSuppressionPmolL` 归 `SRC-RIZZA-1981`，因换算及双曲线形式均标 `design`；其余 10 项 `design`、`source: null`）。本文只描述离线模型与契约，未做真实 DSH 会话、肝糖原实测、独立人体临床验证或 `validated` 标定。
 
@@ -66,9 +66,9 @@ liver.outputG               无 transfer 声明
 
 对应地，`glucose.glucoseMassG.transferOut` 必须声明 `liver.storageG`，`transferIn` 必须声明 `liver.glycogenG`。`glucose.glucoseMassG → liver.storageG` 由 `glucose` 发起，`liver.glycogenG → glucose.glucoseMassG` 由 `liver` 发起；只有源字段的所有者可以转出。`storageRequestG` 是本轮请求、不参与 transfer；`glycogenCapacityG` 是每轮从参数写出的常量容量字段，不参与 transfer；`outputG` 只是本轮实际释放的记录字段，也不进入质量账。
 
-硬依赖：任何包含 `glucose` 的完整 Gateway 清单必须同时加载 `liver`，否则启动时 transfer 配对校验失败（缺 `liver` 时通常报 `transferIn source "liver.glycogenG"` 或 `transferOut target "liver.storageG"` 未声明；以实际注册表报错为准）。`glucose` 还会读取 `liver.storageRequestG`；请求字段缺失、非数值、非有限或为负时本轮失败。不能靠省略字段、运行中兜底或“先欠着”的请求绕过。
+硬依赖：任何包含 `glucose` 的完整 Gateway 清单必须同时加载 `liver`，否则启动时 transfer 配对校验失败（缺 `liver` 时通常报 `transferIn source "liver.glycogenG"` 或 `transferOut target "liver.storageG"` 未声明；以实际注册表报错为准）。`glucose` 还会读取 `liver.storageRequestG` 与三个轮初 balance 字段 `glycogenCapacityG` / `glycogenG` / `storageG`；请求字段缺失、非数值、非有限或为负时本轮失败，balance 字段部分缺失或非有限/负值同样失败（三者全部缺失才按无容量上限的旧最小汇兼容）。不能靠省略字段、运行中兜底或“先欠着”的请求绕过。
 
-`liver` 与 `glucose` 的读写关系：`liver` 读轮初 `glucose.excessMassG`（用于计算储存请求）、`glucose.concentrationMgDl`（用于判断释放）、`pancreasEndocrine.insulinPmolL / 60`、`glucagonRelative` 与 `adrenal.cortisolNmolL / 180`（用于相应调节）；`glucose` 只读轮初 `liver.storageRequestG` 并按其结算，不读肝容量、存量或 `outputG`，也不写肝的任一字段。容量钳位在 `liver` 内部完成，`glucose` 没有“缺肝按无限容量”的回退。`pancreasEndocrine`、`glucose` 与 `adrenal` 的存在都有脚本内回退：缺 `glucose` 按 `G = 90`、缺胰腺按两个信号 1、缺肾上腺按皮质醇 1，这是纯模块行为；完整清单仍由 transfer 配对强制 `glucose` 与 `liver` 同时存在。`liver` 无动作、无通知、无 `inject`。
+`liver` 与 `glucose` 的读写关系：`liver` 读轮初 `glucose.excessMassG`（用于计算储存请求）、`glucose.concentrationMgDl`（用于判断释放）、`pancreasEndocrine.insulinPmolL / 60`、`glucagonRelative` 与 `adrenal.cortisolNmolL / 180`（用于相应调节）；`glucose` 读轮初 `liver.storageRequestG` 结算，并读轮初 `liver.glycogenCapacityG`、`liver.glycogenG` 与 `liver.storageG`，把实际支付再钳到 `max(0, 容量 − 存量 − 在途)`；不读 `outputG`，也不写肝的任一字段。请求容量由 `liver` 自己预留，支付容量由 `glucose` 按轮初余额兜底，因此旧档的超大未决请求不会把肝推过容量。正常肝同时暴露三个 balance 字段；三者全部缺失时 `glucose` 按无容量上限的旧最小汇处理，部分缺失或非有限/负值会抛错。`pancreasEndocrine`、`glucose` 与 `adrenal` 的存在都有脚本内回退：缺 `glucose` 按 `G = 90`、缺胰腺按两个信号 1、缺肾上腺按皮质醇 1，这是纯模块行为；完整清单仍由 transfer 配对强制 `glucose` 与 `liver` 同时存在。`liver` 无动作、无通知、无 `inject`。
 
 ## 2. 字段与单位
 
@@ -76,7 +76,7 @@ liver.outputG               无 transfer 声明
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
-| `storageRequestG` | `g` | 本轮按 `excessMassG`、`insulinPmolL` 与剩余容量计算的储存请求；不是实际通量，不进入质量账，下一轮由 `glucose` 结算。初值 0 |
+| `storageRequestG` | `g` | 本轮按 `excessMassG`、`insulinPmolL` 与剩余容量计算的储存请求；上一轮写出的值在同轮由 `glucose` 结算，所以计算新请求时先从容量中预留。不是实际通量，不进入质量账。初值 0 |
 | `glycogenG` | `g` | 肝糖原存量；上一轮 `storageG` 本轮并入，当轮释放经 transfer 扣出。初值 80 |
 | `storageG` | `g` | 上一轮请求结算后实际到账的储存，仅由 `transferIn: ['glucose.glucoseMassG']` 增加；每轮 write 先归 0。初值 0 |
 | `glycogenCapacityG` | `g` | 每轮从参数写出的常量容量字段，供本脚本自己计算剩余容量并钳制 `storageRequestG`；不是 transfer 目标，不是累计量，不参与质量账。初值 100 |
@@ -90,7 +90,8 @@ liver.outputG               无 transfer 声明
 
 ```text
 stored = max(0, prev.glycogenG + prev.storageG)   （缺失/非数值/非有限字段按 0 代入）
-freeCapacity = max(0, glycogenCapacityG − stored)
+pendingStorageRequestG = max(0, prev.storageRequestG)
+freeCapacity = max(0, glycogenCapacityG − stored − pendingStorageRequestG)
 response = max(0, 1 + insulinSensitivity × (I − 1))
 storageRequestG = min(
   maxUptakeRateGPerMin × (E / (E + halfMaxExcessG)) × response × dtMin,
@@ -128,7 +129,7 @@ transfer liver.glycogenG → glucose.glucoseMassG: release（release > 0 时）
 
 - `I = 1` 时 `response = 1`；`I = 3` 时肝（敏感度 0.5）`response = 2`；`I = 0` 时 `response = 0.5`（若调大敏感度使括号内为负，则由 `max(0, ...)` 钳到 0）。
 - 示例：`E = 15`、`I = 1`、`dt = 60` → `0.2 × 0.5 × 1 × 1 = 0.1 g`；`I = 3` → `0.2 g`；`E = 45`、`I = 1` → `0.2 × 0.75 = 0.15 g`。
-- 请求先按速率公式算，再钳到剩余容量；容量是 `design` 工程占位，不随年龄、体重、进食状态或激素变化。预置存量高于容量时 `freeCapacity = 0`，但不截断已有存量或释放。
+- 请求先按速率公式算，再钳到扣除上轮未决请求后的剩余容量；容量是 `design` 工程占位，不随年龄、体重、进食状态或激素变化。预置存量高于容量时 `freeCapacity = 0`，但不截断已有存量或释放。上一轮请求若因源池不足只被部分支付，实付量已进入 `storageG`，下一轮的预留只按新请求计算，不会永久占住额度。
 
 Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_L`）、`0.5`（`REFERENCE_LIVER_INSULIN_SENSITIVITY`）与 `180 nmol/L`（`REFERENCE_CORTISOL_NMOL_L`）是脚本内基准常量；`124 mg/dL` 与 `174 pmol/L` 由 `glycogen.parameters.json` 载入。缺失 `glucose` 时 `G` 按 90、`E` 按 0，缺失 `pancreasEndocrine` 时 `I` 与 `H` 按 1（即 `insulinPmolL = 60`），缺失 `adrenal` 时 `C` 按 1。释放由本脚本钳到 `stored`，所以 transfer 不会被源余额拒绝；存量耗尽后 `release = 0`，不虚构供给。两个自身存量字段先求和、再整体钳到 0；缺失、非数值或非有限字段按 0 代入，有限负值原样参与求和，不逐字段钳位，`stored` 不会为负；释放和写出的存量也都不为负。容量字段每轮重写为参数值 100，不保留旧档中的其他容量值。
 
@@ -142,7 +143,7 @@ Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_
 | `liver.hypoglycemiaOutputGainGPerMinPerMgDl` | 0.015 | `g/(min·mg/dL)` | `design` | `source: null`；低于 90 mg/dL 时每 mg/dL 缺口的平滑比例释放增量；不是实测剂量反应 |
 | `liver.glucagonOutputGainGPerMin` | 0.15 | `g/min` | `design` | `source: null`；`H > 1` 时每单位超额胰高血糖素信号的平滑释放增量；不是实测剂量反应 |
 | `liver.initialGlycogenG` | 80 | `g` | `design` | `source: null`；新身体初始肝糖原存量，是初始禀赋，不是人体测量或正常范围 |
-| `liver.glycogenCapacityG` | 100 | `g` | `design` | `source: null`；肝糖原储存容量的工程占位，由本脚本自己读取并钳制 `storageRequestG`；不是实测容量、人群均值或临床上限 |
+| `liver.glycogenCapacityG` | 100 | `g` | `design` | `source: null`；肝糖原储存容量的工程占位，由本脚本自己读取，并钳制 `storageRequestG`（先扣除存量与上轮未决请求）；不是实测容量、人群均值或临床上限 |
 | `liver.sympatheticOutputGain` | 0.005 | `1/mm` | `design` | `source: null`；`autonomic.sympatheticMm` 激活肝糖释放的斜率 |
 | `liver.outputGlucoseSuppressionScaleMgDl` | 124 | `mg/dL` | `design` | `SRC-MEVORACH-1998`；等胰岛素 `90→180 mg/dL` 抑制 EGP 42% 换算；摘要未单列样本量/误差，属双曲线映射 |
 | `liver.outputInsulinHalfSuppressionPmolL` | 174 | `pmol/L` | `design` | `SRC-RIZZA-1981`；n=15 健康成人正常血糖钳夹 `ED50 = 29 ± 2 µU/mL` 按 `6.0 pmol/µU` 换算；属外周钳夹且缺门静脉梯度 |
@@ -153,7 +154,7 @@ Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_
 
 血糖自调节由两半组成，`liver` 同时参与：
 
-- **高血糖侧（储存与抑制输出）。** 第 N 轮 `glucose` 写出 `excessMassG` 与高血糖浓度；第 N+1 轮 `liver` 按轮初 `excessMassG`、`insulinPmolL` 计算 `storageRequestG`（并钳到剩余容量），同时随 `G > 90` 与 `insulinPmolL > 60` 直接压低 `outputG`；第 N+2 轮 `glucose` 按请求结算，实际支付经 transfer 进入 `storageG`；第 N+3 轮 `liver` 把 `storageG` 并入 `glycogenG`。肝满时请求为 0，未接收部分留在血糖池，使血糖下降变慢。
+- **高血糖侧（储存与抑制输出）。** 第 N 轮 `glucose` 写出 `excessMassG` 与高血糖浓度；第 N+1 轮 `liver` 按轮初 `excessMassG`、`insulinPmolL` 计算 `storageRequestG`（钳到扣除第 N 轮未决请求后的剩余容量），同时随 `G > 90` 与 `insulinPmolL > 60` 直接压低 `outputG`；第 N+2 轮 `glucose` 按第 N+1 轮请求结算，实际支付经 transfer 进入 `storageG`；第 N+3 轮 `liver` 把 `storageG` 并入 `glycogenG`。肝满时请求为 0，未接收部分留在血糖池，使血糖下降变慢。
 - **低血糖侧（释放）。** `pancreasEndocrine` 在轮末按轮初血糖写 `glucagonRelative`（血糖低于 90 时目标 `1 + 0.02 × (90 − G)`，钳位上限 5；当前增益下 `G = 0` 只到 2.8，按 10 min 半时一阶趋近）并降 `insulinPmolL`；`liver` 按平滑比例公式计算释放速率并钳到存量（`insulinPmolL <= 60` 时不额外放大 `basalOutputRateGPerMin`）。释放当轮提交后 `glucoseMassG` 回升，浓度在再下一轮体现，因为 `glucose` 的 `concentrationMgDl` 始终按轮初质量计算。
 
 默认 60 s 一轮的时序：
@@ -173,7 +174,7 @@ Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_
 - **旧档缺 `liver`：** 启动时只补 `storageRequestG = 0`、`glycogenG = 80`、`storageG = 0`、`glycogenCapacityG = 100`、`outputG = 0`，不反推升级前的肝糖原、容量、释放或储存历史；已有葡萄糖、胰岛素、肾糖和肌肉状态不重置。
 - **旧档 `pancreasEndocrine` 缺激素信号：** 只补 `insulinPmolL = 60`、`glucagonRelative = 1`，不按历史血糖反推；第一轮肝按归一化 `I = 1` 处理，随后再响应新信号。
 - **旧自定义清单含 `glucose` 但没有 `liver`：** 本切片起启动失败（transfer 配对不完整）；必须把 `liver/glycogen.ts` 加进清单，不能靠旧档字段或运行中回退绕过。
-- **重启：** 保留已提交的 `storageRequestG`、`glycogenG`、`storageG` 与 `outputG`；`glycogenCapacityG` 每轮由参数重写为 100，不依赖旧档值。上一轮结算的 `storageG` 在下一轮只并入一次，不会重复计；`storageRequestG` 每轮由本脚本重写，`outputG` 不参与释放计算、下一轮被新值覆盖。不按当前血糖或历史轮数重建存量。
+- **重启：** 保留已提交的 `storageRequestG`、`glycogenG`、`storageG` 与 `outputG`；`glycogenCapacityG` 每轮由参数重写为 100，不依赖旧档值。上一轮结算的 `storageG` 在下一轮只并入一次，不会重复计；`storageRequestG` 每轮由本脚本重写，并在写入下一轮请求时从容量预留，`outputG` 不参与释放计算、下一轮被新值覆盖。不按当前血糖或历史轮数重建存量。旧档已超容量时不截断 `glycogenG`；下一轮只把新请求钳到 0，释放照常进行。
 - **未加载上游：** 直接调用模块时，缺 `glucose` 按 `E = 0`、`G = 90`，缺 `pancreasEndocrine` 按 `I = H = 1`，缺 `adrenal` 按 `C = 1`；这是纯模块回退，不改变完整清单的硬配对要求。
 - **已加载但异常：** `glucose.excessMassG`、`glucose.concentrationMgDl`、`pancreasEndocrine.insulinPmolL`、`pancreasEndocrine.glucagonRelative` 或 `adrenal.cortisolNmolL` 缺失、非数值、非有限或为负时抛错，让本轮失败，不写入、不 transfer；合法 0 是有效信号或低血糖读数，不是缺失。自身部位缺失时按 `initialState` 补；已有部位里的 `glycogenG`/`storageG` 缺失、非数值或非有限按 0 读取，有限负值原样参与求和、最终整体钳到 0（不逐字段钳位），`outputG` 不参与计算并被本轮重写。
 
@@ -185,7 +186,7 @@ Thresholds：`90 mg/dL`（`baselineMgDl`）、`60 pmol/L`（`BASAL_INSULIN_PMOL_
 + (liver.glycogenG − initialGlycogenG) + liver.storageG
 ```
 
-`initialGlycogenG = 80` 与葡萄糖基础质量 `B` 一样是初始禀赋，不是测量；`liver.storageG` 是已从 `glucose` 转出、尚未并入存量的在途量；`storageRequestG` 只是请求，不进入质量账。`liver.outputG` 也不进入质量账，因为它记录的是肝→葡萄糖的内部转移，质量已在两侧体现，再加一次会双计。`liver.glycogenCapacityG` 是常量容量字段，不是质量，也不进入质量账；它只限制新的储存请求，不限制已有存量或释放。未请求或未支付的部分留在血糖池，不写 `disposedGlucoseG`。释放不产生新质量，只把存量搬到 `glucose`；储存也不产生新质量，只把葡萄糖搬到肝。
+`initialGlycogenG = 80` 与葡萄糖基础质量 `B` 一样是初始禀赋，不是测量；`liver.storageG` 是已从 `glucose` 转出、尚未并入存量的在途量；`storageRequestG` 只是请求，不进入质量账。`liver.outputG` 也不进入质量账，因为它记录的是肝→葡萄糖的内部转移，质量已在两侧体现，再加一次会双计。`liver.glycogenCapacityG` 是常量容量字段，不是质量，也不进入质量账；它限制新的储存请求和 `glucose` 的实际支付，不截断已有存量或限制释放。未请求或未支付的部分留在血糖池，不写 `disposedGlucoseG`。请求只用于预留下一轮容量，实付才经 transfer 进入 `storageG`；源池不足时实付小于请求，下一轮预留自动缩回，不把未付差额当作已占容量。释放不产生新质量，只把存量搬到 `glucose`；储存也不产生新质量，只把葡萄糖搬到肝。
 
 未建模：
 

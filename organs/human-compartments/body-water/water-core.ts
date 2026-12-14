@@ -5,6 +5,9 @@
  *
  * 直接证据：无。`bodyFluid.referenceVolumeMl = 30000 mL` 与 `bodyFluid.deficitScaleMl = 500 mL`
  * 都是 `design`（同目录 `water.parameters.json`），不是实测总体水、血浆容量、体重比例或渗透压。
+ * 硬约束：加载时按有效值（含个体覆盖、体重缩放和 v3 冻结值）要求 `deficitScaleMl` 为正有限数；
+ * 0、负数或非数值在模块导入时失败，并报告来源是覆盖还是哪份已挂载参数文件。参数文件的
+ * `range` 只是参考调参范围，不是硬约束。
  * 设计依据是 `docs/superpowers/specs/2026-11-22-water-balance-design.md` §3.3；女性变体的第四、
  * 第五出口见 `docs/superpowers/specs/2026-11-23-reproductive-cycle-design.md` 与
  * `docs/superpowers/specs/2026-11-24-mammary-glands-design.md`。两个入口复用同一份参数文件，
@@ -51,6 +54,7 @@
  * 小肠吸收、肺、皮肤、子宫与乳腺的证据边界见对应器官 README，本文件不引用具体论文。
  */
 import {
+  assertPositiveParameter,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -101,9 +105,13 @@ const referenceVolumeMl = scaleByBodyWeight(
   requireParameter(parameters, 'bodyFluid.referenceVolumeMl'),
   'bodyFluid.referenceVolumeMl',
 );
-const deficitScaleMl = scaleByBodyWeight(
-  requireParameter(parameters, 'bodyFluid.deficitScaleMl'),
+const deficitScaleMl = assertPositiveParameter(
   'bodyFluid.deficitScaleMl',
+  scaleByBodyWeight(
+    requireParameter(parameters, 'bodyFluid.deficitScaleMl'),
+    'bodyFluid.deficitScaleMl',
+  ),
+  new URL('./water.parameters.json', import.meta.url),
 );
 
 const bodyFluidInitialState: BodyFluidState = {
