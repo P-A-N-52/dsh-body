@@ -102,6 +102,9 @@ function buildPublicConfig({
       ? rawProfile.timezoneOffsetMin
       : null,
     lactating: Boolean(rawProfile?.lactating),
+    ...(Array.isArray(rawProfile?.favoriteFoodIds) && rawProfile.favoriteFoodIds.length > 0
+      ? { favoriteFoodIds: [...rawProfile.favoriteFoodIds] }
+      : {}),
     isDefault: rawProfile === null,
   };
   const parameters = isRecord(settings?.parameters) ? structuredClone(settings.parameters) : {};

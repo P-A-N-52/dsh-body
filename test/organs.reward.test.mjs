@@ -58,15 +58,54 @@ function assertClose(actual, expected, label, tolerance = 1e-12) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} != ${expected}`);
 }
 
-test('reward exports the three design readouts and a stable baseline', () => {
+function assertAllNumbersFinite(value, path = 'reward') {
+  if (typeof value === 'number') {
+    assert.ok(Number.isFinite(value), `${path} must be finite, got ${value}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertAllNumbersFinite(value[i], `${path}[${i}]`);
+    }
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value)) {
+      assert.notEqual(entry, undefined, `${path}.${key} must not be undefined`);
+      assertAllNumbersFinite(entry, `${path}.${key}`);
+    }
+  }
+}
+
+const DEFAULT_FOOD_CRAVING = {
+  active: false,
+  foodId: null,
+  displayName: null,
+  intensityMm: 0,
+  startedAtSimMin: null,
+  expiresAtSimMin: null,
+  cooldownUntilSimMin: 0,
+  hungryStreakMin: 0,
+  episodeCount: 0,
+  lastFoodId: null,
+  recentFoodIds: [],
+};
+
+test('reward exports the three design readouts, foodCraving state, and a stable baseline', () => {
   assert.equal(id, 'reward');
   assert.deepEqual(actionTypes, []);
   assert.deepEqual(fields, {
     wantingMm: { unit: 'mm', mode: 'absolute' },
     hedonicMm: { unit: 'mm', mode: 'absolute' },
     satietyMm: { unit: 'mm', mode: 'absolute' },
+    foodCraving: { unit: 'record', mode: 'absolute' },
   });
-  assert.deepEqual(initialState, { wantingMm: 25, hedonicMm: 15, satietyMm: 0 });
+  assert.deepEqual(initialState, {
+    wantingMm: 25,
+    hedonicMm: 15,
+    satietyMm: 0,
+    foodCraving: DEFAULT_FOOD_CRAVING,
+  });
   assert.deepEqual(round({ dt: 0 }), initialState);
 });
 
@@ -146,7 +185,7 @@ test('high cortisol and pain suppress reward without producing invalid values', 
   });
   assert.ok(stressed.wantingMm < positive.wantingMm);
   assert.ok(stressed.hedonicMm < positive.hedonicMm);
-  for (const value of Object.values(stressed)) assert.ok(Number.isFinite(value));
+  assertAllNumbersFinite(stressed);
   assertJsonValue(stressed);
   assert.deepEqual(JSON.parse(JSON.stringify(stressed)), stressed);
 });
@@ -204,4 +243,114 @@ test('prlSatietyHold follows (nsfwSexual || nsfwLactation) across all switch com
   assert.equal(round({ pituitary: { prolactinNgMl: 12 } }).satietyMm, 0);
   const capped = round({ pituitary: { prolactinNgMl: 120 } });
   assertClose(capped.satietyMm, 45 * (1 - 2 ** (-1 / 40)), 'PRL satiety hold clamps at 45 mm');
+});
+
+test('dsh-4g0: foodCraving activates deterministically under sustained hunger even when wantingMm is suppressed, respects favorites, and clears on food/satiety/sleep', (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  // 1. Baseline hunger (50 mm) never triggers craving
+  let state = initialState;
+  for (let m = 1; m <= 60; m += 1) {
+    state = round({ state, interoception: { hunger: 50 }, simulatedSeconds: m * 60 });
+  }
+  assert.equal(state.foodCraving.active, false);
+  assert.equal(state.sensations, undefined);
+
+  // 2. Sustained marked hunger (>= 60 mm for 30 min) triggers a specific high-calorie craving
+  //    EVEN when bladder/thirst discomfort suppresses wantingMm well below 70.
+  setWorkerParameterConfig({
+    profile: { favoriteFoodIds: ['french_fries_115g'] },
+  });
+  let fasted = initialState;
+  for (let m = 1; m <= 30; m += 1) {
+    fasted = round({
+      state: fasted,
+      interoception: { hunger: 65, discomfort: 95 },
+      stomachGhrelin: { relativeConcentration: 1.75 },
+      simulatedSeconds: m * 60,
+    });
+  }
+  assert.ok(fasted.wantingMm < 35, `expected discomfort-suppressed wantingMm < 35, got ${fasted.wantingMm}`);
+  assert.equal(fasted.foodCraving.active, true);
+  assert.ok(typeof fasted.foodCraving.foodId === 'string' && fasted.foodCraving.foodId.length > 0);
+  assert.ok(typeof fasted.foodCraving.displayName === 'string' && !/\d|\p{Nd}/u.test(fasted.foodCraving.displayName));
+  assert.ok(fasted.foodCraving.intensityMm >= 68 && fasted.foodCraving.intensityMm < 85);
+  assert.equal(fasted.foodCraving.startedAtSimMin, 30);
+  assert.equal(fasted.foodCraving.expiresAtSimMin, 75);
+  assert.ok(fasted.sensations?.foodCraving);
+  assert.ok(fasted.sensations.foodCraving.contextText.includes(fasted.foodCraving.displayName));
+  assert.equal(fasted.sensations.foodCraving.contextText.includes('饿'), false);
+  assert.equal(/\d|\p{Nd}/u.test(fasted.sensations.foodCraving.contextText), false);
+
+  // Determinism check: identical inputs replay identical foodId
+  let replay = initialState;
+  for (let m = 1; m <= 30; m += 1) {
+    replay = round({
+      state: replay,
+      interoception: { hunger: 65, discomfort: 95 },
+      stomachGhrelin: { relativeConcentration: 1.75 },
+      simulatedSeconds: m * 60,
+    });
+  }
+  assert.deepEqual(replay.foodCraving, fasted.foodCraving);
+
+  // 3. Stays pinned to the same food across subsequent hungry rounds before expiration
+  const nextMin = round({
+    state: fasted,
+    interoception: { hunger: 66 },
+    simulatedSeconds: 31 * 60,
+  });
+  assert.equal(nextMin.foodCraving.active, true);
+  assert.equal(nextMin.foodCraving.foodId, fasted.foodCraving.foodId);
+
+  // 4. Caloric meal with catalog recordedNutrition clears active craving, records recentFoodIds, and starts cooldown
+  const relieved = round({
+    state: nextMin,
+    interoception: { hunger: 62 },
+    actions: [{
+      type: 'eat',
+      volumeMl: 135,
+      energyKcal: 296,
+      carbohydrateG: 16.3,
+      fatG: 18.8,
+      mealKind: 'solid',
+      recordedNutrition: {
+        schemaVersion: 1,
+        source: 'catalog',
+        catalogVersion: '2026-12-15.1',
+        presetId: 'fried_chicken_nuggets_100g',
+        portionScale: 1,
+        portionLabel: '炸鸡',
+        fields: {
+          portionG: { value: 100, status: 'known', unit: 'g' },
+          foodVolumeMl: { value: 135, status: 'estimated', unit: 'mL' },
+          waterMl: { value: 47, status: 'estimated', unit: 'mL' },
+          energyKcal: { value: 296, status: 'estimated', unit: 'kcal' },
+          carbohydrateG: { value: 16.3, status: 'estimated', unit: 'g' },
+          proteinG: { value: 15.6, status: 'estimated', unit: 'g' },
+          fatG: { value: 18.8, status: 'estimated', unit: 'g' },
+          fiberG: { value: 0.9, status: 'estimated', unit: 'g' },
+          sodiumMg: { value: null, status: 'unknown', unit: 'mg' },
+          lactoseG: { value: null, status: 'unknown', unit: 'g' },
+          caffeineMg: { value: 0, status: 'known', unit: 'mg' },
+        },
+      },
+    }],
+    simulatedSeconds: 32 * 60,
+  });
+  assert.equal(relieved.foodCraving.active, false);
+  assert.equal(relieved.foodCraving.foodId, null);
+  assert.equal(relieved.sensations, undefined);
+  assert.deepEqual(relieved.foodCraving.recentFoodIds, ['fried_chicken_nuggets_100g']);
+  assert.equal(relieved.foodCraving.cooldownUntilSimMin, 212);
+
+  // 5. Sleep clears active craving immediately
+  const asleep = round({
+    state: nextMin,
+    interoception: { hunger: 65 },
+    sleep: { sleeping: true, sleepStage: 'light', sleepPressureMm: 75, sleepDurationMin: 5 },
+    simulatedSeconds: 32 * 60,
+  });
+  assert.equal(asleep.foodCraving.active, false);
+  assert.equal(asleep.sensations, undefined);
 });

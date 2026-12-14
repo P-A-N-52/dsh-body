@@ -13,6 +13,7 @@ import {
   getNsfwSetting,
   getNumericParameterOverride,
   getParameterOverride,
+  getProfileFavoriteFoodIds,
   getProfileLactating,
   getTimezoneOffsetMin,
   getOverridesMissingFromParameterFiles,
@@ -141,6 +142,18 @@ test('profile body fat uses an inclusive percent range and preserves existing ge
   setWorkerParameterConfig({ profile: { bodyFatPercent: 20 } });
   assert.equal(getTimezoneOffsetMin(), null);
   assert.equal(getProfileLactating(), false);
+  assert.deepEqual(getProfileFavoriteFoodIds(), []);
+
+  for (const badFavs of ['fried_chicken_nuggets_100g', [123], ['']]) {
+    assert.throws(() => setWorkerParameterConfig({ profile: { favoriteFoodIds: badFavs } }), /favoriteFoodIds/);
+  }
+  setWorkerParameterConfig({
+    profile: { favoriteFoodIds: ['fried_chicken_nuggets_100g', 'cola_can_330ml', 'fried_chicken_nuggets_100g'] },
+  });
+  assert.deepEqual(getProfileFavoriteFoodIds(), ['fried_chicken_nuggets_100g', 'cola_can_330ml']);
+  assert.equal(Object.isFrozen(getProfileFavoriteFoodIds()), true);
+  setWorkerParameterConfig({});
+  assert.deepEqual(getProfileFavoriteFoodIds(), []);
 });
 
 for (const { label, url } of parametersFiles) {
@@ -444,6 +457,18 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
       'reward.wantingHalfTimeMin': 8,
       'reward.hedonicHalfTimeMin': 25,
       'reward.satietyHalfTimeMin': 40,
+      'reward.cravingOnsetHungerMm': 60,
+      'reward.cravingResetHungerMm': 52,
+      'reward.cravingMinHungryDurationMin': 30,
+      'reward.cravingMaxSatietyMm': 20,
+      'reward.cravingMaxDuodenumExposure': 1,
+      'reward.cravingReliefIntakeKcal': 30,
+      'reward.cravingDurationMin': 45,
+      'reward.cravingCooldownMin': 180,
+      'reward.cravingBaseIntensityMm': 68,
+      'reward.cravingPeakIntensityMm': 78,
+      'reward.cravingFavoriteWeight': 4,
+      'reward.cravingFamiliarWeight': 2.5,
     },
     'organs/human-organs/thyroid/thyroid.parameters.json': {
       'thyroid.thyroxineHalfTimeMin': 1440,
@@ -479,6 +504,20 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
     'adrenal.maxSecretionNmolLPerMin',
     'adrenal.eliminationHalfTimeMin',
   ]);
+  const policyParams = new Set([
+    'reward.cravingOnsetHungerMm',
+    'reward.cravingResetHungerMm',
+    'reward.cravingMinHungryDurationMin',
+    'reward.cravingMaxSatietyMm',
+    'reward.cravingMaxDuodenumExposure',
+    'reward.cravingReliefIntakeKcal',
+    'reward.cravingDurationMin',
+    'reward.cravingCooldownMin',
+    'reward.cravingBaseIntensityMm',
+    'reward.cravingPeakIntensityMm',
+    'reward.cravingFavoriteWeight',
+    'reward.cravingFamiliarWeight',
+  ]);
   const sourcedParams = new Set([
     'hypothalamusEndocrine.carAmplitude',
     'pituitary.tshHalfTimeMin',
@@ -511,7 +550,11 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
     for (const parameter of data.parameters) {
       assert.equal(
         parameter.status,
-        priorParams.has(parameter.id) ? 'prior' : 'design',
+        priorParams.has(parameter.id)
+          ? 'prior'
+          : policyParams.has(parameter.id)
+            ? 'policy'
+            : 'design',
         `${parameter.id}: status`,
       );
       if (sourcedParams.has(parameter.id)) {

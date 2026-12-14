@@ -5,11 +5,11 @@
 ## 1. 当前实现
 
 ### 1.1 版本化食物与套餐目录与确定性解析
-- 目录文件：[lib/food-presets.json](../lib/food-presets.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-14.1"`）。
+- 目录文件：[lib/food-presets.json](../lib/food-presets.json)（`schemaVersion: 1`，`catalogVersion: "2026-12-15.1"`）。
 - 解析与发现模块：[lib/food-catalog.js](../lib/food-catalog.js)。
-- 当前内置样例（20 项固定份量单品 + 5 份套餐）：
+- 当前内置样例（24 项固定份量单品 + 5 份套餐）：
   - 原有基础项：`breakfast_toast_egg`（吐司鸡蛋主食）、`whole_milk_250ml`（普通全脂牛奶 250 mL，已挂 `"牛奶"`/`"一杯牛奶"` 别名）、`lactose_free_milk_250ml`（无乳糖全脂牛奶 250 mL）、`black_coffee_240ml`（黑咖啡 240 mL）、`plain_water_250ml`（白水 250 mL）。
-  - 扩充固定份量日常与中式项：`steamed_rice_bowl_150g`（一碗米饭 150 g 熟重）、`dry_noodles_100g`（二两面：干挂面生重 100 g 煮熟清面）、`fresh_wet_noodles_100g`（二两鲜湿面：鲜湿面生重 100 g 煮熟清面）、`cooked_plain_noodles_200g`（一碗清面 200 g 熟重）、`boiled_egg_50g`（水煮蛋 50 g）、`steamed_bun_100g`（白馒头 100 g）、`pork_baozi_80g`（鲜肉包子 80 g）、`plain_congee_300g`（白粥 300 g）、`unsweetened_soy_milk_250ml`（无糖豆浆 250 mL）、`plain_yogurt_200ml`（原味全脂酸奶 200 mL，发酵乳糖标 `estimated` 不触发精确乳糖链）、`cola_can_330ml`（可乐 330 mL）、`apple_medium_180g`（苹果 180 g）、`banana_medium_118g`（香蕉 118 g）、`fried_chicken_nuggets_100g`（炸鸡块 100 g）、`beef_burger_150g`（牛肉汉堡 150 g）。
+  - 扩充固定份量日常与高热量单品：`steamed_rice_bowl_150g`（一碗米饭 150 g 熟重）、`dry_noodles_100g`（二两面：干挂面生重 100 g 煮熟清面）、`fresh_wet_noodles_100g`（二两鲜湿面：鲜湿面生重 100 g 煮熟清面）、`cooked_plain_noodles_200g`（一碗清面 200 g 熟重）、`boiled_egg_50g`（水煮蛋 50 g）、`steamed_bun_100g`（白馒头 100 g）、`pork_baozi_80g`（鲜肉包子 80 g）、`plain_congee_300g`（白粥 300 g）、`unsweetened_soy_milk_250ml`（无糖豆浆 250 mL）、`plain_yogurt_200ml`（原味全脂酸奶 200 mL，发酵乳糖标 `estimated` 不触发精确乳糖链）、`cola_can_330ml`（可乐 330 mL）、`apple_medium_180g`（苹果 180 g）、`banana_medium_118g`（香蕉 118 g）、`fried_chicken_nuggets_100g`（炸鸡块 100 g）、`beef_burger_150g`（牛肉汉堡 150 g）、`french_fries_115g`（炸薯条 115 g）、`cheese_pizza_slice_110g`（芝士披萨 110 g）、`chocolate_donut_65g`（巧克力甜甜圈 65 g）、`bubble_milk_tea_500ml`（全糖珍珠奶茶 500 mL）。单品附带无数字 `displayName`，并导出 `listHighCalorieCravingCandidates()` 供食物渴望复用。
   - 套餐（5 份，支持新 `components` 多单品数组及向后兼容旧 `foodItemId`/`drinkItemId`）：`breakfast_regular_milk`、`breakfast_lactose_free_milk`、`breakfast_chinese_baozi_soymilk`（肉包×2+水煮蛋+豆浆）、`noodle_egg_meal`（二两面+水煮蛋）、`congee_egg_mantou_meal`（白粥+馒头+水煮蛋）。
 - 口径与解析能力：
   - 每个单品均须声明结构化 `portion: { amount, unit: 'g' | 'mL', basis, basisLabel, servedWeightNote? }`（`FOOD_PORTION_BASES`: `dry_raw` / `wet_raw` / `cooked_as_served` / `raw_as_eaten` / `liquid_volume`），例如「二两面」明确按 `dry_raw` 100 g 干挂面计，并与 `wet_raw` 鲜湿面、`cooked_as_served` 熟重清面分条区分、绝不混算。

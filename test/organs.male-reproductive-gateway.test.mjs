@@ -95,7 +95,24 @@ test('the male manifest boots with testes, epididymis and reward', async (t) => 
   assert.equal(Object.keys(parts).length, packMounted ? 50 : 48);
   assert.equal(Object.hasOwn(parts, 'sexualResponse'), packMounted);
   assert.deepEqual(parts.testes, { testosteroneRelative: 1, sleepDebtDays: 0 });
-  assert.deepEqual(parts.reward, { wantingMm: 25, hedonicMm: 15, satietyMm: 0 });
+  assert.deepEqual(parts.reward, {
+    wantingMm: 25,
+    hedonicMm: 15,
+    satietyMm: 0,
+    foodCraving: {
+      active: false,
+      foodId: null,
+      displayName: null,
+      intensityMm: 0,
+      startedAtSimMin: null,
+      expiresAtSimMin: null,
+      cooldownUntilSimMin: 0,
+      hungryStreakMin: 0,
+      episodeCount: 0,
+      lastFoodId: null,
+      recentFoodIds: [],
+    },
+  });
   assert.deepEqual(parts.epididymis, { spermStorageMl: 0, ejaculatedMl: 0 });
   assert.ok(packMounted ? parts.sexualResponse : parts.interoception, 'pack adds sexualResponse; bare repo still boots interoception');
   assert.ok(parts.interoception, 'interoception must be loaded');

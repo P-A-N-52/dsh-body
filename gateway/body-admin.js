@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { isCatalogItemId } from '../lib/food-catalog.js';
 import { bodyFileReference, bodyFileUrl } from '../lib/body-files.js';
 import { createBodyFacade, readBodiesConfig, resolveBodySpecs } from '../multibody.js';
 import {
@@ -257,6 +258,7 @@ const ALLOWED_PROFILE_KEYS = new Set([
   'bodyFatPercent',
   'timezoneOffsetMin',
   'lactating',
+  'favoriteFoodIds',
 ]);
 const ALLOWED_CONFIG_KEYS = new Set([
   'active',
@@ -332,6 +334,41 @@ function validateProfileInput(rawProfile, { rejectUnknown = false } = {}) {
       errors.push('lactating 必须为布尔值');
     } else {
       out.lactating = rawProfile.lactating;
+    }
+  }
+  if (rawProfile.favoriteFoodIds !== undefined) {
+    if (rawProfile.favoriteFoodIds === null) {
+      out.favoriteFoodIds = [];
+    } else if (!Array.isArray(rawProfile.favoriteFoodIds)) {
+      errors.push('favoriteFoodIds 必须为目录单品 ID 数组或 null');
+    } else {
+      const deduped = [];
+      const seen = new Set();
+      let valid = true;
+      for (const entry of rawProfile.favoriteFoodIds) {
+        if (typeof entry !== 'string' || !entry.trim()) {
+          errors.push('favoriteFoodIds 条目必须为非空字符串 ID');
+          valid = false;
+          break;
+        }
+        const id = entry.trim();
+        if (!isCatalogItemId(id)) {
+          errors.push(`favoriteFoodIds 包含未知目录单品 ID: ${id}`);
+          valid = false;
+          break;
+        }
+        if (!seen.has(id)) {
+          seen.add(id);
+          deduped.push(id);
+        }
+      }
+      if (valid) {
+        if (deduped.length > 20) {
+          errors.push('favoriteFoodIds 最多保留 20 项');
+        } else {
+          out.favoriteFoodIds = deduped;
+        }
+      }
     }
   }
   return { profile: out, errors };

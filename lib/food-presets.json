@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026-12-14.1",
+  "catalogVersion": "2026-12-15.1",
   "note": "版本化固定份量饮食与套餐目录。每项单品声明明确克数/毫升及生重/熟重/体积口径（portion.basis）；营养字段严格区分 known / estimated / unknown（null），未查明或因配方波动的成分不以 0 冒充；记录字段与入模字段分离。",
   "items": [
     {
       "id": "breakfast_toast_egg",
       "name": "吐司鸡蛋（早餐主食）",
+      "displayName": "吐司鸡蛋",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -48,6 +49,7 @@
     {
       "id": "whole_milk_250ml",
       "name": "普通全脂牛奶 250 mL",
+      "displayName": "全脂牛奶",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -94,6 +96,7 @@
     {
       "id": "lactose_free_milk_250ml",
       "name": "无乳糖全脂牛奶 250 mL",
+      "displayName": "无乳糖牛奶",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -137,6 +140,7 @@
     {
       "id": "black_coffee_240ml",
       "name": "黑咖啡 240 mL",
+      "displayName": "黑咖啡",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -181,6 +185,7 @@
     {
       "id": "plain_water_250ml",
       "name": "白水 250 mL",
+      "displayName": "白开水",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -226,6 +231,7 @@
     {
       "id": "steamed_rice_bowl_150g",
       "name": "一碗米饭（熟重 150 g）",
+      "displayName": "白米饭",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -271,6 +277,7 @@
     {
       "id": "dry_noodles_100g",
       "name": "二两面（干挂面生重 100 g）",
+      "displayName": "清汤挂面",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -318,6 +325,7 @@
     {
       "id": "fresh_wet_noodles_100g",
       "name": "二两鲜湿面（鲜面生重 100 g）",
+      "displayName": "鲜切面",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -362,6 +370,7 @@
     {
       "id": "cooked_plain_noodles_200g",
       "name": "一碗清面（熟重 200 g）",
+      "displayName": "白面条",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -405,6 +414,7 @@
     {
       "id": "boiled_egg_50g",
       "name": "水煮蛋 1 个（去壳熟重 50 g）",
+      "displayName": "水煮蛋",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -450,6 +460,7 @@
     {
       "id": "steamed_bun_100g",
       "name": "白馒头 1 个（熟重 100 g）",
+      "displayName": "白馒头",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -493,6 +504,7 @@
     {
       "id": "pork_baozi_80g",
       "name": "鲜肉包子 1 个（熟重 80 g）",
+      "displayName": "鲜肉包",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -538,6 +550,7 @@
     {
       "id": "plain_congee_300g",
       "name": "白粥 1 碗（熟重 300 g）",
+      "displayName": "白米粥",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "mixed",
@@ -583,6 +596,7 @@
     {
       "id": "unsweetened_soy_milk_250ml",
       "name": "无糖豆浆 250 mL",
+      "displayName": "无糖豆浆",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -627,6 +641,7 @@
     {
       "id": "plain_yogurt_200ml",
       "name": "原味全脂酸奶 200 mL",
+      "displayName": "原味酸奶",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -669,6 +684,7 @@
     {
       "id": "cola_can_330ml",
       "name": "可乐 1 罐（330 mL）",
+      "displayName": "冰可乐",
       "kind": "drink",
       "actionType": "drink",
       "mealKind": "liquid",
@@ -712,6 +728,7 @@
     {
       "id": "apple_medium_180g",
       "name": "苹果 1 个（可食生重 180 g）",
+      "displayName": "苹果",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -753,6 +770,7 @@
     {
       "id": "banana_medium_118g",
       "name": "香蕉 1 根（去皮生重 118 g）",
+      "displayName": "香蕉",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -793,6 +811,7 @@
     {
       "id": "fried_chicken_nuggets_100g",
       "name": "炸鸡块 1 份（熟重 100 g）",
+      "displayName": "炸鸡",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -836,6 +855,7 @@
     {
       "id": "beef_burger_150g",
       "name": "牛肉汉堡 1 个（熟重 150 g）",
+      "displayName": "牛肉汉堡",
       "kind": "food",
       "actionType": "eat",
       "mealKind": "solid",
@@ -874,6 +894,183 @@
         "sodiumMg": { "value": null, "status": "unknown" },
         "lactoseG": { "value": null, "status": "unknown" },
         "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "french_fries_115g",
+      "name": "炸薯条 1 中份（熟重 115 g）",
+      "displayName": "炸薯条",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 8,
+      "portionLabel": "油炸薯条 1 中份（熟重 115 g）",
+      "portion": {
+        "amount": 115,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "油炸即食熟重（快餐中份炸薯条 115 g）"
+      },
+      "aliases": [
+        "薯条",
+        "炸薯条",
+        "中份薯条",
+        "一份薯条",
+        "french fries",
+        "fries"
+      ],
+      "sourceNote": "快餐中份油炸马铃薯条 115 g 熟重参考估算（estimated）；撒盐量随门店波动，sodiumMg 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 170,
+        "energyKcal": 360,
+        "carbohydrateG": 47.6,
+        "fatG": 17
+      },
+      "nutrition": {
+        "portionG": { "value": 115, "status": "known" },
+        "foodVolumeMl": { "value": 170, "status": "estimated" },
+        "waterMl": { "value": 44, "status": "estimated" },
+        "energyKcal": { "value": 360, "status": "estimated" },
+        "carbohydrateG": { "value": 47.6, "status": "estimated" },
+        "proteinG": { "value": 4, "status": "estimated" },
+        "fatG": { "value": 17, "status": "estimated" },
+        "fiberG": { "value": 4.4, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": 0, "status": "known" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "cheese_pizza_slice_110g",
+      "name": "芝士披萨 1 片（熟重 110 g）",
+      "displayName": "芝士披萨",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 8,
+      "portionLabel": "芝士披萨 1 片（成品熟重 110 g）",
+      "portion": {
+        "amount": 110,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "烤熟即食成品重（常规芝士披萨 1 片 110 g）"
+      },
+      "aliases": [
+        "披萨",
+        "芝士披萨",
+        "一片披萨",
+        "比萨",
+        "cheese pizza",
+        "pizza"
+      ],
+      "sourceNote": "常规美式手拍芝士披萨 1 片 110 g 成品估算（estimated）；奶酪种类/盐含量未限定，sodiumMg 与 lactoseG 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 165,
+        "energyKcal": 293,
+        "carbohydrateG": 36.6,
+        "fatG": 10.7
+      },
+      "nutrition": {
+        "portionG": { "value": 110, "status": "known" },
+        "foodVolumeMl": { "value": 165, "status": "estimated" },
+        "waterMl": { "value": 50, "status": "estimated" },
+        "energyKcal": { "value": 293, "status": "estimated" },
+        "carbohydrateG": { "value": 36.6, "status": "estimated" },
+        "proteinG": { "value": 12.5, "status": "estimated" },
+        "fatG": { "value": 10.7, "status": "estimated" },
+        "fiberG": { "value": 2.5, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": null, "status": "unknown" },
+        "caffeineMg": { "value": 0, "status": "known" }
+      }
+    },
+    {
+      "id": "chocolate_donut_65g",
+      "name": "巧克力甜甜圈 1 个（熟重 65 g）",
+      "displayName": "巧克力甜甜圈",
+      "kind": "food",
+      "actionType": "eat",
+      "mealKind": "solid",
+      "defaultDurationMin": 5,
+      "portionLabel": "巧克力淋面甜甜圈 1 个（成品熟重 65 g）",
+      "portion": {
+        "amount": 65,
+        "unit": "g",
+        "basis": "cooked_as_served",
+        "basisLabel": "即食烘焙/油炸成品重（巧克力淋面甜甜圈 1 个 65 g）"
+      },
+      "aliases": [
+        "甜甜圈",
+        "巧克力甜甜圈",
+        "一个甜甜圈",
+        "donut",
+        "chocolate donut"
+      ],
+      "sourceNote": "糖霜/巧克力淋面油炸甜甜圈 65 g 成品参考估算（estimated）；乳脂配方、盐分及可可碱/咖啡因少量波动，sodiumMg/lactoseG/caffeineMg 标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 115,
+        "energyKcal": 278,
+        "carbohydrateG": 31.8,
+        "fatG": 15.6
+      },
+      "nutrition": {
+        "portionG": { "value": 65, "status": "known" },
+        "foodVolumeMl": { "value": 115, "status": "estimated" },
+        "waterMl": { "value": 14, "status": "estimated" },
+        "energyKcal": { "value": 278, "status": "estimated" },
+        "carbohydrateG": { "value": 31.8, "status": "estimated" },
+        "proteinG": { "value": 3.1, "status": "estimated" },
+        "fatG": { "value": 15.6, "status": "estimated" },
+        "fiberG": { "value": 1.1, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": null, "status": "unknown" },
+        "caffeineMg": { "value": null, "status": "unknown" }
+      }
+    },
+    {
+      "id": "bubble_milk_tea_500ml",
+      "name": "全糖珍珠奶茶 1 杯（500 mL）",
+      "displayName": "珍珠奶茶",
+      "kind": "drink",
+      "actionType": "drink",
+      "mealKind": "liquid",
+      "defaultDurationMin": 12,
+      "portionLabel": "全糖珍珠奶茶 1 中杯（500 mL）",
+      "portion": {
+        "amount": 500,
+        "unit": "mL",
+        "basis": "liquid_volume",
+        "basisLabel": "成品饮品容积（中杯全糖珍珠奶茶 500 mL，含珍珠与糖浆）"
+      },
+      "aliases": [
+        "奶茶",
+        "珍珠奶茶",
+        "全糖奶茶",
+        "全糖珍珠奶茶",
+        "一杯奶茶",
+        "一杯珍珠奶茶",
+        "milk tea",
+        "bubble tea"
+      ],
+      "sourceNote": "全糖中杯珍珠奶茶 500 mL 参考估算（含木薯粉圆与糖浆，标 estimated）；乳制品/植脂末、茶底咖啡因及钠差异大，sodiumMg/lactoseG/caffeineMg 均标 unknown（null）。",
+      "modeled": {
+        "volumeMl": 500,
+        "energyKcal": 380,
+        "carbohydrateG": 62,
+        "fatG": 12
+      },
+      "nutrition": {
+        "portionG": { "value": 520, "status": "estimated" },
+        "foodVolumeMl": { "value": 0, "status": "known" },
+        "waterMl": { "value": 430, "status": "estimated" },
+        "energyKcal": { "value": 380, "status": "estimated" },
+        "carbohydrateG": { "value": 62, "status": "estimated" },
+        "proteinG": { "value": 4, "status": "estimated" },
+        "fatG": { "value": 12, "status": "estimated" },
+        "fiberG": { "value": 0.5, "status": "estimated" },
+        "sodiumMg": { "value": null, "status": "unknown" },
+        "lactoseG": { "value": null, "status": "unknown" },
+        "caffeineMg": { "value": null, "status": "unknown" }
       }
     }
   ],

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
+import { isCatalogItemId } from '../lib/food-catalog.js';
 import { isPercent } from '../lib/parameters.js';
 import { digestAction, makeActionRecord, pruneActions, setAction } from './actions.js';
 import { heartbeatSeconds, maxNotificationTextLength } from './config.js';
@@ -182,6 +183,15 @@ function assertCheckpointProfile(profile, statePath) {
   }
   if (profile.lactating !== undefined && profile.lactating !== null && typeof profile.lactating !== 'boolean') {
     throw new Error(`Invalid profile.lactating in body checkpoint at ${statePath}`);
+  }
+  if (profile.favoriteFoodIds !== undefined && profile.favoriteFoodIds !== null) {
+    if (
+      !Array.isArray(profile.favoriteFoodIds)
+      || profile.favoriteFoodIds.length > 20
+      || profile.favoriteFoodIds.some((id) => typeof id !== 'string' || !isCatalogItemId(id))
+    ) {
+      throw new Error(`Invalid profile.favoriteFoodIds in body checkpoint at ${statePath}`);
+    }
   }
 }
 

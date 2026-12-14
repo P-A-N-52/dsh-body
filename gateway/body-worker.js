@@ -10,6 +10,7 @@ import {
   getCapturedParameterFiles,
   getMountedParameterFiles,
   getProfileBodyFatPercent,
+  getProfileFavoriteFoodIds,
   getProfileLactating,
   getThermalProfile,
   getTimezoneOffsetMin,
@@ -227,6 +228,7 @@ async function createInitialParts() {
       return { ...parts[id], ...patch };
     });
   }
+  const favoriteFoodIds = getProfileFavoriteFoodIds();
   return {
     parts: updates,
     profile: {
@@ -234,6 +236,7 @@ async function createInitialParts() {
       bodyFatPercent: getProfileBodyFatPercent(),
       timezoneOffsetMin: getTimezoneOffsetMin(),
       lactating: getProfileLactating(),
+      ...(favoriteFoodIds.length > 0 ? { favoriteFoodIds: [...favoriteFoodIds] } : {}),
     },
   };
 }

@@ -105,6 +105,8 @@ const FOCUS_AREA_ALIASES = new Map([
   ['stomachsensory', 'hunger'],
   ['duodenum', 'hunger'],
   ['digestion', 'hunger'],
+  ['craving', 'hunger'],
+  ['foodcraving', 'hunger'],
   ['thirst', 'thirst'],
   ['hydration', 'thirst'],
   ['water', 'thirst'],
@@ -429,6 +431,7 @@ function collectCustomSensations(parts, nsfwEnabled, retiredPartIds = null) {
         if (!entry) continue;
         entries.set(`${partId}.${key}`, {
           partId,
+          key,
           intensityMm: clamp(entry.intensityMm, 0, 100),
           urgent: entry.urgent,
           contextText: entry.contextText,
@@ -445,10 +448,12 @@ function collectCustomSensations(parts, nsfwEnabled, retiredPartIds = null) {
       if (!entry) continue;
       const dotIndex = fullKey.indexOf('.');
       const partId = dotIndex > 0 ? fullKey.slice(0, dotIndex) : fullKey;
+      const key = dotIndex > 0 ? fullKey.slice(dotIndex + 1) : fullKey;
       if (retiredPartIds?.has(partId)) continue;
       if (!entries.has(fullKey)) {
         entries.set(fullKey, {
           partId,
+          key,
           intensityMm: clamp(entry.intensityMm, 0, 100),
           urgent: entry.urgent,
           contextText: entry.contextText,
@@ -911,9 +916,12 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled, r
       push('stress', 'steady', '心里泛起一阵饱足惬意，先前的馋念平息了下来。');
     }
   }
+  const foodCravingActive = readPart(parts, 'reward')?.foodCraving?.active === true;
   if (!sleeping && (wantingMm ?? 0) >= 70) {
     if ((hungerMm ?? 0) >= 60) {
-      push('hunger', 'marked', '心里正涌起一阵馋意，很想吃点可口的东西。');
+      if (!foodCravingActive) {
+        push('hunger', 'marked', '心里正涌起一阵馋意，很想吃点可口的东西。');
+      }
     } else if (!nsfwSexualEnabled) {
       push('stress', 'marked', '心头升起一阵强烈的期待与悸动，隐隐按捺不住。');
     }
@@ -1062,7 +1070,8 @@ function evaluateAllAreas(snapshot, { nsfwSexualEnabled, nsfwLactationEnabled, r
     const rawText = (item.urgent || band >= 3)
       ? (item.wakeText ?? item.contextText)
       : item.contextText;
-    push(item.partId, level, sanitizeNoDigits(rawText, '这处部位泛起明显的异样感。'));
+    const area = (item.partId === 'reward' && item.key === 'foodCraving') ? 'hunger' : item.partId;
+    push(area, level, sanitizeNoDigits(rawText, '这处部位泛起明显的异样感。'));
   }
 
   const esophagealChokingMm = readMm(readPart(parts, 'esophagus'), 'chokingMm') ?? 0;

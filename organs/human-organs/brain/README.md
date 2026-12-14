@@ -1,6 +1,6 @@
 # 脑：体感、睡眠节律与上报（brain）
 
-`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃过充盈胀感、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满（含过充盈胀感项）、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm` 与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）与享乐饱足抑制（`satietyMm`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
+`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃过充盈胀感、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满（含过充盈胀感项）、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm` 与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）、享乐饱足抑制（`satietyMm`）与具体高热量食物渴望状态（`foodCraving` + 可选扩展 `sensations.foodCraving`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
 
 实现状态：脚本与参数已在 `organs/human-organs/brain/`，十一个大脑脚本（含中枢奖赏 `reward.ts`）均随三份主清单及选配脂质清单加载；`body_bind` / `body_state`（纯定性零数值）/ `body_act` 工具（含进食/饮水翻译官顺手返回的零数字纯文本 `tasteFeedback`）、DSH `systemPrompt` 挂载与通知投递在 `index.js` / `tools.js` / `notifications.js`。当前根清单 45 部位、40 份唯一参数文件，女性清单 48 部位、43 份，男性清单 47 部位、42 份，选配脂质清单 52 部位、47 份，全库共 55 份唯一参数文件；`uterus`、`ovaries` 与 `mammaryGlands` 只随女性清单 `body-modules.female.json` 加载，`testes` / `epididymis` 只随男性清单 `body-modules.male.json` 加载，`parathyroid` 与 `bloodCalcium` 已挂载进三份主清单及选配脂质清单。
 
@@ -257,6 +257,18 @@
 | `reward.wantingHalfTimeMin` | `8` | `min` | `design` | 无 | — |
 | `reward.hedonicHalfTimeMin` | `25` | `min` | `design` | 无 | — |
 | `reward.satietyHalfTimeMin` | `40` | `min` | `design` | 无 | — |
+| `reward.cravingOnsetHungerMm` | `60` | `mm` | `policy` | 无 | — |
+| `reward.cravingResetHungerMm` | `52` | `mm` | `policy` | 无 | — |
+| `reward.cravingMinHungryDurationMin` | `30` | `min` | `policy` | 无 | — |
+| `reward.cravingMaxSatietyMm` | `20` | `mm` | `policy` | 无 | — |
+| `reward.cravingMaxDuodenumExposure` | `1` | `kcal/min` | `policy` | 无 | — |
+| `reward.cravingReliefIntakeKcal` | `30` | `kcal` | `policy` | 无 | — |
+| `reward.cravingDurationMin` | `45` | `min` | `policy` | 无 | — |
+| `reward.cravingCooldownMin` | `180` | `min` | `policy` | 无 | — |
+| `reward.cravingBaseIntensityMm` | `68` | `mm` | `policy` | 无 | — |
+| `reward.cravingPeakIntensityMm` | `78` | `mm` | `policy` | 无 | — |
+| `reward.cravingFavoriteWeight` | `4` | `1` | `policy` | 无 | — |
+| `reward.cravingFamiliarWeight` | `2.5` | `1` | `policy` | 无 | — |
 
 </details>
 
@@ -921,7 +933,10 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ### `reward.parameters.json`
 
-共 14 项 `design` 参数（基线 `basalWantingMm = 25`、`basalHedonicMm = 15`，性刺激/饥饿素驱动 `wantingMm`，高潮/运动/进食/催产素驱动 `hedonicMm`，高潮 `78 mm` / 营养 `28 mm` 及高催乳素 `prlSatietyHold = clamp((prolactinNgMl - 12) * 1.5, 0, 45)`（`nsfwSexual` 或 `nsfwLactation` 任一开启时生效、双关时置 0）驱动 `satietyMm`，半衰期分别为 `8 / 25 / 40 min`；关联参考 `SRC-OEI-2012`、`SRC-BLAICHER-1999`、`SRC-KRUGER-2003`、`SRC-UVNASMOBERG-2020`），输出 `wantingMm`、`hedonicMm`、`satietyMm`（`0–100 mm`）。
+共 26 项参数：
+- **14 项 `design` 参数**（基线 `basalWantingMm = 25`、`basalHedonicMm = 15`，性刺激/饥饿素驱动 `wantingMm`，高潮/运动/进食/催产素驱动 `hedonicMm`，高潮 `78 mm` / 营养 `28 mm` 及高催乳素 `prlSatietyHold = clamp((prolactinNgMl - 12) * 1.5, 0, 45)`（`nsfwSexual` 或 `nsfwLactation` 任一开启时生效、双关时置 0）驱动 `satietyMm`，半衰期分别为 `8 / 25 / 40 min`；关联参考 `SRC-OEI-2012`、`SRC-BLAICHER-1999`、`SRC-KRUGER-2003`、`SRC-UVNASMOBERG-2020`），输出 `wantingMm`、`hedonicMm`、`satietyMm`（`0–100 mm`）。
+- **12 项 `policy` 食物渴望参数**（`source: null`，方向性边界参考 [`references/notes/goldstone-2009.md`](references/notes/goldstone-2009.md) `SRC-GOLDSTONE-2009` 与 [`references/notes/reents-2020.md`](references/notes/reents-2020.md) `SRC-REENTS-2020`，全部定量阈值、持续时间、冷却与权重属策略/工程设定而非人体实测）：在清醒、低饱足（`satietyMm < 20`）、低十二指肠暴露（`< 1 kcal/min`）且持续显著饥饿（`interoception.hunger >= 60 mm` 累计达 `30 min`）并度过冷却期（`180 min`）时，用基于仿真状态与计数器的确定性权重抽选（`listHighCalorieCravingCandidates()`，叠加 `profile.favoriteFoodIds` 与近期进食 `recordedNutrition.presetId` 熟悉度，严禁 `Math.random()`）激活 `foodCraving`（持久化 `foodId`/`displayName`/`startedAtSimMin`/`expiresAtSimMin`/`cooldownUntilSimMin`），并通过可扩展 `sensations.foodCraving`（`68–78 mm`，`urgent: false`、`discomfort: false`，严格 `< 85 mm` 仅走 `context`，无数字且在 `body_state` 归入 `focus: 'hunger'`）传达想吃的具体食物；含能进食（`>= 30 kcal`）、饱足抬升、饥饿回落（`< 52 mm`）、入睡或超过持续上限（`45 min`）均解除并进入冷却，**不自动提交任何进食动作**。
+- **未建模边界**：外在食物视觉/嗅觉广告线索直接诱发渴望、个体饮食偏好随反复暴露长期漂移、情绪-咸甜交叉动态调制，以及角色自行点餐/自动进食决策均未建模。
 
 ### `sleep.parameters.json`
 

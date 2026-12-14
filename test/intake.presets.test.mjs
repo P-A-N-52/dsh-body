@@ -10,8 +10,11 @@ import {
   FOOD_CATALOG_VERSION,
   FOOD_PORTION_BASES,
   getFoodCatalog,
+  getFoodDisplayName,
   getFoodPreset,
+  isCatalogItemId,
   listFoodPresets,
+  listHighCalorieCravingCandidates,
   resolveCatalogIntake,
 } from '../lib/food-catalog.js';
 import {
@@ -510,4 +513,54 @@ test('dsh-hiy: fixed-portion presets enforce weight/volume basis, distinguish no
   assert.equal(actItems.statusCode, 202);
   assert.equal(actItems.receipt.receipts.length, 2);
   assert.equal(llmCalls, 0);
+});
+
+test('dsh-4g0: catalog validates digit-free displayName, expands high-calorie items, and excludes raw noodles/low-kcal foods from craving pool', () => {
+  const catalog = getFoodCatalog();
+  assert.ok(catalog.items.length >= 24);
+  for (const item of catalog.items) {
+    assert.equal(isCatalogItemId(item.id), true, item.id);
+    const displayName = getFoodDisplayName(item.id);
+    assert.ok(typeof displayName === 'string' && displayName.length > 0, item.id);
+    assert.equal(/\d|\p{Nd}/u.test(displayName), false, `${item.id} displayName "${displayName}" must be digit-free`);
+  }
+  assert.equal(isCatalogItemId('breakfast_regular_milk'), false);
+  assert.equal(getFoodDisplayName('nonexistent'), null);
+
+  for (const [phrase, expectedId, expectedType] of [
+    ['吃了炸薯条', 'french_fries_115g', 'eat'],
+    ['一片芝士披萨', 'cheese_pizza_slice_110g', 'eat'],
+    ['巧克力甜甜圈', 'chocolate_donut_65g', 'eat'],
+    ['喝了一杯珍珠奶茶', 'bubble_milk_tea_500ml', 'drink'],
+  ]) {
+    const res = resolveCatalogIntake({ description: phrase });
+    assert.equal(res.status, 'hit', phrase);
+    assert.equal(res.presetId, expectedId, phrase);
+    assert.equal(res.actions[0].type, expectedType, phrase);
+  }
+
+  const candidates = listHighCalorieCravingCandidates();
+  const ids = new Set(candidates.map((c) => c.id));
+  for (const requiredId of [
+    'fried_chicken_nuggets_100g',
+    'beef_burger_150g',
+    'french_fries_115g',
+    'cheese_pizza_slice_110g',
+    'chocolate_donut_65g',
+    'bubble_milk_tea_500ml',
+    'pork_baozi_80g',
+    'cola_can_330ml',
+  ]) {
+    assert.equal(ids.has(requiredId), true, `missing craving candidate ${requiredId}`);
+  }
+  for (const excludedId of [
+    'dry_noodles_100g',
+    'fresh_wet_noodles_100g',
+    'plain_water_250ml',
+    'black_coffee_240ml',
+    'apple_medium_180g',
+    'plain_congee_300g',
+  ]) {
+    assert.equal(ids.has(excludedId), false, `unexpected craving candidate ${excludedId}`);
+  }
 });
