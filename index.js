@@ -627,7 +627,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
             contexts.splice(index + 1, 0, {
               name: 'dsh-body:demand-decision',
               interpolate: false,
-              text: '[身体需求决策] 已持续感到口渴。合适时可用 body_act({"type":"drink","volumeMl":240}) 喝一杯虚拟水；也可以继续当前对话，稍后决定。queued 只代表入队，随后可以用 body_state 看口渴变化。无需为这条体感另外发消息。',
+              text: '[身体需求决策] 已持续感到口渴。合适时可用 body_act({"type":"drink","volumeMl":240}) 喝一杯虚拟水；也可以继续当前对话，稍后决定。只处理本步新出现的机会，历史中的同一条不再触发，已提交就不要重复提交。queued 只代表入队，随后可以用 body_state 看口渴变化。无需为这条体感另外发消息。',
             });
             return { ...accepted, contexts };
           } catch (error) {
