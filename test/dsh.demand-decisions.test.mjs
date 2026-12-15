@@ -34,6 +34,7 @@ function seed(t) {
 async function launchHost(statePath, { enabled = true, now = () => 0 } = {}) {
   const tools = new Map();
   const contexts = new Map();
+  const listeners = new Map();
   const disposers = [];
   const delivered = [];
   const agents = new Map([bound, other].map((id) => [id, {
@@ -48,6 +49,7 @@ async function launchHost(statePath, { enabled = true, now = () => 0 } = {}) {
   const ctx = {
     get(name) { return { agents, systemPrompt: service }[name]; },
     effect(callback) { disposers.push(callback()); },
+    on(name, handler) { listeners.set(name, handler); return () => listeners.delete(name); },
     tools: {
       register(tool) { tools.set(tool.name, tool); },
     },
@@ -70,9 +72,21 @@ async function launchHost(statePath, { enabled = true, now = () => 0 } = {}) {
     throw error;
   }
   return {
-    gateway, tools, delivered, contexts, close,
-    prompt(id = bound) {
-      return contexts.get('dsh-body:demand-decision')?.text({ agent: agents.get(id) }) ?? '';
+    gateway, tools, delivered, listeners, close,
+    async prompt(id = bound, { preview = false } = {}) {
+      const context = preview ? { sessionId: id } : { agent: agents.get(id), signal: new AbortController().signal };
+      const assembly = {
+        contexts: [...contexts.values()].map(({ name, text }) => ({ name, text: text(context) })),
+        tools: [...tools.keys()].map((name) => ({ name })),
+      };
+      const handler = listeners.get('system-prompt/assemble');
+      const accepted = handler ? await handler(assembly, context, async () => assembly) : assembly;
+      // 真实 DSH 下一阶段会重新求值已注册 context；组装钩子新增的项保持原值。
+      const refreshed = accepted.contexts.map((item) => ({
+        ...item,
+        text: contexts.get(item.name)?.text(context) ?? item.text,
+      }));
+      return refreshed.find(({ name }) => name === 'dsh-body:demand-decision')?.text ?? '';
     },
     act(params, id = bound, callId = 'decide-to-drink') {
       return tools.get('body_act').execute(params, { agent: agents.get(id), callId });
@@ -96,18 +110,18 @@ test('persistent simulated thirst gives one natural DSH prompt, then a chosen dr
   let h;
   t.after(async () => { await h?.close(); remove(); });
   h = await launchHost(statePath);
-  assert.equal(h.prompt(), '', 'do not propose a drink before measuring any persistent thirst');
+  assert.equal(await h.prompt(), '', 'do not propose a drink before measuring any persistent thirst');
   await advance(h.gateway, 3);
   assert.ok(h.gateway.getState().parts.interoception.thirst >= 65, 'the real water-to-thirst chain is active');
-  assert.equal(h.prompt(), '', 'fewer than three high interoception samples');
+  assert.equal(await h.prompt(), '', 'fewer than three high interoception samples');
   await advance(h.gateway, 1);
 
-  assert.equal(h.prompt(other), '', 'another live agent cannot consume the opportunity');
-  assert.equal(h.contexts.get('dsh-body:demand-decision').text({ sessionId: bound }), '', 'a session-only preview does not consume it');
-  const chosenTurn = h.prompt();
+  assert.equal(await h.prompt(other), '', 'another live agent cannot consume the opportunity');
+  assert.equal(await h.prompt(bound, { preview: true }), '', 'a session-only preview does not consume it');
+  const chosenTurn = await h.prompt();
   assert.ok(chosenTurn.includes(marker));
   assert.match(chosenTurn, /也可以继续当前对话，稍后决定/u);
-  assert.equal(h.prompt(), '', 'same episode cannot add context again on a subsequent model request');
+  assert.equal(await h.prompt(), '', 'same episode cannot add context again on a subsequent model request');
   assert.equal(h.delivered.length, 0, 'the demand did not inject or launch another turn');
   assert.ok(h.gateway.getNotifications().every(({ text }) => !text.includes(marker)));
 
@@ -133,7 +147,7 @@ test('persistent simulated thirst gives one natural DSH prompt, then a chosen dr
   await advance(h.gateway, 10);
   assert.ok(h.gateway.getState().parts.bodyFluid.waterVolumeMl > actionRound.parts.bodyFluid.waterVolumeMl,
     'subsequent rounds absorb water into the fluid pool');
-  assert.equal(h.prompt(), '');
+  assert.equal(await h.prompt(), '');
 });
 
 test('ignoring a demand does not drink or repeat after restart; manual pending actions and unbind suppress delivery', async (t) => {
@@ -144,30 +158,30 @@ test('ignoring a demand does not drink or repeat after restart; manual pending a
   await advance(h.gateway, 4);
   const manual = await h.act({ type: 'drink', volumeMl: 1 }, bound, 'manual-drink');
   assert.equal(manual.statusCode, 202);
-  assert.equal(h.prompt(), '', 'an already queued manual drink takes precedence');
+  assert.equal(await h.prompt(), '', 'an already queued manual drink takes precedence');
   await advance(h.gateway, 1);
-  assert.equal(h.prompt(), '', 'a drink is handled even if its volume cannot relieve the current thirst');
+  assert.equal(await h.prompt(), '', 'a drink is handled even if its volume cannot relieve the current thirst');
   assert.equal(h.gateway.getState().parts.stomach.waterVolumeMl, 1);
 
   await h.gateway.unbindSession(bound);
-  assert.equal(h.prompt(), '');
+  assert.equal(await h.prompt(), '');
   assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).demandDecisions, undefined);
   await h.gateway.bindSession(other);
   await advance(h.gateway, 4);
-  assert.equal(h.prompt(bound), '');
-  assert.ok(h.prompt(other).includes(marker));
+  assert.equal(await h.prompt(bound), '');
+  assert.ok((await h.prompt(other)).includes(marker));
   const actionsBefore = h.gateway.listActions().map(({ id }) => id);
   await advance(h.gateway, 3);
-  assert.equal(h.prompt(other), '');
+  assert.equal(await h.prompt(other), '');
   assert.deepEqual(h.gateway.listActions().map(({ id }) => id), actionsBefore, 'ignore has no ingestion side effect');
   await h.close();
 
   h = await launchHost(statePath);
-  assert.equal(h.prompt(other), '', 'the consumed opportunity stays consumed after restart');
+  assert.equal(await h.prompt(other), '', 'the consumed opportunity stays consumed after restart');
   assert.deepEqual(h.gateway.listActions().map(({ id }) => id), actionsBefore);
   await h.close();
   h = await launchHost(statePath, { enabled: false });
-  assert.equal(h.contexts.has('dsh-body:demand-decision'), false, 'disabled by default or when explicitly off');
+  assert.equal(h.listeners.has('system-prompt/assemble'), false, 'disabled by default or when explicitly off');
   assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).demandDecisions, undefined);
 });
 

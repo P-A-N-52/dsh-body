@@ -606,6 +606,36 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   if (typeof ctx.on === 'function') {
     const registerListeners = () => {
       const disposers = [];
+      if (demandDecisions) {
+        disposers.push(ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+          const accepted = await next();
+          if (disposed) return accepted;
+          const agent = context?.agent;
+          const sessionId = agent?.session?.id ?? agent?.id;
+          if (typeof sessionId !== 'string' || !context?.signal || context.signal.aborted) return accepted;
+          try {
+            const index = accepted.contexts.findIndex(({ name }) => name === 'dsh-body:feelings');
+            if (index < 0 || !accepted.tools.some(({ name }) => name === 'body_act')) return accepted;
+            if (!agents?.get?.(sessionId)
+              || (typeof agents.currentInitiator === 'function' && agents.currentInitiator() !== agent)) return accepted;
+            const scoped = findBoundGateway(sessionId);
+            const opportunity = scoped?.takeDemandOpportunity(sessionId);
+            if (opportunity?.demand !== 'thirst') return accepted;
+            // 注册的 context 会在同一步实际请求前再次求值，第二次会因去重而返回空。
+            // 将该项随组装结果传递，refreshContext 保留未注册的文本，后续步骤重新裁决。
+            const contexts = [...accepted.contexts];
+            contexts.splice(index + 1, 0, {
+              name: 'dsh-body:demand-decision',
+              interpolate: false,
+              text: '[身体需求决策] 已持续感到口渴。合适时可用 body_act({"type":"drink","volumeMl":240}) 喝一杯虚拟水；也可以继续当前对话，稍后决定。queued 只代表入队，随后可以用 body_state 看口渴变化。无需为这条体感另外发消息。',
+            });
+            return { ...accepted, contexts };
+          } catch (error) {
+            console.warn('[dsh-body] 无法提供身体需求决策', error);
+            return accepted;
+          }
+        }));
+      }
       disposers.push(ctx.on('agent/disposed', (event) => {
         if (disposed) return;
         const disposedSessionId = extractSessionId(event);
@@ -735,29 +765,6 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
         }
       },
     }));
-    if (demandDecisions) {
-      ctx.effect(() => systemPrompt.context({
-        name: 'dsh-body:demand-decision',
-        order: 121,
-        text: (ctxArg) => {
-          if (disposed) return '';
-          const agent = ctxArg?.agent;
-          const sessionId = agent?.session?.id ?? agent?.id;
-          if (typeof sessionId !== 'string' || !sessionId) return '';
-          try {
-            // 只在现有 Agent 的上下文生成时提供机会，不走 inject / followup。
-            if (!agents?.get?.(sessionId)) return '';
-            const scoped = findBoundGateway(sessionId);
-            const opportunity = scoped?.takeDemandOpportunity(sessionId);
-            if (opportunity?.demand !== 'thirst') return '';
-            return '[身体需求决策] 已持续感到口渴。合适时可用 body_act({"type":"drink","volumeMl":240}) 喝一杯虚拟水；也可以继续当前对话，稍后决定。queued 只代表入队，随后可以用 body_state 看口渴变化。无需为这条体感另外发消息。';
-          } catch (error) {
-            console.warn('[dsh-body] 无法提供身体需求决策', error);
-            return '';
-          }
-        },
-      }));
-    }
   }
 
   if (typeof ctx.effect === 'function') {
