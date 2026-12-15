@@ -359,6 +359,12 @@ bodyFluid.waterVolumeMl      → bladder.volumeMl
 - 旧 `motility.ts` 以 `trackWater: false`、`trackCarbohydrate: false` 运行，推进既有 `mealQueue` 时会剥离切片的水与碳水元数据；不要用“完整清单 → 旧清单 → 完整清单”保存待释放水/碳水，切回时按 0 计。正常旧档升级只补默认值，不猜历史成分。
 - 这些水链脚本已加入根清单；水链完成时为 12 个部位，血氧池与肺通气切片加入后为 22 个（两者都不新增 transfer，闭包仍为 9 个），肝糖原切片加入后为 23 个，内分泌轴与松果体接入后为 28 个，唾液腺切片接入后为 29 个；分区骨骼肌、循环、体温、肾糖异生与食管/结肠切片接入后为 38 个，新增 `brain/sleep.ts` 时根/女/男分别达到 39 / 42 / 41 个；现行计数见 §2。Task 10 真实 DSH 会话验收已完成（30 轮 A/B 与排尿重试/409，证据在 `/tmp/dsh-body/task10-dsh.5SgAh8/`，仓库外未入库）；参数与证据边界见各器官 README。Task 10 与 M19（33/33 核对通过，证据在 `/tmp/dsh-body/m19-real-dsh.syuWHR/`，仓库外未入库）均早于 `sleep`、5 项新增体感、双轨退避、休眠绑定与纯感觉工具改造，不覆盖这些后续行为。非自主排尿、不适、DI 变体、生殖链、分区肌肉与 P0 三清单 24 h 回归等离线与 Gateway 测试位于 `test/organs.*.test.mjs`。
 
+#### 可选 ADH 昼夜调制
+
+默认没有昼夜偏置，旧档行为不变。要在隔离的试验身体启用，可在建体配置的 `parameters` 中同时给出 `hypothalamusAdh.circadianAmplitudeRelative` 与 `hypothalamusAdh.circadianPeakHour`；测试输入分别用了 `0.4` 与 `2`，仅用来验证信号流向，不是人体标准。身体的 `profile.timezoneOffsetMin` 决定本地钟表相位参考。缺任一值或振幅为 0 时继续既有体液/血量反馈，无自动迁移老 v3 冻结参数。
+
+新增偏置只进入 [ADH 相对目标](../organs/human-organs/brain/README.md#hypothalamusadh)。变化经现有滞后进入下一轮肾请求，再由水账结算；不乘尿量、不从睡眠或光照切换，也不改变口渴快缓解。比较条件时记录同等饮水、起止时间与实际产尿，分别报时段总量（mL）和该总量除以时长的平均速率（mL/h）。没有依据将白天或夜间尿量设为固定比。
+
 ### 食管与结肠薄切片（当前模块）
 
 **共用摄入契约。** `eat` / `drink` 均要求有限且大于 0 的 `volumeMl`。`durationMin`、`carbohydrateG`、`fatG` 给出时均须有限非负。`eat` 要求有限非负的 `energyKcal` 和 `liquid` / `solid` / `mixed` 餐型。`drink` 的 `energyKcal` 缺省为 0，提供时须有限非负；`fatG` 缺省表示未知。原始动作入队后，四个摄入消费者会整条忽略非法载荷，回执仍按轮次提交结果结算。完整 `body_act` 载荷在入队前按共用规则校验。

@@ -46,6 +46,22 @@
       "range": [1, 10],
       "source": null,
       "note": "目标相对水平上限；设计值，不是人体测量"
+    },
+    {
+      "id": "hypothalamusAdh.circadianAmplitudeRelative",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "相对目标的余弦振幅，非负；无可迁移的人体默认值。仅与显式峰相配对时启用，0 为主动关闭。"
+    },
+    {
+      "id": "hypothalamusAdh.circadianPeakHour",
+      "unit": "h",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "本地钟表时间 [0, 24) 内的余弦峰相；不是入睡后小时或实测内源相位。"
     }
   ]
 }
