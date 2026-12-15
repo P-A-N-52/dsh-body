@@ -176,15 +176,24 @@ test('the root manifest keeps the normal water chain with no DI variant loaded',
   }
 });
 
-test('the normal ADH and kidney parameter files keep their design defaults', () => {
-  const adh = loadParameters(new URL('../organs/human-organs/brain/hypothalamus-adh.parameters.json', import.meta.url));
+test('the normal ADH and kidney keep their design defaults and do not supply a default circadian profile', () => {
+  const adhUrl = new URL('../organs/human-organs/brain/hypothalamus-adh.parameters.json', import.meta.url);
+  const adh = loadParameters(adhUrl);
   assert.deepEqual(adh, {
     'hypothalamusAdh.timeConstantMin': 10,
     'hypothalamusAdh.deficitGain': 1,
     'hypothalamusAdh.volumeGain': 0.5,
     'hypothalamusAdh.relativeMinimum': 0,
     'hypothalamusAdh.relativeMaximum': 3,
+    'hypothalamusAdh.circadianAmplitudeRelative': null,
+    'hypothalamusAdh.circadianPeakHour': null,
   });
+  const { parameters: definitions } = JSON.parse(readFileSync(adhUrl, 'utf8'));
+  for (const name of ['circadianAmplitudeRelative', 'circadianPeakHour']) {
+    const { status, source } = definitions.find(({ id }) => id === 'hypothalamusAdh.' + name);
+    assert.equal(status, 'unset');
+    assert.equal(source, null);
+  }
   const kidney = loadParameters(new URL('../organs/human-organs/kidney/urine-production.parameters.json', import.meta.url));
   assert.deepEqual(kidney, {
     'kidney.urine.baselineRateMlPerMin': 1,
