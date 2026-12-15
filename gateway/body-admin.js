@@ -1025,6 +1025,7 @@ export function createManagedBodyRegistry({
   host = { platform: 'standalone', label: 'Standalone' },
   requireBinding = false,
   autoTick = true,
+  demandDecisions = false,
   onFacadeChanged = null,
 } = {}) {
   let entries = [...initialEntries];
@@ -1213,6 +1214,7 @@ export function createManagedBodyRegistry({
       port,
       requireBinding,
       autoTick,
+      demandDecisions,
       defaultNsfw: Boolean(defaultNsfw),
       defaultNsfwSexual: Boolean(defaultNsfwSexual ?? defaultNsfw),
       defaultNsfwLactation: Boolean(defaultNsfwLactation ?? defaultNsfw),

@@ -4,6 +4,7 @@ import { defaultClimate, legacyAirTemperature } from '../organs/body-inputs/clim
 import { setAction } from './actions.js';
 import { DISALLOWED_PART_KEYS, emptyCheckpoint, fromOwnEntries } from './checkpoint.js';
 import { heartbeatSeconds } from './config.js';
+import { clearDemandDecisions, scopeDemandDecisions, stepDemandDecisions } from './demand-decisions.js';
 import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { formatError } from './runner.js';
 import { applyStartupScripts, startupRecord } from './startup.js';
@@ -42,6 +43,7 @@ export function createBodySimulation({
   maxNotifications,
   isStopping,
   requireBinding = false,
+  demandDecisions = false,
   getNsfw = (checkpoint) => Boolean(checkpoint?.nsfw),
   getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
   getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
@@ -283,7 +285,8 @@ export function createBodySimulation({
     };
     if (recovery) next.recovery = recovery;
     else delete next.recovery;
-    return skipped > 0 ? remapPendingAfterWallSkip(next, skipped) : next;
+    const withDemand = stepDemandDecisions(next, batch, demandDecisions);
+    return skipped > 0 ? remapPendingAfterWallSkip(withDemand, skipped) : withDemand;
   }
 
   function failBatch(current, error) {
@@ -391,7 +394,10 @@ export function createBodySimulation({
     registry = createFieldRegistry(modules);
     publishedParts = {};
     resetObservedReads();
-    const current = saved ?? emptyCheckpoint(startedAtMs);
+    let current = scopeDemandDecisions(saved ?? emptyCheckpoint(startedAtMs), demandDecisions);
+    if (current.demandDecisions && startedAtMs - current.wallTimeMs >= heartbeatIntervalMs) {
+      current = stepDemandDecisions(current, { actionIds: [], suppressNotifications: true }, demandDecisions);
+    }
     const { active } = current;
     const resumedFromPause = active && saved?.startup?.active === false;
     if (!active) {
@@ -613,8 +619,8 @@ export function createBodySimulation({
         if (error?.fatal) {
           recordFatal(error, store.current.activeBatch?.targetSimulatedSeconds ?? null);
           try {
-            if (store.current.activeBatch) {
-              store.commit({ ...store.current, activeBatch: null });
+            if (store.current.activeBatch || store.current.demandDecisions) {
+              store.commit(clearDemandDecisions({ ...store.current, activeBatch: null }));
             }
           } catch (commitError) {
             console.error('Failed to persist the state after a fatal operation', commitError);
@@ -788,6 +794,7 @@ export function createBodySimulation({
         notifications: remainingNotifications,
       };
       delete next.pendingSexualCue;
+      delete next.demandDecisions;
       if (next.activeBatch?.sexualCue) {
         const { sexualCue: _discardedCue, ...batch } = next.activeBatch;
         next.activeBatch = batch;

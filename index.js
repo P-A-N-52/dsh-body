@@ -246,6 +246,10 @@ async function awaitBodyReady(entry, timeoutMs) {
 }
 
 export async function apply(ctx, config = {}) {
+  return applyDshBodyPlugin(ctx, config);
+}
+
+export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = startGateway } = {}) {
   const {
     manifestPath,
     statePath,
@@ -256,8 +260,10 @@ export async function apply(ctx, config = {}) {
     translator,
     bootTimeoutMs,
     notificationIntervalMs,
+    demandDecisions = false,
     watch,
   } = config ?? {};
+  if (typeof demandDecisions !== 'boolean') throw new TypeError('demandDecisions must be a boolean');
   const resolvedStatePath = statePath ?? join(resolveBodyHome(ctx), 'dsh-body', 'body-state.json');
   const resolvedPort = port === undefined || port === '' ? undefined : Number(port);
   const resolvedBootTimeoutMs = resolveBootTimeoutMs(bootTimeoutMs);
@@ -340,13 +346,14 @@ export async function apply(ctx, config = {}) {
       }
       startedEntries.push({
         id: spec.id,
-        gateway: startGateway({
+        gateway: startGatewayImpl({
           bodyId: spec.id,
           host: { platform: 'dsh', label: 'DSH' },
           manifestPath: spec.manifestPath,
           statePath: spec.statePath,
           port: spec.port,
           requireBinding: true,
+          demandDecisions,
           defaultNsfw: spec.nsfw,
           defaultNsfwSexual: spec.nsfwSexual,
           defaultNsfwLactation: spec.nsfwLactation,
@@ -438,6 +445,7 @@ export async function apply(ctx, config = {}) {
     host: { platform: 'dsh', label: 'DSH' },
     requireBinding: true,
     autoTick: true,
+    demandDecisions,
     onFacadeChanged(_nextFacade, nextEntries) {
       syncPumps(nextEntries);
       hotReloader?.refresh?.();
@@ -727,6 +735,29 @@ export async function apply(ctx, config = {}) {
         }
       },
     }));
+    if (demandDecisions) {
+      ctx.effect(() => systemPrompt.context({
+        name: 'dsh-body:demand-decision',
+        order: 121,
+        text: (ctxArg) => {
+          if (disposed) return '';
+          const agent = ctxArg?.agent;
+          const sessionId = agent?.session?.id ?? agent?.id;
+          if (typeof sessionId !== 'string' || !sessionId) return '';
+          try {
+            // 只在现有 Agent 的上下文生成时提供机会，不走 inject / followup。
+            if (!agents?.get?.(sessionId)) return '';
+            const scoped = findBoundGateway(sessionId);
+            const opportunity = scoped?.takeDemandOpportunity(sessionId);
+            if (opportunity?.demand !== 'thirst') return '';
+            return '[身体需求决策] 已持续感到口渴。合适时可用 body_act({"type":"drink","volumeMl":240}) 喝一杯虚拟水；也可以继续当前对话，稍后决定。queued 只代表入队，随后可以用 body_state 看口渴变化。无需为这条体感另外发消息。';
+          } catch (error) {
+            console.warn('[dsh-body] 无法提供身体需求决策', error);
+            return '';
+          }
+        },
+      }));
+    }
   }
 
   if (typeof ctx.effect === 'function') {

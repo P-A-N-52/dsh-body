@@ -101,6 +101,7 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     'tick',
     'subscribe',
     'getSessionView',
+    'takeDemandOpportunity',
     'recordSexualCue',
     'submitAction',
     'submitTranslatedActions',
