@@ -1900,6 +1900,151 @@ export const CORE_CSS = `
   }
 }
 
+.vb-graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vb-graph-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--vb-bg-subtle, rgba(100, 116, 139, 0.12));
+  color: var(--vb-muted);
+  border: 1px solid var(--vb-border);
+}
+
+.vb-graph-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.vb-graph-stat {
+  border: 1px solid var(--vb-border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--vb-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vb-graph-stat-label {
+  font-size: 11px;
+  color: var(--vb-muted);
+}
+
+.vb-graph-stat-val {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--vb-text);
+}
+
+.vb-graph-node-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.vb-graph-node-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--vb-border);
+  background: var(--vb-surface);
+  color: var(--vb-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vb-graph-node-chip-active {
+  border-color: var(--vb-accent);
+  background: var(--vb-accent-soft, rgba(59, 130, 246, 0.12));
+  font-weight: 600;
+}
+
+.vb-graph-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vb-graph-pane {
+  border: 1px solid var(--vb-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vb-graph-edge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vb-graph-edge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--vb-border);
+}
+
+.vb-graph-link-btn {
+  border: 1px solid var(--vb-border);
+  background: transparent;
+  color: var(--vb-accent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.vb-graph-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid var(--vb-border);
+  color: var(--vb-muted);
+}
+
+.vb-graph-pill-req {
+  color: var(--vb-accent);
+  border-color: var(--vb-accent);
+}
+
+.vb-graph-pill-warn {
+  color: var(--vb-warn);
+  border-color: var(--vb-warn);
+}
+
+@container vb (max-width: 520px) {
+  .vb-graph-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* 中等宽度（640px+） */
 @container vb (min-width: 640px) {
   .vb-system-grid {

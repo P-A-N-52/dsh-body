@@ -23,6 +23,7 @@ function createStandaloneHttpTransport() {
     resolveSession: (payload, opts) => call('resolveSession', payload, opts),
     getTopology: (payload, opts) => call('getTopology', payload, opts),
     getSchema: (payload, opts) => call('getSchema', payload, opts),
+    getGraph: (payload, opts) => call('getGraph', payload, opts),
     getConfig: (payload, opts) => call('getConfig', payload, opts),
     getCapabilitiesMeta: (payload, opts) => call('getCapabilitiesMeta', payload, opts),
     getOverview: (payload, opts) => call('getOverview', payload, opts),

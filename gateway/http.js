@@ -35,6 +35,7 @@ export function createBodyHttpServer({
   getReceipt,
   getHealth,
   getSchema,
+  getGraph,
   getConfig,
   getCapabilities,
   listActions,
@@ -283,6 +284,13 @@ export function createBodyHttpServer({
         return reply(response, 501, { error: 'Schema is not supported' });
       }
       return reply(response, 200, getSchema());
+    }
+    if (pathname === '/graph') {
+      if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
+      if (typeof getGraph !== 'function') {
+        return reply(response, 501, { error: 'Dependency graph is not supported' });
+      }
+      return reply(response, 200, getGraph());
     }
     if (pathname === '/config') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');

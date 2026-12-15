@@ -182,7 +182,17 @@ async function describeModules() {
   }
   warnOverridesMissingFromParameterFiles();
 
-  const loaded = [...modules.values()].map(({ url, description }) => ({ ...description, url }));
+  const loaded = [...modules.values()].map(({ url, description, inject }) => ({
+    ...description,
+    url,
+    inject: Array.isArray(inject)
+      ? inject.map(([alias, path]) => ({
+        alias,
+        partId: path[0],
+        field: path.slice(1).join('.'),
+      }))
+      : [],
+  }));
   // The declared io functions are checked against the interface actually
   // exposed to each module: read/readPublished/getThermalProfile are common,
   // legacy modules also get call, and injected modules get their aliases.
@@ -243,6 +253,33 @@ async function createInitialParts() {
 
 async function initialize({ url, snapshot, context }) {
   return runScript('initialize', url, async () => initialPatches(await import(url), snapshot, context));
+}
+
+function wrapCrossPartRead(targetId, targetObj, targetSet, proxyCache) {
+  if (!isRecord(targetObj)) return targetObj;
+  let perSet = proxyCache.get(targetId);
+  if (!perSet) {
+    perSet = new WeakMap();
+    proxyCache.set(targetId, perSet);
+  }
+  const cached = perSet.get(targetSet);
+  if (cached) return cached;
+  const proxy = new Proxy(targetObj, {
+    get(target, prop, receiver) {
+      if (
+        typeof prop === 'string'
+        && prop
+        && prop !== 'then'
+        && prop !== 'toJSON'
+        && !(prop in Object.prototype)
+      ) {
+        targetSet.add(`${targetId}.${prop}`);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  perSet.set(targetSet, proxy);
+  return proxy;
 }
 
 function readStatePath(parts, path) {
@@ -319,6 +356,7 @@ async function heartbeat({
   const notifications = [];
   const adds = [];
   const transfers = [];
+  const observedReads = {};
 
   function notify({ mode, sessionId, text }) {
     if ((mode !== 'context' && mode !== 'wake') || typeof sessionId !== 'string' || !sessionId
@@ -332,7 +370,7 @@ async function heartbeat({
     notifications.push({ mode, sessionId, text });
   }
 
-  for (const [id, { url, heartbeat: advance, step }] of modules) {
+  for (const [id, { url, heartbeat: advance, step, inject }] of modules) {
     await runScript('heartbeat', url, async () => {
       let part;
       function write(value) {
@@ -350,15 +388,114 @@ async function heartbeat({
         transfers.push({ caller: id, fromPart, fromField, toPart, toField, amount });
       }
 
-      if (advance != null) {
-        await advance(Object.freeze({ ...contexts.get(id), write, notify, add, transfer }));
+      const obs = {
+        fields: new Set(),
+        published: new Set(),
+        probes: new Set(),
+        calls: new Set(),
+        functions: new Set(),
+        scan: false,
+      };
+      const proxyCache = new Map();
+
+      function trackedRead(targetId) {
+        if (targetId === undefined) {
+          obs.scan = true;
+          return mountedSnapshot;
+        }
+        if (targetId === id) {
+          return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
+        }
+        if (typeof targetId === 'string' && targetId) {
+          obs.probes.add(targetId);
+        }
+        if (!modules.has(targetId) || !Object.hasOwn(mountedParts, targetId)) {
+          return undefined;
+        }
+        return wrapCrossPartRead(targetId, mountedParts[targetId], obs.fields, proxyCache);
+      }
+
+      function trackedReadPublished(targetId) {
+        if (targetId === id) {
+          return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
+        }
+        if (!modules.has(targetId) || !Object.hasOwn(publishedParts, targetId)) {
+          return undefined;
+        }
+        return wrapCrossPartRead(targetId, publishedParts[targetId], obs.published, proxyCache);
+      }
+
+      function trackedGetThermalProfile() {
+        obs.functions.add('getThermalProfile');
+        return thermalProfile;
+      }
+
+      const baseCtx = contexts.get(id);
+      let moduleIo;
+      if (inject === null) {
+        moduleIo = Object.freeze({
+          ...baseCtx,
+          read: trackedRead,
+          readPublished: trackedReadPublished,
+          getThermalProfile: trackedGetThermalProfile,
+          call(targetId, name, ...args) {
+            obs.functions.add('call');
+            if (typeof targetId === 'string' && targetId && targetId !== id && typeof name === 'string' && name) {
+              obs.calls.add(`${targetId}.${name}`);
+            }
+            return baseCtx.call(targetId, name, ...args);
+          },
+          write,
+          notify,
+          add,
+          transfer,
+        });
       } else {
+        const trackedFunctions = Object.create(null);
+        for (const [alias, fn] of Object.entries(baseCtx.functions)) {
+          trackedFunctions[alias] = (...args) => {
+            obs.functions.add(alias);
+            return fn(...args);
+          };
+        }
+        moduleIo = Object.freeze({
+          ...baseCtx,
+          functions: Object.freeze(trackedFunctions),
+          read: trackedRead,
+          readPublished: trackedReadPublished,
+          getThermalProfile: trackedGetThermalProfile,
+          write,
+          notify,
+          add,
+          transfer,
+        });
+      }
+
+      if (advance != null) {
+        await advance(moduleIo);
+      } else {
+        obs.scan = true;
         write(await step(mountedSnapshot, dt, actions));
       }
       if (part !== undefined) updates.push([id, part]);
+
+      const fieldTargetParts = new Set();
+      for (const ref of obs.fields) {
+        const dot = ref.indexOf('.');
+        if (dot > 0) fieldTargetParts.add(ref.slice(0, dot));
+      }
+      const pureProbes = [...obs.probes].filter((targetId) => !fieldTargetParts.has(targetId)).sort();
+      observedReads[id] = {
+        fields: [...obs.fields].sort(),
+        published: [...obs.published].sort(),
+        probes: pureProbes,
+        calls: [...obs.calls].sort(),
+        functions: [...obs.functions].sort(),
+        scan: obs.scan,
+      };
     });
   }
-  return { parts: Object.fromEntries(updates), notifications, adds, transfers };
+  return { parts: Object.fromEntries(updates), notifications, adds, transfers, observedReads };
 }
 
 const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, initialize, heartbeat };

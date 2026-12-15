@@ -1,0 +1,385 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { startGateway } from '../gateway.js';
+import { buildDependencyGraph, buildStaticGraphFromSchema } from '../gateway/graph.js';
+
+const rootManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
+
+function silence(t) {
+  for (const method of ['log', 'error', 'warn']) {
+    try {
+      t.mock.method(console, method, () => {});
+    } catch {
+      // Already mocked in this test context.
+    }
+  }
+}
+
+function makeTempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-graph-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('buildDependencyGraph extracts reads/readBy, transfers, additive contributors, SCC cycles, and observed vs declared diffs', () => {
+  const modules = [
+    {
+      id: 'stomach',
+      origin: 'human-organs',
+      fields: {
+        volumeMl: { unit: 'mL', mode: 'absolute', transferOut: ['gut.volumeMl'], transferIn: [] },
+        energyKcal: { unit: 'kcal', mode: 'absolute' },
+      },
+      reads: {
+        fields: [
+          { source: 'gut.exposure', unit: 'kcal/min', optionalPart: true, optionalField: false, fallback: 0 },
+          { source: 'missingPart.x', unit: '1', optionalPart: true, optionalField: false, fallback: null },
+        ],
+        published: [
+          { source: 'gut.publishedCue', unit: '1', optionalPart: false, optionalField: false },
+        ],
+        functions: ['getThermalProfile'],
+        scan: false,
+      },
+      inject: [{ alias: 'readLiver', partId: 'liver', field: 'glycogenG' }],
+    },
+    {
+      id: 'gut',
+      origin: 'human-organs',
+      fields: {
+        volumeMl: { unit: 'mL', mode: 'absolute', transferOut: [], transferIn: ['stomach.volumeMl'] },
+        exposure: { unit: 'kcal/min', mode: 'absolute' },
+        publishedCue: { unit: '1', mode: 'absolute' },
+        totalFlushMl: { unit: 'mL', mode: 'additive', contributors: ['stomach', 'unmountedHelper'] },
+      },
+      reads: {
+        fields: [{ source: 'stomach.volumeMl', unit: 'mL', optionalPart: false, optionalField: false }],
+      },
+      inject: [],
+    },
+    {
+      id: 'liver',
+      origin: 'human-organs',
+      fields: { glycogenG: { unit: 'g', mode: 'absolute' } },
+      inject: [],
+    },
+    {
+      id: 'unregisteredReader',
+      origin: 'custom',
+      fields: { score: { unit: '1', mode: 'absolute' } },
+      inject: [],
+    },
+  ];
+
+  const observed = {
+    observedRounds: 2,
+    lastObservedSimulatedSeconds: 120,
+    modules: {
+      stomach: {
+        fields: ['gut.exposure', 'gut.publishedCue', 'liver.glycogenG'], // publishedCue read at round-start (timing mismatch!), liver.glycogenG undeclared!
+        published: [],
+        probes: ['phantomPart'],
+        calls: [],
+        functions: [], // getThermalProfile declared but unobserved
+        scan: true, // undeclared scan!
+      },
+      gut: {
+        fields: ['stomach.volumeMl'],
+        published: [],
+        probes: [],
+        calls: [],
+        functions: [],
+        scan: false,
+      },
+      unregisteredReader: {
+        fields: ['stomach.energyKcal'],
+        published: [],
+        probes: [],
+        calls: ['liver.helperFn'],
+        functions: ['call'],
+        scan: false,
+      },
+    },
+  };
+
+  const graph = buildDependencyGraph({
+    bodyId: 'test-body',
+    active: true,
+    loaded: true,
+    modules,
+    observed,
+  });
+
+  assert.equal(graph.readonly, true);
+  assert.equal(graph.summary.mountedNodeCount, 4);
+  assert.equal(graph.summary.externalNodeCount, 3); // missingPart, unmountedHelper, phantomPart
+  assert.equal(graph.summary.declaredReadsModuleCount, 2);
+  assert.equal(graph.summary.undeclaredReadsModuleCount, 2);
+  assert.equal(graph.summary.transferEdgeCount, 1);
+  assert.equal(graph.summary.additiveEdgeCount, 2);
+
+  // Additive contributor edges (including unmounted contributor)
+  const addStomach = graph.edges.additive.find((e) => e.fromPart === 'stomach' && e.toPart === 'gut');
+  assert.deepEqual(addStomach, {
+    fromPart: 'stomach',
+    toPart: 'gut',
+    toField: 'totalFlushMl',
+    unit: 'mL',
+    sourceMounted: true,
+  });
+  const addUnmounted = graph.edges.additive.find((e) => e.fromPart === 'unmountedHelper');
+  assert.equal(addUnmounted?.sourceMounted, false);
+
+  // Required vs optional & timing on edges
+  const reqEdge = graph.edges.reads.find((e) => e.fromPart === 'gut' && e.toPart === 'stomach' && e.toField === 'volumeMl');
+  assert.equal(reqEdge?.required, true);
+  assert.equal(reqEdge?.source, 'both');
+  const optEdge = graph.edges.reads.find((e) => e.fromPart === 'stomach' && e.toPart === 'gut' && e.toField === 'exposure');
+  assert.equal(optEdge?.required, false);
+  assert.equal(optEdge?.optionalPart, true);
+  assert.equal(optEdge?.hasFallback, true);
+  assert.equal(optEdge?.source, 'both');
+
+  // SCC cycles (stomach <-> gut) present in both declared & combined
+  assert.ok(graph.cycles.declared.some((c) => c.members.includes('stomach') && c.members.includes('gut')));
+  assert.ok(graph.cycles.combined.some((c) => c.members.includes('stomach') && c.members.includes('gut')));
+
+  // Node dependencies & consumers
+  const stomachNode = graph.nodes.find((n) => n.id === 'stomach');
+  assert.ok(stomachNode.consumers.includes('gut'));
+  assert.ok(stomachNode.consumers.includes('unregisteredReader'));
+  assert.ok(stomachNode.dependencies.includes('gut'));
+  assert.ok(stomachNode.dependencies.includes('liver'));
+
+  // Observed vs declared diff diagnostics
+  const diff = graph.diagnostics.observedDiff;
+  assert.equal(diff.available, true);
+  assert.deepEqual(diff.timingMismatches, [
+    {
+      partId: 'stomach',
+      toPart: 'gut',
+      toField: 'publishedCue',
+      declaredTiming: 'last-published',
+      observedTiming: 'round-start',
+    },
+  ]);
+  assert.deepEqual(diff.undeclaredObservedReads, [
+    { partId: 'stomach', toPart: 'liver', toField: 'glycogenG', timing: 'round-start' },
+  ]);
+  assert.equal(
+    diff.declaredUnobservedReads.some((r) => r.partId === 'stomach' && r.toPart === 'missingPart' && !r.targetMounted),
+    true,
+  );
+  assert.deepEqual(diff.undeclaredScans, ['stomach']);
+  assert.deepEqual(diff.declaredUnobservedFunctions, [{ partId: 'stomach', name: 'getThermalProfile' }]);
+  assert.deepEqual(diff.partProbes, [{ partId: 'stomach', toPart: 'phantomPart', targetMounted: false }]);
+  assert.deepEqual(diff.undeclaredModuleObservedReads, [
+    { partId: 'unregisteredReader', toPart: 'stomach', toField: 'energyKcal', timing: 'round-start' },
+  ]);
+});
+
+test('real 46-module Gateway serves GET /graph with observed cycles/diffs, blocks POST, and keeps state checkpoint clean', async (t) => {
+  silence(t);
+  const dir = makeTempDir(t);
+  const statePath = join(dir, 'body-state.json');
+
+  const gateway = startGateway({
+    manifestPath: rootManifestPath,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: () => 1_700_000_000_000,
+  });
+  t.after(async () => {
+    await gateway.stop();
+  });
+  await gateway.ready;
+
+  // Before any tick: static contract graph only
+  const beforeGraph = gateway.getGraph();
+  assert.equal(beforeGraph.loaded, true);
+  assert.equal(beforeGraph.summary.mountedNodeCount, 46);
+  assert.equal(beforeGraph.summary.declaredReadsModuleCount, 4);
+  assert.equal(beforeGraph.summary.transferEdgeCount, 19);
+  assert.equal(beforeGraph.generatedFrom.observedRounds, 0);
+  assert.equal(beforeGraph.diagnostics.observedDiff.available, false);
+
+  // Run two ticks -> runtime observations populate cycles and observed diffs
+  assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+  assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+
+  const httpGraphRes = await fetch(`http://127.0.0.1:${gateway.port}/graph`);
+  assert.equal(httpGraphRes.status, 200);
+  const afterGraph = await httpGraphRes.json();
+  assert.equal(afterGraph.generatedFrom.observedRounds, 2);
+  assert.equal(afterGraph.generatedFrom.lastObservedSimulatedSeconds, 120);
+  assert.equal(afterGraph.diagnostics.observedDiff.available, true);
+  assert.ok(afterGraph.cycles.combined.length >= 1, 'combined graph should detect physiological SCC cycles');
+  assert.ok(afterGraph.cycles.combined[0].size >= 10);
+
+  // physicalActivity only checks presence of ovaries/testes without reading fields -> reported under partProbes
+  assert.ok(
+    afterGraph.diagnostics.observedDiff.partProbes.some(
+      (p) => p.partId === 'physicalActivity' && (p.toPart === 'ovaries' || p.toPart === 'testes'),
+    ),
+  );
+
+  // Security / sanitization: GET /graph never leaks local filesystem paths or sexualCuePhrases
+  const serialized = JSON.stringify(afterGraph);
+  assert.equal(serialized.includes(dir), false);
+  assert.equal(serialized.includes('sexualCuePhrases'), false);
+
+  // Method enforcement: POST /graph returns 405
+  const postRes = await fetch(`http://127.0.0.1:${gateway.port}/graph`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get('allow'), 'GET');
+
+  // State checkpoint file stays clean of runtime telemetry
+  const savedCheckpoint = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(Object.hasOwn(savedCheckpoint, 'observedReads'), false);
+  assert.equal(Object.hasOwn(savedCheckpoint.snapshot, 'observedReads'), false);
+
+  // Schema fallback generates isomorphic static contract summary (minus runtime telemetry)
+  const schema = gateway.getSchema();
+  const staticFromSchema = buildStaticGraphFromSchema(schema);
+  assert.equal(staticFromSchema.summary.mountedNodeCount, 46);
+  assert.equal(staticFromSchema.summary.transferEdgeCount, 19);
+  assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 4);
+});
+
+test('graph updates automatically when adding a custom module, handles self-reads safely, and ignores rolled-back failed batches', async (t) => {
+  silence(t);
+  const dir = makeTempDir(t);
+  const statePath = join(dir, 'body-state.json');
+  const manifestPath = join(dir, 'manifest.json');
+  const failFlagPath = join(dir, 'fail.flag');
+
+  writeFileSync(join(dir, 'source.mjs'), `
+    export const id = 'sourcePart';
+    export const actionTypes = [];
+    export const initialState = { level: 100, outputMl: 0 };
+    export const fields = {
+      level: { unit: 'mL', mode: 'absolute', transferOut: ['sinkPart.level'] },
+      outputMl: { unit: 'mL', mode: 'absolute' },
+    };
+    export const reads = {
+      fields: [{ source: 'sinkPart.score', unit: '1', optionalPart: true, fallback: 0 }],
+    };
+    export function heartbeat(io) {
+      const own = io.read('sourcePart');
+      const sink = io.read('sinkPart');
+      // Self-read passed straight into io.write must work cleanly without Proxy cloning failure.
+      io.write({ ...own, outputMl: (sink?.score ?? 0) + 1 });
+      if (own.level >= 90) {
+        io.add('sinkPart', 'accumulated', 5);
+        io.transfer('sourcePart', 'level', 'sinkPart', 'level', 10);
+      }
+    }
+  `);
+
+  writeFileSync(join(dir, 'sink.mjs'), `
+    import { existsSync } from 'node:fs';
+    export const id = 'sinkPart';
+    export const actionTypes = ['fail_now'];
+    export const initialState = { level: 10, score: 2, accumulated: 0 };
+    export const fields = {
+      level: { unit: 'mL', mode: 'absolute', transferIn: ['sourcePart.level'] },
+      score: { unit: '1', mode: 'absolute' },
+      accumulated: { unit: '1', mode: 'additive', contributors: ['sourcePart'] },
+    };
+    export const reads = {
+      fields: [{ source: 'sourcePart.outputMl', unit: 'mL' }],
+    };
+    export function heartbeat(io) {
+      const own = io.read('sinkPart');
+      const src = io.read('sourcePart');
+      if (io.actions.some((a) => a.type === 'fail_now') && existsSync(${JSON.stringify(failFlagPath)})) {
+        throw new Error('simulated transient failure');
+      }
+      // Reads undeclared sourcePart.level as well
+      const unused = src?.level ?? 0;
+      io.write({ ...own, score: (src?.outputMl ?? 0) + (unused > 0 ? 1 : 0) });
+    }
+  `);
+
+  writeFileSync(manifestPath, JSON.stringify({
+    scripts: ['./source.mjs', './sink.mjs'],
+    catchUpMinutes: 10,
+    scriptTimeoutMs: 5000,
+  }));
+
+  const gw = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => 0 });
+  let gwStopped = false;
+  t.after(async () => {
+    if (!gwStopped) {
+      gwStopped = true;
+      gwStopped = true;
+  await gw.stop();
+    }
+  });
+  await gw.ready;
+
+  // Trigger transient failure on round 1 -> MUST NOT record observedRounds or observed reads
+  writeFileSync(failFlagPath, '1');
+  assert.equal(gw.submitAction({ id: 'fail-1', type: 'fail_now' }).statusCode, 202);
+  const failedTick = await gw.tick();
+  assert.equal(failedTick.failed, true);
+  assert.equal(gw.getGraph().generatedFrom.observedRounds, 0);
+
+  // Successful retry of the same batch records observed reads and exposes cycle + additive + transfer + undeclared read
+  unlinkSync(failFlagPath);
+  const okTick = await gw.tick();
+  assert.deepEqual(okTick, { ran: true, failed: false });
+  const graph1 = gw.getGraph();
+  assert.equal(graph1.generatedFrom.observedRounds, 1);
+  assert.equal(graph1.summary.additiveEdgeCount, 1);
+  assert.equal(graph1.summary.transferEdgeCount, 1);
+  assert.ok(graph1.cycles.combined.some((c) => c.size === 2));
+  assert.deepEqual(graph1.diagnostics.observedDiff.undeclaredObservedReads, [
+    { partId: 'sinkPart', toPart: 'sourcePart', toField: 'level', timing: 'round-start' },
+  ]);
+  gwStopped = true;
+  await gw.stop();
+
+  // Add a third module into manifest and restart -> graph automatically picks up new node & consumer link
+  writeFileSync(join(dir, 'observer.mjs'), `
+    export const id = 'observerPart';
+    export const actionTypes = [];
+    export const initialState = { seen: 0 };
+    export const fields = { seen: { unit: '1', mode: 'absolute' } };
+    export const reads = {
+      fields: [{ source: 'sinkPart.accumulated', unit: '1' }],
+    };
+    export function heartbeat(io) {
+      io.write({ seen: io.read('sinkPart').accumulated });
+    }
+  `);
+  writeFileSync(manifestPath, JSON.stringify({
+    scripts: ['./source.mjs', './sink.mjs', './observer.mjs'],
+    catchUpMinutes: 10,
+    scriptTimeoutMs: 5000,
+  }));
+
+  const gw2 = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => 60_000 });
+  t.after(async () => {
+    await gw2.stop();
+  });
+  await gw2.ready;
+  await gw2.tick();
+
+  const graph2 = gw2.getGraph();
+  assert.equal(graph2.summary.mountedNodeCount, 3);
+  const observerNode = graph2.nodes.find((n) => n.id === 'observerPart');
+  const sinkNode = graph2.nodes.find((n) => n.id === 'sinkPart');
+  assert.deepEqual(observerNode?.dependencies, ['sinkPart']);
+  assert.ok(sinkNode?.consumers.includes('observerPart'));
+});

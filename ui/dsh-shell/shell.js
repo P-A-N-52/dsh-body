@@ -58,6 +58,7 @@ function createDshRpcTransport(connection) {
     resolveSession: (payload, opts) => invoke('resolveSession', payload, opts),
     getTopology: (payload, opts) => invoke('getTopology', payload, opts),
     getSchema: (payload, opts) => invoke('getSchema', payload, opts),
+    getGraph: (payload, opts) => invoke('getGraph', payload, opts),
     getConfig: (payload, opts) => invoke('getConfig', payload, opts),
     getCapabilitiesMeta: (payload, opts) => invoke('getCapabilitiesMeta', payload, opts),
     getOverview: (payload, opts) => invoke('getOverview', payload, opts),

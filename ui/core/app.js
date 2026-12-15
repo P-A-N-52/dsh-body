@@ -182,6 +182,10 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     onlyChanged: false,
     hideSensitive: Boolean(options.hideSensitive),
     actionStatusFilter: 'all',
+    flowsView: 'transfers', // 'transfers' | 'graph'
+    graphSearch: '',
+    graphSelectedPart: null,
+    graphShowUndeclaredObserved: false,
     showAllSensations: false,
     showInternalSignals: false,
     expandedParts: new Set(),
@@ -263,6 +267,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     uiState.selectedPartId = null;
     uiState.selectedChartKey = null;
     uiState.overviewTrend = null;
+    uiState.graphSelectedPart = null;
   }
 
   async function ensureCapabilitiesMeta() {
@@ -2690,14 +2695,404 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     return frag;
   }
 
+  function renderDependencyGraphPanel(overview) {
+    const wrap = el(doc, 'div', 'vb-editorial-block');
+    const graph = overview.graph ?? null;
+    if (!graph || !graph.loaded) {
+      wrap.appendChild(el(doc, 'div', 'vb-empty', '身体当前未加载运行模块，暂无可分析的器官依赖图。'));
+      return wrap;
+    }
+
+    const summary = graph.summary ?? {};
+    const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+    const edges = graph.edges ?? {};
+    const readEdges = Array.isArray(edges.reads) ? edges.reads : [];
+    const transferEdges = Array.isArray(edges.transfers) ? edges.transfers : [];
+    const additiveEdges = Array.isArray(edges.additive) ? edges.additive : [];
+    const callEdges = Array.isArray(edges.calls) ? edges.calls : [];
+    const probeEdges = Array.isArray(edges.probes) ? edges.probes : [];
+    const diff = graph.diagnostics?.observedDiff ?? {};
+    const driftCount = (
+      (diff.timingMismatches?.length ?? 0)
+      + (diff.undeclaredObservedReads?.length ?? 0)
+      + (diff.declaredUnobservedReads?.length ?? 0)
+      + (diff.undeclaredScans?.length ?? 0)
+      + (diff.declaredUnobservedScans?.length ?? 0)
+      + (diff.undeclaredFunctions?.length ?? 0)
+      + (diff.declaredUnobservedFunctions?.length ?? 0)
+    );
+
+    const toolbar = el(doc, 'div', 'vb-graph-toolbar');
+    toolbar.appendChild(el(doc, 'span', 'vb-graph-readonly-badge', '只读调试视图 · 不可写身体状态'));
+    const searchInput = doc.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'vb-input';
+    searchInput.placeholder = '按器官 ID 或中文名过滤依赖节点…';
+    searchInput.value = uiState.graphSearch;
+    searchInput.dataset.vbGraphSearch = '1';
+    searchInput.addEventListener('input', () => {
+      uiState.graphSearch = searchInput.value;
+      renderBody();
+    });
+    toolbar.appendChild(searchInput);
+    wrap.appendChild(toolbar);
+
+    const stats = el(doc, 'div', 'vb-graph-stats');
+    const statItems = [
+      ['挂载模块', String(summary.mountedNodeCount ?? 0)],
+      ['reads 声明覆盖', `${summary.declaredReadsModuleCount ?? 0} / ${summary.mountedNodeCount ?? 0}`],
+      ['已观测轮次', String(graph.generatedFrom?.observedRounds ?? 0)],
+      ['读取 / 转移 / 贡献', `${readEdges.length} / ${transferEdges.length} / ${additiveEdges.length}`],
+      ['闭环循环 (SCC)', String(summary.combinedCycleCount ?? 0)],
+      ['已声明契约漂移', String(driftCount)],
+    ];
+    for (const [label, val] of statItems) {
+      const card = el(doc, 'div', 'vb-graph-stat');
+      card.append(
+        el(doc, 'span', 'vb-graph-stat-label', label),
+        el(doc, 'span', 'vb-graph-stat-val', val),
+      );
+      stats.appendChild(card);
+    }
+    wrap.appendChild(stats);
+
+    const needle = uiState.graphSearch.trim().toLowerCase();
+    const filteredNodes = nodes.filter((node) => {
+      if (!needle) return true;
+      const meta = resolveOrganDisplay(node.id);
+      return node.id.toLowerCase().includes(needle) || meta.label.toLowerCase().includes(needle);
+    });
+    if (
+      uiState.graphSelectedPart === null
+      || !nodes.some((n) => n.id === uiState.graphSelectedPart)
+    ) {
+      uiState.graphSelectedPart = (nodes.find((n) => n.readsDeclared) ?? nodes[0])?.id ?? null;
+    }
+
+    const chipBar = el(doc, 'div', 'vb-graph-node-list');
+    for (const node of filteredNodes) {
+      const meta = resolveOrganDisplay(node.id);
+      const isActive = node.id === uiState.graphSelectedPart;
+      const btn = el(
+        doc,
+        'button',
+        `vb-graph-node-chip${isActive ? ' vb-graph-node-chip-active' : ''}`,
+        `${meta.label} (${node.id})`,
+      );
+      btn.type = 'button';
+      if (!node.mounted) btn.appendChild(el(doc, 'span', 'vb-graph-pill', '未挂载'));
+      else if (node.readsDeclared) btn.appendChild(el(doc, 'span', 'vb-graph-pill vb-graph-pill-req', 'reads'));
+      if (node.sccId) btn.appendChild(el(doc, 'span', 'vb-graph-pill vb-graph-pill-warn', '闭环'));
+      btn.addEventListener('click', () => {
+        uiState.graphSelectedPart = node.id;
+        renderBody();
+      });
+      chipBar.appendChild(btn);
+    }
+    wrap.appendChild(chipBar);
+
+    const selected = nodes.find((n) => n.id === uiState.graphSelectedPart) ?? filteredNodes[0] ?? null;
+    if (selected) {
+      const selMeta = resolveOrganDisplay(selected.id);
+      const detail = el(doc, 'div', 'vb-surface-panel');
+      const detailHead = el(doc, 'div', 'vb-section-head');
+      const titleGroup = el(doc, 'div', 'vb-graph-toolbar');
+      titleGroup.append(
+        el(doc, 'h4', 'vb-section-title', `${selMeta.label} · ${selected.id}`),
+        el(doc, 'span', 'vb-graph-pill', selected.mounted ? `来源 ${selected.origin ?? 'unknown'}` : '外部未挂载引用'),
+        el(doc, 'span', `vb-graph-pill${selected.readsDeclared ? ' vb-graph-pill-req' : ''}`, selected.readsDeclared ? '已声明 reads' : '未声明 reads'),
+      );
+      if (selected.sccId) {
+        titleGroup.appendChild(el(doc, 'span', 'vb-graph-pill vb-graph-pill-warn', `观测闭环 ${selected.sccId}`));
+      }
+      detailHead.appendChild(titleGroup);
+      if (selected.mounted) {
+        const inspectBtn = el(doc, 'button', 'vb-graph-link-btn', '查看只读快照');
+        inspectBtn.type = 'button';
+        inspectBtn.addEventListener('click', () => jumpToPart(selected.id));
+        detailHead.appendChild(inspectBtn);
+      }
+      detail.appendChild(detailHead);
+
+      const focusPartBtn = (partId) => {
+        const btn = el(doc, 'button', 'vb-graph-link-btn', `${resolveOrganDisplay(partId).label} (${partId})`);
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          uiState.graphSelectedPart = partId;
+          renderBody();
+        });
+        return btn;
+      };
+
+      const sourceBadgeText = (src) => (src === 'both' ? '契约+观测' : src === 'declared' ? '仅契约' : '仅观测');
+      const columns = el(doc, 'div', 'vb-graph-columns');
+
+      // Upstream dependencies pane
+      const depPane = el(doc, 'div', 'vb-graph-pane');
+      depPane.appendChild(el(doc, 'h4', 'vb-section-title', `上游依赖 (${selected.dependencies?.length ?? 0} 器官)`));
+      const depList = el(doc, 'div', 'vb-graph-edge-list');
+      const incomingReads = readEdges.filter((e) => e.fromPart === selected.id);
+      const incomingTransfers = transferEdges.filter((e) => e.toPart === selected.id);
+      const incomingAdditive = additiveEdges.filter((e) => e.toPart === selected.id);
+      const outgoingCalls = callEdges.filter((e) => e.fromPart === selected.id);
+      const outgoingProbes = probeEdges.filter((e) => e.fromPart === selected.id);
+
+      for (const e of incomingReads) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.toPart),
+          el(doc, 'span', 'vb-code', `.${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', e.timing === 'last-published' ? '上轮发布' : '轮初'),
+          el(doc, 'span', `vb-graph-pill${e.required ? ' vb-graph-pill-req' : ''}`, e.required ? '必选' : '可选'),
+          el(doc, 'span', `vb-graph-pill${e.source === 'observed' && selected.readsDeclared ? ' vb-graph-pill-warn' : ''}`, sourceBadgeText(e.source)),
+        );
+        depList.appendChild(row);
+      }
+      for (const e of incomingTransfers) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.fromPart),
+          el(doc, 'span', 'vb-code', `.${e.fromField} → .${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', `转移 (${e.unit ?? '1'})`),
+        );
+        depList.appendChild(row);
+      }
+      for (const e of incomingAdditive) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.fromPart),
+          el(doc, 'span', 'vb-code', `+→ .${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', `累加贡献 (${e.unit ?? '1'})`),
+        );
+        depList.appendChild(row);
+      }
+      for (const e of outgoingCalls) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.toPart),
+          el(doc, 'span', 'vb-code', e.targetField ? `${e.name} → .${e.targetField}` : `${e.name}()`),
+          el(doc, 'span', 'vb-graph-pill', e.kind === 'inject' ? '注入' : '调用'),
+        );
+        depList.appendChild(row);
+      }
+      for (const e of outgoingProbes) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(focusPartBtn(e.toPart), el(doc, 'span', 'vb-graph-pill', '仅存在性探测'));
+        depList.appendChild(row);
+      }
+      if (depList.children.length === 0) {
+        depList.appendChild(el(doc, 'div', 'vb-section-sub', '无已记录上游依赖'));
+      }
+      depPane.appendChild(depList);
+
+      // Downstream consumers pane
+      const consPane = el(doc, 'div', 'vb-graph-pane');
+      consPane.appendChild(el(doc, 'h4', 'vb-section-title', `下游消费者 (${selected.consumers?.length ?? 0} 器官)`));
+      const consList = el(doc, 'div', 'vb-graph-edge-list');
+      const outgoingReads = readEdges.filter((e) => e.toPart === selected.id);
+      const outgoingTransfers = transferEdges.filter((e) => e.fromPart === selected.id);
+      const outgoingAdditive = additiveEdges.filter((e) => e.fromPart === selected.id);
+      const incomingCalls = callEdges.filter((e) => e.toPart === selected.id);
+      const incomingProbes = probeEdges.filter((e) => e.toPart === selected.id);
+
+      for (const e of outgoingReads) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.fromPart),
+          el(doc, 'span', 'vb-code', `读 .${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', e.timing === 'last-published' ? '上轮发布' : '轮初'),
+          el(doc, 'span', `vb-graph-pill${e.required ? ' vb-graph-pill-req' : ''}`, e.required ? '必选' : '可选'),
+          el(doc, 'span', `vb-graph-pill${e.source === 'observed' ? '' : ''}`, sourceBadgeText(e.source)),
+        );
+        consList.appendChild(row);
+      }
+      for (const e of outgoingTransfers) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.toPart),
+          el(doc, 'span', 'vb-code', `.${e.fromField} → .${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', `转移 (${e.unit ?? '1'})`),
+        );
+        consList.appendChild(row);
+      }
+      for (const e of outgoingAdditive) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.toPart),
+          el(doc, 'span', 'vb-code', `+→ .${e.toField}`),
+          el(doc, 'span', 'vb-graph-pill', `累加贡献 (${e.unit ?? '1'})`),
+        );
+        consList.appendChild(row);
+      }
+      for (const e of incomingCalls) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          focusPartBtn(e.fromPart),
+          el(doc, 'span', 'vb-code', e.targetField ? `${e.name} ← .${e.targetField}` : `调用 .${e.name}()`),
+          el(doc, 'span', 'vb-graph-pill', e.kind === 'inject' ? '注入' : '调用'),
+        );
+        consList.appendChild(row);
+      }
+      for (const e of incomingProbes) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(focusPartBtn(e.fromPart), el(doc, 'span', 'vb-graph-pill', '探测是否存在'));
+        consList.appendChild(row);
+      }
+      if (consList.children.length === 0) {
+        consList.appendChild(el(doc, 'div', 'vb-section-sub', '无已记录下游消费者'));
+      }
+      consPane.appendChild(consList);
+
+      columns.append(depPane, consPane);
+      detail.appendChild(columns);
+      wrap.appendChild(detail);
+    }
+
+    // Strongly connected cycles panel
+    const cyclePanel = el(doc, 'div', 'vb-surface-panel');
+    cyclePanel.appendChild(el(doc, 'h4', 'vb-section-title', '强连通循环 (SCC)'));
+    const combinedCycles = graph.cycles?.combined ?? [];
+    const declaredCycles = graph.cycles?.declared ?? [];
+    cyclePanel.appendChild(el(
+      doc,
+      'div',
+      'vb-section-sub',
+      `声明契约闭环 ${declaredCycles.length} 组 · 契约+观测联合闭环 ${combinedCycles.length} 组（含每分钟轮初反馈环）`,
+    ));
+    if (combinedCycles.length === 0) {
+      cyclePanel.appendChild(el(doc, 'div', 'vb-section-sub', '当前未发现跨模块强连通循环'));
+    } else {
+      for (const scc of combinedCycles) {
+        const row = el(doc, 'div', 'vb-graph-edge-row');
+        row.append(
+          el(doc, 'span', 'vb-graph-pill vb-graph-pill-warn', `${scc.id} (${scc.size} 部位 / ${scc.edgeCount} 边)`),
+        );
+        for (const member of scc.members) {
+          const btn = el(doc, 'button', 'vb-graph-link-btn', `${resolveOrganDisplay(member).label}`);
+          btn.type = 'button';
+          btn.addEventListener('click', () => {
+            uiState.graphSelectedPart = member;
+            renderBody();
+          });
+          row.appendChild(btn);
+        }
+        cyclePanel.appendChild(row);
+      }
+    }
+    wrap.appendChild(cyclePanel);
+
+    // Observed vs declared contract diagnostics panel
+    const diagPanel = el(doc, 'div', 'vb-surface-panel');
+    diagPanel.appendChild(el(doc, 'h4', 'vb-section-title', '实际观测与声明差异诊断'));
+    if (!diff.available) {
+      diagPanel.appendChild(el(doc, 'div', 'vb-section-sub', '尚未产生已提交心跳观测；运行 1 轮心跳后将比对实际读取与声明差异。'));
+    } else {
+      diagPanel.appendChild(el(
+        doc,
+        'div',
+        'vb-section-sub',
+        `已比对 ${diff.observedRounds} 轮已提交心跳：时效错配 ${diff.timingMismatches?.length ?? 0}，未声明读取 ${diff.undeclaredObservedReads?.length ?? 0}，声明未观测 ${diff.declaredUnobservedReads?.length ?? 0}，仅存在性探测 ${diff.partProbes?.length ?? 0}`,
+      ));
+      const diagList = el(doc, 'div', 'vb-graph-edge-list');
+      for (const item of diff.timingMismatches ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `时效错配：${item.partId} → ${item.toPart}.${item.toField}（声明 ${item.declaredTiming} / 实测 ${item.observedTiming}）`));
+      }
+      for (const item of diff.undeclaredObservedReads ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `未声明读取：${item.partId} → ${item.toPart}.${item.toField}（${item.timing}）`));
+      }
+      for (const item of diff.declaredUnobservedReads ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `声明未触发：${item.partId} → ${item.toPart}.${item.toField}（${item.required ? '必选' : '可选'}）`));
+      }
+      for (const partId of diff.undeclaredScans ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `未声明全快照扫描：${partId}`));
+      }
+      for (const partId of diff.declaredUnobservedScans ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `声明全扫描未触发：${partId}`));
+      }
+      for (const item of diff.undeclaredFunctions ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `未声明调用：${item.partId} → ${item.name}()`));
+      }
+      for (const item of diff.declaredUnobservedFunctions ?? []) {
+        diagList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `声明调用未观测：${item.partId} → ${item.name}()`));
+      }
+      if (diagList.children.length === 0) {
+        diagList.appendChild(el(doc, 'div', 'vb-section-sub', '已声明 reads 模块在本运行窗口内未发现契约漂移'));
+      }
+      diagPanel.appendChild(diagList);
+
+      const undeclaredObs = diff.undeclaredModuleObservedReads ?? [];
+      if (undeclaredObs.length > 0) {
+        const toggleBtn = el(
+          doc,
+          'button',
+          'vb-graph-link-btn',
+          uiState.graphShowUndeclaredObserved
+            ? `收起未声明模块观测读取 (${undeclaredObs.length})`
+            : `查看未声明 reads 模块观测到的跨部位读取 (${undeclaredObs.length})`,
+        );
+        toggleBtn.type = 'button';
+        toggleBtn.addEventListener('click', () => {
+          uiState.graphShowUndeclaredObserved = !uiState.graphShowUndeclaredObserved;
+          renderBody();
+        });
+        diagPanel.appendChild(toggleBtn);
+        if (uiState.graphShowUndeclaredObserved) {
+          const uList = el(doc, 'div', 'vb-graph-edge-list');
+          for (const item of undeclaredObs.slice(0, 60)) {
+            uList.appendChild(el(doc, 'div', 'vb-graph-edge-row', `${item.partId} → ${item.toPart}.${item.toField}（${item.timing}）`));
+          }
+          if (undeclaredObs.length > 60) {
+            uList.appendChild(el(doc, 'div', 'vb-section-sub', `仅展示前 60 条，共 ${undeclaredObs.length} 条`));
+          }
+          diagPanel.appendChild(uList);
+        }
+      }
+    }
+    wrap.appendChild(diagPanel);
+    return wrap;
+  }
+
   function renderFlowsTab(overview) {
     const sec = el(doc, 'section', 'vb-section');
     const head = el(doc, 'div', 'vb-section-head');
+    const isGraphView = uiState.flowsView === 'graph';
     head.append(
-      el(doc, 'h3', 'vb-section-title', '器官间守恒转移拓扑'),
-      el(doc, 'span', 'vb-section-sub', '由 schema.transfers 自动推导 · 点击节点直达对应器官'),
+      el(doc, 'h3', 'vb-section-title', isGraphView ? '器官依赖图与契约诊断' : '器官间守恒转移拓扑'),
+      el(
+        doc,
+        'span',
+        'vb-section-sub',
+        isGraphView
+          ? '基于模块契约与已提交观测聚合 · 纯只读定位依赖、消费者与闭环'
+          : '由 schema.transfers 自动推导 · 点击节点直达对应器官',
+      ),
     );
+    const switcher = el(doc, 'div', 'vb-admin-subtabs');
+    for (const [key, label] of [
+      ['transfers', '守恒转移'],
+      ['graph', '依赖图与诊断'],
+    ]) {
+      const btn = el(
+        doc,
+        'button',
+        `vb-admin-subtab${uiState.flowsView === key ? ' vb-admin-subtab-active' : ''}`,
+        label,
+      );
+      btn.type = 'button';
+      btn.dataset.vbFlowsView = key;
+      btn.addEventListener('click', () => {
+        uiState.flowsView = key;
+        renderBody();
+      });
+      switcher.appendChild(btn);
+    }
+    head.appendChild(switcher);
     sec.appendChild(head);
+
+    if (isGraphView) {
+      sec.appendChild(renderDependencyGraphPanel(overview));
+      return sec;
+    }
 
     const flowProps = {
       transfers: overview.schema?.transfers ?? [],
@@ -2717,8 +3112,10 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
   function renderBody() {
     const activeEl = doc.activeElement;
     const restoreSearch = activeEl?.dataset?.vbSearch === '1'
-      ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
-      : null;
+      ? { selector: 'input[data-vb-search="1"]', start: activeEl.selectionStart, end: activeEl.selectionEnd }
+      : activeEl?.dataset?.vbGraphSearch === '1'
+        ? { selector: 'input[data-vb-graph-search="1"]', start: activeEl.selectionStart, end: activeEl.selectionEnd }
+        : null;
 
     bodyEl.replaceChildren();
     bodyEl.appendChild(renderBanners());
@@ -2757,6 +3154,15 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       bodyEl.appendChild(renderTimelineTab(overview, causal));
     } else if (uiState.activeTab === 'flows') {
       bodyEl.appendChild(renderFlowsTab(overview));
+      if (restoreSearch && restoreSearch.selector === 'input[data-vb-graph-search="1"]') {
+        const nextInput = bodyEl.querySelector(restoreSearch.selector);
+        if (nextInput) {
+          nextInput.focus();
+          if (typeof restoreSearch.start === 'number' && typeof restoreSearch.end === 'number') {
+            nextInput.setSelectionRange(restoreSearch.start, restoreSearch.end);
+          }
+        }
+      }
     }
   }
 

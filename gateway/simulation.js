@@ -54,6 +54,67 @@ export function createBodySimulation({
   let registry = new Map();
   // The last successful round's values, separate from startup patches and worker lifetime.
   let publishedParts = {};
+  // Runtime-only read telemetry aggregated strictly after atomic batch commits (never written to checkpoint).
+  let observedRounds = 0;
+  let lastObservedSimulatedSeconds = null;
+  let observedByModule = new Map();
+
+  function resetObservedReads() {
+    observedRounds = 0;
+    lastObservedSimulatedSeconds = null;
+    observedByModule = new Map();
+  }
+
+  function recordObservedReads(roundObserved, simSec) {
+    if (!isRecord(roundObserved)) return;
+    observedRounds += 1;
+    lastObservedSimulatedSeconds = typeof simSec === 'number' && Number.isFinite(simSec) ? simSec : null;
+    for (const [partId, entry] of Object.entries(roundObserved)) {
+      if (!isRecord(entry)) continue;
+      let rec = observedByModule.get(partId);
+      if (!rec) {
+        rec = {
+          fields: new Set(),
+          published: new Set(),
+          probes: new Set(),
+          calls: new Set(),
+          functions: new Set(),
+          scan: false,
+        };
+        observedByModule.set(partId, rec);
+      }
+      for (const ref of entry.fields ?? []) rec.fields.add(ref);
+      for (const ref of entry.published ?? []) rec.published.add(ref);
+      for (const target of entry.probes ?? []) rec.probes.add(target);
+      for (const callRef of entry.calls ?? []) rec.calls.add(callRef);
+      for (const fnName of entry.functions ?? []) rec.functions.add(fnName);
+      if (entry.scan === true) rec.scan = true;
+    }
+  }
+
+  function getObservedReads() {
+    const modules = {};
+    for (const [partId, rec] of observedByModule) {
+      const readFieldTargets = new Set();
+      for (const ref of rec.fields) {
+        const dot = ref.indexOf('.');
+        if (dot > 0) readFieldTargets.add(ref.slice(0, dot));
+      }
+      modules[partId] = {
+        fields: [...rec.fields].sort(),
+        published: [...rec.published].sort(),
+        probes: [...rec.probes].filter((target) => !readFieldTargets.has(target)).sort(),
+        calls: [...rec.calls].sort(),
+        functions: [...rec.functions].sort(),
+        scan: rec.scan,
+      };
+    }
+    return {
+      observedRounds,
+      lastObservedSimulatedSeconds,
+      modules,
+    };
+  }
   let fatalFailure = null;
   let lastHeartbeat = {
     lastSuccessAtMs: null,
@@ -134,6 +195,7 @@ export function createBodySimulation({
     });
     return {
       ...applyHeartbeatResult(registry, current.snapshot, batch.targetSimulatedSeconds, result),
+      observedReads: result.observedReads ?? null,
       notifications: suppressNotifications ? [] : result.notifications.map((notification) => ({
         id: randomUUID(),
         ...notification,
@@ -309,6 +371,7 @@ export function createBodySimulation({
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
         publishedParts = result.publishedParts;
+        recordObservedReads(result.observedReads, batch.targetSimulatedSeconds);
       }
 
       return { checkpoint: next, catchUpError: null };
@@ -327,6 +390,7 @@ export function createBodySimulation({
     const startedAtMs = now();
     registry = createFieldRegistry(modules);
     publishedParts = {};
+    resetObservedReads();
     const current = saved ?? emptyCheckpoint(startedAtMs);
     const { active } = current;
     const resumedFromPause = active && saved?.startup?.active === false;
@@ -534,6 +598,7 @@ export function createBodySimulation({
       if (isStopping()) return { ran: true, failed: false };
       store.commit(applyBatch(store.current, result, batch));
       publishedParts = result.publishedParts;
+      recordObservedReads(result.observedReads, batch.targetSimulatedSeconds);
       lastHeartbeat = {
         lastSuccessAtMs: now(),
         lastErrorAtMs: lastHeartbeat.lastErrorAtMs,
@@ -734,5 +799,16 @@ export function createBodySimulation({
     }
   }
 
-  return { restore, health, start, stop, tick, bind, unbind, isDormant, isFatal: () => fatalFailure !== null };
+  return {
+    restore,
+    health,
+    start,
+    stop,
+    tick,
+    bind,
+    unbind,
+    isDormant,
+    isFatal: () => fatalFailure !== null,
+    getObservedReads,
+  };
 }

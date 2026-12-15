@@ -323,6 +323,9 @@ export function createBodyFacade({ entries, defaultId, hasBodiesConfig = false, 
     getSchema(sessionId) {
       return requireGateway(sessionId).getSchema?.();
     },
+    getGraph(sessionId) {
+      return requireGateway(sessionId).getGraph?.();
+    },
     getConfig(sessionId) {
       return requireGateway(sessionId).getConfig?.();
     },

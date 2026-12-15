@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { apply as applyDshPlugin, inject as dshTopLevelInject } from '../index.js';
 import { createManagedBodyRegistry, dryRunAssembly, listParameterCatalog } from '../gateway/body-admin.js';
-import { createBodyViewService, createViewRpcDispatcher } from '../gateway/view-service.js';
+import { createBodyViewService, createRemoteGatewayClient, createViewRpcDispatcher } from '../gateway/view-service.js';
 import { createBodyFacade } from '../multibody.js';
 import { bodyFileUrl } from '../lib/body-files.js';
 import { startViewServer } from '../tools/view-server.mjs';
@@ -667,4 +667,83 @@ test('dsh-7ih.13: validateBodyChange and updateBodyConfig warn about pending act
   const receipt = await (await fetch(`http://127.0.0.1:${registry.facade.gatewayById('main').port}/actions/milk-q1`)).json();
   assert.equal(receipt.status, 'failed');
   assert.equal(receipt.failedReason, 'nsfwLactation-disabled');
+});
+
+test('dsh-7ih.17: view-service serves read-only getGraph RPC and overview.graph with /schema fallback on legacy servers', async (t) => {
+  const dir = makeTempDir(t);
+  const statePath = join(dir, 'body-state.json');
+  const manifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
+
+  const gw = startGateway({
+    manifestPath,
+    statePath,
+    port: 0,
+    autoTick: false,
+    now: FIXED_NOW,
+  });
+  t.after(async () => {
+    await gw.stop();
+  });
+  await gw.ready;
+  await gw.tick();
+
+  // Remote client against live Gateway reads /graph directly
+  const remote = createRemoteGatewayClient({ id: 'remote', baseUrl: `http://127.0.0.1:${gw.port}` });
+  const remoteGraph = await remote.getGraph();
+  assert.equal(remoteGraph.readonly, true);
+  assert.equal(remoteGraph.summary.mountedNodeCount, 46);
+  assert.equal(remoteGraph.generatedFrom.observedRounds, 1);
+
+  // Read-only view service (admin: null) exposes getGraph and attaches graph inside getOverview
+  const roRegistry = createManagedBodyRegistry({
+    entries: [{ id: 'main', gateway: gw }],
+    specs: [{ id: 'main', statePath, port: gw.port }],
+    defaultId: 'main',
+    sessions: {},
+    hasBodiesConfig: false,
+    rootStatePath: statePath,
+    host: { platform: 'standalone', label: 'Standalone' },
+    requireBinding: false,
+    autoTick: false,
+  });
+  const roView = createBodyViewService(roRegistry.facade, {
+    host: { platform: 'standalone', label: 'Standalone' },
+    admin: null,
+  });
+  const dispatch = createViewRpcDispatcher(roView);
+
+  const graphRpc = await dispatch('getGraph', { bodyId: 'main' });
+  assert.equal(graphRpc.ok, true);
+  assert.equal(graphRpc.value.graph.summary.mountedNodeCount, 46);
+  assert.equal(graphRpc.value.graph.generatedFrom.observedRounds, 1);
+
+  const overviewRpc = await dispatch('getOverview', { bodyId: 'main' });
+  assert.equal(overviewRpc.ok, true);
+  assert.equal(overviewRpc.value.editable, false);
+  assert.equal(overviewRpc.value.graph.summary.transferEdgeCount, 19);
+
+  // Legacy remote fallback: 404 from /graph falls back seamlessly to static graph built from /schema
+  const legacyClient = createRemoteGatewayClient({
+    id: 'legacy',
+    baseUrl: 'http://127.0.0.1:65530',
+    fetchImpl: async (url) => {
+      if (url.endsWith('/graph')) {
+        return new Response(JSON.stringify({ error: 'Not found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/schema')) {
+        return new Response(JSON.stringify(gw.getSchema()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  const fallbackGraph = await legacyClient.getGraph();
+  assert.equal(fallbackGraph.summary.mountedNodeCount, 46);
+  assert.equal(fallbackGraph.summary.transferEdgeCount, 19);
+  assert.equal(fallbackGraph.diagnostics.observedDiff.available, false);
 });

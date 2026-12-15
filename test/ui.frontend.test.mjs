@@ -381,6 +381,9 @@ function createMiniDom() {
       if (selector === 'input[data-vb-search="1"]') {
         return this.findAll((n) => n.tagName === 'INPUT' && n.dataset.vbSearch === '1')[0] ?? null;
       }
+      if (selector === 'input[data-vb-graph-search="1"]') {
+        return this.findAll((n) => n.tagName === 'INPUT' && n.dataset.vbGraphSearch === '1')[0] ?? null;
+      }
       return null;
     }
 
@@ -791,4 +794,185 @@ test('vital-climate counts worn wardrobe garments and deduplicates legacy wornLa
   const climateCard = vitals.find((v) => v.partId === 'climate');
   assert.ok(climateCard);
   assert.equal(climateCard.sub, '湿度 50% · 衣层 1');
+});
+
+test('dsh-7ih.17: Flows tab dependency graph subview renders read-only dependencies, consumers, cycles, and diffs', async (t) => {
+  const { container } = createMiniDom();
+  const schema = {
+    schemaVersion: 1,
+    bodyId: 'main',
+    active: true,
+    loaded: true,
+    modules: [
+      {
+        id: 'stomach',
+        origin: 'human-organs',
+        actionTypes: ['eat', 'drink'],
+        fields: { volumeMl: { unit: 'mL', mode: 'absolute', transferOut: ['smallIntestine.waterVolumeMl'] } },
+      },
+      {
+        id: 'smallIntestine',
+        origin: 'human-organs',
+        actionTypes: [],
+        fields: { waterVolumeMl: { unit: 'mL', mode: 'absolute', transferIn: ['stomach.volumeMl'] } },
+      },
+    ],
+    transfers: [
+      { fromPart: 'stomach', fromField: 'volumeMl', toPart: 'smallIntestine', toField: 'waterVolumeMl', unit: 'mL' },
+    ],
+  };
+  const overview = {
+    bodyId: 'main',
+    resolvedBy: 'default',
+    editable: false,
+    fingerprint: 'graph-ui-1',
+    serverTimeMs: 1_700_000_000_000,
+    bodies: { bodies: [{ id: 'main', active: true, dormant: false, partCount: 2 }] },
+    topology: { host: { platform: 'standalone' }, agents: [], sessions: [], bodies: [], edges: [] },
+    resolution: { bodyId: 'main', boundBodyId: null },
+    health: { bodyId: 'main', active: true, simulatedSeconds: 120, moduleIds: ['stomach', 'smallIntestine'], nsfwSexual: false, nsfwLactation: false },
+    schema,
+    graph: {
+      schemaVersion: 1,
+      bodyId: 'main',
+      active: true,
+      loaded: true,
+      readonly: true,
+      generatedFrom: { moduleCount: 2, observedRounds: 2, lastObservedSimulatedSeconds: 120 },
+      summary: {
+        nodeCount: 2,
+        mountedNodeCount: 2,
+        externalNodeCount: 0,
+        declaredReadsModuleCount: 1,
+        undeclaredReadsModuleCount: 1,
+        readEdgeCount: 1,
+        transferEdgeCount: 1,
+        additiveEdgeCount: 0,
+        callEdgeCount: 0,
+        probeEdgeCount: 0,
+        declaredCycleCount: 1,
+        combinedCycleCount: 1,
+      },
+      nodes: [
+        {
+          id: 'stomach',
+          mounted: true,
+          origin: 'human-organs',
+          readsDeclared: true,
+          scanDeclared: false,
+          scanObserved: false,
+          configKeys: [],
+          declaredReads: ['smallIntestine'],
+          observedReads: ['smallIntestine'],
+          readBy: [],
+          transferOutTo: ['smallIntestine'],
+          transferInFrom: [],
+          additiveOutTo: [],
+          additiveInFrom: [],
+          dependencies: ['smallIntestine'],
+          consumers: ['smallIntestine'],
+          declaredSccId: 'dscc-1',
+          sccId: 'scc-1',
+          selfLoop: false,
+        },
+        {
+          id: 'smallIntestine',
+          mounted: true,
+          origin: 'human-organs',
+          readsDeclared: false,
+          scanDeclared: false,
+          scanObserved: false,
+          configKeys: [],
+          declaredReads: [],
+          observedReads: [],
+          readBy: ['stomach'],
+          transferOutTo: [],
+          transferInFrom: ['stomach'],
+          additiveOutTo: [],
+          additiveInFrom: [],
+          dependencies: ['stomach'],
+          consumers: ['stomach'],
+          declaredSccId: 'dscc-1',
+          sccId: 'scc-1',
+          selfLoop: false,
+        },
+      ],
+      edges: {
+        reads: [{
+          fromPart: 'stomach',
+          toPart: 'smallIntestine',
+          toField: 'waterVolumeMl',
+          timing: 'round-start',
+          required: true,
+          optionalPart: false,
+          optionalField: false,
+          unit: 'mL',
+          hasFallback: false,
+          targetMounted: true,
+          source: 'both',
+        }],
+        transfers: [{ fromPart: 'stomach', fromField: 'volumeMl', toPart: 'smallIntestine', toField: 'waterVolumeMl', unit: 'mL', targetMounted: true }],
+        additive: [],
+        calls: [],
+        probes: [],
+      },
+      cycles: {
+        declared: [{ id: 'dscc-1', members: ['smallIntestine', 'stomach'], size: 2, edgeCount: 2, rank: 1 }],
+        combined: [{ id: 'scc-1', members: ['smallIntestine', 'stomach'], size: 2, edgeCount: 2, rank: 1 }],
+      },
+      diagnostics: {
+        declaredCoverage: { declaredCount: 1, undeclaredCount: 1, totalMounted: 2, undeclaredModules: ['smallIntestine'] },
+        observedDiff: {
+          available: true,
+          observedRounds: 2,
+          timingMismatches: [],
+          undeclaredObservedReads: [],
+          declaredUnobservedReads: [],
+          undeclaredScans: [],
+          declaredUnobservedScans: [],
+          undeclaredFunctions: [],
+          declaredUnobservedFunctions: [],
+          partProbes: [],
+          undeclaredModuleObservedReads: [],
+        },
+        fieldsWithoutDeclaredConsumer: ['stomach.volumeMl'],
+      },
+    },
+    config: { profile: { weightKg: 70, heightCm: 175, bodyFatPercent: null, timezoneOffsetMin: null, lactating: false }, parameters: {} },
+    state: { simulatedSeconds: 120, parts: { stomach: { volumeMl: 100 }, smallIntestine: { waterVolumeMl: 10 } } },
+    retiredParts: {},
+    capabilities: {},
+    history: [],
+    actions: [],
+    notifications: { pending: [], history: [] },
+  };
+
+  const ctrl = mountBodyMonitor(container, {
+    transport: { async getOverview() { return overview; } },
+    hostOptions: { visible: false },
+  });
+  t.after(() => ctrl.destroy());
+  await ctrl.refresh({ forceRender: true });
+
+  const tabs = container.findAll((n) => n.classList.contains('vb-tab'));
+  tabs[4].dispatch('click');
+  const graphToggle = container.findAll((n) => n.dataset?.vbFlowsView === 'graph')[0];
+  assert.ok(graphToggle);
+  graphToggle.dispatch('click');
+
+  assert.match(container.textContent, /只读调试视图 · 不可写身体状态/);
+  assert.match(container.textContent, /上游依赖/);
+  assert.match(container.textContent, /下游消费者/);
+  assert.match(container.textContent, /强连通循环/);
+  assert.match(container.textContent, /实际观测与声明差异诊断/);
+  assert.equal(container.findAll((n) => n.tagName === 'FORM').length, 0);
+
+  const search = container.querySelector('input[data-vb-graph-search="1"]');
+  assert.ok(search);
+  search.value = 'smallIntestine';
+  search.dispatch('input');
+  const nodeChips = container.findAll((n) => n.classList.contains('vb-graph-node-chip'));
+  assert.equal(nodeChips.length, 1);
+  nodeChips[0].dispatch('click');
+  assert.match(container.textContent, /读 \.waterVolumeMl/);
 });

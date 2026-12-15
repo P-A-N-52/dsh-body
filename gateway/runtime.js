@@ -7,6 +7,7 @@ import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVer
 import { readManifest, restoreBodyManifest } from './config.js';
 import { createBodyLogStore, jsonValuesEqual } from './logs.js';
 import { createBodyRunner, formatError } from './runner.js';
+import { buildDependencyGraph } from './graph.js';
 import { projectReads } from './reads.js';
 import { computeSessionView } from './session-view.js';
 import { createSexualCueMatcher, recordSexualCue } from './sexual-cues.js';
@@ -343,6 +344,7 @@ export function startBodyRuntime({
     modules: [],
     assembly: assemblyInfo,
   });
+  let loadedGraphModules = [];
   let loadedModuleIds = [];
 
   // 订阅表：只在批次提交成功后按序同步发布；监听器异常相互隔离，绝不回流仿真。
@@ -443,6 +445,17 @@ export function startBodyRuntime({
   function getSchema() {
     requireReady();
     return structuredClone(publicSchema);
+  }
+
+  function getGraph() {
+    requireReady();
+    return buildDependencyGraph({
+      bodyId: normalizedBodyId,
+      active: Boolean(publicSchema.active),
+      loaded: Boolean(publicSchema.loaded),
+      modules: loadedGraphModules,
+      observed: publicSchema.loaded ? simulation.getObservedReads() : null,
+    });
   }
 
   function getConfig() {
@@ -557,6 +570,15 @@ export function startBodyRuntime({
       modules: initial.active ? modules : [],
       assembly: assemblyInfo,
     });
+    loadedGraphModules = initial.active
+      ? modules.map((mod) => ({
+        id: mod.id,
+        origin: classifyModuleSource(mod).origin,
+        fields: structuredClone(mod.fields ?? {}),
+        ...(mod.reads === undefined ? {} : { reads: structuredClone(mod.reads) }),
+        inject: Array.isArray(mod.inject) ? structuredClone(mod.inject) : [],
+      }))
+      : [];
 
     // 首次提交前的外壳钩子：HTTP 外壳在这里完成监听，监听失败则 boot 拒绝、
     // store.commit 不会执行，「启动失败不落盘」语义与监听顺序一起保留。
@@ -680,6 +702,7 @@ export function startBodyRuntime({
       return structuredClone(requireReady().retiredParts ?? {});
     },
     getSchema,
+    getGraph,
     getConfig,
     listActions,
     getAction(id) {
@@ -780,6 +803,7 @@ export function createBodyAdapter(runtime) {
     getReceipt: (id) => runtime.getReceipt(id),
     getAction: (id) => runtime.getAction(id),
     getSchema: () => runtime.getSchema(),
+    getGraph: () => runtime.getGraph(),
     getConfig: () => runtime.getConfig(),
     getCapabilities: () => runtime.getCapabilities(),
     getNsfwActionCategories: () => runtime.getNsfwActionCategories(),

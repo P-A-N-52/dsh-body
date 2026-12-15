@@ -1,4 +1,5 @@
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { buildStaticGraphFromSchema } from './graph.js';
 
 const DEFAULT_HISTORY_LIMIT = 120;
 const DEFAULT_ACTIONS_LIMIT = 80;
@@ -138,6 +139,16 @@ export function createRemoteGatewayClient({
     },
     async getSchema() {
       return requestJson('/schema');
+    },
+    async getGraph() {
+      try {
+        return await requestJson('/graph');
+      } catch (error) {
+        if (error?.statusCode === 404 || error?.statusCode === 501) {
+          return buildStaticGraphFromSchema(await requestJson('/schema'));
+        }
+        throw error;
+      }
     },
     async getConfig() {
       return requestJson('/config');
@@ -575,6 +586,23 @@ export function createBodyViewService(rawFacade, {
     return { bodyId: entry.id, resolvedBy, schema };
   }
 
+  async function readGraph(entry, fallbackSchema = null) {
+    if (typeof entry.gateway.getGraph === 'function') {
+      const graph = await entry.gateway.getGraph();
+      if (isRecord(graph)) {
+        return { ...graph, bodyId: graph.bodyId ?? entry.id };
+      }
+    }
+    const schema = fallbackSchema ?? await readSchema(entry);
+    return buildStaticGraphFromSchema(schema);
+  }
+
+  async function getGraph(params = {}) {
+    const { entry, resolvedBy } = await resolveEntry(params);
+    const graph = await readGraph(entry);
+    return { bodyId: entry.id, resolvedBy, graph };
+  }
+
   async function getState(params = {}) {
     const { entry, resolvedBy } = await resolveEntry(params);
     const state = await entry.gateway.getState();
@@ -825,8 +853,9 @@ export function createBodyViewService(rawFacade, {
     const health = typeof entry.gateway.getHealth === 'function'
       ? await entry.gateway.getHealth()
       : null;
-    const [schema, config, state, retiredParts, capabilities, history, actions, pendingNotifications, notificationHistory] = await Promise.all([
+    const [schema, directGraph, config, state, retiredParts, capabilities, history, actions, pendingNotifications, notificationHistory] = await Promise.all([
       readSchema(entry, health),
+      typeof entry.gateway.getGraph === 'function' ? readGraph(entry) : null,
       readConfig(entry),
       entry.gateway.getState(),
       typeof entry.gateway.getRetiredParts === 'function' ? entry.gateway.getRetiredParts() : {},
@@ -844,6 +873,7 @@ export function createBodyViewService(rawFacade, {
         ? entry.gateway.getNotificationHistory({ limit: notificationsLimit })
         : [],
     ]);
+    const graph = directGraph ?? buildStaticGraphFromSchema(schema);
 
     const historyList = Array.isArray(history) ? history : [];
     const retiredMap = isRecord(retiredParts) ? retiredParts : {};
@@ -873,6 +903,8 @@ export function createBodyViewService(rawFacade, {
       config?.profile?.lactating ? '1' : '0',
       JSON.stringify(config?.parameters ?? {}),
       bodiesInfo?.bodies?.length ?? 0,
+      graph?.generatedFrom?.moduleCount ?? 0,
+      graph?.generatedFrom?.observedRounds ?? 0,
     ].join('|');
 
     return {
@@ -886,6 +918,7 @@ export function createBodyViewService(rawFacade, {
       resolution,
       health: isRecord(health) ? { ...health, bodyId: health.bodyId ?? entry.id } : null,
       schema,
+      graph,
       config,
       state,
       retiredParts: retiredMap,
@@ -948,6 +981,7 @@ export function createBodyViewService(rawFacade, {
     resolveSession,
     getTopology,
     getSchema,
+    getGraph,
     getConfig,
     getCapabilitiesMeta,
     getOverview,
@@ -969,6 +1003,7 @@ const RPC_ENDPOINTS = new Set([
   'resolveSession',
   'getTopology',
   'getSchema',
+  'getGraph',
   'getConfig',
   'getCapabilitiesMeta',
   'getOverview',
