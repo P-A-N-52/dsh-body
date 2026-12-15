@@ -74,28 +74,9 @@ node tools/create-body.mjs body-modules.json /path/to/new/body-state.json
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
 | [`body-modules.json`](body-modules.json)（默认） | 46 部位 / 41 份参数文件 | 通用成人身体，覆盖日常代谢、体液、心肺、节律、温控与体感。 |
-| [`body-modules.female.json`](body-modules.female.json) | 49 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫和乳腺。泌乳支路由 `nsfwLactation` 控制，默认关闭。 |
+| [`body-modules.female.json`](body-modules.female.json) | 49 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫和乳腺。 |
 | [`body-modules.male.json`](body-modules.male.json) | 48 部位 / 43 份参数文件 | 在默认基础上增加睾丸和附睾，覆盖睾酮调节与储精、排空。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位 / 48 份参数文件 | 在默认基础上加入膳食长链脂质链。建档时若 NSFW DLC 已安装，会额外装配性反应和文本性欲两个部位。详见[脂质预设启用说明](organs/presets/human-lipid/README.md)。 |
-
-### NSFW DLC 包（`body-modules-nsfw.json` 与 `dsh-body-nsfw` 内容仓）
-
-用 v3 建档时，在创建 JSON 的 `scripts` 里选入 DLC 的 `response.ts` 和 `desire.ts`，内容开关用 `nsfwSexual`。前者处理性反应动作，后者用中英词表识别已绑定会话中的可见用户消息，短暂影响性欲读数。两者可独立选装。详见 [v3 创建与恢复说明](docs/gateway-and-scripts.md#创建后按单一存档启动)。
-
-`sexual-response` 模块由内容仓单独提供。旧清单模式在 Gateway 启动读取主清单时，若**主清单文件所在目录**存在 `body-modules-nsfw.json`（NSFW DLC 包清单），会自动把它的脚本合并装载（追加在主清单之后；脚本相对路径按**传入清单路径的所在目录**解析——`gateway/config.js` 用传入清单路径的 `dirname` 解析条目，不解析符号链接目标，所以清单条目解析后仍落在本仓 `organs/` 下，再由器官目录符号链接把模块重定向到内容仓）；文件不存在则**静默降级**为纯主清单模式，不报错、不加载。
-
-内容包的物理归宿是独立内容仓 **`dsh-body-nsfw`**（与本仓同级，如 `~/桌面/dsh-body-nsfw`）：内含完整的 `organs/human-organs/sexual-response/` 目录（脚本 + 参数 + 证据笔记 + 测试）、NSFW DLC 清单 `body-modules-nsfw.json`，以及指向主仓共享库的 `lib` / `json-safe.js` 符号链接（保证运行时只有一份 `lib/parameters.js` 实例，`nsfwSexual` 门控语义一致）。**M55 起主仓不再内置包文件**（已从仓库删除并加入 `.gitignore`）：拉包 = clone 内容仓到本仓同级后放两个符号链接；卸载 = 删除这两个链接（裸仓不报错，`optionalScripts` 静默降级）。两个链接的相对目标深度不同（清单一层向上、器官目录三层向上）：
-
-```bash
-# 拉包（在主仓根目录执行；内容仓需与主仓同级）
-git clone <dsh-body-nsfw 仓库地址> ../dsh-body-nsfw
-ln -s ../dsh-body-nsfw/body-modules-nsfw.json body-modules-nsfw.json
-ln -s ../../../dsh-body-nsfw/organs/human-organs/sexual-response organs/human-organs/sexual-response
-# 卸载（删两个链接即可，裸仓静默降级）
-rm body-modules-nsfw.json organs/human-organs/sexual-response
-```
-
-装载后的行为仍受 `nsfwSexual` 门控（M46 语义不变）：**未拉包**（模块未装载）时 `sex` / `orgasm` 返回 `403`，文案为 "unavailable because its module is not loaded"（`nsfwModuleLoaded: false`）；**拉了包但开关关**时同样 `403`，文案为 "disabled when nsfwSexual is false"（`nsfwSexual: false`）。前者提示「能力不可用（未拉包）」，后者提示「能力未开启（开关关）」。
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位 / 48 份参数文件 | 在默认基础上加入膳食长链脂质链。详见[脂质预设启用说明](organs/presets/human-lipid/README.md)。 |
 
 ### 目前模拟了哪些生理过程？
 
@@ -105,7 +86,7 @@ rm body-modules-nsfw.json organs/human-organs/sexual-response
 - **心肺与内分泌稳态**：心率/心输出/血压与血氧供需、呼吸通气与喘息、甲状腺/肾上腺应激（皮质醇）/甲状旁腺与血钙缓冲。
 - **睡眠节律与主动提醒**：褪黑素与昼夜节律、睡眠分期与睡眠债、自主神经状态、中枢奖赏，以及汇总全部感官信号的无数字提醒系统。
 - **冷热环境与穿衣**：支持显式设置环境温湿度和穿脱短袖/外套，结合出汗、蒸发散热与体温调节给出冷热、潮湿体感（不自动拉天气，也不自动穿脱衣）。
-- **只读体成分与可选亲密能力**：提供全身体成分与乳房组织组成的只读读数（未填输入时保持未知，不靠身高体重或性别瞎猜）；性反应与泌乳入口默认关闭（`nsfwSexual` / `nsfwLactation`，未配置时回退 `nsfw`），按需在配置或存档顶层开启；性反应模块还要求先放置 NSFW 包（`body-modules-nsfw.json`，内容仓 `dsh-body-nsfw`，见上）。
+- **只读体成分**：提供全身体成分的只读读数，未提供输入时保留为未知。
 
 > 另附未挂入默认清单的可选替换脚本（如中枢/肾性尿崩症变体、缺四肢肌肉摄糖入口等），按需在清单里替换即可。具体公式、字段与单位见各器官目录的 `README.md`。
 
@@ -115,13 +96,13 @@ rm body-modules-nsfw.json organs/human-organs/sexual-response
 | --- | --- |
 | `body_bind` | 绑定、解绑当前会话与身体，或查询绑定与运行状态。 |
 | `body_state` | 获取纯定性、零数字的当前主观感受（可查看全局，也可聚焦某个部位或不适项）。 |
-| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wear_layer`、`remove_layer`；开启 `nsfwSexual`（或回退 `nsfw`）后额外开放 `sex`、`orgasm`，开启 `nsfwLactation` 后额外开放 `express_milk`、`breastfeed`；也自动接纳自定义器官声明的新动作。 |
+| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wear_layer`、`remove_layer`；也自动接纳自定义器官声明的新动作。 |
 
 ## 自定义与扩展
 
 `dsh-body` 按“数据配置 + 独立器官模块”组织，大多数个性化调整不需要改引擎代码：
 
-- **调整个体体格与参数**。v3 在创建 JSON 里修改 `profile` 或 `parameters` 后建到新存档路径。内容类别开关可在停机时改存档顶层的 `nsfwSexual` 或 `nsfwLactation`。旧档的参数编辑口径见[个体参数覆盖示例](CONTRIBUTING.md#个体参数覆盖示例)。
+- **调整个体体格与参数**。v3 在创建 JSON 里修改 `profile` 或 `parameters` 后建到新存档路径。旧档的参数编辑口径见[个体参数覆盖示例](CONTRIBUTING.md#个体参数覆盖示例)。
 - **自由增删或自建器官**：通过 `manifestPath` 指向自定义清单，即可增删、替换任意部位的 `.ts` 脚本。新增一个器官（哪怕是翅膀、尾巴等非标器官）只需编写单个模块并导出 `id`、`fields`、`initialState`、`heartbeat(io)`；模块还可导出自定义动作，并向 `interoception.sensations` 上报自定义体感，自动接入 `body_state` 与主动提醒链路。
 - **调整体温基准与多身体部署**：可在清单中通过 `thermalDefaults` 定制参考体温区间；在默认存档同目录放置 `bodies.json` 即可同时运行多具身体并按会话路由。详见 [Gateway 使用与开发指南](docs/gateway-and-scripts.md)。
 
