@@ -6,8 +6,14 @@
  *
  * 来源：`SRC-OTA-1994`（`organs/human-organs/kidney/references/notes/ota-1994.md`）与
  * `SRC-ANDERSEN-1990`（`organs/human-organs/kidney/references/notes/andersen-1990.md`）；
- * 原文定位、支撑的方向与不能推出什么见 `hypothalamus-adh-core.ts` 头部。本入口不新增来源。
- * 参数在 `hypothalamus-adh.parameters.json`，全部是 `design`，不是 Ota 或 Andersen 的拟合值。
+ * 原文定位、支撑的方向与不能推出什么见 `hypothalamus-adh-core.ts` 头部。
+ * - SRC-FORSLING-1998 / forsling-1998（references/notes/forsling-1998.md，摘要 Results）：
+ *   只支持按昼夜相位比较血浆 AVP；未提供可标定此相对池的振幅，不能把自然昼夜当纯内源相位。
+ * - SRC-NADAL-1996 / nadal-1996（references/notes/nadal-1996.md，摘要）：
+ *   倒班队列的峰值不在当地夜间；不给所有人固定峰相，不把睡眠与内源相位作因果归因。
+ * - SRC-KAMPERIS-2010 / kamperis-2010（kidney/references/notes/kamperis-2010.md，摘要）：
+ *   年轻人睡眠剥夺增多夜间产尿，却无显著 AVP 改变；本支不拿睡眠或尿量比当 ADH 输入。
+ * 参数在 `hypothalamus-adh.parameters.json`；工程值标 `design`，未标定节律值标 `unset`。
  * 相对水平不是血浆 AVP 浓度、分泌速率或渗透压。
  *
  * 工程假设（design）：一阶滞后提供工程反应延迟；初值为参考水平 1；只读轮初快照，
@@ -16,9 +22,11 @@
  * 受 [relativeMinimum, relativeMaximum] 钳制；5000 mL 是 `blood.referenceBloodVolumeMl`
  * 的 `design` 基线，不是实测血容量或血浆容量。`blood` 未加载时该项为 0（与接入前一致）；
  * 已加载但 `bloodVolumeMl` 缺失、非有限或为负时抛错使本轮失败，不写状态。
- * 不建模渗透压、血压/RAAS、昼夜节律、运动、疾病或个体差异；不调用 io.notify，
- * 也不处理动作。
+ * 可选节律对既有目标附加一个本地时钟相位余弦，仍只用现有一阶滞后、钳位及肾脏消费者。
+ * 相位是钟表代理，不是实测生物相位。缺振幅、峰相或仿真钟时关闭；不使用环境照度或睡眠门控。
+ * 不建模渗透压、血压/RAAS、运动或疾病；不调用 io.notify，也不处理动作。
  */
+import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
   getNumericParameterOverride,
   loadParameters,
@@ -51,6 +59,7 @@ type IO = {
   read(id: 'bodyFluid'): Readonly<BodyFluidReading> | undefined;
   read(id: 'blood'): Readonly<BloodReading> | undefined;
   readonly dt: number;
+  readonly wallTimeMs?: number;
   write(next: AdhState): void;
 };
 
@@ -60,6 +69,21 @@ const deficitGain = requireParameter(parameters, 'hypothalamusAdh.deficitGain');
 const volumeGain = requireParameter(parameters, 'hypothalamusAdh.volumeGain');
 const relativeMinimum = requireParameter(parameters, 'hypothalamusAdh.relativeMinimum');
 const relativeMaximum = requireParameter(parameters, 'hypothalamusAdh.relativeMaximum');
+const circadianAmplitudeRelative = parameters['hypothalamusAdh.circadianAmplitudeRelative'] ?? null;
+const circadianPeakHour = parameters['hypothalamusAdh.circadianPeakHour'] ?? null;
+
+if (
+  circadianAmplitudeRelative !== null
+  && (typeof circadianAmplitudeRelative !== 'number' || !Number.isFinite(circadianAmplitudeRelative) || circadianAmplitudeRelative < 0)
+) {
+  throw new Error('hypothalamusAdh.circadianAmplitudeRelative must be null or a non-negative finite number');
+}
+if (
+  circadianPeakHour !== null
+  && (typeof circadianPeakHour !== 'number' || !Number.isFinite(circadianPeakHour) || circadianPeakHour < 0 || circadianPeakHour >= 24)
+) {
+  throw new Error('hypothalamusAdh.circadianPeakHour must be null or a finite number in [0, 24)');
+}
 
 const REFERENCE_BLOOD_VOLUME_ML =
   getNumericParameterOverride('blood.referenceBloodVolumeMl') ?? scaleByBodyWeight(5000);
@@ -88,6 +112,15 @@ function readBloodVolumeMl(blood: Readonly<BloodReading> | undefined): number {
   return bloodVolumeMl;
 }
 
+function circadianTargetOffset(wallTimeMs: number | undefined): number {
+  if (
+    circadianAmplitudeRelative === null || circadianAmplitudeRelative === 0 || circadianPeakHour === null
+    || typeof wallTimeMs !== 'number' || !Number.isFinite(wallTimeMs)
+  ) return 0;
+  const clockHour = resolveCircadianHour(wallTimeMs);
+  return circadianAmplitudeRelative * Math.cos((2 * Math.PI * (clockHour - circadianPeakHour)) / 24);
+}
+
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
   const bloodVolumeMl = readBloodVolumeMl(io.read('blood'));
@@ -95,7 +128,8 @@ export function heartbeat(io: IO): void {
 
   const target = clamp(
     adhTarget(waterDeficit, { deficitGain, relativeMinimum, relativeMaximum })
-      + volumeGain * (1 - bloodVolumeMl / REFERENCE_BLOOD_VOLUME_ML),
+      + volumeGain * (1 - bloodVolumeMl / REFERENCE_BLOOD_VOLUME_ML)
+      + circadianTargetOffset(io.wallTimeMs),
     relativeMinimum,
     relativeMaximum,
   );

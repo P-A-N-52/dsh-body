@@ -74,6 +74,8 @@
 | `hypothalamusAdh.volumeGain` | `0.5` | `1/1` | `design` | 无 | — |
 | `hypothalamusAdh.relativeMinimum` | `0` | `1` | `design` | 无 | — |
 | `hypothalamusAdh.relativeMaximum` | `3` | `1` | `design` | 无 | — |
+| `hypothalamusAdh.circadianAmplitudeRelative` | `null` | `1` | `unset` | 无 | 未设值，不是 0。 |
+| `hypothalamusAdh.circadianPeakHour` | `null` | `h` | `unset` | 无 | 未设值，不是 0。 |
 
 </details>
 
@@ -703,13 +705,19 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 | `relativeConcentration` | `1` | 相对 ADH 水平，初值 1；不是血浆 AVP 浓度（`pmol/L`）、分泌速率或渗透压 |
 
 ```text
-target = clamp(1 + deficitGain × waterDeficit
-                 + volumeGain × (1 − bloodVolumeMl / 5000),
+waterTarget = clamp(1 + deficitGain × waterDeficit, relativeMinimum, relativeMaximum)
+target = clamp(waterTarget
+                 + volumeGain × (1 − bloodVolumeMl / referenceBloodVolumeMl)
+                 + circadianOffset,
                relativeMinimum, relativeMaximum)
 next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − current)
 ```
 
-一阶滞后只提供工程反应延迟；`timeConstantMin` 是 `design`，不是 Andersen 的拟合值。只读轮初 `bodyFluid.waterDeficit` 与轮初 `blood.bloodVolumeMl`，缺失或非有限时 `waterDeficit` 按 0、血容量按 5000 mL；已加载但字段非法时抛错。5000 mL 是 `blood.referenceBloodVolumeMl` 的 `design` 基线，不是实测血容量或血浆容量；`blood` 未加载时血容量项为 0。低血容量抬高 ADH，与低水量亏缺同向。
+一阶滞后只提供工程反应延迟；`timeConstantMin` 是 `design`，不是 Andersen 的拟合值。读取轮初 `bodyFluid.waterDeficit` 与 `blood.bloodVolumeMl`，缺失或非有限的 `waterDeficit` 按 0；`blood` 未加载时血容量项为 0，已加载但字段非法时抛错。5000 mL 是默认体重下的 `blood.referenceBloodVolumeMl` 工程基准，不是实测血容量或血浆容量。低血容量与缺水均可抬高相对 ADH。
+
+**可选昼夜调制。** `hypothalamusAdh.circadianAmplitudeRelative`（无量纲、非负）和 `hypothalamusAdh.circadianPeakHour`（本地小时、`[0, 24)`）默认均为 `null`（尚无可迁移的人体参数）。只有同时给出有限数值、振幅非零且存在有效 `io.wallTimeMs`，才按 `amplitude × cos(2π × (localHour − peakHour) / 24)` 改变目标。时区沿用 `profile.timezoneOffsetMin`；未配置时与其他时钟脚本一样取宿主本地时区。配置属于工程输入，钟表峰相不等于内源相位，不从睡眠状态或眼前明暗推算。缺任一键、显式 `null` 或振幅为 0 时效果关闭，既有存档继续原轨迹。旧 v3 存档的冻结参数文件若不含两键，可原样启动；启用时用当前参数定义创建实验档，不自动变更冻结表。
+
+**消费者与证据。** 肾脏下一轮读取 `relativeConcentration` 生成请求，随后体液按可用水实付；没有新的器官、动作、夜间 GFR 乘数、尿量比例或口渴信号。实际产尿量是膀胱存量增量加时段内累计排出量；平均尿流用该量除以观察小时。口咽快解渴仍只用已入胃量；慢渴只会随真实体液变化间接受影响。人体依据见 [Forsling 1998](references/notes/forsling-1998.md)（自然昼夜）、[Nadal 1996](references/notes/nadal-1996.md)（倒班）、[Kamperis 2010](../kidney/references/notes/kamperis-2010.md)（睡眠剥夺）与 [Claybaugh 2000](../kidney/references/notes/claybaugh-2000.md)（等水负荷）。数据支持对比方向与不同睡眠/时相条件，并不识别统一 ADH 振幅。尚未建模睡眠本身改变肾血流/排钠、真实授时和自由运行时钟。
 
 ### 单件保温、局部冷热和恢复
 
