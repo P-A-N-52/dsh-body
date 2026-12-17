@@ -5,6 +5,7 @@ import { bodyFileReference } from '../lib/body-files.js';
 import { createActionQueue } from './actions.js';
 import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVersion } from './checkpoint.js';
 import { readManifest, restoreBodyManifest } from './config.js';
+import { takeDemandDecision } from './demand-decisions.js';
 import { createBodyLogStore, jsonValuesEqual } from './logs.js';
 import { createBodyRunner, formatError } from './runner.js';
 import { buildDependencyGraph } from './graph.js';
@@ -201,6 +202,7 @@ export function startBodyRuntime({
   maxStateHistory = defaultMaxStateHistory,
   maxNotificationHistory = defaultMaxNotificationHistory,
   requireBinding = false,
+  demandDecisions = false,
   defaultNsfw = false,
   defaultNsfwSexual,
   defaultNsfwLactation,
@@ -215,6 +217,7 @@ export function startBodyRuntime({
   const normalizedBodyId = bodyId === null ? null : bodyId.trim();
   const normalizedHost = normalizeHostMeta(host);
   if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
+  if (typeof demandDecisions !== 'boolean') throw new TypeError('demandDecisions must be a boolean');
   if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
   if (defaultNsfwSexual !== undefined && typeof defaultNsfwSexual !== 'boolean') {
     throw new TypeError('defaultNsfwSexual must be a boolean');
@@ -396,6 +399,7 @@ export function startBodyRuntime({
     maxNotifications,
     isStopping: () => stopping,
     requireBinding,
+    demandDecisions,
     getNsfw: activeNsfw,
     getNsfwSexual: activeNsfwSexual,
     getNsfwLactation: activeNsfwLactation,
@@ -671,6 +675,16 @@ export function startBodyRuntime({
     tick: simulation.tick,
     subscribe,
     getSessionView,
+    takeDemandOpportunity(sessionId) {
+      if (stopping || !demandDecisions) return null;
+      const current = requireReady();
+      const view = getSessionView(sessionId);
+      if (!view.bound || !view.engaged || view.sleeping) return null;
+      const decision = takeDemandDecision(current, (type) => Object.hasOwn(actions.capabilities(), type));
+      if (!decision) return null;
+      store.commit(decision.checkpoint);
+      return decision.opportunity;
+    },
     recordSexualCue(input) {
       const current = requireReady();
       if (stopping || !matchSexualCue || !activeNsfwSexual(current) || simulation.isFatal()) return false;
@@ -800,6 +814,7 @@ export function createBodyAdapter(runtime) {
     getState: () => runtime.getState(),
     getRetiredParts: () => runtime.getRetiredParts(),
     getSessionView: (sessionId) => runtime.getSessionView(sessionId),
+    takeDemandOpportunity: (sessionId) => runtime.takeDemandOpportunity(sessionId),
     getReceipt: (id) => runtime.getReceipt(id),
     getAction: (id) => runtime.getAction(id),
     getSchema: () => runtime.getSchema(),

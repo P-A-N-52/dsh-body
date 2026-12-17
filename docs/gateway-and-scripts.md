@@ -835,6 +835,8 @@ try {
 
 ### DSH 工具、`systemPrompt` 与通知泵
 
+可选的 [身体需求决策试点](./demand-decisions.md) 只在现有 Agent 下一次正常模型调用时提供一次口渴决策机会；不会替 Agent 喝水，也不会因此单独调用模型。
+
 `index.js` 默认以 `requireBinding: true`、`defaultNsfw: Boolean(config.nsfw)`（`defaultNsfwSexual` / `defaultNsfwLactation` 缺省回落 `defaultNsfw`）启动 Gateway（启动时保留存档里的 `boundSessionId`——绑定会话在宿主 `agents` 服务中暂不存活也不解绑，重启不掉绑定、身体不休眠；仅解绑与 `bodies.json` 显式映射冲突或跨身体重复占用的绑定。运行中监听 `agent/disposed` 在绑定会话销毁时自动解绑回休眠；已绑定期间其他会话的 `body_bind` 维持拒绝，不自动接管）。Gateway ready 后通过 `ctx.tools.register` 注册 **4** 个工具：
 
 

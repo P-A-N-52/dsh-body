@@ -269,6 +269,20 @@ function migrateCheckpoint(saved, statePath) {
   return { ...migrated, active };
 }
 
+function assertDemandDecisions(value, statePath) {
+  if (value === undefined) return;
+  const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!isRecord(value) || typeof value.sessionId !== 'string' || !value.sessionId
+    || !isRecord(value.episodes) || Object.entries(value.episodes).some(([id, episode]) =>
+      !/^[a-z][a-z0-9-]*$/u.test(id)
+      || !isRecord(episode)
+      || (episode.since !== null && !isTime(episode.since))
+      || typeof episode.handled !== 'boolean'
+      || !isTime(episode.cooldownUntil))) {
+    throw new Error('Invalid demandDecisions in body checkpoint at ' + statePath);
+  }
+}
+
 function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   if (!isRecord(checkpoint) || (checkpoint.schemaVersion !== 2 && checkpoint.schemaVersion !== preparedCheckpointVersion)) {
     throw new Error(`Invalid body checkpoint at ${statePath}`);
@@ -285,6 +299,7 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   assertCheckpointNsfw(checkpoint.nsfwSexual, 'nsfwSexual', statePath);
   assertCheckpointNsfw(checkpoint.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(checkpoint.boundSessionId, statePath);
+  assertDemandDecisions(checkpoint.demandDecisions, statePath);
   const recentCues = checkpoint.recentSexualCueIds ?? [];
   if ((checkpoint.pendingSexualCue !== undefined && checkpoint.pendingSexualCue !== true)
     || !Array.isArray(recentCues) || recentCues.length > maxRecentSexualCues
