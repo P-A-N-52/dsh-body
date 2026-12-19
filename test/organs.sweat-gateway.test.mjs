@@ -97,7 +97,7 @@ test('stop_exercise clears activity immediately and settles the already-requeste
 
   assert.equal(gateway.submitAction({ id: 'stop', type: 'stop_exercise' }).statusCode, 202);
   await gateway.tick();
-  assert.deepEqual(gateway.getState().parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(gateway.getState().parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   await gateway.tick();
   const settling = gateway.getState().parts;
   assert.equal(settling.skin.sweatRequestMl, 0);
@@ -137,7 +137,7 @@ test('a 30 minute exercise produces 18 mL of sweat and 9 mL of respiratory water
 
     if (round === 1) {
       assert.equal(gateway.getReceipt('exercise-30').status, 'applied');
-      assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 30, intensity: 1 });
+      assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 30, intensity: 1, activityKind: 'unspecified' });
       assert.equal(parts.skin.sweatRequestMl, 0);
       assert.equal(parts.skin.sweatVolumeMl, 0);
       assert.deepEqual(parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
@@ -169,7 +169,7 @@ test('a 30 minute exercise produces 18 mL of sweat and 9 mL of respiratory water
       assert.equal(parts.interoception.thirst, before.hypothalamusThirst.thirst);
     }
     if (round === 32) {
-      assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+      assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
       assert.equal(parts.skin.sweatRequestMl, 0);
       assert.equal(parts.skin.sweatVolumeMl, sweatMlPerRound);
       assert.equal(parts.lungs.respiratoryWaterLossRequestMl, 0);
@@ -218,7 +218,7 @@ test('without exercise the ten-round trajectory matches the existing golden base
     cumulativeSweatMl += parts.skin.sweatVolumeMl;
     cumulativeVoidedMl += parts.bladder.voidedMl;
     cumulativeLungMl += parts.lungs.respiratoryWaterLossMl;
-    assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+    assert.deepEqual(parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
     assert.equal(parts.skin.sweatRequestMl, 0);
     assert.equal(parts.skin.sweatVolumeMl, 0);
     assert.deepEqual(parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
@@ -259,7 +259,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
   });
 
   const loaded = gateway.getState().parts;
-  assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
   assert.deepEqual(loaded.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(loaded.bodyFluid.waterVolumeMl, 29950);
@@ -268,7 +268,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
 
   await gateway.tick();
   const after = gateway.getState().parts;
-  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
   assert.deepEqual(after.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(after.bodyFluid.waterVolumeMl, 29950);
@@ -342,7 +342,7 @@ test('restarting keeps the remaining exercise and continues the same sweat and l
   assert.ok(Math.abs(cumulativeSweatMl - 18) <= 1e-9, `cumulative sweat ${cumulativeSweatMl}`);
   assert.ok(Math.abs(cumulativeLungMl - 9) <= 1e-9, `cumulative lung ${cumulativeLungMl}`);
   const after = gateway.getState().parts;
-  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.equal(after.skin.sweatRequestMl, 0);
 
   await gateway.tick();

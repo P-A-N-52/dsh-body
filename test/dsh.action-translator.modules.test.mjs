@@ -8,6 +8,7 @@ import * as facade from '../action-translator.js';
 import {
   TRANSLATOR_TOOL_NAME,
   parseTranslatedPayload,
+  validateOptionalNumericOverrides,
   validateStructuredAction,
 } from '../lib/translator/validation.js';
 import {
@@ -44,6 +45,7 @@ const EXPECTED_EXPORTS = [
   'createAbortSignal',
   'createBodyActionTranslator',
   'createBodyTranslationStore',
+  'exerciseKinds',
   'extractExplicitOverrides',
   'hasCompleteDirectFields',
   'mealKinds',
@@ -62,9 +64,64 @@ const EXPECTED_EXPORTS = [
   'validateStructuredAction',
 ].sort();
 
-test('action-translator facade preserves exact 36 exports', () => {
+test('action-translator facade preserves exact 37 exports', () => {
   assert.deepEqual(Object.keys(facade).sort(), EXPECTED_EXPORTS);
-  assert.equal(EXPECTED_EXPORTS.length, 36);
+  assert.equal(EXPECTED_EXPORTS.length, 37);
+});
+
+test('exerciseKind is limited to exercise actions with the four allowed labels', () => {
+  assert.deepEqual(facade.exerciseKinds, ['aerobic', 'resistance', 'mixed', 'unspecified']);
+  assert.equal(validateStructuredAction({ type: 'exercise', intensity: 0.5, durationMin: 10, exerciseKind: 'aerobic' }), null);
+  for (const exerciseKind of ['aerobic', 'resistance', 'mixed', 'unspecified']) {
+    assert.equal(
+      validateStructuredAction({ type: 'exercise', intensity: 0.5, durationMin: 10, exerciseKind }),
+      null,
+      exerciseKind,
+    );
+  }
+  assert.match(
+    validateStructuredAction({ type: 'exercise', intensity: 0.5, durationMin: 10, exerciseKind: 'strength' }),
+    /exerciseKind must be one of/,
+  );
+  assert.match(
+    validateStructuredAction({ type: 'sex', intensity: 0.5, durationMin: 10, exerciseKind: 'aerobic' }, [], { nsfwSexual: true }),
+    /exerciseKind is only valid for exercise/,
+  );
+  assert.match(
+    validateStructuredAction({ type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'solid', exerciseKind: 'mixed' }),
+    /exerciseKind is only valid for exercise/,
+  );
+
+  const parsed = parseTranslatedPayload(
+    {
+      actions: [
+        { type: 'exercise', intensity: 0.5, durationMin: 10, exerciseKind: 'aerobic' },
+        { type: 'exercise', intensity: 0.5, durationMin: 10, exerciseKind: 'running' },
+      ],
+    },
+    'exercise',
+    { nsfwSexual: false, nsfwLactation: false },
+  );
+  assert.match(parsed.error, /exerciseKind must be one of/);
+
+  const sexParsed = parseTranslatedPayload(
+    {
+      actions: [{ type: 'sex', intensity: 0.5, durationMin: 10, exerciseKind: 'aerobic' }],
+    },
+    'sex',
+    { nsfwSexual: true, nsfwLactation: false },
+  );
+  assert.equal(sexParsed.error, undefined);
+  assert.deepEqual(sexParsed.actions, [{ type: 'sex', intensity: 0.5, durationMin: 10 }]);
+
+  assert.match(
+    validateOptionalNumericOverrides({ type: 'exercise', exerciseKind: 'strength' }),
+    /exerciseKind must be one of/,
+  );
+  assert.match(
+    validateOptionalNumericOverrides({ type: 'sex', exerciseKind: 'aerobic' }),
+    /exerciseKind is only valid for exercise/,
+  );
 });
 
 test('lib/translator/validation validates structured actions and translated payloads directly', () => {

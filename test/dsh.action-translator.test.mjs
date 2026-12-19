@@ -1062,6 +1062,48 @@ test('body_act exposes sex.exertion in translator schema/prompt and supports org
   assert.equal(badOrgasm.statusCode, 400);
 });
 
+test('body_act exposes exerciseKind in translator schema/prompt, carries explicit overrides, and rejects invalid kinds before translation', async (t) => {
+  const calls = [];
+  const llm = {
+    stream(options) {
+      calls.push(options);
+      return toolCallStream({
+        actions: [{ type: 'exercise', intensity: 0.45, durationMin: 25 }],
+      }, { callId: 'tc-exercise-kind' });
+    },
+  };
+
+  const { gateway, statePath, tools } = await startBodyEnv(t, { llm });
+  const schema = tools.body_act.parameters.properties;
+  assert.deepEqual(schema.exerciseKind.enum, ['aerobic', 'resistance', 'mixed', 'unspecified']);
+
+  const translated = await tools.body_act.execute(
+    { type: 'exercise', description: '骑车慢骑了二十多分钟', exerciseKind: 'aerobic' },
+    makeAgentExec({ sessionId: 'exercise-kind-sess', callId: 'exercise-kind-translate' }),
+  );
+  assert.equal(translated.ok, true);
+  assert.equal(translated.statusCode, 202);
+  assert.equal(calls.length, 1);
+  const translatorSchema = calls[0].tools[0].parameters.properties.actions.items.properties;
+  assert.deepEqual(translatorSchema.exerciseKind.enum, ['aerobic', 'resistance', 'mixed', 'unspecified']);
+  assert.match(calls[0].system, /exerciseKind/);
+  assert.match(calls[0].messages[0].content[0].text, /exerciseKind.*aerobic|aerobic.*exerciseKind/);
+
+  const queued = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(queued.actions[translated.receipt.id].action.exerciseKind, 'aerobic');
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.physicalActivity.activityKind, 'aerobic');
+
+  const invalid = await tools.body_act.execute(
+    { type: 'exercise', description: '练了一会儿器械', exerciseKind: 'strength' },
+    makeAgentExec({ sessionId: 'exercise-kind-sess', callId: 'exercise-kind-invalid' }),
+  );
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.statusCode, 400);
+  assert.match(invalid.receipt.error, /exerciseKind must be one of/);
+  assert.equal(calls.length, 1, 'invalid explicit exerciseKind stops before calling the LLM');
+});
+
 test('catalog hits bypass ctx.llm, misses preserve LLM translation with provenance tags, and missing LLM still fails explicitly', async (t) => {
   const calls = [];
   const llm = {

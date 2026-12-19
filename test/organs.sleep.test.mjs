@@ -286,21 +286,21 @@ test('ordered same-round actions resolve cleanly and wake_up startle is ignored 
 test('stop_exercise and sleep clear physicalActivity remainingExerciseMin and intensity', () => {
   assert.deepEqual(activityActionTypes, ['exercise', 'sex', 'stop_exercise']);
 
-  const active = { remainingExerciseMin: 25, intensity: 0.7 };
+  const active = { remainingExerciseMin: 25, intensity: 0.7, activityKind: 'resistance' };
 
   const stopped = roundActivity({
     state: active,
     actions: [{ type: 'stop_exercise' }],
     dt: 60,
   });
-  assert.deepEqual(stopped, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(stopped, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
 
   const slept = roundActivity({
     state: active,
     actions: [{ type: 'sleep' }],
     dt: 60,
   });
-  assert.deepEqual(slept, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(slept, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
 });
 
 test('Gateway sleep state and notifications agree on sympathetic recovery and ordered wake causes', async (t) => {

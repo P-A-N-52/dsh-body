@@ -522,6 +522,7 @@ export function heartbeat(io) { io.write({ ...io.read('legacy') }); }
   assert.deepEqual(schema.reads.functions, []);
   assert.deepEqual(schema.reads.scans, []);
   assert.deepEqual(schema.reads.fieldsWithoutDeclaredConsumer, [
+    'physicalActivity.activityKind',
     'bloodOxygen.oxygenConsumptionMlMin',
     'bloodOxygen.oxygenSupplyMlMin',
     'bloodOxygen.spo2Percent',
@@ -713,10 +714,10 @@ test('physical activity validates present sexual fields instead of treating them
     physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
     sexualResponse: { remainingSexMin: 10, arousalMm: 50, lastOrgasmAtSimMin: null },
     pituitary: { prolactinNgMl: 20 },
-  }), { remainingExerciseMin: 29, intensity: 0.5 });
+  }), { remainingExerciseMin: 29, intensity: 0.5, activityKind: null });
   assert.deepEqual(round({
     physicalActivity: { remainingExerciseMin: 30, intensity: 0.5 },
-  }), { remainingExerciseMin: 29, intensity: 0.5 });
+  }), { remainingExerciseMin: 29, intensity: 0.5, activityKind: null });
 
   for (const parts of [
     {

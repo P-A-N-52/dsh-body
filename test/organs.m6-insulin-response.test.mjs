@@ -52,7 +52,7 @@ test('default body manifest and liver/muscle insulin sensitivity defaults remain
   assert.equal(defaultLiverSensitivity?.status, 'design');
   assert.equal(defaultMuscleSensitivity?.value, 1);
   assert.equal(defaultMuscleSensitivity?.status, 'design');
-  assert.equal(defaultManifest.scripts.length, 47);
+  assert.equal(defaultManifest.scripts.length, 48);
 });
 
 test('low-insulin-response preset creates v3 checkpoint with identical initial state and expected parameter diff', async (t) => {
@@ -67,7 +67,7 @@ test('low-insulin-response preset creates v3 checkpoint with identical initial s
   const controlCreated = await createBody({ creationPath: controlCreatePath, statePath: controlStatePath });
   const lowCreated = await createBody({ creationPath: defaultLowResponseCreationPath, statePath: lowStatePath });
 
-  assert.equal(controlCreated.moduleIds.length, 47);
+  assert.equal(controlCreated.moduleIds.length, 48);
   assert.deepEqual(lowCreated.moduleIds, controlCreated.moduleIds);
 
   const controlCheckpoint = readJson(controlStatePath);
@@ -84,7 +84,7 @@ test('M6 360-minute standard 75g meal comparison diverges with mass conservation
   const recorded = readJson(join(repoRoot, 'scenarios', 'm6-standard-meal-75g.result.json'));
 
   assert.equal(result.initialStateIdentical, true);
-  assert.equal(result.moduleCount, 47);
+  assert.equal(result.moduleCount, 48);
   assert.deepEqual(result.parameterDiff, {
     'liver.insulinSensitivity': { control: 0.5, lowResponse: 0.125 },
     'muscleGlucose.insulinSensitivity': { control: 1, lowResponse: 0.25 },
@@ -176,7 +176,7 @@ test('M6 75g mixed meal incretin switch ON vs OFF reproduces pre-incretin baseli
   const recorded = readJson(join(repoRoot, 'scenarios', 'm6-incretin-switch-75g.result.json'));
 
   assert.equal(result.initialStateIdentical, true);
-  assert.equal(result.moduleCount, 47);
+  assert.equal(result.moduleCount, 48);
   assert.deepEqual(result.parameterDiff, {
     'pancreasEndocrine.insulin.incretinGain': { incretinOff: 0, incretinOn: 2 },
   });

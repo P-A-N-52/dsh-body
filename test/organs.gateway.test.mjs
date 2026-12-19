@@ -9,7 +9,7 @@ import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/ha
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('the root manifest loads all forty-seven body parts', async (t) => {
+test('the root manifest loads all forty-eight body parts', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-organ-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify({
@@ -96,6 +96,7 @@ test('the root manifest loads all forty-seven body parts', async (t) => {
     'liver',
     'lungs',
     'lungsVentilation',
+    'muscleCondition',
     'muscleGlucose',
     'muscleHead',
     'muscleLimbs',
@@ -243,7 +244,7 @@ test('the root manifest loads all forty-seven body parts', async (t) => {
     excessMassG: 0,
   });
   assert.equal(first.parts.bladder.volumeMl, 0);
-  assert.deepEqual(first.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(first.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   if (nsfwPackPresent()) {
     assert.ok(first.parts.sexualResponse, 'the mounted pack adds sexualResponse');
   } else {

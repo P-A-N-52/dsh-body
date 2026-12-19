@@ -55,6 +55,7 @@ const parametersFiles = [
   { label: 'organs/human-organs/liver/glycogen.parameters.json', url: new URL('../organs/human-organs/liver/glycogen.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/kidney/gluconeogenesis.parameters.json', url: new URL('../organs/human-organs/kidney/gluconeogenesis.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json', url: new URL('../organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json', import.meta.url) },
+  { label: 'organs/human-organs/skeletal-muscle/condition.parameters.json', url: new URL('../organs/human-organs/skeletal-muscle/condition.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/pancreas/insulin.parameters.json', url: new URL('../organs/human-organs/pancreas/insulin.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/kidney/glucose-excretion.parameters.json', url: new URL('../organs/human-organs/kidney/glucose-excretion.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/kidney/urine-production.parameters.json', url: new URL('../organs/human-organs/kidney/urine-production.parameters.json', import.meta.url) },
@@ -207,6 +208,30 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
   ));
 });
 
+test('muscle condition leaves all eight evidence-gated parameters unset', () => {
+  const url = new URL('../organs/human-organs/skeletal-muscle/condition.parameters.json', import.meta.url);
+  const data = readParameters(url);
+  const expectedIds = [
+    'muscleCondition.trainingLoadHalfTimeMin',
+    'muscleCondition.trainingLoadGainPerStimulus',
+    'muscleCondition.recoveryDebtHalfTimeMin',
+    'muscleCondition.recoveryDebtGainPerStimulus',
+    'muscleCondition.strengthAdaptHalfTimeMin',
+    'muscleCondition.strengthGainPerLoad',
+    'muscleCondition.enduranceAdaptHalfTimeMin',
+    'muscleCondition.enduranceGainPerLoad',
+  ];
+  assert.deepEqual(data.parameters.map((entry) => entry.id).sort(), [...expectedIds].sort());
+  for (const entry of data.parameters) {
+    assert.equal(entry.value, null, `${entry.id} must default to null`);
+    assert.equal(entry.status, 'unset', `${entry.id} must default to unset`);
+    assert.equal(entry.source, null, `${entry.id} must not claim a source`);
+  }
+  assert.deepEqual(loadParameters(url), Object.fromEntries(
+    [...expectedIds].sort().map((id) => [id, null]),
+  ));
+});
+
 test('breast composition has no default volume or fibroglandular percentage', () => {
   const url = new URL('../organs/human-organs/mammary-glands/composition.parameters.json', import.meta.url);
   assert.deepEqual(loadParameters(url), {
@@ -283,10 +308,10 @@ test('glucose parameters keep the fixed design defaults', () => {
   assert.deepEqual(byId['glucose.residualDisposalHalfTimeMin'].range, [10, 300]);
 });
 
-test('the parameter inventory covers fifty-seven files across the adult manifests, optional chains, lib-level shared criteria, breast composition and energy balance', () => {
+test('the parameter inventory covers fifty-eight files across the adult manifests, optional chains, lib-level shared criteria, breast composition, energy balance and muscle condition', () => {
   // M55：response.parameters.json 随 sexual-response 迁 dsh-body-nsfw（57 → 56）；
-  // M58：新增 energyBalance 参数文件（56 → 57）。
-  assert.equal(parametersFiles.length, 57);
+  // M58：新增 energyBalance 参数文件（56 → 57）；M61：新增 muscleCondition 参数文件（57 → 58）。
+  assert.equal(parametersFiles.length, 58);
   const labels = parametersFiles.map(({ label }) => label);
   assert.equal(
     labels.some((label) => label.includes('/skeletal-muscle/regions/')),
@@ -311,6 +336,7 @@ test('the parameter inventory covers fifty-seven files across the adult manifest
   assert.ok(labels.includes('organs/human-compartments/energy-balance/energy-balance.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/brain/thermoregulation.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json'));
+  assert.ok(labels.includes('organs/human-organs/skeletal-muscle/condition.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/ovaries/menstrual-cycle.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/uterus/uterus.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/mammary-glands/milk.parameters.json'));
