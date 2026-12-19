@@ -9,7 +9,7 @@ import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/ha
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('the root manifest loads all forty-six body parts', async (t) => {
+test('the root manifest loads all forty-seven body parts', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-organ-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify({
@@ -32,8 +32,8 @@ test('the root manifest loads all forty-six body parts', async (t) => {
   const info = await gateway.ready;
 
   const capabilities = await (await fetch(`http://127.0.0.1:${info.port}/capabilities`)).json();
-  assert.deepEqual(capabilities.drink, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands']);
-  assert.deepEqual(capabilities.eat, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands']);
+  assert.deepEqual(capabilities.drink, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance']);
+  assert.deepEqual(capabilities.eat, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance']);
   assert.deepEqual(capabilities.urinate, ['bladder']);
   assert.deepEqual(capabilities.defecate, ['colon']);
   assert.deepEqual(capabilities.exercise, ['physicalActivity']);
@@ -82,6 +82,7 @@ test('the root manifest loads all forty-six body parts', async (t) => {
     'clothing',
     'colon',
     'duodenum',
+    'energyBalance',
     'esophagus',
     'glucose',
     'heart',

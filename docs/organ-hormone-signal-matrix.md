@@ -14,12 +14,12 @@
 
 | 清单 | 声明脚本数 | 相对根清单的增减 | 说明 |
 | --- | --- | --- | --- |
-| `body-modules.json` | 46 | — | 默认成人身体：内分泌中枢、代谢、心肺、肾/水、消化、体温、神经行为；不含性腺、泌乳、脂质预设和 NSFW。 |
-| `body-modules.female.json` | 49 | +`ovaries`、`uterus`、`mammaryGlands`；`water`→`water.female`、`glucose`→`glucose.female` | 女性生殖与泌乳链；必须使用独立存档。 |
-| `body-modules.male.json` | 48 | +`testes`、`epididymis` | 男性生殖链；必须使用独立存档。 |
-| `organs/presets/human-lipid/body-modules.json` | 55 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 2 条 NSFW 脚本（`sexualResponse`、`sexualDesire`） | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过（裸仓 53 部位，装包后 55 部位）。 |
+| `body-modules.json` | 47 | — | 默认成人身体：内分泌中枢、代谢、心肺、肾/水、消化、体温、神经行为；含参数默认 `unset` 的 `energyBalance` 能量平衡结构；不含性腺、泌乳、脂质预设和 NSFW。 |
+| `body-modules.female.json` | 50 | +`ovaries`、`uterus`、`mammaryGlands`；`water`→`water.female`、`glucose`→`glucose.female` | 女性生殖与泌乳链；必须使用独立存档。 |
+| `body-modules.male.json` | 49 | +`testes`、`epididymis` | 男性生殖链；必须使用独立存档。 |
+| `organs/presets/human-lipid/body-modules.json` | 56 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 2 条 NSFW 脚本（`sexualResponse`、`sexualDesire`） | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过（裸仓 54 部位，装包后 56 部位）；`energyBalance` 与脂质链不连接。 |
 | NSFW DLC | +2 | `sexualResponse`、`sexualDesire` | 由同级 `dsh-body-nsfw` 内容仓提供；主仓不内置清单文件和器官目录，未装包时不加载。 |
-| `organs/presets/low-insulin-response/body-create.json` | 46（同根清单） | 仅覆盖 `liver.insulinSensitivity`（`0.5→0.125`）与 `muscleGlucose.insulinSensitivity`（`1→0.25`） | M6 可选建档预设；保持 `body-modules.json` 与默认初态完全不变，用于对照低胰岛素响应。 |
+| `organs/presets/low-insulin-response/body-create.json` | 47（同根清单） | 仅覆盖 `liver.insulinSensitivity`（`0.5→0.125`）与 `muscleGlucose.insulinSensitivity`（`1→0.25`） | M6 可选建档预设；保持 `body-modules.json` 与默认初态完全不变，用于对照低胰岛素响应。 |
 
 ## 主表
 
@@ -38,6 +38,7 @@
 | 代谢 | 骨骼肌（`muscleGlucose` + 三区域 + `physicalActivity`） | 胰岛素+运动→摄糖；区域糖原消耗；活动强度 | 胰岛素/收缩/AMPK/儿茶酚胺/皮质醇/GH/IGF-1/睾酮/甲状腺/FFA | 儿茶酚胺/皮质醇/GH/IGF-1/睾酮（小-中：当前以分钟-小时场景为主）；运动增强胰岛素敏感（中）；GLUT4/肌糖原上限/乳酸（中）；FFA 氧化（中） | 肌肉产热、乳酸/Cori 循环、蛋白储库、餐后葡萄糖处置 |
 | 代谢 | 脂肪组织（`adipose`，仅脂质预设） | 胰岛素→储存/动员；150 g 短程可动用库 | 胰岛素/儿茶酚胺/皮质醇/GH/性激素/瘦素/脂联素/FFA | 瘦素（大：长期食欲/能量平衡；当前短程库为中）；脂联素（中）；儿茶酚胺/皮质醇/GH/性激素（中）；脂肪分区/氧化/体重变化（大：长期） | 瘦素调节食欲、青春期和免疫；脂联素增胰岛素敏感、抗炎；儿茶酚胺促脂解；皮质醇促内脏脂肪 |
 | 代谢 | 脂质循环与肠淋巴（`lipidCirculation` + `intestinalLymph`，仅脂质预设） | 餐源 TG 一阶清除、脂肪储存比例、NEFA 当量；肠淋巴一阶转运 | 胰岛素/胰高血糖素/儿茶酚胺/甲状腺/皮质醇；脂蛋白脂酶/apoC-II/ANGPTL；FGF19 | 激素对 LPL/脂解的调节（中）；血清 TG/NEFA 浓度（中）；VLDL/乳糜微粒/氧化（中）；淋巴泵/免疫（小） | 脂蛋白运输、组织供能、必需脂肪酸和脂溶性维生素吸收 |
+| 代谢 | 能量平衡与慢组织（`energyBalance`，三份成人清单与脂质预设；默认数值全 unset） | 轮初 `bloodOxygen` 需氧需求→总支出代理；动作级 `eat`/`drink` 摄入账（保留 `known`/`estimated`/`unknown` 来源）；参数门控慢脂肪/瘦组织骨架与净能量分配（默认 8 项全 `unset`，体脂未知时 `slow*` 为 `null`）；参数门控脂肪氧化分解子账（`fatOxidationShareBase = null` 关闭；可选轮初活动强度、禁食、胰岛素、皮质醇、交感、T4、训练负荷驱动及 Weir/RQ 参数均 `unset`） | 能量摄入/消耗、活动/禁食、胰岛素/皮质醇/交感/甲状腺、训练、瘦素/GH/FFA/脂联素、年龄/性别/适应性产热；脂肪组织自身 RMR 与储存成本 | 瘦素/GH/IGF-1/FFA/脂联素/性激素长期调节（大：长期食欲与分布）；组织能量密度、盈余/缺口分配、最大速率（大：无登记人体来源，保持 `unset`）；慢体重回写 BMR/循环/热账（中-大，暂缓）；RQ/CO2/尿氮与底物精确换算（中：固定 `0.005` 对应约 RQ 0.96 上端）；EPOC/适应性产热/寒战入账（中） | 瘦素抑制食欲、GH 促脂解和蛋白合成、FFA 供能信号、甲状腺/交感调节产热与代谢率、性激素影响脂肪分布；能量账目前只读不写其他部位 |
 | 代谢 | 血糖隔室（`glucose`） | 无直接激素输入；由肝/肌/肾/乳腺请求结算；基础消耗+残差清除 | 胰岛素/胰高血糖素/皮质醇/儿茶酚胺/GH；肠促胰素 | 胰岛素依赖处置（中-大：肝/肌已响应，但脂肪和基础处置缺）；脂肪摄糖（小-中）；两室动力学/受体（中） | 大脑和红细胞依赖葡萄糖；肾髓质、视网膜等也有专性糖需求 |
 | 体液 | 体液隔室（`bodyFluid`） | 无激素输入；尿/肺/汗固定顺序支付（女性加经血/乳汁）；水亏缺代理 | ADH/醛固酮/RAAS/ANP/渗透压/钠钾 | 渗透压/电解质（大）；醛固酮/RAAS/ANP（大）；细胞内外/间质分区（大）；血压/压力感受器（中） | 钠钾平衡、酸碱缓冲、体温调节、循环容量 |
 | 体液 | 肾-尿（`kidney` 产尿） | ADH 相对值→尿量；GFR 因子；尿→膀胱 | ADH/醛固酮/RAAS/ANP/EPO/维生素 D/PTH/交感/管球反馈 | 醛固酮（大：钠钾/容量）；RAAS/AngII（大）；ANP（中-大）；EPO（小，除非贫血）；维生素 D（中）；PTH 对肾（中）；尿渗透压/自由水/电解质（大）；交感/管球反馈（中） | 肾素启动 RAAS；EPO 促红细胞生成；1α-羟化酶生成骨化三醇；肾还参与糖异生和酸碱调节 |
@@ -55,7 +56,7 @@
 | 神经 | 自主神经（`autonomic`） | 运动/低血糖/缺氧/低血压/冷/疼痛/REM/高潮→交感；睡眠/性后/OT→副交感；副交感无下游消费者 | 交感/副交感平衡；儿茶酚胺；压力感受器/化学感受器 | 副交感下游（中-大：当前只写不读）；儿茶酚胺浓度（中）；压力/化学感受器闭环（中）；肠神经/局部反射（小-中） | 交感/副交感调节心率、血压、消化、瞳孔、汗腺和代谢 |
 | 神经 | 睡眠/唤醒（`sleep` + `wake-evaluation`） | 褪黑素+睡眠压力+自主神经+内脏唤醒；睡眠分期/惯性 | 褪黑素/腺苷/GABA/食欲素/组胺/CRH/儿茶酚胺；昼夜节律 | 腺苷/食欲素/组胺/GABA（中：睡眠结构）；皮质醇/甲状腺/性激素（小-中）；EEG/呼吸暂停（小） | 睡眠影响记忆、免疫、代谢和情绪；腺苷/食欲素决定睡意和觉醒稳定性 |
 | 神经 | 奖赏/内感受/通知（`reward` + `interoception` + `brainNotify`） | 营养暴露/ghrelin/皮质醇/PRL/OT/不适/性反应/运动/睡眠→wanting/hedonic/satiety；23+ 内感受读数；通知策略 | 多巴胺/阿片/内源性大麻素/瘦素/CCK/GLP-1/PYY/CRH/性激素 | 瘦素（大：长期食欲；当前短程场景为中）；CCK/GLP-1/PYY（中）；多巴胺/阿片（中：奖赏）；内源性大麻素（小） | 多巴胺/阿片驱动动机与快感；瘦素抑制食欲；CCK/GLP-1/PYY 产生餐后饱感；性激素影响性欲 |
-| 其他 | 体成分（`bodyComposition`） | 静态读数；无激素、无动态 | 性激素/胰岛素/GH/皮质醇/甲状腺影响脂肪分布、肌肉和骨量 | 全部（小：当前是静态读数；若做长期体成分变化则为大） | 脂肪分布、肌肉量、骨量、代谢和内分泌功能 |
+| 其他 | 体成分（`bodyComposition`） | 静态读数；无激素、无动态（动态能量账与慢组织骨架见 `energyBalance`，默认参数全 `unset`、不写回本部位） | 性激素/胰岛素/GH/皮质醇/甲状腺影响脂肪分布、肌肉和骨量 | 全部（小：当前是静态读数；若做长期体成分变化则为大） | 脂肪分布、肌肉量、骨量、代谢和内分泌功能 |
 | 生殖 | 卵巢（`ovaries`，仅女性） | 固定 31 点 E2/P4/LH/FSH 周期曲线；PRL/泌乳→抑制；E2→内膜/性唤起/性欲；P4→内膜/乳腺闸 | GnRH 脉冲→LH/FSH→卵泡/黄体→E2/P4/inhibin；负/正反馈；hCG；relaxin；前列腺素 | GnRH/kisspeptin（大：HPG 轴；当前固定曲线为中）；inhibin（中）；hCG（小，除非妊娠）；relaxin（小）；前列腺素（小）；DHEA/SHBG（小）；LH/FSH 仅读数（中-大：无反馈） | inhibin 负反馈 FSH；hCG 维持黄体；relaxin 松弛宫颈/韧带；前列腺素参与排卵和痛经 |
 | 生殖 | 子宫（`uterus`，仅女性） | E2→内膜；P4→平台；经量；OT→宫缩；高潮→宫缩/充血 | E2/P4/OT/前列腺素/relaxin/hCG/机械牵张 | 前列腺素（中：痛经/分娩）；relaxin（小）；hCG（小，除非妊娠）；机械牵张（中：妊娠）；OT 受体上调（小） | 前列腺素促宫缩和痛经；relaxin 促宫颈成熟；hCG 维持妊娠；机械牵张参与分娩启动 |
 | 生殖 | 睾丸（`testes`，仅男性） | 睾酮相对值；昼夜+睡眠债+皮质醇/PRL 抑制；→性唤起/性欲 | GnRH/LH/FSH→间质/支持细胞；睾酮负反馈；SHBG；DHEA | GnRH/LH/FSH（大：HPG 轴；当前 T 只是输出，故为中）；SHBG/游离睾酮（中）；DHEA（小）；睾酮对肌肉/骨/造血（中：长期） | 睾酮促生精、肌肉/骨量、血红蛋白和性欲；LH/FSH 分别驱动间质细胞和支持细胞 |
@@ -77,7 +78,7 @@
 | 做 | 压力感受器 + 副交感下游 | `parasympatheticMm` 已生成但无人读，血压也没有负反馈；影响循环场景大。 |
 | 做 | CO2/pH 化学感受器 | 通气目前只由代谢需求+交感+温度驱动；一旦做酸碱/呼吸场景，这是主驱动。 |
 | 做 | 运动增强胰岛素敏感 | 肝糖输出直接胰岛素抑制已落地；肌肉运动后胰岛素增敏仍是餐后/运动血糖恢复的中-大缺口。 |
-| 暂缓 | 瘦素/长期能量平衡 | 现实影响大，但需要长期体重/能量账和摄食行为消费者；当前脂肪库只是 150 g 短程缓冲，先补会没有落点。 |
+| 暂缓 | 瘦素/长期能量平衡的激素与反馈 | `energyBalance` 已落地能量流量/累计账、慢组织骨架与参数门控脂肪氧化分解（M58；数值证据未登记，默认慢组织换算与脂肪氧化关闭），但瘦素/GH/食欲反馈、慢体重回写 BMR/循环和区域脂肪库仍无证据落点；当前 `human-lipid` 脂肪库仍只是 150 g 短程缓冲，不与之连接。 |
 | 暂缓 | hCG/relaxin/妊娠状态机 | 只在妊娠/分娩场景重要；当前没有妊娠状态，补激素会无处安放。 |
 | 暂缓 | EPO/红细胞生成 | 只在贫血、高原、慢性病场景重要；当前没有 Hb/红细胞池，日常几分钟-几小时回放影响小。 |
 | 暂缓 | 儿茶酚胺绝对浓度 | 已有 `sympatheticMm` 代理；先补浓度会与代理重复，除非要做受体/剂量反应。 |
@@ -103,7 +104,7 @@
 
 ## 证据与边界
 
-- **代码优先。** 本文按当前 HEAD 的脚本与清单核对。PTH/血钙由三份主清单加载，开发指南已同步。仍有两处文档口径待同步：`organs/human-organs/pineal/README.md` 仍称光抑制“未建模”，代码已实现；多个 README 的部位计数仍写 43/46/45，实际为 46/49/48。本文不沿用这些旧口径。
+- **代码优先。** 本文按当前 HEAD 的脚本与清单核对。PTH/血钙由三份主清单加载，开发指南已同步。M58 增补 `energyBalance` 后三份主清单脚本/参数数为 47/42、女性 50/45、男性 49/44，脂质预设裸仓 54/49、装包后 56/51；仍未同步的其它 README 旧计数（如 43/46/45 或更早值）不在本任务改动范围，本文不沿用这些旧口径。
 - **证据等级。** 相关参数绝大多数是 `design` / `source: null`；少数为 `prior`（如皮质醇 EC50/半衰期、T4 半衰期、口渴渗透阈），另有 1 项 `fitted_dev`（胃排空能量密度斜率）。当前没有 `validated` 字段，也没有实机人体校准。[`source-index.csv`](../organs/human-organs/references/source-index.csv) 现已登记 `136` 条文献（含 M6 餐后/钳夹/肠促胰素、五大缺口轴与后续校准来源，其中 `118` `registered`、`14` `candidate`、`4` `excluded`，全部已见结果项均标 `blinding = results_seen`，动物实验与动物试剂已显式单列或排除出人体定量依据）。表中“现实中的主要调节”只用于对照方向，不能当作模型已拟合的证据。
 - **不是医疗建议。** 表中激素名称、方向和“其他作用”是生理学教科书级摘要，省略了大量旁分泌、性别、年龄、疾病和个体差异；不能用于诊断或治疗。
 - **可选清单。** 脂质预设、女性/男性清单和 NSFW DLC 是独立清单/存档；同一份存档不要切换清单。表中标注“仅脂质预设”“仅女性”“仅男性”“NSFW DLC”的部位，不会在默认清单里出现。
