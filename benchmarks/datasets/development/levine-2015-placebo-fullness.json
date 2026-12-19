@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "levine-2015-placebo-fullness",
+  "title": "Levine 2015 安慰剂臂高脂液餐后胃饱满 VAS 轨迹（开发集）",
+  "split": "development",
+  "source": {
+    "sourceId": "SRC-LEVINE-2015",
+    "notePath": "organs/human-organs/stomach/references/notes/levine-2015.md",
+    "useStatus": "development",
+    "blinding": "results_seen",
+    "population": "健康志愿者 16 人（男 12、女 4）；23–61 岁，均值 31 岁；水负荷 EGG 正常",
+    "cohortId": "C-LEVINE-2015-16",
+    "conditions": "双盲、安慰剂对照交叉研究的安慰剂臂；午夜后禁食，试验前 2 h 进食 118 mL 苹果汁与 1 片白吐司（当前仿真未建模该餐前预餐），48 h 内不用药、不吸烟、不饮酒；餐前即刻服安慰剂胶囊。",
+    "stimulus": "Pulmocare 高脂液餐 237 mL、355 kcal（55% 脂肪、28% 碳水、17% 蛋白），5 min 内喝完",
+    "measurement": "100-mm VAS 胃饱满强度（0–100 mm；症状强度量表，不是胃容积或张力，且原文未报告两端文字锚点）",
+    "timeOrigin": "meal_end",
+    "timeOriginLocator": "Table 1 ('minutes after the completion of the test meal') 与 organs/human-organs/stomach/references/notes/levine-2015.md §4-§5",
+    "premealBaselineNote": "餐前基线 mean 5.7 ± SEM 1.5 mm（n=16，Table 1）用于场景 baseline 初始化，不作为评价指标点；脂肪酶臂与安慰剂臂为同一 16 人队列，不得拆分作独立验证。"
+  },
+  "series": [
+    {
+      "signal": "interoception.fullness",
+      "unit": "mm",
+      "points": [
+        {
+          "timeMin": 0,
+          "n": 16,
+          "statistic": "mean",
+          "value": 26.7,
+          "uncertainty": { "type": "sem", "value": 5.9 }
+        },
+        {
+          "timeMin": 10,
+          "n": 16,
+          "statistic": "mean",
+          "value": 23.3,
+          "uncertainty": { "type": "sem", "value": 4.3 }
+        },
+        {
+          "timeMin": 20,
+          "n": 16,
+          "statistic": "mean",
+          "value": 20.4,
+          "uncertainty": { "type": "sem", "value": 4.3 }
+        },
+        {
+          "timeMin": 30,
+          "n": 16,
+          "statistic": "mean",
+          "value": 19.1,
+          "uncertainty": { "type": "sem", "value": 4.1 }
+        },
+        {
+          "timeMin": 45,
+          "n": 16,
+          "statistic": "mean",
+          "value": 17.9,
+          "uncertainty": { "type": "sem", "value": 4.4 }
+        },
+        {
+          "timeMin": 60,
+          "n": 16,
+          "statistic": "mean",
+          "value": 10.5,
+          "uncertainty": { "type": "sem", "value": 2.5 }
+        }
+      ]
+    }
+  ],
+  "note": "该数据集已读原文且登记为 development / results_seen，仅可用于离线轨迹对比与开发拟合（fitted_dev），禁止用于独立验证或将参数晋升为 validated。"
+}

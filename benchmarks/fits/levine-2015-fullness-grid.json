@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "levine-2015-fullness-grid",
+  "caseId": "levine-2015-placebo-fullness",
+  "datasetId": "levine-2015-placebo-fullness",
+  "targetSignal": "interoception.fullness",
+  "objective": "rmse",
+  "maxEvaluations": 25,
+  "maxRounds": 2,
+  "parameters": [
+    {
+      "id": "interoception.fullness.mechanicalGain",
+      "unit": "mm/1",
+      "candidates": [15, 25, 35, 43, 55]
+    },
+    {
+      "id": "interoception.fullness.nutrientGain",
+      "unit": "mm/(kcal/min)",
+      "candidates": [0, 3, 6, 10, 15]
+    }
+  ],
+  "note": "仅用于开发集（SRC-LEVINE-2015, results_seen）演示确定性离散坐标搜索与样本内拟合报告流程；结果仅代表 fitted_dev 候选覆盖值，不得直接写回参数文件或宣称 validated。"
+}

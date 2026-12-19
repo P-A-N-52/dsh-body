@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "kind": "independent_validation",
+  "mode": "repository_audit",
+  "gateStatus": "blocked",
+  "reasons": [
+    {
+      "code": "NO_ELIGIBLE_INDEPENDENT_DATASETS",
+      "message": "Repository currently has 0 eligible independent validation datasets (source-index.csv: 136 rows, 0 independent, 136 results_seen; validated parameters: 0)."
+    }
+  ],
+  "eligibleDatasets": 0,
+  "eligibleDatasetList": [],
+  "rejectedDatasets": [],
+  "registeredPlans": [],
+  "sourceIndexSummary": {
+    "totalRows": 136,
+    "independentRows": 0,
+    "resultsSeenRows": 136,
+    "eligibleBlindingRows": 0,
+    "parameterStatusCounts": {
+      "design": 501,
+      "policy": 33,
+      "prior": 19,
+      "fitted_dev": 1,
+      "validated": 0,
+      "unset": 9
+    },
+    "validatedParameters": 0
+  },
+  "versions": {
+    "benchmarkIndexPath": "benchmarks/index.json",
+    "benchmarkIndexSha256": "639f6cc31d5b4e8bb05607c815c5df10e2ead2fe0d7e719f796555304ff1b4d5",
+    "sourceIndexPath": "organs/human-organs/references/source-index.csv",
+    "parameterSetSha256": "f1904f3d93f9d97622a65ae4c8a8881487e987cf0fefae3697074537aa6cf61a"
+  },
+  "evaluation": null,
+  "decision": null,
+  "parameterPromotion": "none",
+  "limitations": [
+    "门禁可以核验“计划固定之后未篡改输入、参数与阈值”，但无法在技术上证明分析者从未提前看过论文结果；blinding 与计划预指定时间先后依赖诚实的来源登记。",
+    "本框架只管模型轨迹比较、开发拟合与独立验证门禁，不重复 dsh-0c1 的论文原文核验与 PDF 档案管理。",
+    "即使在合格独立数据上通过全部规则，本工具也不会自动改写任何 *.parameters.json 或将参数晋升为 validated；状态晋升必须是独立人工审查变更并引用本报告及版本摘要。"
+  ]
+}

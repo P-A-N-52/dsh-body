@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "datasets": [
+    {
+      "id": "levine-2015-placebo-fullness",
+      "path": "benchmarks/datasets/development/levine-2015-placebo-fullness.json"
+    }
+  ],
+  "cases": [
+    {
+      "id": "levine-2015-placebo-fullness",
+      "path": "benchmarks/cases/levine-2015-placebo-fullness.json"
+    }
+  ],
+  "fits": [
+    {
+      "id": "levine-2015-fullness-grid",
+      "path": "benchmarks/fits/levine-2015-fullness-grid.json"
+    }
+  ],
+  "plans": []
+}

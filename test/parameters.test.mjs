@@ -1153,6 +1153,24 @@ test('loadParameters validates schemaVersion, owner, parameters array, ids, dupl
     })),
     /status unset and value null must match/,
   );
+  assert.throws(
+    () => loadParameters(writeParams('bad-status', {
+      schemaVersion: 1,
+      owner: 'x',
+      parameters: [{ id: 'x.a', status: 'guessed', value: 1 }],
+    })),
+    /unsupported status guessed/,
+  );
+  for (const status of ['prior', 'fitted_dev', 'validated']) {
+    assert.throws(
+      () => loadParameters(writeParams(`missing-source-${status}`, {
+        schemaVersion: 1,
+        owner: 'x',
+        parameters: [{ id: 'x.a', status, value: 1, source: null }],
+      })),
+      new RegExp(`status ${status} requires a non-empty source`),
+    );
+  }
 });
 
 test('positive parameter checks name their effective source and unused overrides stay diagnosable', (t) => {

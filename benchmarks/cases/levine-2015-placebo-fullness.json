@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "levine-2015-placebo-fullness",
+  "datasetId": "levine-2015-placebo-fullness",
+  "scenarioPath": "scenarios/m1-liquid-meal-levine-355.json",
+  "manifestPath": "body-modules.json",
+  "mergeNsfw": false,
+  "signals": [
+    "interoception.fullness"
+  ],
+  "timeMap": [
+    { "dataTimeMin": 0, "simMin": 5 },
+    { "dataTimeMin": 10, "simMin": 15 },
+    { "dataTimeMin": 20, "simMin": 25 },
+    { "dataTimeMin": 30, "simMin": 35 },
+    { "dataTimeMin": 45, "simMin": 50 },
+    { "dataTimeMin": 60, "simMin": 65 }
+  ],
+  "note": "场景中 atMin=0 提交 durationMin=5 的液体餐；因动作在下一轮投递（actionLagRounds=1），餐食在第 1–5 轮逐分钟入胃并于第 5 轮末（simMin=5）入胃完毕，因此将论文餐毕时间原点 postMealMin=t 显式映射至 simMin=t+5（不把 postMealMin=0 误当作 simMin=0 餐前基线）。"
+}

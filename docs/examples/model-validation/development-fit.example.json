@@ -1,0 +1,850 @@
+{
+  "schemaVersion": 1,
+  "kind": "development_fit",
+  "fitId": "levine-2015-fullness-grid",
+  "fitSpecPath": "benchmarks/fits/levine-2015-fullness-grid.json",
+  "fitSpecSha256": "d41b13bb2c0568bb8dac4f3edc4f3b44c709f6481ceedf3179d99f303584cb4f",
+  "caseId": "levine-2015-placebo-fullness",
+  "trainingDatasetId": "levine-2015-placebo-fullness",
+  "trainingDatasetSha256": "5cc122abb1869691dcb25bdc95e3cf28003cfc6e8dee534e6c5cc75a81ffa489",
+  "trainingSourceId": "SRC-LEVINE-2015",
+  "trainingCohortId": "C-LEVINE-2015-16",
+  "split": "development",
+  "targetSignal": "interoception.fullness",
+  "objective": "rmse",
+  "candidateStatus": "fitted_dev",
+  "inSample": true,
+  "independentlyValidated": false,
+  "parameterFilesWritten": false,
+  "uncertaintyNote": "离散坐标搜索在单一开发集组均值上做样本内最小化，不提供参数置信区间、不修正乐观偏差、不代表个体预测误差分布。",
+  "searchSummary": {
+    "algorithm": "deterministic_coordinate_search",
+    "tieBreakRule": [
+      "smaller_objective",
+      "fewer_changed_parameters",
+      "lexicographic_canonical_overrides"
+    ],
+    "completedRounds": 2,
+    "maxRounds": 2,
+    "evaluationsRun": 13,
+    "maxEvaluations": 25,
+    "improvedOverBaseline": true
+  },
+  "baseline": {
+    "replayKey": "15f9cbe035393ed209d70546e56f064017ea599ca4b4bfacaabc7d4681755d21",
+    "score": 20.185883026060274,
+    "metrics": {
+      "nPairs": 6,
+      "totalPoints": 6,
+      "observedMissing": 0,
+      "modelMissing": 0,
+      "mae": 18.209169329984306,
+      "rmse": 20.185883026060274,
+      "bias": 18.18990090263921
+    },
+    "versions": {
+      "parameters": {
+        "setSha256": "60b25f400465ebaf526d84b83cac84ff9d8e1d554fc6ed94cc7e7aa34e8f7efb",
+        "files": [
+          {
+            "path": "lib/sexual-release.parameters.json",
+            "sha256": "fabca069297d689672749bb1857f53e21a00b5446b0a34f1e5c2226376655f20"
+          },
+          {
+            "path": "organs/body-inputs/clothing.parameters.json",
+            "sha256": "cad6351ac872a62c509bdafa5f62f6167808cd690cae675e672c9f2ca255a153"
+          },
+          {
+            "path": "organs/human-compartments/blood-oxygen/oxygen.parameters.json",
+            "sha256": "a01c7fbe78e9bd626252ea4d590883647bd377d03e9913382d5a23506d673292"
+          },
+          {
+            "path": "organs/human-compartments/blood/blood.parameters.json",
+            "sha256": "259614a0e35f146688f9a1d96c65a9da20aef8616d553e74b279923687d652ee"
+          },
+          {
+            "path": "organs/human-compartments/body-water/water.parameters.json",
+            "sha256": "7b36fd03e42eed8b95511a71295c5a1430a8471dd67310c05124f534e5b9907f"
+          },
+          {
+            "path": "organs/human-compartments/calcium/calcium.parameters.json",
+            "sha256": "b014ebfffbd4a672fb9b04dd6be2193a5fb8e9be6f35fd5ac827d6253870361e"
+          },
+          {
+            "path": "organs/human-compartments/glucose/glucose.parameters.json",
+            "sha256": "a1c0fcf5c4e9b1b555b64f9e2e184d01935ca49f3b53f855aedb7eb25cf8d6a7"
+          },
+          {
+            "path": "organs/human-organs/adrenal/cortisol.parameters.json",
+            "sha256": "2cc1ad171f7de26f1b7de47bdc25970b818cf69d6c9b3116cd5e1b1631f5cea0"
+          },
+          {
+            "path": "organs/human-organs/bladder/storage.parameters.json",
+            "sha256": "31ff767a0a13d3b6da84a9a6f061a33245eeccb6cf9eca2bb327c47b01bf3cd0"
+          },
+          {
+            "path": "organs/human-organs/brain/autonomic.parameters.json",
+            "sha256": "ec087be380322dab264b021fadae3d5037aac45153dc0231f222f4687fa74860"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
+            "sha256": "2e15572e3efc3d4f45082308a0889e245a6853122505d655955da445ab5f7f84"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-endocrine.parameters.json",
+            "sha256": "ab977bf369d476be3776f02aad65da6c84fe794a83e36b6c3af4f68b11278587"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-thirst.parameters.json",
+            "sha256": "23ebd2ffb435f05e1170c1bcaf8f16b761644abceab941a0926472d1c3299e58"
+          },
+          {
+            "path": "organs/human-organs/brain/interoception.parameters.json",
+            "sha256": "49e63522cbfd03834eeba95e2b1722fab2b1565a984d6b80f5c68c548977356c"
+          },
+          {
+            "path": "organs/human-organs/brain/notify.parameters.json",
+            "sha256": "49b0246818f415fcea04c98094ed25944c20c42e066aaa1e12ac18eb22dfb6c4"
+          },
+          {
+            "path": "organs/human-organs/brain/pituitary.parameters.json",
+            "sha256": "9e71d0c75c992280fc3cb2e94cc59c9e7f9d8548573d5e060b0cb3f2c396d290"
+          },
+          {
+            "path": "organs/human-organs/brain/reward.parameters.json",
+            "sha256": "bbd7397fb5857deaa0b055e252802dfc683e939deb037cf95248c4fdb7f49307"
+          },
+          {
+            "path": "organs/human-organs/brain/sleep.parameters.json",
+            "sha256": "a920732ca4e6e1535c5e8b4e0059d3cb3012417235369ac9a79bc00d3188e76a"
+          },
+          {
+            "path": "organs/human-organs/brain/thermoregulation.parameters.json",
+            "sha256": "d853a208910341a28961d7010afb474df3f190510500dff54cebd64283fad0ae"
+          },
+          {
+            "path": "organs/human-organs/colon/colon.parameters.json",
+            "sha256": "d64a610dd6f86e21f530bc3c3d7de02e895854f2e7a1ea7f8e08b4a2f11a6b78"
+          },
+          {
+            "path": "organs/human-organs/duodenum/nutrient-exposure.parameters.json",
+            "sha256": "7187953d1f197ff747929597c3f7333f37ca24dad6dd18cc5e763a79cb9f46b9"
+          },
+          {
+            "path": "organs/human-organs/esophagus/esophagus.parameters.json",
+            "sha256": "b0a1574da277a0d2f8e1abc40ddf3949f0c7f7596f6bc51b1b2f06ce0e9bd969"
+          },
+          {
+            "path": "organs/human-organs/heart/heart.parameters.json",
+            "sha256": "6ad55aca8f2e8ea5f8b277677802231ec650bcda7fe9272eeb17a6d0dd0f111f"
+          },
+          {
+            "path": "organs/human-organs/kidney/gluconeogenesis.parameters.json",
+            "sha256": "dea8ea15b41527999cb4495486a56781d9618edd72af99cf8ad24a9580476dfa"
+          },
+          {
+            "path": "organs/human-organs/kidney/glucose-excretion.parameters.json",
+            "sha256": "1221bbe536ff4b3e431714a72b34aef4674dbbc47a95542efcdd7ecc804eea74"
+          },
+          {
+            "path": "organs/human-organs/kidney/urine-production.parameters.json",
+            "sha256": "479b47000e849553c3ae6b46ed3c6005b32228dc8d84d0095781b548bd0bc3f7"
+          },
+          {
+            "path": "organs/human-organs/liver/glycogen.parameters.json",
+            "sha256": "7891ceeebaba84f1dc2a011575a07d65c8f82e2dc6243b44f86141b874b541c2"
+          },
+          {
+            "path": "organs/human-organs/lungs/respiratory-water-loss.parameters.json",
+            "sha256": "45d10edab9b39809d8223d7c8252f3fa7d666fee283953bd58b5b76e367640aa"
+          },
+          {
+            "path": "organs/human-organs/lungs/ventilation.parameters.json",
+            "sha256": "b7213fea7f0fa51757e6f45f770eb65ca9027657e48dd5d10ccb9869152f1498"
+          },
+          {
+            "path": "organs/human-organs/mammary-glands/composition.parameters.json",
+            "sha256": "693659577056e7284b8ad934f7037ac9cf564a7129da8b0dabd5dd08d04e8357"
+          },
+          {
+            "path": "organs/human-organs/pancreas/insulin.parameters.json",
+            "sha256": "5a0cdadd1db1f186bb3b2c21fa93371b48fdfca994032a0482a8e3f2f16e4121"
+          },
+          {
+            "path": "organs/human-organs/parathyroid/parathyroid.parameters.json",
+            "sha256": "ce199b2190c1cfd1a645c77b374f30d61db1a0c514fd731c3c2bf6111852a7f1"
+          },
+          {
+            "path": "organs/human-organs/pineal/melatonin.parameters.json",
+            "sha256": "d6b220cef5bc1cb883252294113be07f1d92db5219c09eedf2d0aa86a1090e7f"
+          },
+          {
+            "path": "organs/human-organs/salivary-glands/saliva.parameters.json",
+            "sha256": "babf7c76af4711501f9cade32b5de4c34e75a73d81346cbe4decebedf672cfc0"
+          },
+          {
+            "path": "organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json",
+            "sha256": "b0985a26b1e974ae6b0dd39c78cd0756351652fa49e951d58c2988b67a41b370"
+          },
+          {
+            "path": "organs/human-organs/skin/sweat.parameters.json",
+            "sha256": "5e06d570ecdf9b72045b60c44c6736c3cb8a96b473da2728c974973b4e578dc0"
+          },
+          {
+            "path": "organs/human-organs/small-intestine/water-absorption.parameters.json",
+            "sha256": "077866646583f7806d5406106f814090422c6912bbfd0b260e412453520a9128"
+          },
+          {
+            "path": "organs/human-organs/stomach/gastric-sensory.parameters.json",
+            "sha256": "a39222f5480da55d888105af74e35dbb7bf75d9350e760ffedd2e3fe4a335592"
+          },
+          {
+            "path": "organs/human-organs/stomach/ghrelin.parameters.json",
+            "sha256": "8f1759ca7781460d118573f8b1c22d7124437ef24af71d94065bfab4f513bb2f"
+          },
+          {
+            "path": "organs/human-organs/stomach/motility.parameters.json",
+            "sha256": "670fce2b65ce4af236c187debdea3cc6a41b535602361ab66fe04794cb9c542c"
+          },
+          {
+            "path": "organs/human-organs/thyroid/thyroid.parameters.json",
+            "sha256": "90aca97e5d557fe471dc5dea4076ee2777ed21c62b76215cc723e03446800acd"
+          }
+        ],
+        "overrides": {},
+        "overridesSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      },
+      "evidence": {
+        "sourceIndexPath": "organs/human-organs/references/source-index.csv",
+        "sourceIndexSha256": "f1278891007ca25f4c08a02f31d590b54d050700b03b56c75f3969a068efa555",
+        "notes": [
+          {
+            "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
+            "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
+          }
+        ],
+        "sha256": "c244b1c47b8d0410e55efdb19c96c29f00cc0cf824dd43294762654e08aeb9d4"
+      },
+      "code": {
+        "manifestPath": "body-modules.json",
+        "manifestSha256": "54907e3ecd7ac725fb2171082e3b4df5d61852d0d3bb822fb327d79e47bfc44c",
+        "runtimeSha256": "35182ccc8c64499280ee6066d56f632419fa84656ba876205906ce469818079d"
+      },
+      "scenario": {
+        "path": "scenarios/m1-liquid-meal-levine-355.json",
+        "sha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac"
+      },
+      "dataset": {
+        "path": "benchmarks/datasets/development/levine-2015-placebo-fullness.json",
+        "sha256": "5cc122abb1869691dcb25bdc95e3cf28003cfc6e8dee534e6c5cc75a81ffa489"
+      }
+    },
+    "controls": {
+      "initialStateSha256": "086d5aac7e5e57f1fc173a63b0dee8e99dc1cf7499e1f603c72b960269c42e72",
+      "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
+      "startWallTimeMs": 0,
+      "timezoneOffsetMin": null,
+      "profile": null,
+      "heartbeatSeconds": 60,
+      "actionLagRounds": 1,
+      "manifestSha256": "54907e3ecd7ac725fb2171082e3b4df5d61852d0d3bb822fb327d79e47bfc44c",
+      "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
+      "controlSha256": "e378b2f8264bd07a7133d03be525bbfa7c93e58a9153fd298b3b73332d98db80"
+    }
+  },
+  "best": {
+    "replayKey": "2715221b636175754e6cd867c140bf4080618f27fe3eb7c938a3c67f40f7e6f4",
+    "score": 4.749549929689045,
+    "metrics": {
+      "nPairs": 6,
+      "totalPoints": 6,
+      "observedMissing": 0,
+      "modelMissing": 0,
+      "mae": 3.4417501999336726,
+      "rmse": 4.749549929689045,
+      "bias": -1.1829605263425698
+    },
+    "overrides": {
+      "interoception.fullness.mechanicalGain": 15,
+      "interoception.fullness.nutrientGain": 0
+    },
+    "parameterDiff": [
+      {
+        "id": "interoception.fullness.mechanicalGain",
+        "unit": "mm/1",
+        "status": "design",
+        "baselineValue": 43,
+        "candidateValue": 15
+      },
+      {
+        "id": "interoception.fullness.nutrientGain",
+        "unit": "mm/(kcal/min)",
+        "status": "design",
+        "baselineValue": 10,
+        "candidateValue": 0
+      }
+    ],
+    "versions": {
+      "parameters": {
+        "setSha256": "60b25f400465ebaf526d84b83cac84ff9d8e1d554fc6ed94cc7e7aa34e8f7efb",
+        "files": [
+          {
+            "path": "lib/sexual-release.parameters.json",
+            "sha256": "fabca069297d689672749bb1857f53e21a00b5446b0a34f1e5c2226376655f20"
+          },
+          {
+            "path": "organs/body-inputs/clothing.parameters.json",
+            "sha256": "cad6351ac872a62c509bdafa5f62f6167808cd690cae675e672c9f2ca255a153"
+          },
+          {
+            "path": "organs/human-compartments/blood-oxygen/oxygen.parameters.json",
+            "sha256": "a01c7fbe78e9bd626252ea4d590883647bd377d03e9913382d5a23506d673292"
+          },
+          {
+            "path": "organs/human-compartments/blood/blood.parameters.json",
+            "sha256": "259614a0e35f146688f9a1d96c65a9da20aef8616d553e74b279923687d652ee"
+          },
+          {
+            "path": "organs/human-compartments/body-water/water.parameters.json",
+            "sha256": "7b36fd03e42eed8b95511a71295c5a1430a8471dd67310c05124f534e5b9907f"
+          },
+          {
+            "path": "organs/human-compartments/calcium/calcium.parameters.json",
+            "sha256": "b014ebfffbd4a672fb9b04dd6be2193a5fb8e9be6f35fd5ac827d6253870361e"
+          },
+          {
+            "path": "organs/human-compartments/glucose/glucose.parameters.json",
+            "sha256": "a1c0fcf5c4e9b1b555b64f9e2e184d01935ca49f3b53f855aedb7eb25cf8d6a7"
+          },
+          {
+            "path": "organs/human-organs/adrenal/cortisol.parameters.json",
+            "sha256": "2cc1ad171f7de26f1b7de47bdc25970b818cf69d6c9b3116cd5e1b1631f5cea0"
+          },
+          {
+            "path": "organs/human-organs/bladder/storage.parameters.json",
+            "sha256": "31ff767a0a13d3b6da84a9a6f061a33245eeccb6cf9eca2bb327c47b01bf3cd0"
+          },
+          {
+            "path": "organs/human-organs/brain/autonomic.parameters.json",
+            "sha256": "ec087be380322dab264b021fadae3d5037aac45153dc0231f222f4687fa74860"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
+            "sha256": "2e15572e3efc3d4f45082308a0889e245a6853122505d655955da445ab5f7f84"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-endocrine.parameters.json",
+            "sha256": "ab977bf369d476be3776f02aad65da6c84fe794a83e36b6c3af4f68b11278587"
+          },
+          {
+            "path": "organs/human-organs/brain/hypothalamus-thirst.parameters.json",
+            "sha256": "23ebd2ffb435f05e1170c1bcaf8f16b761644abceab941a0926472d1c3299e58"
+          },
+          {
+            "path": "organs/human-organs/brain/interoception.parameters.json",
+            "sha256": "49e63522cbfd03834eeba95e2b1722fab2b1565a984d6b80f5c68c548977356c"
+          },
+          {
+            "path": "organs/human-organs/brain/notify.parameters.json",
+            "sha256": "49b0246818f415fcea04c98094ed25944c20c42e066aaa1e12ac18eb22dfb6c4"
+          },
+          {
+            "path": "organs/human-organs/brain/pituitary.parameters.json",
+            "sha256": "9e71d0c75c992280fc3cb2e94cc59c9e7f9d8548573d5e060b0cb3f2c396d290"
+          },
+          {
+            "path": "organs/human-organs/brain/reward.parameters.json",
+            "sha256": "bbd7397fb5857deaa0b055e252802dfc683e939deb037cf95248c4fdb7f49307"
+          },
+          {
+            "path": "organs/human-organs/brain/sleep.parameters.json",
+            "sha256": "a920732ca4e6e1535c5e8b4e0059d3cb3012417235369ac9a79bc00d3188e76a"
+          },
+          {
+            "path": "organs/human-organs/brain/thermoregulation.parameters.json",
+            "sha256": "d853a208910341a28961d7010afb474df3f190510500dff54cebd64283fad0ae"
+          },
+          {
+            "path": "organs/human-organs/colon/colon.parameters.json",
+            "sha256": "d64a610dd6f86e21f530bc3c3d7de02e895854f2e7a1ea7f8e08b4a2f11a6b78"
+          },
+          {
+            "path": "organs/human-organs/duodenum/nutrient-exposure.parameters.json",
+            "sha256": "7187953d1f197ff747929597c3f7333f37ca24dad6dd18cc5e763a79cb9f46b9"
+          },
+          {
+            "path": "organs/human-organs/esophagus/esophagus.parameters.json",
+            "sha256": "b0a1574da277a0d2f8e1abc40ddf3949f0c7f7596f6bc51b1b2f06ce0e9bd969"
+          },
+          {
+            "path": "organs/human-organs/heart/heart.parameters.json",
+            "sha256": "6ad55aca8f2e8ea5f8b277677802231ec650bcda7fe9272eeb17a6d0dd0f111f"
+          },
+          {
+            "path": "organs/human-organs/kidney/gluconeogenesis.parameters.json",
+            "sha256": "dea8ea15b41527999cb4495486a56781d9618edd72af99cf8ad24a9580476dfa"
+          },
+          {
+            "path": "organs/human-organs/kidney/glucose-excretion.parameters.json",
+            "sha256": "1221bbe536ff4b3e431714a72b34aef4674dbbc47a95542efcdd7ecc804eea74"
+          },
+          {
+            "path": "organs/human-organs/kidney/urine-production.parameters.json",
+            "sha256": "479b47000e849553c3ae6b46ed3c6005b32228dc8d84d0095781b548bd0bc3f7"
+          },
+          {
+            "path": "organs/human-organs/liver/glycogen.parameters.json",
+            "sha256": "7891ceeebaba84f1dc2a011575a07d65c8f82e2dc6243b44f86141b874b541c2"
+          },
+          {
+            "path": "organs/human-organs/lungs/respiratory-water-loss.parameters.json",
+            "sha256": "45d10edab9b39809d8223d7c8252f3fa7d666fee283953bd58b5b76e367640aa"
+          },
+          {
+            "path": "organs/human-organs/lungs/ventilation.parameters.json",
+            "sha256": "b7213fea7f0fa51757e6f45f770eb65ca9027657e48dd5d10ccb9869152f1498"
+          },
+          {
+            "path": "organs/human-organs/mammary-glands/composition.parameters.json",
+            "sha256": "693659577056e7284b8ad934f7037ac9cf564a7129da8b0dabd5dd08d04e8357"
+          },
+          {
+            "path": "organs/human-organs/pancreas/insulin.parameters.json",
+            "sha256": "5a0cdadd1db1f186bb3b2c21fa93371b48fdfca994032a0482a8e3f2f16e4121"
+          },
+          {
+            "path": "organs/human-organs/parathyroid/parathyroid.parameters.json",
+            "sha256": "ce199b2190c1cfd1a645c77b374f30d61db1a0c514fd731c3c2bf6111852a7f1"
+          },
+          {
+            "path": "organs/human-organs/pineal/melatonin.parameters.json",
+            "sha256": "d6b220cef5bc1cb883252294113be07f1d92db5219c09eedf2d0aa86a1090e7f"
+          },
+          {
+            "path": "organs/human-organs/salivary-glands/saliva.parameters.json",
+            "sha256": "babf7c76af4711501f9cade32b5de4c34e75a73d81346cbe4decebedf672cfc0"
+          },
+          {
+            "path": "organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json",
+            "sha256": "b0985a26b1e974ae6b0dd39c78cd0756351652fa49e951d58c2988b67a41b370"
+          },
+          {
+            "path": "organs/human-organs/skin/sweat.parameters.json",
+            "sha256": "5e06d570ecdf9b72045b60c44c6736c3cb8a96b473da2728c974973b4e578dc0"
+          },
+          {
+            "path": "organs/human-organs/small-intestine/water-absorption.parameters.json",
+            "sha256": "077866646583f7806d5406106f814090422c6912bbfd0b260e412453520a9128"
+          },
+          {
+            "path": "organs/human-organs/stomach/gastric-sensory.parameters.json",
+            "sha256": "a39222f5480da55d888105af74e35dbb7bf75d9350e760ffedd2e3fe4a335592"
+          },
+          {
+            "path": "organs/human-organs/stomach/ghrelin.parameters.json",
+            "sha256": "8f1759ca7781460d118573f8b1c22d7124437ef24af71d94065bfab4f513bb2f"
+          },
+          {
+            "path": "organs/human-organs/stomach/motility.parameters.json",
+            "sha256": "670fce2b65ce4af236c187debdea3cc6a41b535602361ab66fe04794cb9c542c"
+          },
+          {
+            "path": "organs/human-organs/thyroid/thyroid.parameters.json",
+            "sha256": "90aca97e5d557fe471dc5dea4076ee2777ed21c62b76215cc723e03446800acd"
+          }
+        ],
+        "overrides": {
+          "interoception.fullness.mechanicalGain": 15,
+          "interoception.fullness.nutrientGain": 0
+        },
+        "overridesSha256": "9882896b64a993424e6edf646d43c652d574b1ec65475d430c9477d7e2f7eeef"
+      },
+      "evidence": {
+        "sourceIndexPath": "organs/human-organs/references/source-index.csv",
+        "sourceIndexSha256": "f1278891007ca25f4c08a02f31d590b54d050700b03b56c75f3969a068efa555",
+        "notes": [
+          {
+            "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
+            "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
+          }
+        ],
+        "sha256": "c244b1c47b8d0410e55efdb19c96c29f00cc0cf824dd43294762654e08aeb9d4"
+      },
+      "code": {
+        "manifestPath": "body-modules.json",
+        "manifestSha256": "54907e3ecd7ac725fb2171082e3b4df5d61852d0d3bb822fb327d79e47bfc44c",
+        "runtimeSha256": "35182ccc8c64499280ee6066d56f632419fa84656ba876205906ce469818079d"
+      },
+      "scenario": {
+        "path": "scenarios/m1-liquid-meal-levine-355.json",
+        "sha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac"
+      },
+      "dataset": {
+        "path": "benchmarks/datasets/development/levine-2015-placebo-fullness.json",
+        "sha256": "5cc122abb1869691dcb25bdc95e3cf28003cfc6e8dee534e6c5cc75a81ffa489"
+      }
+    },
+    "controls": {
+      "initialStateSha256": "086d5aac7e5e57f1fc173a63b0dee8e99dc1cf7499e1f603c72b960269c42e72",
+      "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
+      "startWallTimeMs": 0,
+      "timezoneOffsetMin": null,
+      "profile": null,
+      "heartbeatSeconds": 60,
+      "actionLagRounds": 1,
+      "manifestSha256": "54907e3ecd7ac725fb2171082e3b4df5d61852d0d3bb822fb327d79e47bfc44c",
+      "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
+      "controlSha256": "e378b2f8264bd07a7133d03be525bbfa7c93e58a9153fd298b3b73332d98db80"
+    },
+    "series": [
+      {
+        "signal": "interoception.fullness",
+        "unit": "mm",
+        "pairs": [
+          {
+            "dataTimeMin": 0,
+            "simMin": 5,
+            "observed": 26.7,
+            "model": 17.984853383326595,
+            "residual": -8.715146616673405,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 5.9
+            }
+          },
+          {
+            "dataTimeMin": 10,
+            "simMin": 15,
+            "observed": 23.3,
+            "model": 19.817438275275283,
+            "residual": -3.482561724724718,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 4.3
+            }
+          },
+          {
+            "dataTimeMin": 20,
+            "simMin": 25,
+            "observed": 20.4,
+            "model": 19.176491544244673,
+            "residual": -1.2235084557553257,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 4.3
+            }
+          },
+          {
+            "dataTimeMin": 30,
+            "simMin": 35,
+            "observed": 19.1,
+            "model": 18.647084618324723,
+            "residual": -0.4529153816752789,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 4.1
+            }
+          },
+          {
+            "dataTimeMin": 45,
+            "simMin": 50,
+            "observed": 17.9,
+            "model": 17.92621807287476,
+            "residual": 0.0262180728747623,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 4.4
+            }
+          },
+          {
+            "dataTimeMin": 60,
+            "simMin": 65,
+            "observed": 10.5,
+            "model": 17.250150947898547,
+            "residual": 6.750150947898547,
+            "n": 16,
+            "statistic": "mean",
+            "observedUncertainty": {
+              "type": "sem",
+              "value": 2.5
+            }
+          }
+        ],
+        "excluded": [],
+        "metrics": {
+          "nPairs": 6,
+          "totalPoints": 6,
+          "observedMissing": 0,
+          "modelMissing": 0,
+          "mae": 3.4417501999336726,
+          "rmse": 4.749549929689045,
+          "bias": -1.1829605263425698
+        }
+      }
+    ]
+  },
+  "evaluations": [
+    {
+      "evalIndex": 0,
+      "round": 0,
+      "parameterId": null,
+      "overrides": {},
+      "replayKey": "15f9cbe035393ed209d70546e56f064017ea599ca4b4bfacaabc7d4681755d21",
+      "score": 20.185883026060274,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 18.209169329984306,
+        "rmse": 20.185883026060274,
+        "bias": 18.18990090263921
+      }
+    },
+    {
+      "evalIndex": 1,
+      "round": 1,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 15
+      },
+      "replayKey": "c23fd7614a5300b4b0c1af41f553374bb5658ec5c9a4d6df8ee1c06d092f5384",
+      "score": 10.716408735008528,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 9.97358040999436,
+        "rmse": 10.716408735008528,
+        "bias": 7.319466510111674
+      }
+    },
+    {
+      "evalIndex": 2,
+      "round": 1,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 25
+      },
+      "replayKey": "3caa7c21cd533b37bb928de9603e8651c41263fa98cf15fc883dc95336c5f855",
+      "score": 13.84582947921757,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 12.914862167133627,
+        "rmse": 13.84582947921757,
+        "bias": 11.201764507442936
+      }
+    },
+    {
+      "evalIndex": 3,
+      "round": 1,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 35
+      },
+      "replayKey": "9d2cf28b375025a92b632434ff4ee995bc320ced7fcc887015d7c94d6476f456",
+      "score": 17.299964680010206,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 15.856143924272892,
+        "rmse": 17.299964680010206,
+        "bias": 15.084062504774197
+      }
+    },
+    {
+      "evalIndex": 4,
+      "round": 1,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 55
+      },
+      "replayKey": "647de9081fb325258e844181641a07154bb5884a3a03c9183b4d776a645aedfd",
+      "score": 24.62927047974305,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 22.848658499436727,
+        "rmse": 24.62927047974305,
+        "bias": 22.848658499436727
+      }
+    },
+    {
+      "evalIndex": 5,
+      "round": 1,
+      "parameterId": "interoception.fullness.nutrientGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 15,
+        "interoception.fullness.nutrientGain": 0
+      },
+      "replayKey": "2715221b636175754e6cd867c140bf4080618f27fe3eb7c938a3c67f40f7e6f4",
+      "score": 4.749549929689045,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 3.4417501999336726,
+        "rmse": 4.749549929689045,
+        "bias": -1.1829605263425698
+      }
+    },
+    {
+      "evalIndex": 6,
+      "round": 1,
+      "parameterId": "interoception.fullness.nutrientGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 15,
+        "interoception.fullness.nutrientGain": 3
+      },
+      "replayKey": "fecc3b09583d53627dc47a4f6ba3bf367f8eba8054203d304b06150a50497402",
+      "score": 5.686166044332347,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 4.563485080845655,
+        "rmse": 5.686166044332347,
+        "bias": 1.3677675845937027
+      }
+    },
+    {
+      "evalIndex": 7,
+      "round": 1,
+      "parameterId": "interoception.fullness.nutrientGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 15,
+        "interoception.fullness.nutrientGain": 6
+      },
+      "replayKey": "28fd44dd81c451e13c118ca65c81aad0652b2c449f58ac9f59aa6401aa4f65b7",
+      "score": 7.580156375028723,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 6.672983584349375,
+        "rmse": 7.580156375028723,
+        "bias": 3.9184956955299755
+      }
+    },
+    {
+      "evalIndex": 8,
+      "round": 1,
+      "parameterId": "interoception.fullness.nutrientGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 15,
+        "interoception.fullness.nutrientGain": 15
+      },
+      "replayKey": "3f4616f1eb0151b90e22d6b162cada2cb6b9e3c13849449af495df906fe2aec4",
+      "score": 14.998326228308574,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 14.099326442050591,
+        "rmse": 14.998326228308574,
+        "bias": 11.570680028338794
+      }
+    },
+    {
+      "evalIndex": 9,
+      "round": 2,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 25,
+        "interoception.fullness.nutrientGain": 0
+      },
+      "replayKey": "8e0a9d52e08a35594193b60238c33f32e1729ca9973968874435894e0250015f",
+      "score": 5.523600799071162,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 4.6633701030211645,
+        "rmse": 5.523600799071162,
+        "bias": 2.6993374709886933
+      }
+    },
+    {
+      "evalIndex": 10,
+      "round": 2,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 35,
+        "interoception.fullness.nutrientGain": 0
+      },
+      "replayKey": "39b974dda5ecb1cc8179a556c18999b7b47e9319887046b43483f5de1b699a58",
+      "score": 8.317350131539314,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 7.604651860160431,
+        "rmse": 8.317350131539314,
+        "bias": 6.5816354683199565
+      }
+    },
+    {
+      "evalIndex": 11,
+      "round": 2,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.nutrientGain": 0
+      },
+      "replayKey": "59f0eaca17075b7f53a85d112313d28cb82c8b69800788c84158ef66fad74131",
+      "score": 11.055699868921668,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 9.957677265871846,
+        "rmse": 11.055699868921668,
+        "bias": 9.687473866184966
+      }
+    },
+    {
+      "evalIndex": 12,
+      "round": 2,
+      "parameterId": "interoception.fullness.mechanicalGain",
+      "overrides": {
+        "interoception.fullness.mechanicalGain": 55,
+        "interoception.fullness.nutrientGain": 0
+      },
+      "replayKey": "94725fe36326657b9c74a29e6ee25b9530b2c9e64209a49cf7d7c8bc1c093719",
+      "score": 15.448728962847827,
+      "metrics": {
+        "nPairs": 6,
+        "totalPoints": 6,
+        "observedMissing": 0,
+        "modelMissing": 0,
+        "mae": 14.346231462982482,
+        "rmse": 15.448728962847827,
+        "bias": 14.346231462982482
+      }
+    }
+  ]
+}
