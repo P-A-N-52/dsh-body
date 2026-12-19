@@ -18,7 +18,7 @@
  * - `SRC-DIJK-1995` (dijk-1995.md)：深睡慢波由高睡眠压力主导，后期及昼夜生物夜相位后移向 REM；
  * - `SRC-PHILLIPS-2007` (phillips-2007.md)：醒-睡双向切换开关与阈值滞回方向。
  */
-import { readExtensibleSensation } from '../../../lib/extensible-sensation.ts';
+import { readExtensibleSensation } from '../../../lib/extensible-sensation.js';
 import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export type SleepStage = 'awake' | 'light' | 'deep' | 'rem';

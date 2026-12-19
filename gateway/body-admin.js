@@ -1,16 +1,14 @@
 import {
   copyFileSync,
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
-  writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { writeJsonAtomically, writeTextAtomically } from '../lib/atomic-write.js';
 import { isCatalogItemId } from '../lib/food-catalog.js';
 import { bodyFileReference, bodyFileUrl } from '../lib/body-files.js';
 import { createBodyFacade, readBodiesConfig, resolveBodySpecs } from '../multibody.js';
@@ -40,6 +38,7 @@ const ALLOWED_THERMAL_KEYS = new Set([
   'ambientComfortMaxC',
 ]);
 const VALID_BODY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
+const DEFAULT_WRITE_FREEZE_REASON = 'Body Gateway writes are frozen for plugin update';
 
 const BUILTIN_PRESETS = [
   { id: 'adult-default', label: '标准成人（46 部位）', relPath: 'body-modules.json' },
@@ -62,6 +61,13 @@ function createStoppingError() {
   return error;
 }
 
+function createWriteFrozenError(reason) {
+  const error = new Error(reason || DEFAULT_WRITE_FREEZE_REASON);
+  error.code = 'DSH_WRITE_FROZEN';
+  error.statusCode = 503;
+  return error;
+}
+
 function createValidationError(message) {
   const error = new Error(message);
   error.code = 'dsh-body/validation-failed';
@@ -75,11 +81,7 @@ function formatPreflightError(error) {
 }
 
 function atomicWriteJson(filePath, data) {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  writeJsonAtomically(filePath, data);
 }
 
 function backupFileIfExists(filePath, stamp) {
@@ -1028,6 +1030,8 @@ export function createManagedBodyRegistry({
   requireBinding = false,
   autoTick = true,
   demandDecisions = false,
+  initialWriteFrozen = false,
+  initialWriteFreezeReason = null,
   onFacadeChanged = null,
 } = {}) {
   let entries = [...initialEntries];
@@ -1068,6 +1072,21 @@ export function createManagedBodyRegistry({
   let stopped = false;
   let stopPromise = null;
   let globalLock = false;
+  let writeFrozen = Boolean(initialWriteFrozen);
+  let writeFreezeReason = writeFrozen
+    ? (initialWriteFreezeReason || DEFAULT_WRITE_FREEZE_REASON)
+    : null;
+  if (writeFrozen) {
+    for (const entry of entries) {
+      const gateway = entry?.gateway;
+      if (typeof gateway?.setWriteFrozen !== 'function') continue;
+      try {
+        Promise.resolve(gateway.setWriteFrozen(true, writeFreezeReason)).catch(() => undefined);
+      } catch {
+        // Initial write freeze should not prevent registry construction.
+      }
+    }
+  }
   const activeLocks = new Set();
   const inFlightOps = new Set();
   const bootingGateways = new Set();
@@ -1121,11 +1140,7 @@ export function createManagedBodyRegistry({
       sessions: nextSessions,
     };
     const serialized = `${JSON.stringify(data, null, 2)}\n`;
-    const dir = dirname(file);
-    mkdirSync(dir, { recursive: true });
-    const tmpPath = `${file}.tmp.${process.pid}.${Date.now()}`;
-    writeFileSync(tmpPath, serialized, 'utf8');
-    renameSync(tmpPath, file);
+    writeTextAtomically(file, serialized);
     lastInternalBodiesJsonWrite = { content: serialized, atMs: Date.now() };
     return file;
   }
@@ -1159,6 +1174,49 @@ export function createManagedBodyRegistry({
     return promise.finally(() => {
       inFlightOps.delete(promise);
     });
+  }
+
+  function isWriteFrozen() {
+    return writeFrozen;
+  }
+
+  function getWriteFreezeReason() {
+    return writeFreezeReason;
+  }
+
+  function assertWriteAllowed() {
+    if (writeFrozen) throw createWriteFrozenError(writeFreezeReason);
+  }
+
+  async function freezeWrites(reason) {
+    writeFrozen = true;
+    writeFreezeReason = reason || DEFAULT_WRITE_FREEZE_REASON;
+    while (inFlightOps.size > 0) {
+      await Promise.allSettled([...inFlightOps]);
+    }
+    const gateways = new Set([
+      ...entries.map((entry) => entry.gateway),
+      ...bootingGateways,
+    ]);
+    await Promise.all([...gateways].map(async (gateway) => {
+      if (typeof gateway?.setWriteFrozen === 'function') {
+        await gateway.setWriteFrozen(true, writeFreezeReason);
+      }
+    }));
+  }
+
+  async function unfreezeWrites() {
+    const gateways = new Set([
+      ...entries.map((entry) => entry.gateway),
+      ...bootingGateways,
+    ]);
+    await Promise.all([...gateways].map(async (gateway) => {
+      if (typeof gateway?.setWriteFrozen === 'function') {
+        await gateway.setWriteFrozen(false);
+      }
+    }));
+    writeFrozen = false;
+    writeFreezeReason = null;
   }
 
   async function withBodyLock(bodyId, fn) {
@@ -1217,6 +1275,8 @@ export function createManagedBodyRegistry({
       requireBinding,
       autoTick,
       demandDecisions,
+      initialWriteFrozen: writeFrozen,
+      initialWriteFreezeReason: writeFreezeReason,
       defaultNsfw: Boolean(defaultNsfw),
       defaultNsfwSexual: Boolean(defaultNsfwSexual ?? defaultNsfw),
       defaultNsfwLactation: Boolean(defaultNsfwLactation ?? defaultNsfw),
@@ -1414,6 +1474,7 @@ export function createManagedBodyRegistry({
   }
 
   async function updateBodyConfig(payload = {}) {
+    assertWriteAllowed();
     const bodyId = typeof payload.bodyId === 'string' ? payload.bodyId.trim() : '';
     const entry = getEntry(bodyId);
     if (!entry) throw new Error(`Unknown body "${bodyId}"`);
@@ -1551,7 +1612,12 @@ export function createManagedBodyRegistry({
     });
   }
 
-  async function updateBodyAssembly(payload = {}) {
+  function updateBodyAssembly(payload = {}) {
+    if (writeFrozen) return Promise.reject(createWriteFrozenError(writeFreezeReason));
+    return trackInFlight(updateBodyAssemblyImpl(payload));
+  }
+
+  async function updateBodyAssemblyImpl(payload = {}) {
     const bodyId = typeof payload.bodyId === 'string' ? payload.bodyId.trim() : '';
     const entry = getEntry(bodyId);
     if (!entry) throw new Error(`Unknown body "${bodyId}"`);
@@ -1725,7 +1791,12 @@ export function createManagedBodyRegistry({
     });
   }
 
-  async function createManagedBody(payload = {}) {
+  function createManagedBody(payload = {}) {
+    if (writeFrozen) return Promise.reject(createWriteFrozenError(writeFreezeReason));
+    return trackInFlight(createManagedBodyImpl(payload));
+  }
+
+  async function createManagedBodyImpl(payload = {}) {
     const bodyId = typeof payload.bodyId === 'string' ? payload.bodyId.trim() : '';
     if (!VALID_BODY_ID_RE.test(bodyId)) {
       throw new Error('bodyId 必须以字母或数字开头，长度 1–48，仅含字母/数字/./_/-');
@@ -1873,6 +1944,7 @@ export function createManagedBodyRegistry({
   }
 
   async function updateSessionRoutes(payload = {}) {
+    assertWriteAllowed();
     return withGlobalLock(async () => {
       if (!isRecord(payload.sessions)) {
         throw new Error('sessions 必须是 { [pattern]: bodyId } 对象');
@@ -2003,6 +2075,7 @@ export function createManagedBodyRegistry({
    * - 省略 bodyId（或 all/reloadTopology 为 true）：重读 bodies.json 全量同步增删身体、端口与会话路由，并重载全部身体。
    */
   async function reloadBody(payload = {}) {
+    assertWriteAllowed();
     if (!isRecord(payload)) {
       throw createValidationError('reloadBody payload must be an object');
     }
@@ -2429,6 +2502,10 @@ export function createManagedBodyRegistry({
     reloadBody,
     getWatchTargets,
     getLastInternalBodiesJsonWrite: () => lastInternalBodiesJsonWrite,
+    isWriteFrozen,
+    getWriteFreezeReason,
+    freezeWrites,
+    unfreezeWrites,
     stop,
   };
 }

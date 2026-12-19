@@ -22,7 +22,7 @@
 
 - 本地运行测试与离线重放：**Node.js ≥ 22.18**（零第三方依赖，直接运行本地 `.ts` 脚本）。
 - 挂载到上游 DSH 宿主（如 `dsh-v0.2.3-alpha.2`）时，以 DSH 宿主自身的 Node 版本要求为准（`^24.22.3 || >=26.13.1`）。
-- 注意：Node 原生类型擦除仅支持本地源码路径的 `.ts`，不要直接打包进 `node_modules` 使用。
+- 安装到 `node_modules` 时，宿主入口为纯 `.js`；器官脚本由独立 Worker 加载，`gateway/body-worker.js` 使用 `registerHooks` 和 `stripTypeScriptTypes` 在 Worker 内为器官 `.ts` 文件擦除类型。器官脚本只能使用可擦除的 TypeScript 语法。
 
 ### 接入 DSH 运行
 

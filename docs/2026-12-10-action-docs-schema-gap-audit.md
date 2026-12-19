@@ -35,9 +35,9 @@
 
 ### 3.1 eat / drink（translatable）
 - **schema**：`volumeMl`/`energyKcal`/`carbohydrateG`/`fatG`/`mealKind`/`durationMin`/`description` 已声明（`tools.js:1529-1550`）。
-- **消费**：统一经 `lib/intake.ts:265-317`（`readIntakePayload`/`parseIntake`）+ `readKnownLactoseG`（`lib/intake.ts:255-261`，读 `recordedNutrition.fields.lactoseG`）。消费者：`esophagus.ts:149`、`saliva.ts:113`、`ghrelin.ts:111-118`、`motility-core.ts:505-509`（胃排空/乳糖/脂肪链）。
+- **消费**：统一经 `lib/intake.js:214-266`（`readIntakePayload`/`parseIntake`）+ `readKnownLactoseG`（`lib/intake.js:204-210`，读 `recordedNutrition.fields.lactoseG`）。消费者：`esophagus.ts:149`、`saliva.ts:113`、`ghrelin.ts:111-118`、`motility-core.ts:505-509`（胃排空/乳糖/脂肪链）。
 - **缺口**：
-  1. `fatGSource`（`action-translator.js:829-831` 内部注入 `'estimate'`）与 `recordedNutrition` 结构化对象会被校验（`lib/intake.ts:274-277`）并被乳糖链消费，但两者都是**可接受的输入**（直接 POST /actions 可携带），schema 与主文档 353 行摄入契约均未写。`recordedNutrition` 仅作为"目录输出附带品"出现在主文档 749 行与 `docs/2026-12-08-intake-presets-and-replay.md`。→ 补文档。
+  1. `fatGSource`（`action-translator.js:829-831` 内部注入 `'estimate'`）与 `recordedNutrition` 结构化对象会被校验（`lib/intake.js:223-226`）并被乳糖链消费，但两者都是**可接受的输入**（直接 POST /actions 可携带），schema 与主文档 353 行摄入契约均未写。`recordedNutrition` 仅作为"目录输出附带品"出现在主文档 749 行与 `docs/2026-12-08-intake-presets-and-replay.md`。→ 补文档。
   2. host 层消费字段 `presetId`/`mealId`/`foodId`/`drinkId`/`portionScale`/`foodScale`/`drinkScale`（`tools.js:1620-1626`）**不在 schema properties**，靠 `additionalProperties` 透传，且入队前被 `stripTranslatorInputFields`（`action-translator.js:264-275`）剥除不进存档。文档 749 行 prose 提及 presetId/portionScale/drinkId，但 `mealId`/`foodId`/`foodScale`/`drinkScale` 四个别名/修饰符连 prose 都没有。→ 补 schema 或至少在 body_act 字段描述中指路 `body_intake`。
   3. `mealKind` 对 `drink`：schema 不区分类型地声明，`readIntakePayload:286` 对 drink 强制 `'liquid'` 忽略输入值——schema 声明但 drink 下为死字段（语义层面，影响小）。→ 暂缓。
 - **一致面**：`volumeMl`/`energyKcal`/`carbohydrateG`/`fatG`/`durationMin`/`mealKind`(eat) 校验、消费与主文档 353/361 行三方一致。
@@ -178,7 +178,7 @@ C. 进存档被器官消费但 schema 未声明（按动作）：
 | 5 | `gateway/simulation.js:83` 全量原始动作注入 | ✅ 准确（83 行 `actions: batch.actionIds.map(...)` 取原始载荷） |
 | 6 | `lib/bed-ac.js:436-585` ENVIRONMENT_OP_SPECS | ✅ 准确（436 行起 ENVIRONMENT_OP_SPECS、随后 WARDROBE_OP_SPECS） |
 | 7 | `action-translator.js:26-32` ZERO_PAYLOAD 清单含 wake_up | ✅ 准确 |
-| 8 | `lib/intake.ts:286` drink 强制 'liquid' | ✅ 准确（286 行 `const mealKind = isDrink ? 'liquid' : action.mealKind`） |
+| 8 | `lib/intake.js:235` drink 强制 'liquid' | ✅ 准确（235 行 `const mealKind = isDrink ? 'liquid' : action.mealKind`） |
 | 9 | `milk.ts:228-236` durationMin clamp / bilateral===false | ✅ 准确（见 A.3 路径说明） |
 | 10 | `gateway/actions.js:274-307` 错误矩阵 | ✅ 准确（403 unavailable 274-284、403 disabled 285-291、422 292-301、inject_fluid 400 302-307） |
 | 11 | 主文档 749 行 capabilities 表述 | ✅ 准确（`body_act` 段含"枚举以 `gateway.getCapabilities()` 为准"与 fallback 说明） |

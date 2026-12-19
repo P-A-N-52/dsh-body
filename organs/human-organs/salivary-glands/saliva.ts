@@ -33,7 +33,7 @@
  * `duodenum.salivaryAmylaseGain = 0.05` 属于 `duodenum` 消费者：`duodenum` 现自行从其参数
  * 文件读取该值，`consumerParameters` 数组中的同名条目仅为对照记录，本脚本不读取。
  */
-import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
+import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'salivaryGlands';

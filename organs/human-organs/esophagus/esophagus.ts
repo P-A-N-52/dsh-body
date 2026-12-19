@@ -20,7 +20,7 @@
  *   chokingMm = clamp(chokeGain × max(0, bolusVolumeMl / referenceBolusMl − 1), 0, 100)
  *
  * 工程假设（design）：
- * - “合法 eat/drink”使用 `lib/intake.ts` 的共用输入契约：type 为 eat/drink、volumeMl
+ * - “合法 eat/drink”使用 `lib/intake.js` 的共用输入契约：type 为 eat/drink、volumeMl
  *   为有限正数；durationMin / carbohydrateG 若提供必须有限且非负；drink 的 energyKcal 可缺省、
  *   提供时必须有限非负；eat 的 energyKcal 必须有限非负且 mealKind 为 liquid/solid/mixed。
  *   非法动作或因极小 `dt` 无法有限分片的动作整条忽略，不报错。`durationMin > 0` 时与胃按相同
@@ -41,7 +41,7 @@
  * 软读呛咳风险；`esophagus` 未加载时该路按 0，既有清单行为不变。本脚本不读
  * `interoception`，因此没有反馈环。
  */
-import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
+import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'esophagus';

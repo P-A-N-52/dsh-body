@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startGateway } from '../gateway.js';
-import { createRecordedNutrition, readKnownLactoseG } from '../lib/intake.ts';
+import { createRecordedNutrition, readKnownLactoseG } from '../lib/intake.js';
 import { checkpoint } from '../test-support/harness.mjs';
 import { createBodyTools } from '../tools.js';
 

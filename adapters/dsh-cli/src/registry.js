@@ -2,9 +2,11 @@
  * dsh-cli 实例注册表：CLI 私有目录下 instances.json 的读取与登记（DSH 宿主侧适配层）。
  *
  * createRegistry(configDir) → { listInstances(), addInstance(entry), removeInstance(id) }：
- * - 注册表模型 instances[] = { id, statePath, hostCwd?, pathMappings? }；id 唯一，
+ * - 注册表模型 instances[] = { id, statePath, hostCwd?, pathMappings?, webUrl? }；id 唯一，
  *   statePath 必须是本机绝对路径，hostCwd/hostPrefix/localDir 必须是绝对路径，
  *   pathMappings 的 hostPrefix 规范化（resolve）后重复即拒绝（前缀匹配歧义）；
+ *   webUrl 可选，必须是 http(s) 基地址：拒绝 userinfo、query/hash 与空白/控制字符
+ *   （防止把 ?token=... 等凭据写进注册表），新登记按规范化地址落盘。
  *   不同 hostPrefix 共用同一 localDir 是合法形态（多宿主前缀映射进同一本机只读目录，
  *   下游按最长前缀定位无歧义），不拒绝。
  * - 登记文件的读取、校验、改动、序列化全部在 writeFileLocked 的 makeContent 锁内完成，
@@ -27,6 +29,7 @@ import {
 import { isAbsolute, join, resolve } from 'node:path';
 
 import { writeFileLocked } from '../../body-console/src/locked-write.js';
+import { normalizeWebUrl } from '../../body-console/src/updater-client.js';
 
 const VALID_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FILE_NAME = 'instances.json';
@@ -56,9 +59,20 @@ function validateAbsolute(value, field, label) {
   }
 }
 
+function validateWebUrl(value, field, label) {
+  if (typeof value !== 'string') {
+    throw invalidEntry(`实例 ${label} 的 ${field} 必须是 http(s) 基地址字符串`);
+  }
+  const normalized = normalizeWebUrl(value, { label: `实例 ${label} 的 ${field}` });
+  if (!normalized.ok) {
+    throw invalidEntry(normalized.error);
+  }
+  return normalized.url;
+}
+
 // 读取侧校验：结构与绝对路径约束与新登记一致，未知键原样保留（不规范化、不重排）。
-// out 可选：传入对象时把校验中规范化好的 pathMappings 带出（无映射不带出），
-// 供新登记复用同一次 validateMappings 结果，全文件单点执行。
+// out 可选：传入对象时把校验中规范化好的 pathMappings / webUrl 带出，
+// 供新登记复用同一次校验结果，全文件单点执行。
 function validateStoredEntry(entry, index, out) {
   const label = isRecord(entry) && typeof entry.id === 'string' ? entry.id : `#${index}`;
   if (!isRecord(entry)) {
@@ -72,6 +86,10 @@ function validateStoredEntry(entry, index, out) {
   if (entry.pathMappings !== undefined && entry.pathMappings !== null) {
     const mappings = validateMappings(entry.pathMappings, label);
     if (out) out.mappings = mappings;
+  }
+  if (entry.webUrl !== undefined && entry.webUrl !== null) {
+    const normalized = validateWebUrl(entry.webUrl, 'webUrl', label);
+    if (out) out.webUrl = normalized;
   }
 }
 
@@ -106,6 +124,9 @@ function normalizeNewEntry(entry) {
   }
   if (validated.mappings !== undefined && validated.mappings.length > 0) {
     normalized.pathMappings = validated.mappings;
+  }
+  if (validated.webUrl !== undefined) {
+    normalized.webUrl = validated.webUrl;
   }
   return normalized;
 }

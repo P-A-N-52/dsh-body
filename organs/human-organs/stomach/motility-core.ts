@@ -90,7 +90,7 @@
  * （1500 mL），都不是生理容量上限：因子只缩小排空比例，不截断、不拒绝摄入，胃体积仍可超过
  * 参考量（溢出拒绝不建模）。轮初体积缺失按 0；形状（线性饱和）与两个阈值都是工程假设。
  */
-import { parseIntake, readKnownLactoseG, type IntakeAction } from '../../../lib/intake.ts';
+import { parseIntake, readKnownLactoseG, type IntakeAction } from '../../../lib/intake.js';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export { parseIntake };

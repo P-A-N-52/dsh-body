@@ -105,16 +105,60 @@ test('same-origin JSON with charset is accepted', async (t) => {
   assert.equal(app.state().pendingActionIds.length, 1);
 });
 
-test('malformed action encodings return 400 and unknown ids return 404', async (t) => {
+test('malformed action encodings and empty ids return 400 and unknown ids return 404', async (t) => {
   const app = await launch(t, {
     modules: { 'counter.mjs': counterSource() },
   });
 
-  const malformed = await rawRequest(app.base, { path: '/actions/%E0%A4%A' });
-  assert.equal(malformed.status, 400);
+  for (const path of ['/actions/%E0%A4%A', '/actions/%ZZ', '/actions/', '/actions/?limit=10']) {
+    const response = await rawRequest(app.base, { path });
+    assert.equal(response.status, 400, path);
+  }
 
   const missing = await rawRequest(app.base, { path: '/actions/missing' });
   assert.equal(missing.status, 404);
+});
+
+test('POST /actions rejects non-object JSON at the HTTP boundary without enqueueing', async (t) => {
+  const app = await launch(t, {
+    modules: { 'counter.mjs': counterSource() },
+  });
+
+  for (const body of ['null', '[]', '"text"', '123', 'true']) {
+    const response = await rawRequest(app.base, {
+      method: 'POST',
+      path: '/actions',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+    assert.equal(response.status, 400, body);
+    assert.deepEqual(JSON.parse(response.body), { error: 'Expected a JSON object' });
+  }
+  assert.equal(app.state().pendingActionIds.length, 0);
+  assert.equal(Object.keys(app.state().actions).length, 0);
+
+  const queued = await rawRequest(app.base, {
+    method: 'POST',
+    path: '/actions',
+    headers: { 'content-type': 'application/json' },
+    body: '{"id":"a1","type":"eat"}',
+  });
+  assert.equal(queued.status, 202);
+  const receipt = await rawRequest(app.base, { path: '/actions/a1' });
+  assert.equal(receipt.status, 200);
+});
+
+test('the action layer still rejects non-object payloads from non-HTTP callers', async (t) => {
+  const app = await launch(t, {
+    modules: { 'counter.mjs': counterSource() },
+  });
+
+  for (const payload of [null, [], 'text', 123, true]) {
+    const result = app.gateway.submitAction(payload);
+    assert.equal(result.statusCode, 400);
+    assert.deepEqual(result.body, { error: 'Expected a JSON object' });
+  }
+  assert.equal(app.state().pendingActionIds.length, 0);
 });
 
 test('ACK for an unknown notification is still a successful idempotent call', async (t) => {

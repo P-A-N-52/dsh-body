@@ -26,7 +26,7 @@ import {
   readIntakeRecord,
   readKnownLactoseG,
   validateRecordedNutrition,
-} from '../lib/intake.ts';
+} from '../lib/intake.js';
 import { checkpoint } from '../test-support/harness.mjs';
 import { createBodyTools } from '../tools.js';
 
@@ -62,7 +62,7 @@ async function startRealBody(t, { wallTimeMs = Date.parse('2026-12-08T08:00:00+0
   return { gateway, statePath };
 }
 
-test('lib/intake.ts enforces known/estimated/unknown provenance and rejects unknown=0', () => {
+test('lib/intake.js enforces known/estimated/unknown provenance and rejects unknown=0', () => {
   const valid = createRecordedNutrition({
     source: 'catalog',
     catalogVersion: FOOD_CATALOG_VERSION,

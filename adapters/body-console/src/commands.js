@@ -6,12 +6,16 @@
  *   其余一切重复旗标、未知旗标、值缺失一律拒绝为用法错误；
  * - status/overview/notifications/actions 归一为 command 'page' + 内置页面 id
  *   （status 是 overview 别名）；裸 argv 归一为 'interactive'；
+ * - plugin 命令族（status/preflight/update/import-baseline）解析为 { command: 'plugin', action, ... }：
+ *   支持 --instance/--url/--token/--cookie/--version/--op-id 与 --allow-backfill/--import-baseline；
+ *   --url 仅收 http(s) 基地址（拒绝 userinfo/query/hash，凭据不落盘）；凭据旗标不进入任何输出；
  * - 解析失败返回 { error }，不重抛、不猜默认。
  *
- * runCommand(cmd, deps) —— 同步执行，返回 { exitCode, stdout, stderr, enterInteractive? }，
+ * runCommand(cmd, deps) —— R1 只读命令同步执行，返回 { exitCode, stdout, stderr, enterInteractive? }；
+ * plugin 命令返回 Promise<{ exitCode, stdout, stderr }>（在线 RPC，调用方需 await）。
  * 不写进程 stdout/stderr、不调 process.exit、不启动 Gateway 或脚本；唯一写入对象是
- * 注入 registry 的 add/remove（宿主实现，本层不感知落盘细节）。
- * deps = { registry, pageStore, isTTY: { stdin, stdout }, columns?, renderers? }：
+ * 注入 registry 的 add/remove（宿主实现，本层不感知落盘细节），plugin 命令零文件写入。
+ * deps = { registry, pageStore, isTTY: { stdin, stdout }, columns?, renderers?, env?, transport?, fetchImpl? }：
  * - registry：宿主注入的实例登记（listInstances() → 数组、addInstance/removeInstance 抛错式）；
  *   抛错携带 kind 'invalid-entry' 表示登记模型校验失败（非法 id、非绝对路径、非法映射），
  *   分流为用法/目标错误 2；其余写错误（锁/IO/文件层）属内部错误 1；
@@ -39,20 +43,28 @@ import { BUILTIN_PAGES, evaluatePage } from './projection.js';
 import { renderEvaluatedPage } from './page-render.js';
 import { createRendererRegistry } from './renderers.js';
 import { stripControlSequences, truncateToWidth } from './text-safe.js';
+import { normalizeWebUrl } from './updater-client.js';
+import { runPluginCommand } from './plugin-commands.js';
 import { BUILTIN_ORGAN_CATALOG } from '../../../ui/core/catalog.js';
 
 const USAGE = `用法：
   dsh body                                    进入交互式身体管理界面（需要终端）
-  dsh body add <id> --state <绝对存档根> [--host-cwd <绝对路径>] [--map <宿主前缀>=<本机目录>]
+  dsh body add <id> --state <绝对存档根> [--host-cwd <绝对路径>] [--map <宿主前缀>=<本机目录>] [--url <http(s)://host:port>]
   dsh body remove <id>                        移除登记（只动注册表）
   dsh body list instances [--json]            实例清单
   dsh body list bodies --instance <id> [--json]
   dsh body status|overview|notifications|actions --instance <id> --body <id> [--json]
   dsh body browse --instance <id> --body <id> [--json]   数据浏览器（无需配置）
-  dsh body page <id> --instance <id> --body <id> [--json]  自定义页（按文件名寻址）`;
+  dsh body page <id> --instance <id> --body <id> [--json]  自定义页（按文件名寻址）
+  dsh body plugin status [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+  dsh body plugin preflight --version <bundleId> [--allow-backfill] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+  dsh body plugin update --version <bundleId> [--allow-backfill] [--import-baseline] [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+  dsh body plugin import-baseline [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]`;
 
 const BUILTIN_ALIASES = { status: 'overview', overview: 'overview', notifications: 'notifications', actions: 'actions' };
-const VALUE_FLAGS = new Set(['instance', 'body', 'state', 'host-cwd', 'map']);
+const VALUE_FLAGS = new Set(['instance', 'body', 'state', 'host-cwd', 'map', 'url', 'token', 'cookie', 'version', 'op-id']);
+const BOOLEAN_FLAGS = new Set(['allow-backfill', 'import-baseline']);
+const PLUGIN_ACTIONS = new Set(['status', 'preflight', 'update', 'import-baseline']);
 
 const READ_KIND_TEXT = {
   missing: '缺失',
@@ -103,6 +115,11 @@ export function parseCommandArgv(argv) {
       if (name === 'json') {
         if (json) return parseError('旗标 --json 重复');
         json = true;
+        continue;
+      }
+      if (BOOLEAN_FLAGS.has(name)) {
+        if (Object.hasOwn(flags, name)) return parseError(`参数 --${name} 重复（只允许一次）`);
+        flags[name] = true;
         continue;
       }
       if (!VALUE_FLAGS.has(name)) {
@@ -179,7 +196,7 @@ export function parseCommandArgv(argv) {
     if (positionals.length !== 2) {
       return parseError('add 需要恰好一个实例 id 位置参数');
     }
-    const wrong = misuse(['state', 'host-cwd', 'map'], false);
+    const wrong = misuse(['state', 'host-cwd', 'map', 'url'], false);
     if (wrong) return parseError(wrong);
     if (flags.state === undefined) {
       return parseError('add 需要 --state <绝对根存档路径>');
@@ -193,6 +210,12 @@ export function parseCommandArgv(argv) {
     const addArgs = { id: positionals[1], statePath: flags.state };
     if (flags['host-cwd'] !== undefined) addArgs.hostCwd = flags['host-cwd'];
     if (mappings.length > 0) addArgs.pathMappings = mappings;
+    if (flags.url !== undefined) {
+      // webUrl 只收 http(s) 基地址：严禁 userinfo / query / hash，防止把 ?token=... 误存进注册表。
+      const normalized = normalizeWebUrl(flags.url, { label: '--url' });
+      if (!normalized.ok) return parseError(normalized.error);
+      addArgs.webUrl = normalized.url;
+    }
     return { command: 'add', json: false, addArgs };
   }
 
@@ -203,6 +226,65 @@ export function parseCommandArgv(argv) {
     const wrong = misuse([], false);
     if (wrong) return parseError(wrong);
     return { command: 'remove', json: false, instanceId: positionals[1] };
+  }
+
+  if (head === 'plugin') {
+    if (positionals.length !== 2) {
+      return parseError('plugin 需要恰好一个子命令 status / preflight / update / import-baseline');
+    }
+    const action = positionals[1];
+    if (!PLUGIN_ACTIONS.has(action)) {
+      return parseError(`未知 plugin 子命令 ${JSON.stringify(action)}；可用 status / preflight / update / import-baseline`);
+    }
+    const allowed = {
+      status: ['instance', 'url', 'token', 'cookie'],
+      preflight: ['version', 'allow-backfill', 'instance', 'url', 'token', 'cookie'],
+      update: ['version', 'allow-backfill', 'import-baseline', 'op-id', 'instance', 'url', 'token', 'cookie'],
+      'import-baseline': ['op-id', 'instance', 'url', 'token', 'cookie'],
+    }[action];
+    const wrong = misuse(allowed, true);
+    if (wrong) return parseError(wrong);
+    const cmd = { command: 'plugin', action, json };
+    if (flags.instance !== undefined) cmd.instanceId = flags.instance;
+    if ((action === 'preflight' || action === 'update') && flags.version === undefined) {
+      return parseError(`plugin ${action} 需要显式 --version <bundleId>`);
+    }
+    if (flags.version !== undefined) {
+      if (typeof flags.version !== 'string' || flags.version.trim() === '') {
+        return parseError('参数 --version 需要非空 bundleId');
+      }
+      if (/[\u0000-\u001f\u007f-\u009f]/u.test(flags.version)) {
+        return parseError('参数 --version 含非法控制字符');
+      }
+      cmd.version = flags.version;
+    }
+    if (flags.url !== undefined) {
+      const normalized = normalizeWebUrl(flags.url, { label: '--url' });
+      if (!normalized.ok) return parseError(normalized.error);
+      cmd.url = normalized.url;
+    }
+    for (const name of ['token', 'cookie']) {
+      if (flags[name] === undefined) continue;
+      if (typeof flags[name] !== 'string' || flags[name].trim() === '') {
+        return parseError(`参数 --${name} 需要非空值`);
+      }
+      if (/[\u0000-\u001f\u007f-\u009f]/u.test(flags[name])) {
+        return parseError(`参数 --${name} 含非法控制字符`);
+      }
+      cmd[name] = flags[name].trim();
+    }
+    if (flags['op-id'] !== undefined) {
+      if (typeof flags['op-id'] !== 'string' || flags['op-id'].trim() === '') {
+        return parseError('参数 --op-id 需要非空值');
+      }
+      if (/[\u0000-\u001f\u007f-\u009f]/u.test(flags['op-id'])) {
+        return parseError('参数 --op-id 含非法控制字符');
+      }
+      cmd.opId = flags['op-id'];
+    }
+    if (flags['allow-backfill'] === true) cmd.allowBackfill = true;
+    if (flags['import-baseline'] === true) cmd.importBaseline = true;
+    return cmd;
   }
 
   const bodyLevel = (pageId) => {
@@ -414,6 +496,7 @@ function runAdd(cmd, deps) {
   const entry = { id: args.id, statePath: args.statePath };
   if (args.hostCwd !== undefined) entry.hostCwd = args.hostCwd;
   if (args.pathMappings !== undefined) entry.pathMappings = args.pathMappings;
+  if (args.webUrl !== undefined) entry.webUrl = args.webUrl;
   try {
     deps.registry.addInstance(entry);
   } catch (error) {
@@ -650,8 +733,8 @@ function runBrowse(cmd, deps) {
 /**
  * 同步执行已解析命令。零进程副作用：输出全部经返回值交回宿主。
  * @param {object} cmd parseCommandArgv 的结果（含 error 时按用法错误落地）
- * @param {object} deps { registry, pageStore, isTTY, columns?, renderers? }
- * @returns {{ exitCode: number, stdout: string, stderr: string, enterInteractive?: boolean }}
+ * @param {object} deps { registry, pageStore, isTTY, columns?, renderers?, env?, transport?, fetchImpl? }
+ * @returns {{ exitCode: number, stdout: string, stderr: string, enterInteractive?: boolean } | Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
 export function runCommand(cmd, deps = {}) {
   if (typeof cmd !== 'object' || cmd === null) {
@@ -675,6 +758,9 @@ export function runCommand(cmd, deps = {}) {
       return runPage(cmd, deps);
     case 'browse':
       return runBrowse(cmd, deps);
+    case 'plugin':
+      // R1 命令全程同步返回；plugin 在线命令是异步执行器，调用方需 await / Promise.resolve。
+      return runPluginCommand(cmd, deps);
     default:
       return usageFailure(`未知命令 ${JSON.stringify(String(cmd.command))}`);
   }

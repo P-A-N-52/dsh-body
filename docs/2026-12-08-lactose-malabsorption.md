@@ -5,7 +5,7 @@
 ## 1. 当前实现
 
 ### 1.1 准入规则：仅明确已知乳糖入链
-- [lib/intake.ts](../lib/intake.ts) 新增 `readKnownLactoseG(action)`：
+- [lib/intake.js](../lib/intake.js) 新增 `readKnownLactoseG(action)`：
   - 仅当 `action.recordedNutrition.fields.lactoseG` 的 `status === 'known'` 且 `value >= 0` 时，才将该质量送入胃→小肠→结肠乳糖质量链。
   - `status === 'unknown'`（`value: null`）、`status === 'estimated'` 或未携带 `recordedNutrition` 的旧动作一律返回 `null`（不入链），不臆测乳糖含量，不触发虚假症状。
 

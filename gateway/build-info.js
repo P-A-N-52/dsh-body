@@ -1,7 +1,19 @@
 import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { isPlainObject as isRecord } from '../json-safe.js';
 
 const DEFAULT_PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
+
+function deployedRevisionUrl(packageJsonUrl) {
+  if (packageJsonUrl instanceof URL) {
+    return new URL('./.deployed-git-revision', packageJsonUrl);
+  }
+  if (typeof packageJsonUrl === 'string' && /^file:/i.test(packageJsonUrl)) {
+    return new URL('./.deployed-git-revision', packageJsonUrl);
+  }
+  return pathToFileURL(join(dirname(resolve(String(packageJsonUrl))), '.deployed-git-revision'));
+}
 
 let cachedBuildInfo = null;
 
@@ -36,9 +48,18 @@ export function readBuildInfo(packageJsonUrl = DEFAULT_PACKAGE_JSON_URL) {
   const packageVersion = readNonEmptyString(pkg?.version, 'package.json version');
   const buildInfo = { packageName, packageVersion };
   const staticCommit = pkg?.dshBodyBuild?.gitCommit;
-  if (typeof staticCommit === 'string' && staticCommit.trim()) {
-    buildInfo.gitCommit = staticCommit.trim();
+  let gitCommit = typeof staticCommit === 'string' && staticCommit.trim()
+    ? staticCommit.trim()
+    : null;
+  if (!gitCommit) {
+    try {
+      const deployedCommit = readFileSync(deployedRevisionUrl(packageJsonUrl), 'utf8').trim();
+      if (deployedCommit) gitCommit = deployedCommit;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
   }
+  if (gitCommit) buildInfo.gitCommit = gitCommit;
   return buildInfo;
 }
 

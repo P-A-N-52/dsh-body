@@ -48,7 +48,7 @@
  * Cummings 2001 与 Leone 2022 的含能餐证据外推的 design 假设，不能称为 validated，也不能推出
  * 饮料成分、能量剂量与抑制幅度的关系。
  *
- * 摄入合法性：本脚本与胃共用 `lib/intake.ts` 的 `parseIntake`，不再只看
+ * 摄入合法性：本脚本与胃共用 `lib/intake.js` 的 `parseIntake`，不再只看
  * `energyKcal > 0`。`volumeMl` 必须是有限正数；`eat` 还要求有限非负 `energyKcal` 与
  * `mealKind ∈ {liquid, solid, mixed}`；`drink.energyKcal` 缺省为 0，给出时必须是有限非负数；
  * 可选的 `durationMin` 与 `carbohydrateG` 给出时必须是有限非负数。胃会忽略的畸形动作同样不计入
@@ -58,7 +58,7 @@
  * 上游契约：`stomachSensory` / `duodenum` 未加载按 0；部位已加载但字段缺失、非有限或为负时抛错，
  * 本轮不写任何状态。读数来自轮初快照，滞后一轮。
  */
-import { parseIntake, type IntakeAction } from '../../../lib/intake.ts';
+import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 
 export const id = 'stomachGhrelin';

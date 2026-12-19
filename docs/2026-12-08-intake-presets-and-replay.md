@@ -19,7 +19,7 @@
   - 命中目录直接绕过 LLM（无 `ctx.llm` 也可成功）；显式 `presetId`/`items` 未命中返回 `404`，非法缩放/替换/类型冲突返回 `400`；自然语言未命中目录保留现有 `action-translator.js` LLM 路径，LLM 不可用或校验失败时仍显式报错、不编造数值。
 
 ### 1.2 营养来源标记（`known` / `estimated` / `unknown`）与记录/入模分离
-- 契约与校验：[lib/intake.ts](../lib/intake.ts)。
+- 契约与校验：[lib/intake.js](../lib/intake.js)。
 - 11 项记录字段（带固定单位）：`portionG`（`g`）、`foodVolumeMl`（`mL`）、`waterMl`（`mL`）、`energyKcal`（`kcal`）、`carbohydrateG`（`g`）、`proteinG`（`g`）、`fatG`（`g`）、`fiberG`（`g`）、`sodiumMg`（`mg`）、`lactoseG`（`g`）、`caffeineMg`（`mg`）。
 - 每项均记 `{ value, status, unit }`，严格区分 `known` / `estimated` / `unknown`：
   - `unknown` 强制 `value: null`，校验拒绝以 `0` 或任意数字冒充未知；份量缩放与多组分汇总时，任一 `unknown` 仍保持 `unknown`（`null`）。

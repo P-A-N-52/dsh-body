@@ -25,6 +25,7 @@ const defaultMaxNotifications = 200;
 const defaultMaxStateHistory = 500;
 const defaultMaxNotificationHistory = 500;
 const defaultManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
+const defaultWriteFreezeReason = 'Body Gateway writes are frozen for plugin update';
 
 function normalizeHostMeta(rawHost) {
   if (rawHost === null || rawHost === undefined) return null;
@@ -208,6 +209,8 @@ export function startBodyRuntime({
   maxNotificationHistory = defaultMaxNotificationHistory,
   requireBinding = false,
   demandDecisions = false,
+  initialWriteFrozen = false,
+  initialWriteFreezeReason = null,
   defaultNsfw = false,
   defaultNsfwSexual,
   defaultNsfwLactation,
@@ -223,6 +226,11 @@ export function startBodyRuntime({
   const normalizedHost = normalizeHostMeta(host);
   if (typeof requireBinding !== 'boolean') throw new TypeError('requireBinding must be a boolean');
   if (typeof demandDecisions !== 'boolean') throw new TypeError('demandDecisions must be a boolean');
+  if (typeof initialWriteFrozen !== 'boolean') throw new TypeError('initialWriteFrozen must be a boolean');
+  if (initialWriteFreezeReason !== null && initialWriteFreezeReason !== undefined
+    && typeof initialWriteFreezeReason !== 'string') {
+    throw new TypeError('initialWriteFreezeReason must be a string or null');
+  }
   if (typeof defaultNsfw !== 'boolean') throw new TypeError('defaultNsfw must be a boolean');
   if (defaultNsfwSexual !== undefined && typeof defaultNsfwSexual !== 'boolean') {
     throw new TypeError('defaultNsfwSexual must be a boolean');
@@ -268,7 +276,17 @@ export function startBodyRuntime({
   } catch (error) {
     ownerError = error;
   }
-  const destination = owner?.canonicalPath ?? canonicalStatePath(statePath);
+  let destination;
+  if (owner) {
+    destination = owner.canonicalPath;
+  } else {
+    try {
+      destination = canonicalStatePath(statePath);
+    } catch (error) {
+      ownerError ??= error;
+      destination = resolve(statePath);
+    }
+  }
   const logStore = createBodyLogStore({
     statePath: destination,
     now,
@@ -337,6 +355,11 @@ export function startBodyRuntime({
     throw error;
   }
   let stopping = false;
+  let writeFrozen = Boolean(initialWriteFrozen);
+  let writeFreezeReason = writeFrozen
+    ? (initialWriteFreezeReason || defaultWriteFreezeReason)
+    : null;
+  let booted = false;
   let shutdown;
   let matchSexualCue;
   const currentBuildInfo = getBuildInfo();
@@ -407,15 +430,39 @@ export function startBodyRuntime({
     isStopping: () => stopping,
     requireBinding,
     demandDecisions,
+    initialWriteFrozen,
+    initialWriteFreezeReason,
+    isWriteFrozen: () => writeFrozen,
     getNsfw: activeNsfw,
     getNsfwSexual: activeNsfwSexual,
     getNsfwLactation: activeNsfwLactation,
     onBatchCommitted: publishSettled,
   });
 
+  function writeFrozenResponse() {
+    const message = writeFreezeReason || defaultWriteFreezeReason;
+    return {
+      statusCode: 503,
+      code: 'DSH_WRITE_FROZEN',
+      body: { error: message, code: 'DSH_WRITE_FROZEN' },
+    };
+  }
+
+  function createWriteFrozenError() {
+    const error = new Error(writeFreezeReason || defaultWriteFreezeReason);
+    error.code = 'DSH_WRITE_FROZEN';
+    error.statusCode = 503;
+    return error;
+  }
+
+  function requireWritable() {
+    if (writeFrozen) throw createWriteFrozenError();
+  }
+
   async function bindSession(sessionId) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
     if (typeof sessionId !== 'string' || !sessionId.trim()) {
       throw new TypeError('sessionId must be a nonempty string');
     }
@@ -436,6 +483,7 @@ export function startBodyRuntime({
   async function unbindSession(expectedSessionId = null) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
     const updated = await simulation.unbind(expectedSessionId);
     return {
       ok: true,
@@ -492,12 +540,14 @@ export function startBodyRuntime({
 
   function enqueue(payload) {
     if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
+    if (writeFrozen) return writeFrozenResponse();
     return actions.enqueue(payload, { fatal: simulation.isFatal() });
   }
 
   function ackNotification(id, meta = {}) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
     const existing = store.current.notifications.find((notification) => notification.id === id) ?? null;
     const result = store.ackNotification(id);
     if (result.acked || existing) {
@@ -519,6 +569,7 @@ export function startBodyRuntime({
   } = {}) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
     return logStore.recordNotificationInserted({
       messageId,
       notificationId,
@@ -702,6 +753,7 @@ export function startBodyRuntime({
     }
     console.log(`Body startup ${JSON.stringify(initial.startup)}`);
     simulation.start();
+    booted = true;
     return info;
   }
 
@@ -754,11 +806,30 @@ export function startBodyRuntime({
   const runtime = {
     ready,
     stop,
-    tick: simulation.tick,
+    async tick() {
+      if (writeFrozen) throw createWriteFrozenError();
+      return simulation.tick();
+    },
     subscribe,
     getSessionView,
+    async setWriteFrozen(frozen, reason) {
+      if (frozen) {
+        writeFrozen = true;
+        writeFreezeReason = reason || defaultWriteFreezeReason;
+        const pendingHeartbeat = simulation.pauseAutoHeartbeat();
+        if (pendingHeartbeat) await pendingHeartbeat.catch(() => undefined);
+        return;
+      }
+      writeFrozen = false;
+      writeFreezeReason = null;
+      if (booted && !stopping && store.current?.active && !simulation.isDormant(store.current)) {
+        simulation.resumeAutoHeartbeat();
+      }
+    },
+    isWriteFrozen: () => writeFrozen,
+    getWriteFreezeReason: () => writeFreezeReason,
     takeDemandOpportunity(sessionId) {
-      if (stopping || !demandDecisions) return null;
+      if (stopping || writeFrozen || !demandDecisions) return null;
       const current = requireReady();
       const view = getSessionView(sessionId);
       if (!view.bound || !view.engaged || view.sleeping) return null;
@@ -767,9 +838,14 @@ export function startBodyRuntime({
       store.commit(decision.checkpoint);
       return decision.opportunity;
     },
+    recordDemandDecision(input) {
+      const sessionId = typeof input === 'string' ? input : input?.sessionId;
+      if (typeof sessionId !== 'string' || !sessionId) return null;
+      return runtime.takeDemandOpportunity(sessionId);
+    },
     recordSexualCue(input) {
       const current = requireReady();
-      if (stopping || !matchSexualCue || !activeNsfwSexual(current) || simulation.isFatal()) return false;
+      if (stopping || writeFrozen || !matchSexualCue || !activeNsfwSexual(current) || simulation.isFatal()) return false;
       const next = recordSexualCue(current, input, matchSexualCue);
       if (!next) return false;
       store.commit(next);
@@ -782,6 +858,7 @@ export function startBodyRuntime({
     submitTranslatedActions(payloads, requestDigest) {
       requireReady();
       if (stopping) return { statusCode: 503, body: { error: 'Body Gateway is stopping' } };
+      if (writeFrozen) return writeFrozenResponse();
       return actions.enqueueTranslation(payloads, requestDigest, { fatal: simulation.isFatal() });
     },
     getTranslatedAction(primaryId, requestDigest) {
@@ -813,6 +890,13 @@ export function startBodyRuntime({
       requireReady();
       return actions.capabilities();
     },
+    getActions() {
+      const current = requireReady();
+      return {
+        pendingActionIds: [...current.pendingActionIds],
+        activeBatchActionIds: [...(current.activeBatch?.actionIds ?? [])],
+      };
+    },
     getNsfwActionCategories() {
       return actions.getNsfwCategories();
     },
@@ -827,7 +911,11 @@ export function startBodyRuntime({
     unbindSession,
     getHealth(port = null) {
       requireReady();
-      return simulation.health(port);
+      return {
+        ...simulation.health(port),
+        buildInfo: { ...currentBuildInfo },
+        writeFrozen,
+      };
     },
     isDormant() {
       return simulation.isDormant(requireReady());
@@ -897,6 +985,9 @@ export function createBodyAdapter(runtime) {
     getRetiredParts: () => runtime.getRetiredParts(),
     getSessionView: (sessionId) => runtime.getSessionView(sessionId),
     takeDemandOpportunity: (sessionId) => runtime.takeDemandOpportunity(sessionId),
+    recordDemandDecision: (input) => runtime.recordDemandDecision(input),
+    isWriteFrozen: () => runtime.isWriteFrozen(),
+    getWriteFreezeReason: () => runtime.getWriteFreezeReason(),
     getReceipt: (id) => runtime.getReceipt(id),
     getAction: (id) => runtime.getAction(id),
     getSchema: () => runtime.getSchema(),

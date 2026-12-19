@@ -4,10 +4,13 @@ import { spawn } from 'node:child_process';
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { createManagedBodyRegistry } from '../gateway/body-admin.js';
+import { canonicalStatePath } from '../gateway/state-owner.js';
 import { checkpoint } from '../test-support/harness.mjs';
 import { counterSource } from '../test-support/models.mjs';
 
@@ -268,6 +272,58 @@ test('file and directory symlinks resolve to the same owner: aliased second star
   const aliased = startBody(t, { manifestPath, statePath: fileAlias });
   await assert.doesNotReject(aliased.ready);
   assert.equal(aliased.getStatePath(), statePath);
+  assert.equal(lstatSync(fileAlias).isSymbolicLink(), true);
+});
+
+test('canonicalStatePath resolves real symlinks and new paths but rejects dangling symlinks', () => {
+  const dir = mkdtempSync(join(fixtureRoot, 'dsh-owner-canonical-'));
+  const realDir = join(dir, 'real');
+  mkdirSync(realDir, { recursive: true });
+  const statePath = join(realDir, 'body-state.json');
+  writeFileSync(statePath, '{}');
+  const aliasPath = join(dir, 'alias-state.json');
+  symlinkSync(statePath, aliasPath);
+  assert.equal(canonicalStatePath(aliasPath), realpathSync.native(statePath));
+
+  const newPath = join(dir, 'missing', 'nested', 'body-state.json');
+  assert.equal(
+    canonicalStatePath(newPath),
+    join(realpathSync.native(dir), 'missing', 'nested', 'body-state.json'),
+  );
+
+  const danglingTarget = join(realDir, 'missing-state.json');
+  const danglingPath = join(dir, 'dangling-state.json');
+  symlinkSync(danglingTarget, danglingPath);
+  assert.throws(() => canonicalStatePath(danglingPath), { code: 'DSH_STATE_UNRESOLVABLE_PATH' });
+  assert.equal(lstatSync(danglingPath).isSymbolicLink(), true);
+  assert.equal(existsSync(danglingTarget), false);
+
+  const danglingDirAlias = join(dir, 'dangling-dir-alias');
+  symlinkSync(join(dir, 'missing-dir'), danglingDirAlias);
+  assert.throws(
+    () => canonicalStatePath(join(danglingDirAlias, 'body-state.json')),
+    { code: 'DSH_STATE_UNRESOLVABLE_PATH' },
+  );
+});
+
+test('a dangling state symlink is rejected without replacing it or creating its target', async (t) => {
+  const dir = mkdtempSync(join(fixtureRoot, 'dsh-owner-dangling-'));
+  const { manifestPath } = writeFixture(dir);
+  const stateDir = join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  const targetPath = join(stateDir, 'body-state.json');
+  const aliasPath = join(stateDir, 'alias-state.json');
+  symlinkSync(targetPath, aliasPath);
+
+  const gateway = startBody(t, { manifestPath, statePath: aliasPath });
+  await assert.rejects(gateway.ready, { code: 'DSH_STATE_UNRESOLVABLE_PATH' });
+  await gateway.stop();
+
+  assert.equal(lstatSync(aliasPath).isSymbolicLink(), true);
+  assert.equal(readlinkSync(aliasPath), targetPath);
+  assert.equal(existsSync(targetPath), false);
+  assert.equal(existsSync(`${aliasPath}.owner-lock`), false);
+  assert.equal(existsSync(`${targetPath}.owner-lock`), false);
 });
 
 test('a live child process holds the lock against in-process and cross-process acquirers, and SIGKILL frees it', async (t) => {

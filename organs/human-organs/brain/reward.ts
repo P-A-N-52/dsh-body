@@ -19,7 +19,7 @@ import {
   isCatalogItemId,
   listHighCalorieCravingCandidates,
 } from '../../../lib/food-catalog.js';
-import { readIntakePayload, readRecordedNutrition } from '../../../lib/intake.ts';
+import { readIntakePayload, readRecordedNutrition } from '../../../lib/intake.js';
 import {
   getNsfwLactationSetting,
   getNsfwSexualSetting,

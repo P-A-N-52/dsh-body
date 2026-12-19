@@ -1,5 +1,5 @@
 import { isPlainObject as isRecord } from '../json-safe.js';
-import { readIntakePayload } from '../lib/intake.ts';
+import { readIntakePayload } from '../lib/intake.js';
 import { heartbeatSeconds } from './config.js';
 
 // 提醒策略（policy）：复用主观口渴读数。下列阈值和时间只控制何时给 Agent

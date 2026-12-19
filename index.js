@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { startGateway } from './gateway.js';
+import { getBuildInfo } from './gateway/build-info.js';
 import { createManagedBodyRegistry, syncSpecConfigBeforeBoot } from './gateway/body-admin.js';
 import { createBodyViewService, createViewRpcDispatcher } from './gateway/view-service.js';
 import { createBodyHotReloader } from './gateway/watcher.js';
@@ -14,11 +16,268 @@ export const inject = ['tools', 'agents'];
 const defaultNotificationIntervalMs = 1000;
 const defaultBootTimeoutMs = 30_000;
 const defaultGatewayPort = 3210;
+const DEFAULT_WRITE_FREEZE_REASON = 'Body Gateway writes are frozen for plugin update';
 const PENDING_SHUTDOWNS_KEY = Symbol.for('dsh-body.pendingShutdowns');
+const UPDATE_GATE_KEY = Symbol.for('dsh-body.updateGate');
+const RUNTIME_PROBES_KEY = Symbol.for('dsh-body.runtimeProbes');
 const pendingShutdowns = globalThis[PENDING_SHUTDOWNS_KEY] ?? (globalThis[PENDING_SHUTDOWNS_KEY] = new Set());
 
 function normalizeStateKey(statePath) {
   return `state:${resolve(statePath)}`;
+}
+
+function canonicalStateKey(statePath) {
+  const absolute = resolve(statePath);
+  try {
+    const parent = dirname(absolute);
+    if (existsSync(parent)) {
+      return join(realpathSync(parent), basename(absolute));
+    }
+  } catch {
+    // Fall back to the lexical absolute path when the parent is unavailable.
+  }
+  return absolute;
+}
+
+function readProbeGatewayValue(gateway, method, fallback = null, args = []) {
+  try {
+    if (!gateway || typeof gateway[method] !== 'function') return fallback;
+    const value = gateway[method](...args);
+    return value ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function actionIdsFromQueuedRecords(records) {
+  if (!Array.isArray(records)) return null;
+  return records
+    .filter((entry) => entry && entry.status === 'queued' && typeof entry.id === 'string')
+    .map((entry) => entry.id);
+}
+
+function probePendingActionIds(actions, state) {
+  if (actions && typeof actions === 'object' && !Array.isArray(actions)
+    && Array.isArray(actions.pendingActionIds)) {
+    return [...actions.pendingActionIds];
+  }
+  const queuedFromActions = actionIdsFromQueuedRecords(actions);
+  if (queuedFromActions !== null) return queuedFromActions;
+  if (actions && typeof actions === 'object' && Array.isArray(actions.entries)) {
+    const queuedFromEntries = actionIdsFromQueuedRecords(actions.entries);
+    if (queuedFromEntries !== null) return queuedFromEntries;
+  }
+  if (state && typeof state === 'object' && Array.isArray(state.pendingActionIds)) {
+    return [...state.pendingActionIds];
+  }
+  return [];
+}
+
+function probeActiveBatchActionIds(actions, health, state) {
+  if (actions && typeof actions === 'object' && !Array.isArray(actions)) {
+    if (Array.isArray(actions.activeBatchActionIds)) return [...actions.activeBatchActionIds];
+    if (Array.isArray(actions.activeBatch?.actionIds)) return [...actions.activeBatch.actionIds];
+  }
+  if (Array.isArray(health?.batch?.actionIds)) return [...health.batch.actionIds];
+  if (Array.isArray(health?.activeBatch?.actionIds)) return [...health.activeBatch.actionIds];
+  if (Array.isArray(state?.activeBatch?.actionIds)) return [...state.activeBatch.actionIds];
+  return [];
+}
+
+function buildProbeBodyStatus(entry) {
+  const gateway = entry?.gateway ?? null;
+  const health = readProbeGatewayValue(gateway, 'getHealth', null);
+  const schema = readProbeGatewayValue(gateway, 'getSchema', null);
+  const state = readProbeGatewayValue(gateway, 'getState', null);
+  let actions = readProbeGatewayValue(gateway, 'getActions', null);
+  if (actions === null && gateway && typeof gateway.listActions === 'function') {
+    actions = readProbeGatewayValue(gateway, 'listActions', null, [{ limit: 1000 }]);
+  }
+  const moduleIds = Array.isArray(health?.moduleIds)
+    ? [...health.moduleIds]
+    : Array.isArray(schema?.modules)
+      ? schema.modules.map((module) => module?.id).filter((id) => typeof id === 'string')
+      : [];
+  const statePath = readProbeGatewayValue(gateway, 'getStatePath', null) ?? entry?.statePath ?? null;
+  const boundSessionId = health?.boundSessionId ?? readProbeGatewayValue(gateway, 'getBoundSessionId', null);
+  return {
+    id: entry?.id ?? null,
+    statePath,
+    active: health?.active ?? schema?.active ?? null,
+    ready: health !== null,
+    port: health?.port ?? gateway?.port ?? null,
+    checkpointVersion: health?.checkpointVersion ?? schema?.assembly?.checkpointVersion ?? null,
+    assemblyKind: health?.assemblyKind ?? schema?.assembly?.sourceKind ?? null,
+    moduleIds,
+    simulatedSeconds: health?.simulatedSeconds ?? state?.simulatedSeconds ?? null,
+    wallTimeMs: health?.wallTimeMs ?? state?.wallTimeMs ?? null,
+    boundSessionId: boundSessionId ?? null,
+    pendingActionIds: probePendingActionIds(actions, state),
+    activeBatchActionIds: probeActiveBatchActionIds(actions, health, state),
+    fatalFailure: health?.fatal ?? null,
+  };
+}
+
+function endpointFromDshBodyPath(pathname) {
+  const prefix = '/dsh-body/';
+  if (!pathname || !pathname.startsWith(prefix)) return undefined;
+  const endpoint = pathname.slice(prefix.length);
+  const segments = endpoint.split('/');
+  if (segments.some((segment) => (
+    segment === '' || segment === '.' || segment === '..' || !/^[A-Za-z0-9_$.-]+$/.test(segment)
+  ))) {
+    return undefined;
+  }
+  return endpoint;
+}
+
+function readDshBodyRequest(req) {
+  if (!req || typeof req !== 'object') return Promise.resolve('');
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === 'string') return Promise.resolve(req.body);
+    if (Buffer.isBuffer(req.body)) return Promise.resolve(req.body.toString('utf8'));
+    return Promise.resolve(String(req.body));
+  }
+  if (typeof req.on === 'function') {
+    return new Promise((resolveText, reject) => {
+      let text = '';
+      const onData = (chunk) => {
+        text += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      };
+      const onEnd = () => resolveText(text);
+      const onError = (error) => reject(error);
+      try {
+        if (typeof req.setEncoding === 'function') req.setEncoding('utf8');
+        req.on('data', onData);
+        req.once('end', onEnd);
+        req.once('error', onError);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+  if (typeof req[Symbol.asyncIterator] === 'function') {
+    return (async () => {
+      let text = '';
+      for await (const chunk of req) {
+        text += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      }
+      return text;
+    })();
+  }
+  return Promise.resolve('');
+}
+
+function writeDshBodyResponse(res, status, body, headers = null) {
+  if (!res) return;
+  if (headers) res.writeHead(status, headers);
+  else res.writeHead(status);
+  res.end(body);
+}
+
+function writeDshBodyJson(res, status, value) {
+  writeDshBodyResponse(res, status, JSON.stringify(value), { 'content-type': 'application/json' });
+}
+
+function createDshBodyWebHandler({ connection, dispatchViewRpc }) {
+  return async function handleDshBodyRequest(req, res) {
+    const admission = connection.admit(req);
+    if (admission && typeof admission === 'object' && 'rejection' in admission) {
+      const rejection = admission.rejection;
+      writeDshBodyResponse(res, rejection, rejection === 401 ? 'unauthorized' : 'forbidden');
+      return;
+    }
+    const peer = admission?.peer;
+    const requestUrl = new URL(req.url ?? '/', 'http://dsh.internal');
+    const endpoint = endpointFromDshBodyPath(requestUrl.pathname);
+    if (req.method !== 'POST' || endpoint === undefined) {
+      writeDshBodyResponse(res, 404, 'not found');
+      return;
+    }
+    const rawContentType = req.headers?.['content-type'];
+    const contentType = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType;
+    const mediaType = String(contentType ?? '').split(';', 1)[0].trim().toLowerCase();
+    if (mediaType !== 'application/json') {
+      writeDshBodyResponse(res, 415, 'content type must be application/json');
+      return;
+    }
+    let text;
+    try {
+      text = await readDshBodyRequest(req);
+    } catch {
+      writeDshBodyResponse(res, 400, 'body is not JSON');
+      return;
+    }
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      writeDshBodyResponse(res, 400, 'body is not JSON');
+      return;
+    }
+    const validEnvelope = body && typeof body === 'object' && !Array.isArray(body)
+      && body.type === 'client-request'
+      && typeof body.rpcId === 'string'
+      && typeof body.method === 'string';
+    if (!validEnvelope) {
+      const rpcId = body && typeof body === 'object' && typeof body.rpcId === 'string'
+        ? body.rpcId
+        : 'invalid-request';
+      writeDshBodyJson(res, 200, {
+        type: 'server-response',
+        rpcId,
+        result: {
+          ok: false,
+          error: {
+            code: 'gateway/bad-request',
+            message: 'invalid client-request message',
+            details: { issues: [] },
+          },
+        },
+      });
+      return;
+    }
+    if (body.method !== endpoint) {
+      writeDshBodyJson(res, 200, {
+        type: 'server-response',
+        rpcId: body.rpcId,
+        result: {
+          ok: false,
+          error: {
+            code: 'gateway/bad-request',
+            message: `method ${JSON.stringify(body.method)} does not match endpoint ${JSON.stringify(endpoint)}`,
+            details: { issues: [] },
+          },
+        },
+      });
+      return;
+    }
+    if (peer?.principal?.kind !== 'owner') {
+      writeDshBodyJson(res, 200, {
+        type: 'server-response',
+        rpcId: body.rpcId,
+        result: {
+          ok: false,
+          error: {
+            code: 'dsh-body/forbidden',
+            message: 'Owner principal is required',
+            details: {},
+          },
+        },
+      });
+      return;
+    }
+    try {
+      const result = await dispatchViewRpc(endpoint, body.payload);
+      writeDshBodyJson(res, 200, {
+        type: 'server-response',
+        rpcId: body.rpcId,
+        result,
+      });
+    } catch (error) {
+      writeDshBodyResponse(res, 500, `handler failure: ${String(error)}`);
+    }
+  };
 }
 
 function effectiveFixedPort(port) {
@@ -281,13 +540,50 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
   }
 
+  const resolvedRootStatePath = resolve(resolvedStatePath);
+  const generationId = randomUUID();
+  const bootedAtMs = Date.now();
+  const probeKey = canonicalStateKey(resolvedRootStatePath);
+  const configuredBodyIds = specs.map((spec) => spec.id);
+  const configuredStatePathById = new Map(specs.map((spec) => [spec.id, spec.statePath]));
+  const bootFailures = [];
+  const gate = globalThis[UPDATE_GATE_KEY];
+  const initialGateFrozen = gate?.frozen === true;
+  const initialGateFreezeReason = initialGateFrozen
+    ? (gate.reason || DEFAULT_WRITE_FREEZE_REASON)
+    : null;
+  let pluginWriteFrozen = initialGateFrozen;
+  let pluginWriteFreezeReason = initialGateFreezeReason;
+
   let disposed = false;
   let teardownPromise = null;
   let registry = null;
   let hotReloader = null;
   let activePumpRun = null;
   let pumpTimer = null;
+  let routeCleanup = null;
   const startedEntries = [];
+
+  function installRouteCleanup(unregister) {
+    let cleaned = false;
+    let cleanupResult;
+    const cleanup = () => {
+      if (cleaned) return cleanupResult;
+      cleaned = true;
+      if (routeCleanup === cleanup) routeCleanup = null;
+      try {
+        cleanupResult = typeof unregister === 'function' ? unregister() : undefined;
+      } catch {
+        cleanupResult = undefined;
+      }
+      if (cleanupResult && typeof cleanupResult.then === 'function') {
+        cleanupResult = Promise.resolve(cleanupResult).catch(() => undefined);
+      }
+      return cleanupResult;
+    };
+    routeCleanup = cleanup;
+    return cleanup;
+  }
 
   function teardown() {
     disposed = true;
@@ -295,6 +591,12 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     if (pumpTimer) {
       clearInterval(pumpTimer);
       pumpTimer = null;
+    }
+    const routeCleanupResult = routeCleanup?.();
+    routeCleanup = null;
+    const probes = globalThis[RUNTIME_PROBES_KEY];
+    if (probes?.get?.(probeKey)?.generationId === generationId) {
+      probes.delete(probeKey);
     }
     const claimKeys = buildClaimKeys({
       rootStatePath: resolvedStatePath,
@@ -307,6 +609,9 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     let record;
     teardownPromise = (async () => {
       const tasks = [];
+      if (routeCleanupResult && typeof routeCleanupResult.then === 'function') {
+        tasks.push(routeCleanupResult);
+      }
       if (reloaderClosed) tasks.push(reloaderClosed);
       if (activePumpRun) tasks.push(activePumpRun.catch(() => undefined));
       if (registry) {
@@ -354,6 +659,8 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
           port: spec.port,
           requireBinding: true,
           demandDecisions,
+          initialWriteFrozen: pluginWriteFrozen,
+          initialWriteFreezeReason: pluginWriteFreezeReason,
           defaultNsfw: spec.nsfw,
           defaultNsfwSexual: spec.nsfwSexual,
           defaultNsfwLactation: spec.nsfwLactation,
@@ -369,8 +676,10 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
         }),
       });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      bootFailures.push({ id: spec.id, statePath: spec.statePath, message });
       startFailures.push({ id: spec.id, error });
-      console.warn('[dsh-body] 身体启动失败', spec.id, error instanceof Error ? error.message : String(error));
+      console.warn('[dsh-body] 身体启动失败', spec.id, message);
     }
   }
 
@@ -387,12 +696,14 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     if (result.ok) {
       readyEntries.push(result.entry);
     } else {
+      const message = result.error instanceof Error ? result.error.message : String(result.error);
+      bootFailures.push({
+        id: result.entry.id,
+        statePath: configuredStatePathById.get(result.entry.id) ?? null,
+        message,
+      });
       startFailures.push({ id: result.entry.id, error: result.error });
-      console.warn(
-        '[dsh-body] 身体就绪失败',
-        result.entry.id,
-        result.error instanceof Error ? result.error.message : String(result.error),
-      );
+      console.warn('[dsh-body] 身体就绪失败', result.entry.id, message);
     }
   }
   if (readyEntries.length === 0) {
@@ -446,6 +757,8 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     requireBinding: true,
     autoTick: true,
     demandDecisions,
+    initialWriteFrozen: pluginWriteFrozen,
+    initialWriteFreezeReason: pluginWriteFreezeReason,
     onFacadeChanged(_nextFacade, nextEntries) {
       syncPumps(nextEntries);
       hotReloader?.refresh?.();
@@ -502,11 +815,44 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       };
     },
   });
-  const dispatchViewRpc = createViewRpcDispatcher(viewService);
+  const rawDispatchViewRpc = createViewRpcDispatcher(viewService);
+  const writeRpcEndpoints = new Set([
+    'updateBodyConfig',
+    'updateBodyAssembly',
+    'createBody',
+    'updateSessionRoutes',
+    'reloadBody',
+  ]);
+  const dispatchViewRpc = async (endpoint, payload) => {
+    if (writeRpcEndpoints.has(endpoint) && (pluginWriteFrozen || registry.isWriteFrozen())) {
+      const reason = registry.isWriteFrozen()
+        ? registry.getWriteFreezeReason()
+        : pluginWriteFreezeReason;
+      return {
+        ok: false,
+        error: {
+          code: 'DSH_WRITE_FROZEN',
+          message: reason || DEFAULT_WRITE_FREEZE_REASON,
+          details: {},
+        },
+      };
+    }
+    return rawDispatchViewRpc(endpoint, payload);
+  };
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection', 'webServer'], (webCtx) => {
       if (disposed) return;
       const connection = tryGetService(webCtx, 'connection') ?? webCtx?.connection;
+      const webServer = tryGetService(webCtx, 'webServer') ?? webCtx?.webServer;
+      if (typeof webServer?.register === 'function' && typeof connection?.admit === 'function') {
+        const handler = createDshBodyWebHandler({ connection, dispatchViewRpc });
+        const unregister = webServer.register({ kind: 'prefix', path: '/dsh-body', handler });
+        const cleanup = installRouteCleanup(unregister);
+        if (typeof webCtx.effect === 'function') {
+          webCtx.effect(() => () => cleanup());
+        }
+        return;
+      }
       if (typeof connection?.rpc?.handle !== 'function') return;
       const unregister = connection.rpc.handle('/dsh-body', async (endpoint, payload, _signal, peer) => {
         if (peer?.principal?.kind !== 'owner') {
@@ -521,13 +867,9 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
         }
         return dispatchViewRpc(endpoint, payload);
       });
+      const cleanup = installRouteCleanup(unregister);
       if (typeof unregister === 'function' && typeof webCtx.effect === 'function') {
-        let rpcDisposed = false;
-        webCtx.effect(() => () => {
-          if (rpcDisposed) return undefined;
-          rpcDisposed = true;
-          return unregister();
-        });
+        webCtx.effect(() => () => cleanup());
       }
     });
   }
@@ -593,7 +935,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
 
   syncPumps(registry.getEntries());
   function runAllPumps() {
-    if (disposed) return Promise.resolve();
+    if (disposed || pluginWriteFrozen) return Promise.resolve();
     const runPromise = Promise.allSettled(
       pumps.map((pump) => pump.run().catch(reportDeliveryError)),
     ).finally(() => {
@@ -788,12 +1130,81 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   }
 
   if (watchOptions.enabled) {
+    const watcherRegistry = {
+      getWatchTargets: () => registry.getWatchTargets?.(),
+      getLastInternalBodiesJsonWrite: () => registry.getLastInternalBodiesJsonWrite?.(),
+      reloadBody: (payload) => {
+        if (disposed || pluginWriteFrozen) return Promise.resolve(null);
+        return registry.reloadBody(payload);
+      },
+    };
     hotReloader = createBodyHotReloader({
-      registry,
+      registry: watcherRegistry,
       debounceMs: watchOptions.debounceMs,
       refreshParameters: watchOptions.refreshParameters,
     });
   }
+
+  async function freezePluginWrites(reason) {
+    const effectiveReason = reason || DEFAULT_WRITE_FREEZE_REASON;
+    pluginWriteFrozen = true;
+    pluginWriteFreezeReason = effectiveReason;
+    const pendingPump = activePumpRun;
+    if (pendingPump) await pendingPump.catch(() => undefined);
+    await registry.freezeWrites(effectiveReason);
+  }
+
+  async function unfreezePluginWrites() {
+    await registry.unfreezeWrites();
+    pluginWriteFrozen = false;
+    pluginWriteFreezeReason = null;
+    if (!disposed) runAllPumps().catch(reportDeliveryError);
+  }
+
+  async function preparePluginForSwap() {
+    await freezePluginWrites('Stopping dsh-body for plugin swap');
+    const reloader = hotReloader;
+    hotReloader = null;
+    if (reloader) await reloader.close?.();
+    const routeCleanupResult = routeCleanup?.();
+    routeCleanup = null;
+    if (routeCleanupResult && typeof routeCleanupResult.then === 'function') {
+      await routeCleanupResult.catch(() => undefined);
+    }
+    if (pumpTimer) {
+      clearInterval(pumpTimer);
+      pumpTimer = null;
+    }
+    const pendingPump = activePumpRun;
+    if (pendingPump) await pendingPump.catch(() => undefined);
+    await registry.stop();
+  }
+
+  const probe = {
+    generationId,
+    moduleUrl: import.meta.url,
+    pid: process.pid,
+    bootedAtMs,
+    rootStatePath: resolvedRootStatePath,
+    bodiesJsonPath: resolve(dirname(resolvedRootStatePath), 'bodies.json'),
+    buildInfo: getBuildInfo(),
+    isWriteFrozen: () => registry.isWriteFrozen(),
+    freezeWrites: (reason) => freezePluginWrites(reason),
+    unfreezeWrites: () => unfreezePluginWrites(),
+    prepareForPluginSwap: () => preparePluginForSwap(),
+    getStatus: () => ({
+      generationId,
+      bootedAtMs,
+      writeFrozen: registry.isWriteFrozen(),
+      writeFreezeReason: registry.getWriteFreezeReason(),
+      buildInfo: getBuildInfo(),
+      configuredBodyIds: [...configuredBodyIds],
+      bootFailures: bootFailures.map((failure) => ({ ...failure })),
+      bodies: (registry.getEntries?.() ?? []).map((entry) => buildProbeBodyStatus(entry)),
+    }),
+  };
+  const runtimeProbes = globalThis[RUNTIME_PROBES_KEY] ?? (globalThis[RUNTIME_PROBES_KEY] = new Map());
+  runtimeProbes.set(probeKey, probe);
 
   // 在逆序 dispose 时最先同步触发 teardown（幂等），确保非 await 卸载后立刻进入 pendingShutdowns 串行队列。
   if (typeof ctx.effect === 'function') {

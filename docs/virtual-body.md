@@ -190,7 +190,7 @@ Gateway 启动时读取 `body-modules.json`，以清单所在目录为基准解�
 }
 ```
 
-清单中的 `.ts` 模块由 Node 直接做类型擦除，只能使用可擦除语法：`enum`、含运行时值的 `namespace`、参数属性和装饰器不可用；相对导入必须带扩展名；`node_modules` 下的 `.ts` 不会被加载，发布到 npm 时应预编译为 `.js`。
+清单中的 `.ts` 模块在 Worker 中做类型擦除（含 `node_modules` 下的器官脚本），只能使用可擦除语法：`enum`、含运行时值的 `namespace`、参数属性和装饰器不可用；相对导入必须带扩展名；宿主共享库 `lib/intake.js`、`lib/extensible-sensation.js` 为 `.js`。
 
 Gateway 用 `initialState` 补齐新部位，并递归补齐已有部位缺失的嵌套对象键；数组整体替换。有存档时继承身体现值、仿真时间、待处理动作和动作记录。`catchUpMinutes` 只限制启动时最多补算多少分钟，随附清单和代码的默认值均为 720 分钟。[当前清单](../body-modules.json) · [恢复实现](../gateway/simulation.js)
 

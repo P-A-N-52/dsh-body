@@ -44,12 +44,19 @@ export function createBodySimulation({
   isStopping,
   requireBinding = false,
   demandDecisions = false,
+  initialWriteFrozen = false,
+  initialWriteFreezeReason = null,
+  isWriteFrozen = null,
   getNsfw = (checkpoint) => Boolean(checkpoint?.nsfw),
   getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
   getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
   onBatchCommitted = null,
 }) {
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
+  const writeFrozenNow = () => (
+    typeof isWriteFrozen === 'function' ? Boolean(isWriteFrozen()) : Boolean(initialWriteFrozen)
+  );
+  void initialWriteFreezeReason;
   let heartbeatWork;
   let timer = null;
   let autoHeartbeat = false;
@@ -670,10 +677,11 @@ export function createBodySimulation({
   }
 
   function scheduleHeartbeat(delay) {
-    if (!autoHeartbeat || timer !== null || isStopping() || fatalFailure) return;
+    if (!autoHeartbeat || timer !== null || isStopping() || fatalFailure || writeFrozenNow()) return;
     const wait = delay ?? Math.max(0, store.current.wallTimeMs + heartbeatIntervalMs - now());
     timer = setTimeout(() => {
       timer = null;
+      if (writeFrozenNow()) return;
       if (heartbeatWork) {
         scheduleHeartbeat(heartbeatIntervalMs);
         return;
@@ -689,7 +697,18 @@ export function createBodySimulation({
     }, wait);
   }
 
+  function pauseAutoHeartbeat() {
+    autoHeartbeat = false;
+    clearTimeout(timer);
+    timer = null;
+    return heartbeatWork ?? null;
+  }
+
   function resumeAutoHeartbeat() {
+    if (writeFrozenNow()) {
+      pauseAutoHeartbeat();
+      return;
+    }
     if (!autoTick || !store.current.active || isDormant() || isStopping() || fatalFailure) {
       stop();
       return;
@@ -811,6 +830,8 @@ export function createBodySimulation({
     health,
     start,
     stop,
+    pauseAutoHeartbeat,
+    resumeAutoHeartbeat,
     tick,
     bind,
     unbind,

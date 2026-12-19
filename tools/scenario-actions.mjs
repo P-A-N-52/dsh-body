@@ -1,6 +1,6 @@
 import { isPlainObject as isRecord } from '../json-safe.js';
 import { resolveCatalogIntake } from '../lib/food-catalog.js';
-import { readIntakePayload } from '../lib/intake.ts';
+import { readIntakePayload } from '../lib/intake.js';
 
 const CATALOG_TRIGGER_KEYS = ['presetId', 'mealId', 'foodId', 'items', 'description'];
 const CATALOG_MODIFIER_KEYS = ['portionScale', 'foodScale', 'drinkScale', 'drinkId'];

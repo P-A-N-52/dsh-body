@@ -2,8 +2,10 @@
 
 DSH 原生的身体管理 CLI/TUI：在终端输入 `dsh body` 进入交互界面，选择实例 → 选择身体 →
 查看概览/通知/动作队列/自定义页面/数据浏览器，并在 TUI 内编辑自定义页面。
-读取面统一为**本机 JSON 存档快照**：不需要实例在线、不需要凭据/令牌、不联网，
-在线与离线走同一条只读路径。
+R1 读取面统一为**本机 JSON 存档快照**：不需要实例在线、不需要凭据/令牌、不联网，
+在线与离线走同一条只读路径。另提供显式调用的 R2 在线插件更新命令
+（`dsh body plugin status|preflight|update|import-baseline`），只向目标实例的
+`/dsh-body-updater` owner-only RPC 发起请求，只读使用实例登记的 `webUrl`，不写入身体存档与注册表。
 
 - 宿主：作为 DSH 插件装进独立的 `body` profile，不影响 web 与其他 profile 的使用。
 - 依赖：与同仓库的 `adapters/body-console/` 通用层配套（同一 checkout 内相对引用），
@@ -27,12 +29,16 @@ dsh plugin --profile body add <本仓库目录>/adapters/dsh-cli
 实例**手工显式登记**，不探测宿主、不自动登记、不猜测实例根：
 
 ```sh
-dsh body add <id> --state <根存档绝对路径> [--host-cwd <宿主绝对路径>] [--map <宿主前缀>=<本机只读目录>]
+dsh body add <id> --state <根存档绝对路径> [--host-cwd <宿主绝对路径>] [--map <宿主前缀>=<本机只读目录>] [--url <http(s)://host:port>]
 dsh body remove <id>        # 移除登记（只动注册表）
 dsh body list instances     # 实例清单（身体数、各存档状态）
 ```
 
 - `--state`：实例根存档（`body-state.json`）的**本机绝对路径**，必填。
+- `--url`（可选）：该实例 Web 控制面的 http(s) 基地址，登记为 `webUrl`，供
+  `dsh body plugin ...` 在未给 `--url`/`DSH_WEB_URL` 时连接使用。严格校验为
+  `http(s)://host[:port][/前缀]`：**拒绝 userinfo（`user@host`）、query 与 hash**，
+  防止把 `?token=...` 等凭据误写入 `instances.json`；该字段只存地址，不存任何凭据。
 - `--host-cwd`：实例的 `bodies.json` 里有身体使用**相对** `statePath` 时才需要——
   相对路径按宿主进程 cwd 解析，终端无从得知，必须登记时显式给出（宿主侧绝对路径）。
   未登记 `hostCwd` 而遇相对路径即报错，不猜测。
@@ -56,16 +62,63 @@ dsh body list bodies --instance <id> [--json]   身体清单（启停开关、�
 dsh body status|overview|notifications|actions --instance <id> --body <id> [--json]   内置只读页
 dsh body browse --instance <id> --body <id> [--json]     数据浏览器（逐层展开整份快照，无需配置）
 dsh body page <id> --instance <id> --body <id> [--json]  自定义页（按 pages/<id>.json 文件名寻址）
+dsh body plugin status [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+dsh body plugin preflight --version <bundleId> [--allow-backfill] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+dsh body plugin update --version <bundleId> [--allow-backfill] [--import-baseline] [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
+dsh body plugin import-baseline [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
 ```
 
 - `status` 是 `overview` 的别名；`--json` 与文本输出共用同一条求值管道，JSON 保真类型。
 - `list bodies` 只接 `--instance`；其余身体级命令 `--instance` 与 `--body` 必须同时显式
   指定，跨实例无静默回退。裸命令在非 TTY 环境不挂起：stderr 提示用法并以退出码 2 结束。
-- 退出码：`0` 成功；`1` 内部错误；`2` 用法/目标参数错误（含裸命令非 TTY、未知实例/身体/页面、
+- R1 只读命令退出码：`0` 成功；`1` 内部错误；`2` 用法/目标参数错误（含裸命令非 TTY、未知实例/身体/页面、
   重复登记）；`3` 读档失败（存档缺失/权限/损坏/版本过新）；`4` 配置错误（注册表或页面配置非法、
   登记与映射越界）；`130` Ctrl+C 干净退出或 TUI 内输入断开（EOF）取消退出。
 - 显示口径：只呈现存档事实（启停开关、存档文件修改时间、仿真进度、schema 版本、部位数），
   不推断在线/离线/版本/心跳。通知与动作队列只呈现落盘在册内容，不是完整历史。
+
+## 插件更新命令（`dsh body plugin`，R2 在线）
+
+显式调用 `/dsh-body-updater/<endpoint>` owner-only RPC；默认基于 `node:http`/`node:https`
+直连目标实例，不跟随 `/connect` 的 302 重定向。`--json` 可置于 `plugin` 前后任意位置。
+
+### 连接地址与鉴权
+
+- 连接地址优先级：显式 `--url` > 环境变量 `DSH_WEB_URL` > `--instance <id>` 登记的 `webUrl`；
+  全部缺失或参数非法按用法错误退出码 `2`；`instances.json` 损坏、重复 id 或登记 `webUrl` 非法按配置错误退出码 `4`。
+- 鉴权优先级：显式 `--cookie` > 环境变量 `DSH_OWNER_COOKIE` > 显式 `--token` >
+  环境变量 `DSH_LAUNCH_TOKEN`。使用 token 时请求
+  `GET <baseUrl>/connect?token=<encodeURIComponent(token)>&interactions=none`（不跟随重定向），
+  从 `set-cookie` 提取 `dsh-auth-*` cookie 名值对用于后续 RPC 的 `Cookie` 头；
+  既无 cookie 也无 token 为用法错误 `2`，`/connect` 返回 `401/403` 或无 `dsh-auth-*` cookie
+  为鉴权失败退出码 `1`。
+- **凭据不落盘**：`--token`/`DSH_LAUNCH_TOKEN` 与 `--cookie`/`DSH_OWNER_COOKIE` 只在当次命令
+  进程内存中用于换取/携带 owner cookie，不写入 `instances.json` 或任何文件，也不出现在输出和
+  错误消息中（token 经 `/connect` 查询串发送，传输错误消息会脱敏）。
+
+### 子命令与退出码
+
+- `plugin status`：展示**当前运行版本（已加载代码实证）**（`running.loaded`、`buildInfo` 含
+  `gitCommit`、`generationId`、`writeFrozen`、逐体 `active/ready/simulatedSeconds/pendingActions`、
+  `bootFailures`）、**磁盘安装版本（仅磁盘清单）**（`installed.buildInfo`、`form`：
+  `managed-directory`/`symlink`/`missing`、DLC 链接状态）、**最近一次重载结果**
+  （`outcome`/`opId`/`bundleId`/`fromBuildInfo`/`toBuildInfo`/`activeBuildInfo`/时间/补缺摘要/
+  阻断与回退原因）与 **可用暂存构件** `stagedBundles`；退出码 `0`。
+- `plugin preflight --version <bundleId>`（必填）[`--allow-backfill`]：调用 `preflight`
+  （payload `{ bundleId, allowBackfill }`），展示目标构件版本、逐体兼容性、可补缺缺键清单
+  （`id`/`defaultValue`/`status`/`fileRef`）、冻结键数变化（如 `403 -> 411`）、保留个体覆盖数，
+  以及 `missing-unset-parameter`/`pending-action-loses-handler` 等阻断项。
+  `report.ok === true` 退出码 `0`，否则 `1`。
+- `plugin update --version <bundleId>`（必填）[`--allow-backfill`] [`--import-baseline`]
+  [`--op-id <opId>`]：调用 `update`（payload `{ opId, bundleId, allowBackfill, importBaseline }`，
+  未给 `--op-id` 时生成 UUID 作为幂等键），展示事务 `outcome`（成功/预检拒绝/失败已自动回退）、
+  当前生效运行版本、补缺与逐体比对摘要及回退信息。仅 `outcome === 'succeeded'` 退出码 `0`；
+  `rejected`/`rolled-back`/`failed` 退出码 `1`，`--json` 仍输出完整结果 JSON。
+- `plugin import-baseline [--op-id <opId>]`：调用 `importBaseline`（payload `{ opId }`），
+  供存量符号链接部署显式一次性导入为受管目录；`outcome === 'succeeded'` 退出码 `0`，否则 `1`。
+- 传输/HTTP 非 200（如 `401`/`403`/`404`）、非法响应封装或 RPC `result.ok !== true` 为退出码 `1`，
+  stderr 给出错误码与原因；`--json` 同时把 `{ ok: false, error: { code, message, details? } }`
+  写到 stdout。`plugin` 命令一律不写任何本地文件（包括 `instances.json`）。
 
 ## TUI 键位
 
@@ -101,9 +154,15 @@ JSON Pointer 收藏进已有或新建页面。
 
 ```text
 ~/.config/dsh-body-cli/
-├── instances.json      实例注册表（手工登记或 add/remove/首次引导写入）
+├── instances.json      实例注册表（手工登记或 add/remove/首次引导写入；条目可含可选 webUrl）
 └── pages/<id>.json     自定义页面配置（TUI 编辑或手写）
 ```
 
 两处文件目录 `0700`、文件 `0600`；写入经锁互斥 + 临时文件原子替换。
 锁文件残留（`*.lock`）说明有进程写入中或异常退出遗留，排除后手工删除即可。
+
+## 验证
+
+- 本地单元测试：`npm test` 随根回归收集 `adapters/body-console/test/*.test.mjs` 与 `adapters/dsh-cli/test/*.test.mjs`。
+- 隔离容器端到端验收（手工显式入口，不入 `npm test`，无外网、不触碰现网容器）：`bash adapters/dsh-cli/verify/run-e2e.sh`，镜像、清单与实测登记见 [`verify/README.md`](./verify/README.md)。
+- R2 插件更新隔离容器验收：`bash adapters/dsh-updater/verify/run-e2e.sh`，说明见 [`../dsh-updater/README.md`](../dsh-updater/README.md)。

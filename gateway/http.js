@@ -4,6 +4,17 @@ import { isPlainObject as isRecord } from '../json-safe.js';
 
 export const host = '127.0.0.1';
 const maxBodyBytes = 64 * 1024;
+const defaultWriteFreezeReason = 'Body Gateway writes are frozen for plugin update';
+
+function isWriteFrozenRoute(pathname) {
+  return pathname === '/actions'
+    || pathname === '/bind'
+    || pathname === '/unbind'
+    || pathname === '/tick'
+    || pathname === '/notifications/ack'
+    || pathname === '/notifications/receipt'
+    || /^\/notifications\/[^/]+\/(?:ack|receipt)$/.test(pathname);
+}
 
 function reply(response, status, value, extraHeaders = {}) {
   if (response.headersSent || response.destroyed) return;
@@ -46,6 +57,10 @@ export function createBodyHttpServer({
   getNotificationHistory,
   bindSession,
   unbindSession,
+  isWriteFrozen = () => false,
+  getWriteFreezeReason = () => null,
+  getBuildInfo = () => null,
+  tick = null,
 }) {
   async function readJsonBody(request, { allowEmpty = false } = {}) {
     const type = String(request.headers['content-type'] ?? '');
@@ -122,6 +137,9 @@ export function createBodyHttpServer({
     } catch (error) {
       return reply(response, error.statusCode ?? 400, { error: error.message });
     }
+    if (!isRecord(payload)) {
+      return reply(response, 400, { error: 'Expected a JSON object' });
+    }
     const result = enqueue(payload);
     return reply(response, result.statusCode, result.body);
   }
@@ -143,7 +161,17 @@ export function createBodyHttpServer({
     if (Number.isSafeInteger(payload.insertedAtWallTimeMs) && payload.insertedAtWallTimeMs >= 0) {
       meta.insertedAtWallTimeMs = payload.insertedAtWallTimeMs;
     }
-    return reply(response, 200, ackNotification(payload.id, meta));
+    try {
+      return reply(response, 200, ackNotification(payload.id, meta));
+    } catch (error) {
+      if (error?.statusCode === 503 || error?.statusCode === 409) {
+        return reply(response, error.statusCode, {
+          error: error.message,
+          ...(typeof error.code === 'string' ? { code: error.code } : {}),
+        });
+      }
+      throw error;
+    }
   }
 
   async function handleReceiptPost(request, response) {
@@ -167,11 +195,21 @@ export function createBodyHttpServer({
     const insertedAtWallTimeMs = Number.isSafeInteger(payload.insertedAtWallTimeMs) && payload.insertedAtWallTimeMs >= 0
       ? payload.insertedAtWallTimeMs
       : null;
-    return reply(response, 200, confirmNotificationInserted({
-      messageId: hasMessageId ? payload.messageId : null,
-      notificationId: hasNotificationId ? payload.notificationId : null,
-      insertedAtWallTimeMs,
-    }));
+    try {
+      return reply(response, 200, confirmNotificationInserted({
+        messageId: hasMessageId ? payload.messageId : null,
+        notificationId: hasNotificationId ? payload.notificationId : null,
+        insertedAtWallTimeMs,
+      }));
+    } catch (error) {
+      if (error?.statusCode === 503 || error?.statusCode === 409) {
+        return reply(response, error.statusCode, {
+          error: error.message,
+          ...(typeof error.code === 'string' ? { code: error.code } : {}),
+        });
+      }
+      throw error;
+    }
   }
 
   function parseHistoryLimit(url) {
@@ -209,7 +247,11 @@ export function createBodyHttpServer({
       return reply(response, 200, result);
     } catch (error) {
       if (error?.statusCode === 409 || error?.statusCode === 503) {
-        return reply(response, error.statusCode, { ok: false, error: error.message });
+        return reply(response, error.statusCode, {
+          ok: false,
+          error: error.message,
+          ...(typeof error.code === 'string' ? { code: error.code } : {}),
+        });
       }
       throw error;
     }
@@ -235,8 +277,12 @@ export function createBodyHttpServer({
       const result = await unbindSession(payload.sessionId?.trim());
       return reply(response, 200, result);
     } catch (error) {
-      if (error?.statusCode === 409) {
-        return reply(response, 409, { ok: false, error: error.message });
+      if (error?.statusCode === 409 || error?.statusCode === 503) {
+        return reply(response, error.statusCode, {
+          ok: false,
+          error: error.message,
+          ...(typeof error.code === 'string' ? { code: error.code } : {}),
+        });
       }
       throw error;
     }
@@ -258,9 +304,24 @@ export function createBodyHttpServer({
     }
     const { pathname } = parsedUrl;
 
+    if (request.method === 'POST' && isWriteFrozen() && isWriteFrozenRoute(pathname)) {
+      request.resume();
+      return reply(response, 503, {
+        error: getWriteFreezeReason() || defaultWriteFreezeReason,
+        code: 'DSH_WRITE_FROZEN',
+      });
+    }
+
     if (pathname === '/health') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
-      return reply(response, 200, getHealth(server.address().port));
+      const health = getHealth(server.address().port);
+      const buildInfo = health?.buildInfo
+        ?? (typeof getBuildInfo === 'function' ? getBuildInfo() : null);
+      return reply(response, 200, {
+        ...(isRecord(health) ? health : {}),
+        buildInfo,
+        writeFrozen: Boolean(isWriteFrozen()),
+      });
     }
     if (pathname === '/bind') {
       if (request.method !== 'POST') return methodNotAllowed(response, 'POST');
@@ -337,6 +398,25 @@ export function createBodyHttpServer({
         return reply(response, error.statusCode ?? 400, { error: error.message });
       }
     }
+    if (pathname === '/tick') {
+      if (request.method !== 'POST') return methodNotAllowed(response, 'POST');
+      if (typeof tick !== 'function') {
+        return reply(response, 501, { error: 'Manual tick is not supported' });
+      }
+      request.resume();
+      try {
+        const result = await tick();
+        return reply(response, 200, result);
+      } catch (error) {
+        if (error?.statusCode) {
+          return reply(response, error.statusCode, {
+            error: error.message,
+            ...(typeof error.code === 'string' ? { code: error.code } : {}),
+          });
+        }
+        throw error;
+      }
+    }
     if (pathname === '/actions') {
       if (request.method === 'GET') {
         if (typeof listActions !== 'function') {
@@ -361,6 +441,7 @@ export function createBodyHttpServer({
       } catch {
         return reply(response, 400, { error: 'Invalid action id encoding' });
       }
+      if (!id) return reply(response, 400, { error: 'Expected a nonempty id' });
       const record = getReceipt(id);
       if (!record) return reply(response, 404, { error: 'Unknown action' });
       return reply(response, 200, record);

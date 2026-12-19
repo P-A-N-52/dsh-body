@@ -1,8 +1,8 @@
 # `dsh body` 终端身体管理 CLI 设计
 
-**状态：已批准设计；R1 已落地于 `adapters/body-console/` 与 `adapters/dsh-cli/`，R2/R3 尚未实现。** 文中区分 **「当前实现」**（原起草基线 HEAD `27b39d7`，已延续至当前 `main`）、**「容器实测」**（隔离容器 `runzhliu/deepseek-harness:0.2.1-rc.2-r1` 内实测，无外网、无正式数据）与 **「待验证」**（未在当前 HEAD 复跑或未隔离实测的项，不得承诺为现成能力）；**（用户要求）** 与 **（工程默认/建议）** 分开标注。
+**状态：已批准设计；R1 与 R2（bd `dsh-8b3`）均已实现，并在本机无外网隔离容器实测通过；R3 在线管理动作仍尚未实现。** R1 落地于 `adapters/body-console/` 与 `adapters/dsh-cli/`；R2 由可选宿主插件 `adapters/dsh-updater/` 与 `adapters/body-console/` / `adapters/dsh-cli/` 的 `dsh body plugin status|preflight|update|import-baseline` 落地，隔离容器 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1` 实测通过（E01~E11），未触碰现网正式容器。文中区分 **「当前实现」**（原起草基线 HEAD `27b39d7`，已延续至当前 `main`）、**「容器实测」**（隔离容器内实测，无外网、无正式数据；R1 基线用 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`，R2 用 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1`）与 **「待验证」**（未在当前 HEAD 复跑或未隔离实测的项，不得承诺为现成能力）；**（用户要求）** 与 **（工程默认/建议）** 分开标注。
 
-**本次修订**：R1 读面由「在线 RPC 查询」改为**在线离线统一只读本机 JSON 存档快照**（用户选定，理由见 §一）；旧版中 R1 依赖 owner 凭据、RPC 链路与插件运行状态的要求一并废止。R1 另经用户确认扩充：**默认交互式 TUI 内完成自定义页面的编辑与预览**（§四），保存产物与手写 `pages/<id>.json` 同一份 JSON、同一验证与渲染管线。R2 插件更新、R3 管理动作仍是各宿主在线控制，授权与实测另案，§六硬门槛不变。
+**本次修订**：R1 读面由「在线 RPC 查询」改为**在线离线统一只读本机 JSON 存档快照**（用户选定，理由见 §一）；旧版中 R1 依赖 owner 凭据、RPC 链路与插件运行状态的要求一并废止。R1 另经用户确认扩充：**默认交互式 TUI 内完成自定义页面的编辑与预览**（§四），保存产物与手写 `pages/<id>.json` 同一份 JSON、同一验证与渲染管线。R2 插件更新与 R3 管理动作仍属各宿主在线控制并受 §六硬门槛约束；当前 R2 已实现并在本机无外网隔离容器实测通过，R3 尚未实现。
 
 ---
 
@@ -28,7 +28,7 @@
 | 与根插件捆绑 | 污染 npm 打包面与宿主无关分层，违背「不捆入根发布包」 | 否决 |
 | 改上游 DSH launcher/bin | 上游不在本仓控制面，升级即丢，侵入宿主 | 否决 |
 
-**范围**：R1 只登记 **DSH 实例**（OpenClaw 侧复用属未来事项）；R1 **只读且无在线动作**——不连接 RPC、不需要 owner 凭据或令牌、不要求实例运行、不联网。**CLI 的写入对象只有自己的私有目录**（`~/.config/dsh-body-cli/`：实例注册表 `instances.json` 与 `pages/` 页面配置），绝不写入/删除/改动任何被管实例、存档、配置或参数文件。R2 插件更新、R3 管理动作仍是各宿主在线控制，授权与实测另案。保持现有 DSH Web 侧栏、独立使用与仿真核心的行为不变（以上为用户要求）。
+**范围**：R1 只登记 **DSH 实例**（OpenClaw 侧复用属未来事项）；R1 **只读且无在线动作**——不连接 RPC、不需要 owner 凭据或令牌、不要求实例运行、不联网。**CLI 的写入对象只有自己的私有目录**（`~/.config/dsh-body-cli/`：实例注册表 `instances.json` 与 `pages/` 页面配置），绝不写入/删除/改动任何被管实例、存档、配置或参数文件。R2 插件更新命令已作为独立可选在线控制面落地（见 §六），R3 管理动作仍尚未实现（各宿主在线控制，授权与实测另案）。保持现有 DSH Web 侧栏、独立使用与仿真核心的行为不变（以上为用户要求）。
 
 **工程约束（工程默认，非用户要求）**：纯 Node ≥ 22.18 ESM、零新增第三方依赖；不触碰真实配置、正式容器与存档；不实际部署、不联网安装；全部实测在 §五隔离验证环境进行。本文只做设计，不含代码与实施计划。
 
@@ -44,16 +44,16 @@
 - **无 schema 部位发现**：`ui/core/format.js:622-637` `buildPartsCatalog` 在缺少 schema 时可直接从 `state.parts` 的键发现部位与字段——其中补出的 `unit: ''` / `mode: 'snapshot'` 是该回退逻辑**合成的占位值，不代表存档里有单位声明**；`ui/core/catalog.js` 提供内置器官/系统/分区中文标签目录，可作显示参考，未知部位回退原始 id。**存档不含字段的 unit/mode/display 声明**（v3 `bodyDefinition` 只存 scripts/moduleIds/parameterFiles 等，`checkpoint.js:207-224`），显示元数据只能来自显式配置声明；**不为显示运行器官脚本**。
 - **View RPC 端点（仅 R3 相关）**：`gateway/view-service.js:959-977` 共 17 个端点：只读 `listBodies/resolveSession/getTopology/getSchema/getConfig/getCapabilitiesMeta/getOverview/getState/getHistory/getActions/getNotifications`，管理 `validateBodyChange/updateBodyConfig/updateBodyAssembly/createBody/updateSessionRoutes/reloadBody`；**没有提交动作（act）与绑定/解绑端点**。`reloadBody` 单体/拓扑两种语义、`.bak` 备份条件、在途批次丢弃重放等事实以 `gateway/body-admin.js` 代码为准，R3 设计时复核。
 
-**容器实测**（`runzhliu/deepseek-harness:0.2.1-rc.2-r1`，隔离环境）：
+**容器实测（R1 基线，`runzhliu/deepseek-harness:0.2.1-rc.2-r1`，隔离环境）：**
 
 - `dsh plugin --profile body add <本地目录>` 离线 link 安装可行；`dsh body` 内层 argv 透传到插件；插件注入 `['cmdlineArgs','appExit']` 可用，`apply(ctx, config)` 内经 `ctx.get('cmdlineArgs')?.get()` 取参、`ctx.get('appExit')(code)` 退出。
 - 终端原始输入事实：Ctrl+C 在 raw 模式下是字节输入（不产生 SIGINT），stdin EOF 需要 CLI 自己收尾；退出必须恢复终端状态（§四）。
 - **退出语义硬契约（实测，纠正更早报告中的说法）**：PTY 下 **stdin 持有期间调用 `appExit` 不能终止进程**（多次复现挂起到超时）。可行退出契约：先恢复终端、`process.stdin.pause()` + `stdin.destroy()` **释放 stdin**，再 `ctx.get('appExit')(code)`，实测约 2 秒干净退出；`process.exit(code)` 可作兜底。非 TTY 的 stdin EOF 路径全程约 6.4 秒（启动 ~1.9s + 处置 ~4.5s），CLI 应明示该延迟或统一走释放 stdin 路径；退出动作设限时。
 - **并发兼容实测（最小 profile 探针，非成品验收）**：同一 HOME/DSH_HOME 下 web 与独立 body、双 body 可并行；web 在场/离场两态 `dsh body` 的 stdout 逐字节一致、退出码均 0，argv/诊断/退出行为排除进程号差异后一致；并发双 body、中途停 web、body 持有中启动 web 均无冲突。写入面进程级隔离：body profile 侧仅见宿主 profile 骨架文件 `profiles/body/cordis.yml`（宿主自身维护），`.credentials.yaml` 与 `storages/workspace.json` 仅 web 写，无共享文件、无锁——「CLI 运行不依赖也不需要 web」在进程级实证成立。成品仍须过 §五端到端并发门。
-- **宿主链路前期实测（R2/R3 背景，R1 不依赖）**：Web 启动令牌经 `/connect` 换取短期 owner cookie，纯 HTTP 可多次调用 `/api/pluginManager/listPlugins`；宿主重启后 token 与旧 cookie 均失效；`listPlugins` 只含 entryId/阶段等信息，**不含可靠运行版本与物理路径**，不能用于判定部署归属。插件更新/重载行为另案待验证。
-- **已知问题（控制面前置，R1 不依赖）**：原版仿真插件在 `index.js:503` 经 `ctx.inject(['connection','webServer'])` 注册 `/dsh-body` RPC；同环境实测该注册抛 `cannot get property webServer without inject`，直连 POST 返回 405。R2/R3 在线控制落地前必须单独解决该问题；R1 不经过此路径，不受其阻塞。
+- **宿主链路前期实测（R2/R3 背景，R1 不依赖）**：Web 启动令牌经 `/connect` 换取短期 owner cookie，纯 HTTP 可多次调用 `/api/pluginManager/listPlugins`；宿主重启后 token 与旧 cookie 均失效；`listPlugins` 只含 entryId/阶段等信息，**不含可靠运行版本与物理路径**，不能用于判定部署归属。插件更新/重载行为已由 R2 在隔离容器 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1` 实测（E01~E11，见 §五/§六）。
+- **原已知问题（已修复，R1 不依赖）**：原版仿真插件在 `index.js:503` 经 `ctx.inject(['connection','webServer'])` 注册 `/dsh-body` RPC；同环境实测该注册抛 `cannot get property webServer without inject`，直连 POST 返回 405。当前 `/dsh-body` owner-only RPC 已改为优先经 `webServer.register` + `connection.admit` 注册（兼容回退 `connection.rpc.handle`），并在 R2 隔离容器实测直连 POST 返回 200（E02）；R3 可复用该路径，R1 不经过此路径。
 
-**宿主侧待验证（仅 R2/R3 需要，R1 均不依赖）**：纯 HTTP 会话持续性细节、`setPluginEnabled`/`reconcileProfile` 行为、符号链接安装与切换、多实例同机端口与 profile 布局。
+**宿主侧验证状态（R1 不依赖）**：R2 所需的纯 HTTP 会话持续性、`reconcileProfile` 行为、符号链接安装保护与显式 `import-baseline`、`webServer.register` + `connection.admit` 链路已在隔离容器 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1` 实测通过（E01~E11）；`setPluginEnabled` 等其余宿主行为与多实例同机端口/profile 布局未在该容器覆盖，R3 尚未实现。未触碰现网正式容器。
 
 ## 三、架构（设计目标，工程默认）
 
@@ -144,8 +144,8 @@ adapters/body-console/   可选包：宿主无关的快照读取、配置投影�
         dsh body status|overview|notifications|actions|browse --instance A --body main   内置只读页
         dsh body page <id> --instance A --body main            自定义页（按文件名寻址）
         dsh body --json <同上命令>                            机器可读输出（共用求值管道、保留类型）
-R2（另案）：dsh body plugin status|update      在线控制，授权与实测另案，见 §六
-R3（另案）：dsh body validate|config|reload    在线控制，授权与实测另案
+R2（已实现）：dsh body plugin status|preflight|update|import-baseline   独立可选协调者在线控制，隔离容器实测通过，见 §六
+R3（尚未实现）：dsh body validate|config|reload    在线管理动作，尚未实现，另案
 ```
 
 **终端示例**：
@@ -194,11 +194,11 @@ $ dsh body
 
 ## 五、里程碑与隔离验证环境（设计目标）
 
-**隔离验证环境（工程默认）**：复用本地 DSH `0.2.1-rc.2` 镜像；无外网、全新临时 `DSH_HOME`、无正式卷挂载、合成测试存档。
+**隔离验证环境（工程默认）**：复用本地 DSH 镜像（R1 基线 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`；R2 用 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1`）；无外网、全新临时 `DSH_HOME`、无正式卷挂载、合成测试存档，未触碰现网正式容器。
 
-- **R1 原生只读界面**：原生 `dsh body`（独立 `body` profile + 配套 bundle，无第二入口、无降级形态）内运行的只读界面——选实例 → 选身体 → 概览/通知/动作队列/自定义页/数据浏览器/交互式编辑/切回实例；非交互与 `--json` 共用求值管道。隔离容器验证清单：合成多实例多身体读档（含单身体无 `bodies.json`、非法 `bodies.json` 报错不回退、相对/绝对 statePath 与 `hostCwd`、目录映射解析与无映射/`..`/越界符号链接拒绝）；原生 PTY 下进程开和关输入一致输出、`Ctrl+C` 字节请求退出（**脏/净两种草稿状态**）、TUI 内 EOF 取消退出不自动写入、终端恢复、**释放 stdin 后再 appExit 的限时干净退出**、裸命令非 TTY 提示用法并以退出码 2 结束不挂起；刷新期间存档原子替换、损坏/缺失/权限/版本过新各自报错语义；§三两个扩展验收场景；**真实 PTY 下纯键盘完成 §四编辑全流程**（浏览/搜索 → 收藏 → 编辑标题/分组/标签/顺序/renderer/范围 → 预览 → 保存），再用 `page <id> --json` 对照验证预览与保存产物一致，并覆盖输入模式分离、未保存「保存/放弃/继续编辑」（默认继续）、并发终端与手工外部改动检出后拒绝覆盖且保留草稿、复制内置页另存新 id 且原页面不受改动、写入失败保留原文件、被编辑身体存档全程零改动；根 pack/sync/回归（§七）。**并发门（端到端硬验证，必过才算 R1 交付）**：同一个 HOME/DSH_HOME 下，短生命周期的独立 body profile 与 web profile **并发共存**，且 Web 进程**在场与离场**两种情况下读取同一份存档得到一致内容；最小 profile 探针已在进程级实证并发兼容（§二），但成品仍须按此门独立验收。**关键宿主能力被证伪则停止该阶段并如实报告，不降级、不改上游**。
-- **R2 插件更新（bd `dsh-8b3`，优先）**：§六硬验收全部满足后才算交付。
-- **R3 管理动作**：在线 RPC 控制——`validate`/`updateBodyConfig`/`reloadBody`（区分单体与拓扑）/装配/新建/会话路由，确认分级执行；以 §二已知问题的解决为前提，授权与实测另案。
+- **R1 原生只读界面（已实现并在本机无外网隔离容器实测通过）**：`bash adapters/dsh-cli/verify/run-e2e.sh` 退出码 0，27/27 pass / 0 fail / 0 blocked（镜像 `runzhliu/deepseek-harness:0.2.1-rc.2-r1`；未触碰现网正式容器）。原生 `dsh body`（独立 `body` profile + 配套 bundle，无第二入口、无降级形态）内运行的只读界面——选实例 → 选身体 → 概览/通知/动作队列/自定义页/数据浏览器/交互式编辑/切回实例；非交互与 `--json` 共用求值管道。隔离容器验证清单：合成多实例多身体读档（含单身体无 `bodies.json`、非法 `bodies.json` 报错不回退、相对/绝对 statePath 与 `hostCwd`、目录映射解析与无映射/`..`/越界符号链接拒绝）；原生 PTY 下进程开和关输入一致输出、`Ctrl+C` 字节请求退出（**脏/净两种草稿状态**）、TUI 内 EOF 取消退出不自动写入、终端恢复、**释放 stdin 后再 appExit 的限时干净退出**、裸命令非 TTY 提示用法并以退出码 2 结束不挂起；刷新期间存档原子替换、损坏/缺失/权限/版本过新各自报错语义；§三两个扩展验收场景；**真实 PTY 下纯键盘完成 §四编辑全流程**（浏览/搜索 → 收藏 → 编辑标题/分组/标签/顺序/renderer/范围 → 预览 → 保存），再用 `page <id> --json` 对照验证预览与保存产物一致，并覆盖输入模式分离、未保存「保存/放弃/继续编辑」（默认继续）、并发终端与手工外部改动检出后拒绝覆盖且保留草稿、复制内置页另存新 id 且原页面不受改动、写入失败保留原文件、被编辑身体存档全程零改动；根 pack/sync/回归（§七）。**并发门（端到端硬验证，必过才算 R1 交付）**：同一个 HOME/DSH_HOME 下，短生命周期的独立 body profile 与 web profile **并发共存**，且 Web 进程**在场与离场**两种情况下读取同一份存档得到一致内容；成品并发门已在该次隔离容器实测通过（G01），最小 profile 探针已在进程级实证并发兼容（§二）。**关键宿主能力被证伪则停止该阶段并如实报告，不降级、不改上游**。
+- **R2 插件更新（bd `dsh-8b3`，优先；已实现并隔离容器实测通过）**：§六硬验收由 `bash adapters/dsh-updater/verify/run-e2e.sh` 在本机无外网隔离容器 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1` 实测通过（E01~E11 全部 pass；未触碰现网正式容器）。实现由可选宿主插件 `adapters/dsh-updater/` 与 `adapters/body-console/` / `adapters/dsh-cli/` 的 `dsh body plugin status|preflight|update|import-baseline` 落地。
+- **R3 管理动作（尚未实现）**：在线 RPC 控制——`validate`/`updateBodyConfig`/`reloadBody`（区分单体与拓扑）/装配/新建/会话路由，确认分级执行；授权与实测另案。
 
 ## 六、插件更新（bd `dsh-8b3`）硬验收与协调者设计
 
@@ -206,12 +206,14 @@ $ dsh body
 
 **协调者形态（工程默认）**：与仿真插件独立的**可选 DSH 宿主插件包**（`adapters/dsh-updater/`，安装到被管的 web profile），使用**独立 owner-only RPC 名称**与**独立持久状态**；**不随 `dsh-body` 更新**（自身更新另案），一次只管自己所在的实例。CLI 只发起、传参与展示。
 
+**当前实现与实测状态**：R2（bd `dsh-8b3`）已实现并在本机无外网隔离容器 `ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1` 实测通过（入口 `bash adapters/dsh-updater/verify/run-e2e.sh`，E01~E11 全部 pass；未触碰现网正式容器）。实现由 `adapters/dsh-updater/` 协调者插件、`adapters/body-console/`（RPC 客户端与插件命令格式化）及 `adapters/dsh-cli/` 的 `dsh body plugin status|preflight|update|import-baseline` 组成；核心层仅经 `Symbol.for('dsh-body.updateGate')` / `Symbol.for('dsh-body.runtimeProbes')` 暴露拦写与运行探针，不 import `adapters/`。**R3 在线管理动作仍尚未实现。**
+
 **构件供给：目标侧受控离线暂存（工程默认）**——维护者把版本化构件置入目标私有收件目录；协调者校验清单和摘要后按版本/摘要选用。CLI **不传任意路径、不负责上传**。**存量符号链接部署**先只读登记检测，另经显式授权的**一次性导入**进入私有版本目录：原件保留，验证本地配置/custom/DLC 双向链接与旧版基线可用后才登记；涉及共享项不做原地写。该导入路径与常规更新验收**分开验收**。
 
 **切换事务（工程默认，利用现有生命周期独占写者）**——严格按以下顺序，预检不通过时旧版本不停机：
 
 1. **旧版运行中取更新互斥**：先取得实例级更新互斥（防并发更新），随后在旧版本继续服务的前提下**逐体离线预检**：对每具身体存档副本+新版本离线执行 `describe`/`createFieldRegistry`/参数快照核对；**只比对该身体实际加载的模块与其参数**。必需参数缺键或取值不可用、DLC 链接失效、在途动作将失去处理器，均**阻断切换**；经单独授权才允许「受控补缺」（仅补缺失键、不替换既有覆盖，`unset` 保持 `null`）后**重新全量预检**；`refreshParameters` 全量重采不得用作补缺手段，`initialState` 补缺是字段语义、不是参数迁移。必要条件不足（无所需宿主能力、共享安装、reconcile 返回 restart-required）时**拒绝更新或恢复旧部署**。
-2. **拦写**：预检全部通过后阻断一切写入口——watch 热重载、动作入队、配置写入，**且必须覆盖回环直连 `gateway/http.js` 的 `POST /actions`/`/bind` 并验证有效；现状无此保证，列为隔离验证门**。若需为此新增通用核心原语，**另案审定，不能静默改共享层**。
+2. **拦写**：预检全部通过后阻断一切写入口——watch 热重载、动作入队、配置写入，**且必须覆盖回环直连 `gateway/http.js` 的 `POST /actions`/`/bind` 并验证有效（当前实现：核心 `writeFrozen` 拦写门禁，写接口返回 HTTP `503`、`code: 'DSH_WRITE_FROZEN'`；已在隔离容器 E06 实测）**。若需为此新增通用核心原语，**另案审定，不能静默改共享层**。
 3. **停旧并等待收尾**：完整停止旧版各身体 Worker 并等待收尾；在途未提交批次结果可丢弃、动作记录保留重放（不声称已排空）；候选初始化/补算**不得污染旧档**——建议先在隔离副本上试载。
 4. **一致备份与再验**：全部身体完成**一致备份**；针对停写后的最新快照**再验**一次（防拦写前竞态漂移），随后原子切换代码。
 5. **启动与放行**：新 Worker 逐体启动，**重开写前验证所有身体与运行版本**；持久批次按既有恢复语义续放。任一身体启动失败自动整体回退（见下）。
@@ -219,12 +221,14 @@ $ dsh body
 7. **断开恢复与幂等**：协调者状态（阶段、目标版本、备份位置、逐体结果）独立持久于实例内；CLI 断开不影响事务，重连后续查；操作以稳定 ID 幂等，重试安全；宿主响应丢失先查后判，不重复提交。**不能靠更新后再逐个 `reloadBody` 解决**——那是身体粒度机制，不满足实例级同生效/整体回退。
 8. **版本观测**：可查询当前运行版本与最近一次重载结果。**运行版本必须由已加载的 DSH 侧代码/构建标识实证**；登记或磁盘版本只能单列为「安装版本」，不能替代验收。另以更新前后逐体 `checkpointVersion/assemblyKind/moduleIds` 比对佐证。
 
-**尚需隔离实测**：拦写覆盖全入口的有效性、受控安装登记与归属验证链路、拦写/重开写与在途动作交错、restart-required 与共享安装拒绝路径、任一身体启动失败的整体回退、断开恢复续跑、重复提交幂等、运行版本实证口径。
+**隔离实测结果**（`ghcr.io/runzhliu/deepseek-harness:0.2.2-rc.5-r1`，`bash adapters/dsh-updater/verify/run-e2e.sh`，E01~E11 全部通过）：E01 真实 DSH profile 装配与多身体 + DLC 基线播种；E02 真实 `dsh web --no-open` 启动、鉴权门禁与 `/dsh-body` 200 修复验证；E03 `dsh body plugin status` 基线观测与零凭据落盘；E04 离线预检拦截缺失冻结参数（模拟 403 -> 411 新增 design 参数）；E05 离线预检拒绝新增 `unset`（null）参数（即使带 `--allow-backfill`）；E06 拦写门禁（HTTP `503` `DSH_WRITE_FROZEN`）直连 HTTP 与管理面验证；E07 跨 60 秒结算边界、待处理动作、会话绑定、个体覆盖与 DLC 软链的真实热重载（v1 -> v2 `--allow-backfill`）；E08 `opId` 幂等重放；E09 故障注入 1：候选包语法/模块损坏在离线预检阶段直接拦截；E10 故障注入 2：切换后激活期失败自动全量回退且不覆盖 v2 后续新写入；E11 外部软链安装保护与显式 `import-baseline`。
+
+**未在隔离容器实测 / 尚未实现**：现网正式容器未触碰；宿主进程崩溃重启后的崩溃恢复仅由本地合成单测覆盖；R3 在线管理动作尚未实现。
 
 ## 七、验收界限与不做
 
 **反向验收（每期必查）**：core 零 `adapters/` import；`tools/sync-openclaw-plugin.mjs` 白名单不新增；`package.json` `files[]`/`exports` 不收编；被根 `npm test` 递归收集的适配器单测自包含（仅 Node 内建 + 合成存档/模拟传输），真实 DSH 联调走独立显式入口；OpenClaw、DSH Web 侧栏、standalone、仿真核心行为不变，`npm test` 绿；根包与适配器运行时依赖为空；`npm pack` 根包产物不含 `adapters/`。
 
-**待验证（未实证不承诺）**：多实例同机 profile 布局对登记的影响；并发门与 PTY 编辑全流程（§五）的成品实测结果；R2/R3 所需宿主链路（§二所列）属另案前置。
+**待验证（未实证不承诺）**：多实例同机 profile 布局对登记的影响；R3 在线管理动作尚未实现；现网正式容器未触碰（R1/R2 仅在本机无外网隔离容器实测）；宿主进程崩溃重启后的崩溃恢复未在隔离容器实测（仅本地合成单测覆盖）。
 
 **不做**：改上游 launcher；根插件或 `gateway/` 内挂 CLI 专属代码；第二个 Gateway；终端常驻守护/实例托管；远程部署与联网安装；R1 对被管实例、存档、配置或参数文件的任何写/删/改（CLI 唯一的写入对象是自己的私有目录：注册表与 `pages/`），以及任何在线动作（RPC/凭据/令牌/联网）；探测宿主 API 自动登记实例；跨实例共享身体或跨实例静默回退；act/bind 类写能力（View 协议无此端点）；为显示运行器官脚本；配置 DSL/表达式/任意代码执行/独立收藏库；以 `active` 推断在线、以 `activeBatch`/`pendingActionIds` 冒充实时信号；任何医疗含义暗示。

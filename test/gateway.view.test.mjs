@@ -463,6 +463,7 @@ test('body-admin control plane validates, backs up, persists config/assembly/cre
   assert.equal(cfgRes.value.config.profile.heightCm, 165);
   assert.equal(cfgRes.value.config.profile.timezoneOffsetMin, 480);
   assert.equal(cfgRes.value.config.parameters[firstParam.id], firstParam.defaultValue);
+  assert.equal(readdirSync(dir).some((name) => name.includes('.tmp')), false);
 
   // 4. updateBodyAssembly converts to v3 checkpoint, detects frozen parts on unload, and honors purgeFrozenParts
   const maleRes = await editableDispatch('updateBodyAssembly', {
@@ -520,6 +521,7 @@ test('body-admin control plane validates, backs up, persists config/assembly/cre
   assert.equal(routeRes.ok, true);
   assert.equal(routeRes.value.defaultId, 'bob');
   assert.deepEqual(routeRes.value.sessions, { 'sess-main*': 'main', 'sess-bob*': 'bob' });
+  assert.equal(readdirSync(dir).some((name) => name.includes('.tmp')), false);
 
   // 6. Read-only / attach mode strictly rejects every write RPC with dsh-body/read-only (HTTP 403)
   const readOnlyViewer = await startViewServer({

@@ -1,25 +1,48 @@
-import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export const STATE_IN_USE_CODE = 'DSH_STATE_IN_USE';
 export const STATE_HARDLINKED_CODE = 'DSH_STATE_HARDLINKED';
+export const STATE_UNRESOLVABLE_CODE = 'DSH_STATE_UNRESOLVABLE_PATH';
 const SQLITE_BUSY = 5;
+
+function createUnresolvableStateError(statePath, cause) {
+  const error = new Error(
+    `Refusing to use a body state path that cannot be resolved to a real path: ${statePath}`,
+  );
+  error.code = STATE_UNRESOLVABLE_CODE;
+  error.cause = cause;
+  return error;
+}
 
 /**
  * 把调用方给定的存档路径规范为真实路径：已存在的最近祖先取 realpath（解开目录与
  * 文件软链接），不存在的尾部按原样拼接；Windows 上转小写。规范路径用于归属判定
  * 与实际原子替换，保证别名路径落到同一份锁、同一个落点。
+ * 悬空或无法解析的软链接（含路径中间成分）明确拒绝，不降级为词法路径。
  */
 export function canonicalStatePath(statePath) {
   const absolute = resolve(statePath);
   let ancestor = absolute;
-  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) {
-    ancestor = dirname(ancestor);
+  for (;;) {
+    try {
+      lstatSync(ancestor);
+      break;
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+      const parent = dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
   }
-  const canonical = existsSync(ancestor)
-    ? resolve(realpathSync.native(ancestor), relative(ancestor, absolute))
-    : absolute;
+  let canonicalAncestor;
+  try {
+    canonicalAncestor = realpathSync.native(ancestor);
+  } catch (error) {
+    throw createUnresolvableStateError(ancestor, error);
+  }
+  const canonical = resolve(canonicalAncestor, relative(ancestor, absolute));
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 }
 

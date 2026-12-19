@@ -5,6 +5,8 @@
  *   用法错误退出码 2，绝不回退 process.argv（宿主语境下 argv 含义不同，猜测即错）。
  * - 非交互路径：真实 parseCommandArgv/runCommand（body-console 通用层）执行后，stdout/
  *   stderr 原样安全转交（runCommand 已过滤控制序列），经统一 finishExit 落地退出码。
+ *   R1 只读命令同步返回；`dsh body plugin ...` 在线命令返回 Promise，在这里统一 await。
+ *   插件更新凭据（--token/--cookie 或 DSH_* 环境变量）只在当次请求内存中使用，绝不落盘。
  * - 裸命令且 stdin/stdout 双 TTY：装配真实 startTui——createTerminal 先进 raw，首帧与
  *   每键（含 EOF 后最后的取消提示帧）都写帧；done 兑现退出码（顶层 q=0、Ctrl+C 干净
  *   130、EOF 取消 130、注册表错误 4）。帧组装/渲染抛错走异常路径：stderr 诊断 + 退出码 1。
@@ -15,7 +17,8 @@
  *   后序步骤，绝不挂起。enterRaw/首帧/cmdlineArgs.get()/渲染键处理抛错统一走
  *   诊断（控制序列过滤后写 stderr）+ 退出码 1 收尾，异常诊断写入失败不绕过清理。
  * - config 第二参为宿主插件配置兼测试/容器注入缝：configDir（默认 ~/.config/dsh-body-cli）、
- *   stdin/stdout/stderr/exitFn（生产默认真实 IO 与 process.exit）。
+ *   stdin/stdout/stderr/exitFn（生产默认真实 IO 与 process.exit）；env、transport/fetchImpl
+ *   仅供测试或容器注入插件更新命令的环境与传输层（默认 process.env 与 node:http/https）。
  * - 写入边界：CLI 唯一写入对象是私有目录的 instances.json 与 pages/；实例存档与
  *   bodies.json 全程只读，编辑保存经 T8 会话 + T5 写互斥复核。
  */
@@ -159,13 +162,23 @@ export async function apply(ctx, config = {}) {
 
   let result;
   try {
-    result = runCommand(cmd, {
+    const commandDeps = {
       registry,
       pageStore,
       isTTY: { stdin: stdin.isTTY === true, stdout: stdout.isTTY === true },
       columns: () => (Number.isFinite(stdout.columns) && stdout.columns > 0 ? stdout.columns : 80),
       renderers,
-    });
+    };
+    if (config.env && typeof config.env === 'object') commandDeps.env = config.env;
+    const transport = typeof config.transport === 'function'
+      ? config.transport
+      : (typeof config.updaterTransport === 'function' ? config.updaterTransport : undefined);
+    if (typeof transport === 'function') commandDeps.transport = transport;
+    const fetchImpl = typeof config.fetchImpl === 'function'
+      ? config.fetchImpl
+      : (typeof config.updaterFetchImpl === 'function' ? config.updaterFetchImpl : undefined);
+    if (typeof fetchImpl === 'function') commandDeps.fetchImpl = fetchImpl;
+    result = await runCommand(cmd, commandDeps);
   } catch (error) {
     await diagnoseAndFinish(finish, '内部错误：命令执行异常', error);
     return;

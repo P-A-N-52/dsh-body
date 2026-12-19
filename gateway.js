@@ -1,5 +1,6 @@
 import { createBodyAdapter, startBodyRuntime } from './gateway/runtime.js';
 import { createBodyHttpServer, host as httpHost } from './gateway/http.js';
+import { getBuildInfo } from './gateway/build-info.js';
 import { aliasStateOwnerGateway } from './gateway/state-owner.js';
 
 const defaultPort = 3210;
@@ -17,7 +18,12 @@ function resolveDefaultPort() {
  * 外壳不暴露 runtime 本体：读取经公开委托方法，所有权经 alias 转注，
  * 调用端没有任何绕过 stop 直接释放写权或接触活检查点对象的通道。
  */
-export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
+export function startGateway({
+  port = resolveDefaultPort(),
+  initialWriteFrozen = false,
+  initialWriteFreezeReason = null,
+  ...options
+} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new TypeError('port must be an integer between 0 and 65535');
   }
@@ -46,6 +52,10 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     getNotificationHistory: (historyOptions) => runtime.getNotificationHistory(historyOptions),
     bindSession: (sessionId) => runtime.bindSession(sessionId),
     unbindSession: (sessionId) => runtime.unbindSession(sessionId),
+    isWriteFrozen: () => runtime.isWriteFrozen(),
+    getWriteFreezeReason: () => runtime.getWriteFreezeReason(),
+    getBuildInfo: () => getBuildInfo(),
+    tick: () => runtime.tick(),
   });
 
   // 关闭必须等迟到的 listen 落定后再断开：listen 与 stop 并发时不会出现
@@ -57,6 +67,8 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
 
   runtime = startBodyRuntime({
     ...options,
+    initialWriteFrozen,
+    initialWriteFreezeReason,
     async beforeCommit() {
       // 监听在首次提交之前：端口冲突等失败让 boot 拒绝，存档保持启动前原样。
       listenOutcome = http.listen(port);
@@ -103,6 +115,7 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     'getSessionView',
     'takeDemandOpportunity',
     'recordSexualCue',
+    'recordDemandDecision',
     'submitAction',
     'submitTranslatedActions',
     'getTranslatedAction',
@@ -116,6 +129,7 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     'getAction',
     'getReceipt',
     'getCapabilities',
+    'getActions',
     'getNsfwActionCategories',
     'getNotifications',
     'ackNotification',
@@ -124,6 +138,9 @@ export function startGateway({ port = resolveDefaultPort(), ...options } = {}) {
     'getNotificationHistory',
     'bindSession',
     'unbindSession',
+    'isWriteFrozen',
+    'getWriteFreezeReason',
+    'setWriteFrozen',
     'isDormant',
     'isFatal',
     'getNsfw',

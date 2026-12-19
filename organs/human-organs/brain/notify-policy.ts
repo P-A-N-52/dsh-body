@@ -2,7 +2,7 @@
  * 部位 `brainNotify` 阈值、分级、滞回退避、动作缓解与睡眠堆积策略模块。
  * 参数集中经 `lib/parameters.js` 只读加载自 `notify.parameters.json`。
  */
-import { readExtensibleSensation } from '../../../lib/extensible-sensation.ts';
+import { readExtensibleSensation } from '../../../lib/extensible-sensation.js';
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
 import {
   DYSPNEA_CRISIS_MM,
