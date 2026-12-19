@@ -128,7 +128,7 @@ write({ remainingExerciseMin, intensity, activityKind })
 - `type === 'exercise'` 或 `type === 'sex'`；
 - `intensity` 是有限数且 `0 < intensity <= 1`；
 - `durationMin` 是有限数且 `> 0`；
-- 若为 `exercise` 且提供可选 `exerciseKind`，须为 `aerobic` / `resistance` / `mixed` / `unspecified` 之一；省略时存 `unspecified`，非法值（含 `sex`、数字、`null` 等）使整个 `exercise` 非法、不覆盖已有状态；`sex` 不接受 `exerciseKind`（传入即非法），其 `activityKind` 记为 `sex`；
+- 若为 `exercise` 且提供可选 `exerciseKind`，须为 `aerobic` / `resistance` / `mixed` / `unspecified` 之一；省略时存 `unspecified`，非法值（含 `sex`、数字、`null` 等）使整个 `exercise` 非法、不覆盖已有状态；`sex` 的 `exerciseKind` 在工具/翻译层被拒绝或清洗，`heartbeat` 忽略该字段并记 `activityKind = 'sex'`（`exertion = 0` 时清 `null`）；
 - 若为 `sex` 且提供可选 `exertion`，则 `exertion` 须有限且 `0 <= exertion <= 1`（`action-translator.js` 提示单人躺卧轻抚设为 `0–0.08`，伴侣爱抚 `0.08–0.20`，主动插入伴侣性交 `0.30–0.65`）。
 
 此外，`stop_exercise` 与 `sleep`（均无载荷）会在动作处理顺序中立即把 `remainingExerciseMin`、`intensity` 与 `activityKind` 归零/清 `null`，用于提前中止当前运动或入睡停动；当 `orgasm` 达成释放（且未显式传入 `continueStimulation: true`、配对性活动仍活跃）时，也会同步清零配对的性活动体力负荷，防止高潮结束后仍虚挂“四肢发力”。若同轮其后又出现新的合法 `exercise` / `sex`，则按到达顺序继续替换；`sex.exertion = 0` 会使体力活动保持归零而不覆盖已有性反应刺激。
@@ -293,9 +293,9 @@ write { uptakeG: 0, glycogenG, glycogenConsumedG: consumed }
 
 ### 7.3 动力学与 `activityKind`
 
-设 `dtMin = max(0, io.dt / 60)`，轮初活动状态为 `(remainingExerciseMin, intensity)`，当前写入的 `activityKind` 合法值仅 `aerobic` / `resistance` / `mixed` / `unspecified` 视为结构化训练标签；`sex` 或缺失/`null` 不计结构化训练。`activeMin = min(dtMin, max(0, remainingExerciseMin))`，`stimulus = activeMin × clamp(intensity, 0, 1)`。仅当 `activityKind ∈ {aerobic, resistance, mixed, unspecified}` 且 `stimulus > 0` 时视为结构化训练轮次。
+设 `dtMin = max(0, io.dt / 60)`，轮初活动状态为 `(remainingExerciseMin, intensity)`。`physicalActivity` 未加载按无活动处理；已加载但 `remainingExerciseMin` 缺失、非有限或为负，或 `intensity` 缺失、非有限或越出 `[0, 1]` 时抛错，本轮不写状态。`activityKind` 合法值仅 `aerobic` / `resistance` / `mixed` / `unspecified` 视为结构化训练标签；`sex` 不计结构化训练；缺失、`null`、非字符串或未知持久化值按 `null` 处理（与 `activity.ts` 归一一致，不反推历史且不因持久化未知值锁死 Gateway）。校验通过后 `activeMin = min(dtMin, remainingExerciseMin)`，`stimulus = activeMin × intensity`（无需再钳位）；仅当 `activityKind ∈ {aerobic, resistance, mixed, unspecified}` 且 `stimulus > 0` 时视为结构化训练轮次。
 
-- `trainingLoad`（当两项参数就绪）：`next = clamp(prev × 2^(−dtMin / trainingLoadHalfTimeMin) + trainingLoadGainPerStimulus × stimulus, 0, 1)`；无结构化刺激时 `stimulus = 0` 仍按半衰期衰减。钳到 `[0, 1]` 是为兼容 `energyBalance` 等读取方的 `[0, 1]` 契约（工程归一界，不是诊断阈值或实测饱和）。
+- `trainingLoad`（当两项参数就绪）：`next = clamp(prev × 2^(−dtMin / trainingLoadHalfTimeMin) + trainingLoadGainPerStimulus × stimulus, 0, 1)`；无结构化刺激时 `stimulus = 0` 仍按半衰期衰减。轮初已存 `muscleCondition` 数值缺失/非法时回退初值（`disuseMin` 负值/非有限回退 `null`），已有越界存量按 `[0, 1]`（索引按下界 0）归一后续算；输出钳到 `[0, 1]` 是为兼容 `energyBalance` 等读取方的 `[0, 1]` 契约（工程归一界，不是诊断阈值或实测饱和）。
 - `recoveryDebt`（当两项参数就绪）：同形式 `next = clamp(prev × 2^(−dtMin / recoveryDebtHalfTimeMin) + recoveryDebtGainPerStimulus × stimulus, 0, 1)`。
 - `strengthIndex`（当两项参数就绪）：`mode = activityKind ∈ {resistance, mixed}` 且结构化刺激时，`target = 1 + strengthGainPerLoad × nextTrainingLoad`；否则 `target = 1`。`next = prev + (target − prev) × (1 − 2^(−dtMin / strengthAdaptHalfTimeMin))`，钳下界 0。若训练负荷参数组未就绪，`nextTrainingLoad` 取轮初 `prev.trainingLoad`（不更新）。
 - `enduranceIndex`（当两项参数就绪）：同上，仅 `mode = activityKind ∈ {aerobic, mixed}` 时目标 `1 + enduranceGainPerLoad × nextTrainingLoad`，否则目标 `1`。

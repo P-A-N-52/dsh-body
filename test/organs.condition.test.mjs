@@ -236,6 +236,8 @@ test('sex, null, legacy missing activityKind and missing physicalActivity never 
     ['sex', activity(30, 1, 'sex')],
     ['null kind', activity(30, 1, null)],
     ['legacy missing kind', activity(30, 1)],
+    ['unknown persisted kind', activity(30, 1, 'cardio')],
+    ['non-string persisted kind', activity(30, 1, 3)],
     ['missing part', undefined],
     ['zero remaining', activity(0, 1, 'resistance')],
     ['zero intensity', activity(30, 0, 'resistance')],
@@ -340,8 +342,6 @@ test('corrupted physicalActivity readings throw without writing; malformed saved
     ['intensity above one', { remainingExerciseMin: 30, intensity: 1.1, activityKind: 'aerobic' }],
     ['negative intensity', { remainingExerciseMin: 30, intensity: -0.1, activityKind: 'aerobic' }],
     ['NaN intensity', { remainingExerciseMin: 30, intensity: Number.NaN, activityKind: 'aerobic' }],
-    ['invalid activityKind value', { remainingExerciseMin: 30, intensity: 0.5, activityKind: 'cardio' }],
-    ['invalid activityKind type', { remainingExerciseMin: 30, intensity: 0.5, activityKind: 3 }],
   ];
   for (const [label, physicalActivity] of badReadings) {
     const writes = [];
@@ -355,6 +355,14 @@ test('corrupted physicalActivity readings throw without writing; malformed saved
       label,
     );
     assert.equal(writes.length, 0, `${label}: must not write`);
+  }
+
+  // Persisted unknown or non-string activityKind is normalized to null instead of throwing.
+  for (const kind of ['cardio', 3, true]) {
+    const output = round(module.heartbeat, {
+      physicalActivity: { remainingExerciseMin: 30, intensity: 1, activityKind: kind },
+    }).written;
+    assert.deepEqual(output, module.initialState, `unknown kind ${String(kind)} must be treated as null`);
   }
 
   const recovered = round(module.heartbeat, {

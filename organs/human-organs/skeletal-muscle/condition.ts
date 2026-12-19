@@ -19,13 +19,15 @@
  * 对应动力学组；无证据数值不得写成默认值或 `validated`。
  *
  * 读取（轮初快照）：
- *   上游 `physicalActivity` 缺席按无活动处理；已加载但字段缺失、非有限或超范围时抛错使
- *   本轮失败且不写状态。`activityKind` 缺失（旧档无该字段）或 `null` 按无类型处理，不反推
- *   历史；合法值为 `aerobic` / `resistance` / `mixed` / `unspecified` / `sex`，其他类型/值
- *   抛错。`remainingExerciseMin` 必须为有限非负数，`intensity` 必须为有限数且在 `[0, 1]`。
+ *   上游 `physicalActivity` 缺席按无活动处理；已加载但 `remainingExerciseMin` 缺失/
+ *   非有限/为负或 `intensity` 缺失/非有限/越出 `[0, 1]` 时抛错使本轮失败且不写状态。
+ *   `activityKind` 合法值为 `aerobic` / `resistance` / `mixed` / `unspecified` / `sex`；
+ *   缺失（旧档无该字段）、`null`、非字符串或未知持久化值一律按 `null` 处理（与
+ *   `activity.ts` 的旧档归一一致，不反推历史，也不让持久化未知值反复触发整批失败）。
+ *   `remainingExerciseMin` 必须为有限非负数，`intensity` 必须为有限数且在 `[0, 1]`。
  *
  * 动力学（全部为 design，`dtMin = max(0, io.dt / 60)`）：
- *   activeMin = min(dtMin, max(0, remainingExerciseMin))
+ *   activeMin = min(dtMin, remainingExerciseMin)
  *   stimulus = activeMin × intensity
  *   structured = activityKind ∈ {aerobic, resistance, mixed, unspecified} 且 stimulus > 0
  *   strengthMode = structured 且 activityKind ∈ {resistance, mixed}
@@ -84,6 +86,7 @@ type ActivityReading = {
 };
 
 type IO = {
+  read(id: 'muscleCondition'): Readonly<SavedMuscleConditionState> | undefined;
   read(id: 'physicalActivity'): Readonly<ActivityReading> | undefined;
   readonly dt: number;
   write(next: MuscleConditionState): void;
@@ -247,15 +250,9 @@ function structuredStimulus(
     throw new Error('muscleCondition: physicalActivity.intensity must be a finite number in [0, 1]');
   }
   const rawKind = activity.activityKind;
-  let activityKind: string | null = null;
-  if (rawKind !== undefined && rawKind !== null) {
-    if (typeof rawKind !== 'string' || !ALL_ACTIVITY_KINDS.has(rawKind)) {
-      throw new Error(
-        'muscleCondition: physicalActivity.activityKind must be null or one of aerobic, resistance, mixed, unspecified, sex',
-      );
-    }
-    activityKind = rawKind;
-  }
+  const activityKind = typeof rawKind === 'string' && ALL_ACTIVITY_KINDS.has(rawKind)
+    ? rawKind
+    : null;
   const activeMin = Math.min(dtMin, remainingExerciseMin);
   const stimulus = activeMin * intensity;
   const structured = activityKind !== null

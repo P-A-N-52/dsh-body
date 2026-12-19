@@ -405,6 +405,44 @@ test('legacy archives without activityKind or muscleCondition backfill without i
   assert.equal(afterAction.parts.physicalActivity.activityKind, 'unspecified');
 });
 
+test('persisted unknown activityKind is normalized to null without repeated batch failure', async (t) => {
+  const app = await boot(t, {
+    seed: seedBody({
+      parameters: CONFIGURED,
+      parts: {
+        physicalActivity: { remainingExerciseMin: 5, intensity: 1, activityKind: 'cardio' },
+      },
+    }),
+  });
+  const initial = app.gateway.getState().parts;
+  assert.equal(initial.physicalActivity.activityKind, 'cardio');
+  assert.deepEqual(initial.muscleCondition, BASELINE_CONDITION);
+
+  const first = await tick(app);
+  assert.equal(first.parts.physicalActivity.activityKind, null, 'activity normalizes the unknown kind on write');
+  assert.equal(first.parts.physicalActivity.remainingExerciseMin, 4);
+  assert.deepEqual(first.parts.muscleCondition, BASELINE_CONDITION, 'unknown persisted kind is not structured training');
+
+  const second = await tick(app);
+  assert.equal(second.parts.physicalActivity.activityKind, null);
+  assert.deepEqual(second.parts.muscleCondition, BASELINE_CONDITION);
+
+  await postAction(app, {
+    id: 'unknown-kind-then-resistance',
+    type: 'exercise',
+    intensity: 1,
+    durationMin: 10,
+    exerciseKind: 'resistance',
+  });
+  const afterAction = await tick(app);
+  assert.equal(afterAction.parts.physicalActivity.activityKind, 'resistance');
+  assert.deepEqual(afterAction.parts.muscleCondition, BASELINE_CONDITION, 'round-start snapshot does not see new action yet');
+
+  const afterLag = await tick(app);
+  assert.ok(afterLag.parts.muscleCondition.trainingLoad > 0);
+  assert.ok(afterLag.parts.muscleCondition.strengthIndex > 1);
+});
+
 test('muscleCondition state persists across restart and continues decaying from the saved snapshot', async (t) => {
   const app = await boot(t, { seed: seedBody({ parameters: CONFIGURED }) });
   await postAction(app, {

@@ -26,7 +26,7 @@
 | `type` | `"exercise"` | — | 是 | 固定值 `"exercise"` |
 | `durationMin` | `number` | `min`（分钟） | 是 | 有限正数（`> 0`） |
 | `intensity` | `number` | 无量纲（`0`–`1`） | 是 | 相对强度（`0 < intensity <= 1`）：散步慢走约 `0.15–0.25`，快走约 `0.30–0.45`，慢跑/中速骑行约 `0.50–0.65`，高强度跑约 `0.75–0.90`，极限冲刺约 `0.95–1.0` |
-| `exerciseKind` | `string` | — | 否 | 可选训练类型标签：`aerobic`（有氧）、`resistance`（抗阻力量）、`mixed`（混合）或 `unspecified`（类型未知）。不确定时省略（省略按 `unspecified` 记录，不要臆测）；仅在 `exercise` 上可用，`sex` 不接受该字段 |
+| `exerciseKind` | `string` | — | 否 | 可选训练类型标签：`aerobic`（有氧）、`resistance`（抗阻力量）、`mixed`（混合）或 `unspecified`（类型未知）。不确定时省略（省略按 `unspecified` 记录，不要臆测）；工具/翻译层仅对 `exercise` 接受该字段，`sex` 的 `exerciseKind` 会被拒绝或清洗，`heartbeat` 忽略它并记 `activityKind = 'sex'` |
 
 ```json
 { "type": "exercise", "durationMin": 20, "intensity": 0.55 }
