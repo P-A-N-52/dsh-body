@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
 import { buildDependencyGraph, buildStaticGraphFromSchema } from '../gateway/graph.js';
 
 const rootManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
@@ -203,7 +204,7 @@ test('real 46-module Gateway serves GET /graph with observed cycles/diffs, block
   // Before any tick: static contract graph only
   const beforeGraph = gateway.getGraph();
   assert.equal(beforeGraph.loaded, true);
-  assert.equal(beforeGraph.summary.mountedNodeCount, 46);
+  assert.equal(beforeGraph.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
   assert.equal(beforeGraph.summary.declaredReadsModuleCount, 4);
   assert.equal(beforeGraph.summary.transferEdgeCount, 19);
   assert.equal(beforeGraph.generatedFrom.observedRounds, 0);
@@ -251,7 +252,7 @@ test('real 46-module Gateway serves GET /graph with observed cycles/diffs, block
   // Schema fallback generates isomorphic static contract summary (minus runtime telemetry)
   const schema = gateway.getSchema();
   const staticFromSchema = buildStaticGraphFromSchema(schema);
-  assert.equal(staticFromSchema.summary.mountedNodeCount, 46);
+  assert.equal(staticFromSchema.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
   assert.equal(staticFromSchema.summary.transferEdgeCount, 19);
   assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 4);
 });

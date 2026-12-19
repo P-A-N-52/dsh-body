@@ -104,10 +104,10 @@ export function restoreBodyManifest(definition) {
  * 解析后文件不存在时把该条目丢弃（记录进返回值 `missingScripts`），其余（必填）条目缺
  * 文件照常抛错——清单损坏绝不能被静默吞掉。
  *
- * 现有唯一用途是脂质预设清单自带的 `sexual-response` 条目（`optionalScripts: ["../../
- * human-organs/sexual-response/response.ts"]`）：裸主仓（未拉 NSFW 包）没有该文件，预设
- * 照常启动（条目静默降级）；拉包（主仓根目录放入清单与器官目录符号链接）后同一路径解析
- * 到包仓的模块，条目恢复完整装载。同一相对路径两种布局统一，不需要两份清单。
+ * 现有唯一用途是脂质预设清单自带的 `sexual-response` 条目（`optionalScripts` 列入
+ * `../../human-organs/sexual-response/response.ts` 与 `desire.ts`）：裸主仓（未拉 NSFW 包）
+ * 没有这些文件，预设照常启动（条目静默降级）；拉包（主仓根目录放入清单与器官目录符号链接）后
+ * 同一路径解析到包仓的模块，条目恢复完整装载。同一相对路径两种布局统一，不需要两份清单。
  */
 function dropMissingScripts(manifest, manifestPath) {
   const directory = dirname(manifestPath);

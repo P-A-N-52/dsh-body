@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
 import { apply as applyDshPlugin, inject as dshTopLevelInject } from '../index.js';
 import { createManagedBodyRegistry, dryRunAssembly, listParameterCatalog } from '../gateway/body-admin.js';
 import { createBodyViewService, createRemoteGatewayClient, createViewRpcDispatcher } from '../gateway/view-service.js';
@@ -691,7 +692,7 @@ test('dsh-7ih.17: view-service serves read-only getGraph RPC and overview.graph 
   const remote = createRemoteGatewayClient({ id: 'remote', baseUrl: `http://127.0.0.1:${gw.port}` });
   const remoteGraph = await remote.getGraph();
   assert.equal(remoteGraph.readonly, true);
-  assert.equal(remoteGraph.summary.mountedNodeCount, 46);
+  assert.equal(remoteGraph.summary.mountedNodeCount, readManifest(manifestPath).scripts.length);
   assert.equal(remoteGraph.generatedFrom.observedRounds, 1);
 
   // Read-only view service (admin: null) exposes getGraph and attaches graph inside getOverview
@@ -714,7 +715,7 @@ test('dsh-7ih.17: view-service serves read-only getGraph RPC and overview.graph 
 
   const graphRpc = await dispatch('getGraph', { bodyId: 'main' });
   assert.equal(graphRpc.ok, true);
-  assert.equal(graphRpc.value.graph.summary.mountedNodeCount, 46);
+  assert.equal(graphRpc.value.graph.summary.mountedNodeCount, readManifest(manifestPath).scripts.length);
   assert.equal(graphRpc.value.graph.generatedFrom.observedRounds, 1);
 
   const overviewRpc = await dispatch('getOverview', { bodyId: 'main' });
@@ -743,7 +744,7 @@ test('dsh-7ih.17: view-service serves read-only getGraph RPC and overview.graph 
     },
   });
   const fallbackGraph = await legacyClient.getGraph();
-  assert.equal(fallbackGraph.summary.mountedNodeCount, 46);
+  assert.equal(fallbackGraph.summary.mountedNodeCount, readManifest(manifestPath).scripts.length);
   assert.equal(fallbackGraph.summary.transferEdgeCount, 19);
   assert.equal(fallbackGraph.diagnostics.observedDiff.available, false);
 });

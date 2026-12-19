@@ -1,6 +1,6 @@
 # `dsh body` 终端身体管理 CLI 设计
 
-**状态：设计草案，待审读。** 本文是方向与边界约定，不是实施授权；「设计目标」内容落地前均**尚未实现**。文中区分 **「当前实现」**（仓库 HEAD `27b39d7` 代码事实）、**「容器实测」**（隔离容器 `runzhliu/deepseek-harness:0.2.1-rc.2-r1` 内实测，无外网、无正式数据）与 **「待验证」**（未隔离实测、不得承诺为现成能力的项）；**（用户要求）** 与 **（工程默认/建议）** 分开标注。
+**状态：已批准设计；R1 已落地于 `adapters/body-console/` 与 `adapters/dsh-cli/`，R2/R3 尚未实现。** 文中区分 **「当前实现」**（原起草基线 HEAD `27b39d7`，已延续至当前 `main`）、**「容器实测」**（隔离容器 `runzhliu/deepseek-harness:0.2.1-rc.2-r1` 内实测，无外网、无正式数据）与 **「待验证」**（未在当前 HEAD 复跑或未隔离实测的项，不得承诺为现成能力）；**（用户要求）** 与 **（工程默认/建议）** 分开标注。
 
 **本次修订**：R1 读面由「在线 RPC 查询」改为**在线离线统一只读本机 JSON 存档快照**（用户选定，理由见 §一）；旧版中 R1 依赖 owner 凭据、RPC 链路与插件运行状态的要求一并废止。R1 另经用户确认扩充：**默认交互式 TUI 内完成自定义页面的编辑与预览**（§四），保存产物与手写 `pages/<id>.json` 同一份 JSON、同一验证与渲染管线。R2 插件更新、R3 管理动作仍是各宿主在线控制，授权与实测另案，§六硬门槛不变。
 
@@ -36,7 +36,7 @@
 
 ## 二、当前实现与宿主证据
 
-**仓内事实**（HEAD `27b39d7`）：
+**仓内事实**（起草基线 HEAD `27b39d7`，核心契约延续至当前 `main`）：
 
 - **存档结构与纯读路径**：`gateway/checkpoint.js`——存档为单文件 JSON checkpoint，`schemaVersion` 1–3；`createCheckpointStore({ statePath }).load()`（`checkpoint.js:434-454`）只读加载、内存迁移并严格校验，**不写回、不建档**；版本超过当前支持范围明确报错。写盘侧是临时文件 + `rename` 原子替换（`checkpoint.js:460-477`），读者只见到旧版或新版的完整文件。关键字段：`snapshot.parts` / `snapshot.simulatedSeconds`（部位状态与仿真进度）、`wallTimeMs`（仿真墙钟锚点）、`active`（启停开关）、`pendingActionIds` / `actions` / `activeBatch`（落盘时的动作队列与在途批次，含 queued/applied/failed 状态记录）、`notifications`、`boundSessionId`、v3 `bodyDefinition.parameterFiles`。动作记录按留存策略裁剪（`checkpoint.js:456-458`），**不是完整历史**。
 - **`active` 语义红线**：存档顶层 `active` 仅控制启停、且只在宿主启动时读取（仓内硬约束）。存档不含进程在线、版本、心跳信息；`activeBatch` / `pendingActionIds` 只是最后一次落盘时的队列记录，不是实时信号。界面只能如实显示**存档文件修改时间**（mtime）与**仿真进度**，不得推断在线/离线/版本。

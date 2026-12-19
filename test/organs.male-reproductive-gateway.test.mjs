@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
 import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 
 // M55：sexual-response 随 NSFW 内容仓分发；裸主仓未装载时，依赖它结算高潮/不应期
@@ -92,7 +93,7 @@ test('the male manifest boots with testes, epididymis and reward', async (t) => 
   const { gateway } = await startBody(t);
   const parts = gateway.getState().parts;
 
-  assert.equal(Object.keys(parts).length, packMounted ? 50 : 48);
+  assert.equal(Object.keys(parts).length, readManifest(maleManifestPath).scripts.length);
   assert.equal(Object.hasOwn(parts, 'sexualResponse'), packMounted);
   assert.deepEqual(parts.testes, { testosteroneRelative: 1, sleepDebtDays: 0 });
   assert.deepEqual(parts.reward, {

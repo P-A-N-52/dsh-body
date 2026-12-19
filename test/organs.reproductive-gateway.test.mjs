@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { readManifest } from '../gateway/config.js';
 import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,8 +86,8 @@ test('the female manifest pays menses and milk into the water ledger', async (t)
   silence(t);
   const { gateway } = await startBody(t, { parts: { ovaries: { cycleDay: 0 } } });
   const booted = gateway.getState().parts;
-  // 裸主仓 49 部位（无 sexualResponse）；拉包 50。
-  assert.equal(Object.keys(booted).length, packMounted ? 51 : 49);
+  // 裸主仓 49 部位（无 NSFW DLC）；挂载 DLC 时随 readManifest 动态核对（当前 2 脚本包为 51）。
+  assert.equal(Object.keys(booted).length, readManifest(femaleManifestPath).scripts.length);
   assert.equal(Object.hasOwn(booted, 'sexualResponse'), packMounted);
   assert.ok(booted.reward, 'reward must be loaded');
   assert.ok(booted.ovaries, 'ovaries must be loaded');

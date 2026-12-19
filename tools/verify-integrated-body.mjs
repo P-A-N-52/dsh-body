@@ -6,10 +6,10 @@
  * 检查内容（与任务一一对应）：
  * 1. `verifyPackagedManifests`：npm pack 到临时目录并解包，从解包目录启动人体根/女/男清单与
  *    可选脂质预设，核对加载部位数与启动脚本数，并逐轮心跳若干轮。默认跑**裸主仓口径**
- *    （未拉 NSFW 包：46/49/48 部位；脂质预设的 sexual-response 条目静默裁剪，53 部位）。
+ *    （未拉 NSFW 包：46/49/48 部位；脂质预设的 `sexual-response` 可选条目静默裁剪，53 部位）。
  *    设 `DSH_BODY_NSFW_REPO=<dsh-body-nsfw 仓路径>` 且 `verifyPackagedManifests` 以
- *    `mountedPack: true` 调用时额外 clone 内容仓、放入两个安装链接并核对**拉包口径**
- *    （47/50/49；脂质预设恢复 54）。两种口径都只记录，不外推。
+ *    `mountedPack: true` 调用时额外 clone 内容仓、放入两个安装链接并按实际 `readManifest`
+ *    动态核对**拉包口径**（当前 2 脚本 DLC 为 48/51/50、脂质预设 55）。两种口径都只记录，不外推。
  * 2. `verifyThermalPair`：同一第三方包外脚本经 `io.getThermalProfile()` 并行读取 37 °C 默认
  *    人体与虚构 32 °C（31.5–32.5）个体；各自静态参考正确、互不污染、无 `body_act`，
  *    32 °C 个体安静基线无错误冷感/唤醒。
@@ -34,12 +34,13 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
+import { readManifest } from '../gateway/config.js';
 import { checkpoint } from '../test-support/harness.mjs';
 import {
   ACTIONS_PER_DAY,
@@ -89,14 +90,14 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
   'bodyFluid.waterDeficit',
 ]);
 const PACKAGED_MANIFESTS = [
-  // 裸主仓（未拉 NSFW 包）口径：46/49/48 根/女/男清单部位；脂质预设保留 sexual-response
-  // 条目但脚本文件缺失，readManifest 静默裁剪（53 部位，missingScripts 有记录）。
-  // 拉包口径（DSH_BODY_NSFW_REPO 指向内容仓时经 mountedPack 开启）：每份清单 +1
-  // （47/50/49、脂质预设恢复 54）；见 verifyPackagedManifests 的 mountedPack 参数。
-  { label: 'root', file: 'body-modules.json', expectedParts: 46 },
-  { label: 'female', file: 'body-modules.female.json', expectedParts: 49 },
-  { label: 'male', file: 'body-modules.male.json', expectedParts: 48 },
-  { label: 'lipid', file: 'organs/presets/human-lipid/body-modules.json', expectedParts: 53 },
+  // 裸主仓（未拉 NSFW 包）基线：46/49/48 根/女/男清单部位；脂质预设含 2 条可选 NSFW 条目，
+  // 脚本文件缺失时 readManifest 静默裁剪（53 部位，missingScripts 有记录）。
+  // 无论是否挂载 NSFW 包，启动部位数统一按 readManifest(manifestPath).scripts.length 动态核对
+  // （当前 2 脚本 DLC 为 48/51/50、脂质预设 55）。
+  { label: 'root', file: 'body-modules.json' },
+  { label: 'female', file: 'body-modules.female.json' },
+  { label: 'male', file: 'body-modules.male.json' },
+  { label: 'lipid', file: 'organs/presets/human-lipid/body-modules.json' },
 ];
 
 function out(...args) {
@@ -286,7 +287,11 @@ export async function verifyPackagedManifests({ workDir = null, mountedPack = fa
     assert.equal(extracted.status, 0, `tar extraction failed: ${extracted.stderr}`);
     const unpackedDir = join(dir, 'package');
 
-    const repoFiles = listFilesRecursive(repoRoot, 'organs');
+    // M55 起 organs/human-organs/sexual-response 由外部 NSFW DLC 仓提供并列入 .gitignore；
+    // 本地工作区挂有该安装链接/目录时 npm pack 不会打包它，因此仅从 repoFiles 过滤该路径
+    // （packedFiles 不过滤，若误被打入发布包仍会立即报错）。
+    const repoFiles = listFilesRecursive(repoRoot, 'organs')
+      .filter((f) => f !== 'organs/human-organs/sexual-response' && !f.startsWith('organs/human-organs/sexual-response/'));
     const packedFiles = listFilesRecursive(unpackedDir, 'organs');
     assert.deepEqual(packedFiles, repoFiles, 'packaged organs tree differs from the repo organs tree');
     let mismatched = 0;
@@ -298,9 +303,9 @@ export async function verifyPackagedManifests({ workDir = null, mountedPack = fa
     assert.equal(mismatched, 0, 'packaged organ files differ in content from the repo');
 
     // 拉包口径（可选）：把 dsh-body-nsfw 内容仓 clone 到解包目录同级并放入两个安装链接
-    // （清单链接在解包根目录、器官目录链接在 organs/human-organs/ 下），随后各清单的
-    // sexual-response 条目恢复装载（46/49/48+1 与脂质预设 54）。内容仓不在时跳过拉包
-    // 口径并如实记录，裸仓口径始终执行。
+    // （清单链接在解包根目录、器官目录链接在 organs/human-organs/ 下），随后各清单按
+    // readManifest 动态恢复装载 DLC 脚本（当前 2 脚本 DLC 为 48/51/50 与脂质预设 55）。
+    // 内容仓不在时跳过拉包口径并如实记录，裸仓口径始终执行。
     let packInfo = null;
     if (mountedPack) {
       packInfo = mountNsfwPack(unpackedDir, dir);
@@ -319,9 +324,9 @@ export async function verifyPackagedManifests({ workDir = null, mountedPack = fa
       });
       gateways.push(gateway);
       const partCount = Object.keys(gateway.getState().parts).length;
-      const expectedParts = manifest.expectedParts + (mountedPack ? 1 : 0);
+      const expectedParts = readManifest(manifestPath).scripts.length;
       assert.equal(partCount, expectedParts,
-        `${manifest.label}: loaded ${partCount} parts, expected ${manifest.expectedParts}`);
+        `${manifest.label}: loaded ${partCount} parts, expected ${expectedParts}`);
       assert.equal(manifestJson.startupScripts.length, 1, `${manifest.label}: startup script count`);
       for (let round = 1; round <= 3; round += 1) {
         clock.advanceMinute();
@@ -949,13 +954,11 @@ export async function runSeventyTwoHourReplay({ rootDir = repoRoot, manifestPath
     const clock = createClock();
     const statePath = join(workDir, 'body-state.json');
     gateway = await bootBody({ rootDir, manifestPath: resolvedManifestPath, statePath, clock });
-    const mountedPack = existsSync(join(rootDir, 'body-modules-nsfw.json'));
+    const expectedParts = readManifest(resolvedManifestPath).scripts.length;
     assert.equal(
       Object.keys(gateway.getState().parts).length,
-      mountedPack ? 47 : 46,
-      mountedPack
-        ? 'the replay boots the 46-script root manifest plus the mounted NSFW pack (47 parts)'
-        : 'the replay boots the 46-script root manifest without the NSFW pack (46 parts)',
+      expectedParts,
+      `the replay boots ${expectedParts} resolved manifest script(s) as parts`,
     );
 
     const sums = { deliveredWaterMl: 0, emptiedCarbohydrateG: 0, paidSweatMl: 0, voidedMl: 0, defecatedG: 0 };

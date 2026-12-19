@@ -17,8 +17,8 @@
 | `body-modules.json` | 46 | — | 默认成人身体：内分泌中枢、代谢、心肺、肾/水、消化、体温、神经行为；不含性腺、泌乳、脂质预设和 NSFW。 |
 | `body-modules.female.json` | 49 | +`ovaries`、`uterus`、`mammaryGlands`；`water`→`water.female`、`glucose`→`glucose.female` | 女性生殖与泌乳链；必须使用独立存档。 |
 | `body-modules.male.json` | 48 | +`testes`、`epididymis` | 男性生殖链；必须使用独立存档。 |
-| `organs/presets/human-lipid/body-modules.json` | 54 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 `sexualResponse` | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过。 |
-| NSFW DLC | +1 | `sexualResponse` | 由同级 `dsh-body-nsfw` 内容仓提供；主仓当前没有清单文件和器官目录符号链接，未装包时不加载。 |
+| `organs/presets/human-lipid/body-modules.json` | 55 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 2 条 NSFW 脚本（`sexualResponse`、`sexualDesire`） | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过（裸仓 53 部位，装包后 55 部位）。 |
+| NSFW DLC | +2 | `sexualResponse`、`sexualDesire` | 由同级 `dsh-body-nsfw` 内容仓提供；主仓不内置清单文件和器官目录，未装包时不加载。 |
 | `organs/presets/low-insulin-response/body-create.json` | 46（同根清单） | 仅覆盖 `liver.insulinSensitivity`（`0.5→0.125`）与 `muscleGlucose.insulinSensitivity`（`1→0.25`） | M6 可选建档预设；保持 `body-modules.json` 与默认初态完全不变，用于对照低胰岛素响应。 |
 
 ## 主表
@@ -61,7 +61,7 @@
 | 生殖 | 睾丸（`testes`，仅男性） | 睾酮相对值；昼夜+睡眠债+皮质醇/PRL 抑制；→性唤起/性欲 | GnRH/LH/FSH→间质/支持细胞；睾酮负反馈；SHBG；DHEA | GnRH/LH/FSH（大：HPG 轴；当前 T 只是输出，故为中）；SHBG/游离睾酮（中）；DHEA（小）；睾酮对肌肉/骨/造血（中：长期） | 睾酮促生精、肌肉/骨量、血红蛋白和性欲；LH/FSH 分别驱动间质细胞和支持细胞 |
 | 生殖 | 附睾（`epididymis`，仅男性） | 恒定精子储存+射精排空；无激素 | 睾酮/LH/FSH；雄激素结合蛋白；前列腺液/精囊液 | 睾酮/HPG（中：生精；当前只建储存→小-中）；精液成分/前列腺（小） | 精子成熟、储存、运输；精囊/前列腺液构成精液 |
 | 生殖 | 乳腺（`mammaryGlands` 女性 + `breastComposition` 全部） | PRL→诱导/产奶；OT→喷乳；P4 闸；吸吮刺激；充盈自抑制；组成静态读数 | 雌激素/孕激素→腺体发育；PRL/OT；hCG/hPL；relaxin；胰岛素/皮质醇/甲状腺 | 雌激素/孕激素发育（中）；hCG/hPL（小，除非妊娠）；relaxin（小）；胰岛素/皮质醇/甲状腺（小-中）；乳腺炎/免疫（小） | 乳腺发育、妊娠、乳汁合成与免疫；hPL 调节母体代谢 |
-| 生殖 | 性反应（`sexualResponse`，NSFW DLC） | T/E2/P4/PRL 部分；刺激→唤起；释放判据/不应期（OT 经自主/奖赏/子宫间接相关） | 性激素/多巴胺/去甲肾上腺素/NO/OT/内源性大麻素/前列腺素 | 多巴胺/去甲肾上腺素/NO（中：唤起）；DHEA/SHBG（小）；前列腺素（小）；伴侣/心理（小） | 性唤起涉及心血管、呼吸、肌张力和情绪；NO 介导血管舒张 |
+| 生殖 | 性反应与情景性欲（`sexualResponse` + `sexualDesire`，NSFW DLC） | `sexualResponse`：T/E2/P4/PRL、应激/睡眠、刺激→唤起、释放判据/不应期（OT 经自主/奖赏/子宫间接相关）；`sexualDesire`：宿主关键词线索 `io.cues` → `cueDesireMm` 汇入 `interoception.libidoMm` | 性激素/多巴胺/去甲肾上腺素/NO/OT/内源性大麻素/前列腺素 | 多巴胺/去甲肾上腺素/NO（中：唤起）；DHEA/SHBG（小）；前列腺素（小）；伴侣/心理（小） | 性唤起涉及心血管、呼吸、肌张力和情绪；NO 介导血管舒张 |
 | 其他 | 环境输入（`climate` + `clothing`） | 气温/湿度、衣层隔热；无激素 | 不是内分泌器官；环境信号影响体温调节和出汗 | 不适用 | 温度/湿度/风速/日晒和衣物隔热共同决定散热负荷 |
 
 ## 最值得补的缺口（建议，不是已批准实现）
@@ -104,7 +104,7 @@
 ## 证据与边界
 
 - **代码优先。** 本文按当前 HEAD 的脚本与清单核对。PTH/血钙由三份主清单加载，开发指南已同步。仍有两处文档口径待同步：`organs/human-organs/pineal/README.md` 仍称光抑制“未建模”，代码已实现；多个 README 的部位计数仍写 43/46/45，实际为 46/49/48。本文不沿用这些旧口径。
-- **证据等级。** 相关参数绝大多数是 `design` / `source: null`；少数为 `prior`（如皮质醇 EC50/半衰期、T4 半衰期、口渴渗透阈），另有 1 项 `fitted_dev`（胃排空能量密度斜率）。当前没有 `validated` 字段，也没有实机人体校准。[`source-index.csv`](../organs/human-organs/references/source-index.csv) 现已登记 `105` 条文献（含 M6 餐后/钳夹/肠促胰素与五大缺口轴来源，其中 `89` `registered`、`12` `candidate`、`4` `excluded`，全部已见结果项均标 `blinding = results_seen`，动物实验与动物试剂已显式单列或排除出人体定量依据）。表中“现实中的主要调节”只用于对照方向，不能当作模型已拟合的证据。
+- **证据等级。** 相关参数绝大多数是 `design` / `source: null`；少数为 `prior`（如皮质醇 EC50/半衰期、T4 半衰期、口渴渗透阈），另有 1 项 `fitted_dev`（胃排空能量密度斜率）。当前没有 `validated` 字段，也没有实机人体校准。[`source-index.csv`](../organs/human-organs/references/source-index.csv) 现已登记 `136` 条文献（含 M6 餐后/钳夹/肠促胰素、五大缺口轴与后续校准来源，其中 `118` `registered`、`14` `candidate`、`4` `excluded`，全部已见结果项均标 `blinding = results_seen`，动物实验与动物试剂已显式单列或排除出人体定量依据）。表中“现实中的主要调节”只用于对照方向，不能当作模型已拟合的证据。
 - **不是医疗建议。** 表中激素名称、方向和“其他作用”是生理学教科书级摘要，省略了大量旁分泌、性别、年龄、疾病和个体差异；不能用于诊断或治疗。
 - **可选清单。** 脂质预设、女性/男性清单和 NSFW DLC 是独立清单/存档；同一份存档不要切换清单。表中标注“仅脂质预设”“仅女性”“仅男性”“NSFW DLC”的部位，不会在默认清单里出现。
 - **“其他作用”列。** 指缺失激素/信号在本器官之外的作用，用来判断补它是否还有别的消费者；不是该器官在模型中的全部功能。
