@@ -41,6 +41,7 @@ const partIds = [
   'liver',
   'lungs',
   'lungsVentilation',
+  'muscleCondition',
   'muscleGlucose',
   'muscleHead',
   'muscleLimbs',
@@ -243,7 +244,7 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
     voluntaryVoidedMl: 0,
     involuntaryVoidedMl: 0,
   });
-  assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   const initialRegionGlycogen = {
     muscleHead: 15,
     muscleTrunk: 135,
@@ -305,7 +306,7 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
   );
   assert.equal(after.bladder.volumeMl, 0);
   assert.equal(after.bodyFluid.waterVolumeMl, 30000);
-  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
 });
 

@@ -47,6 +47,7 @@ const partIds = [
   'liver',
   'lungs',
   'lungsVentilation',
+  'muscleCondition',
   'muscleGlucose',
   'muscleHead',
   'muscleLimbs',
@@ -168,7 +169,7 @@ function snapshot(parts) {
 
 test('the root manifest keeps the normal water chain with no DI variant loaded', () => {
   const manifest = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
-  assert.equal(manifest.scripts.length, 47);
+  assert.equal(manifest.scripts.length, 48);
   assert.ok(manifest.scripts.includes(normalAdhPath));
   assert.ok(manifest.scripts.includes(normalKidneyPath));
   assert.ok(manifest.scripts.includes(lungsPath));

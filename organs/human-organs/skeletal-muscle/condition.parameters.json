@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "owner": "muscleCondition",
+  "parameters": [
+    {
+      "id": "muscleCondition.trainingLoadHalfTimeMin",
+      "unit": "min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢训练负荷的指数衰减半时；训练剂量—适应方向可参考 M54 调研（Schoenfeld 2017/Lasevicius 2018 方向），无人体数值与登记来源，保持 unset；需与 trainingLoadGainPerStimulus 成组配置"
+    },
+    {
+      "id": "muscleCondition.trainingLoadGainPerStimulus",
+      "unit": "1/min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "每结构化刺激（活动分钟 × 强度，单位 min）累积的训练负荷增益；无人体来源与幅度依据，保持 unset；需与 trainingLoadHalfTimeMin 成组配置"
+    },
+    {
+      "id": "muscleCondition.recoveryDebtHalfTimeMin",
+      "unit": "min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢恢复债的指数衰减半时；与分钟级急性疲劳（interoception.muscleFatigueMm）分开；延迟酸痛/恢复只支持方向，无半时数值，保持 unset；需与 recoveryDebtGainPerStimulus 成组配置"
+    },
+    {
+      "id": "muscleCondition.recoveryDebtGainPerStimulus",
+      "unit": "1/min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "每结构化刺激累积的慢恢复债增益；无人体来源与幅度依据，保持 unset；需与 recoveryDebtHalfTimeMin 成组配置"
+    },
+    {
+      "id": "muscleCondition.strengthAdaptHalfTimeMin",
+      "unit": "min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "力量相对指数向目标靠近的半时（也用于无抗阻/混合刺激时向基线 1 回退）；早期力量变化可与肌量分离，但无人体时间常数来源，保持 unset；需与 strengthGainPerLoad 成组配置"
+    },
+    {
+      "id": "muscleCondition.strengthGainPerLoad",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "抗阻/混合刺激下力量指数目标随训练负荷的增益；无幅度来源，保持 unset；需与 strengthAdaptHalfTimeMin 成组配置"
+    },
+    {
+      "id": "muscleCondition.enduranceAdaptHalfTimeMin",
+      "unit": "min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "耐力相对指数向目标靠近的半时（也用于无有氧/混合刺激时向基线 1 回退）；有氧/抗阻适应方向不同，但无人体时间常数来源，保持 unset；需与 enduranceGainPerLoad 成组配置"
+    },
+    {
+      "id": "muscleCondition.enduranceGainPerLoad",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "有氧/混合刺激下耐力指数目标随训练负荷的增益；无幅度来源，保持 unset；需与 enduranceAdaptHalfTimeMin 成组配置"
+    }
+  ]
+}

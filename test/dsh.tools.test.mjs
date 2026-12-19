@@ -265,6 +265,35 @@ test('body_act enqueues a valid exercise and exposes physicalActivity capability
     sessionId: 'session-exercise',
   });
   assert.deepEqual(gateway.getCapabilities().exercise, ['physicalActivity']);
+  assert.deepEqual(tools.body_act.parameters.properties.exerciseKind.enum, ['aerobic', 'resistance', 'mixed', 'unspecified']);
+});
+
+test('body_act carries explicit exerciseKind for exercise only and rejects invalid or misplaced kinds', async (t) => {
+  const { gateway, statePath, tools } = await startBody(t);
+  const valid = await tools.body_act.execute(
+    { type: 'exercise', exerciseKind: 'resistance', intensity: 0.7, durationMin: 20 },
+    fakeExec({ sessionId: 'session-exercise-kind', callId: 'exercise-kind-1' }),
+  );
+  assert.equal(valid.ok, true);
+  assert.equal(valid.statusCode, 202);
+  const queued = JSON.parse(readFileSync(statePath, 'utf8'));
+  assert.equal(queued.actions[valid.receipt.id].action.exerciseKind, 'resistance');
+
+  for (const [args, label] of [
+    [{ type: 'exercise', exerciseKind: 'strength', intensity: 0.7, durationMin: 20 }, 'unknown kind'],
+    [{ type: 'exercise', exerciseKind: 'sex', intensity: 0.7, durationMin: 20 }, 'sex kind on exercise'],
+    [{ type: 'exercise', exerciseKind: null, intensity: 0.7, durationMin: 20 }, 'null kind'],
+    [{ type: 'eat', volumeMl: 100, energyKcal: 100, mealKind: 'solid', exerciseKind: 'aerobic' }, 'kind on eat'],
+    [{ type: 'drink', volumeMl: 200, exerciseKind: 'aerobic' }, 'kind on drink'],
+  ]) {
+    const result = await tools.body_act.execute(args, fakeExec({ sessionId: 'session-bad-kind', callId: label }));
+    assert.equal(result.ok, false, label);
+    assert.equal(result.statusCode, 400, label);
+    assert.match(result.receipt.error, /exerciseKind/, label);
+  }
+
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.physicalActivity.activityKind, 'resistance');
 });
 
 test('body_act rejects invalid exercise intensity and duration without enqueuing', async (t) => {
@@ -445,6 +474,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     'liver',
     'heart',
     'blood',
+    'muscleCondition',
     'muscleGlucose',
     'muscleHead',
     'muscleLimbs',
@@ -484,7 +514,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     sleepInertiaMm: 0,
     wakeEvent: 'none',
   });
-  assert.deepEqual(all.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0 });
+  assert.deepEqual(all.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.equal(all.parts.interoception.sexualArousalMm, 0);
   assert.equal(all.parts.interoception.libidoMm, 0);
   assert.equal(all.parts.interoception.heatMm, 0);

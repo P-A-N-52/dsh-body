@@ -14,12 +14,12 @@
 
 | 清单 | 声明脚本数 | 相对根清单的增减 | 说明 |
 | --- | --- | --- | --- |
-| `body-modules.json` | 47 | — | 默认成人身体：内分泌中枢、代谢、心肺、肾/水、消化、体温、神经行为；含参数默认 `unset` 的 `energyBalance` 能量平衡结构；不含性腺、泌乳、脂质预设和 NSFW。 |
-| `body-modules.female.json` | 50 | +`ovaries`、`uterus`、`mammaryGlands`；`water`→`water.female`、`glucose`→`glucose.female` | 女性生殖与泌乳链；必须使用独立存档。 |
-| `body-modules.male.json` | 49 | +`testes`、`epididymis` | 男性生殖链；必须使用独立存档。 |
-| `organs/presets/human-lipid/body-modules.json` | 56 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 2 条 NSFW 脚本（`sexualResponse`、`sexualDesire`） | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过（裸仓 54 部位，装包后 56 部位）；`energyBalance` 与脂质链不连接。 |
+| `body-modules.json` | 48 | — | 默认成人身体：内分泌中枢、代谢、心肺、肾/水、消化、体温、神经行为；含参数默认 `unset` 的 `energyBalance` 能量平衡结构与默认 8 项参数全 `unset` 的 `muscleCondition` 肌肉条件结构；不含性腺、泌乳、脂质预设和 NSFW。 |
+| `body-modules.female.json` | 51 | +`ovaries`、`uterus`、`mammaryGlands`；`water`→`water.female`、`glucose`→`glucose.female` | 女性生殖与泌乳链；必须使用独立存档。 |
+| `body-modules.male.json` | 50 | +`testes`、`epididymis` | 男性生殖链；必须使用独立存档。 |
+| `organs/presets/human-lipid/body-modules.json` | 57 | +`liverBile`、`gallbladder`、`pancreasExocrine`、`intestinalLipid`、`intestinalLymph`、`lipidCirculation`、`adipose`；`stomach` 换脂质入口；另声明可选 2 条 NSFW 脚本（`sexualResponse`、`sexualDesire`） | 独立脂质预设清单，不是叠加选项；未装 NSFW 包时可选条目跳过（裸仓 55 部位，装包后 57 部位）；`energyBalance` 与脂质链不连接。 |
 | NSFW DLC | +2 | `sexualResponse`、`sexualDesire` | 由同级 `dsh-body-nsfw` 内容仓提供；主仓不内置清单文件和器官目录，未装包时不加载。 |
-| `organs/presets/low-insulin-response/body-create.json` | 47（同根清单） | 仅覆盖 `liver.insulinSensitivity`（`0.5→0.125`）与 `muscleGlucose.insulinSensitivity`（`1→0.25`） | M6 可选建档预设；保持 `body-modules.json` 与默认初态完全不变，用于对照低胰岛素响应。 |
+| `organs/presets/low-insulin-response/body-create.json` | 48（同根清单） | 仅覆盖 `liver.insulinSensitivity`（`0.5→0.125`）与 `muscleGlucose.insulinSensitivity`（`1→0.25`） | M6 可选建档预设；保持 `body-modules.json` 与默认初态完全不变，用于对照低胰岛素响应。 |
 
 ## 主表
 
@@ -35,7 +35,7 @@
 | 中枢内分泌 | 肾上腺（`adrenal`） | ACTH→皮质醇；皮质醇负反馈 CRH/ACTH；皮质醇→肝糖输出、应激感、奖赏、睾酮抑制 | ACTH→皮质醇（束状带）；AngII/钾→醛固酮（球状带）；肾上腺雄激素；髓质儿茶酚胺 | 醛固酮（大：钠钾/容量；当前无钠，故对水/血压为中-大）；儿茶酚胺（中：已有交感代理）；DHEA/雄激素（小-中）；CBG/游离皮质醇（中）；肾上腺髓质（中） | 醛固酮促肾、结肠、汗腺保钠排钾；儿茶酚胺促糖原分解/脂解、升心率血压；DHEA 是性激素前体 |
 | 中枢内分泌 | 胰岛（`pancreasEndocrine`） | 血糖 + 小肠合并餐后肠促胰素代理（`smallIntestine.incretinRelative`，可关闭）→胰岛素绝对代理+胰高血糖素相对值；胰岛素→肝储存、肝糖输出直接抑制、肌摄糖、脂肪储存（脂质预设）、小肠碳水吸收（增益默认 0）；胰高血糖素→肝糖释放、肾糖异生 | 血糖/肠促胰素/神经→β 细胞胰岛素；血糖/氨基酸/交感→α 细胞胰高血糖素；δ 细胞生长抑素旁分泌；胰岛素抑制胰高血糖素 | GLP-1 与 GIP 分开系数/药理剂量/抑胰高血糖素（中：首轮仅合并代理驱动 β 细胞胰岛素）；生长抑素（小-中）；胰淀素（小-中）；胰高血糖素绝对浓度（小：相对动态保留）；C 肽/门静脉梯度（中） | GLP-1 延缓胃排空、增饱感、抑胰高血糖素；GIP 促脂储存；胰淀素延缓胃排空、增饱感；生长抑素抑制胰岛素和胰高血糖素 |
 | 代谢 | 肝脏（`liver` 糖原 + `liverBile`） | 胰岛素→糖原储存 + 直接抑制基础糖原输出；高血糖本身抑制；胰高血糖素/皮质醇/交感→糖原释放；胆汁恒速供给（仅脂质预设） | 胰岛素/胰高血糖素/儿茶酚胺/皮质醇/GH/FFA 共同调节糖原、糖异生、酮体、脂蛋白；胆汁由 CCK/促胰液素/FXR/FGF19 调节 | 肝糖异生（中：肾已有，肝未建）；门静脉胰岛素首过梯度（中：当前用外周血浆代理）；儿茶酚胺浓度（小：交感代理）；GH/IGF-1（小-中）；酮体/脂肪生成/VLDL（中）；CCK/FXR/FGF19（小-中） | 肝糖异生维持空腹血糖；酮体供脑；胆汁酸助脂消化并作为信号分子；肝生成 IGF-1 |
-| 代谢 | 骨骼肌（`muscleGlucose` + 三区域 + `physicalActivity`） | 胰岛素+运动→摄糖；区域糖原消耗；活动强度 | 胰岛素/收缩/AMPK/儿茶酚胺/皮质醇/GH/IGF-1/睾酮/甲状腺/FFA | 儿茶酚胺/皮质醇/GH/IGF-1/睾酮（小-中：当前以分钟-小时场景为主）；运动增强胰岛素敏感（中）；GLUT4/肌糖原上限/乳酸（中）；FFA 氧化（中） | 肌肉产热、乳酸/Cori 循环、蛋白储库、餐后葡萄糖处置 |
+| 代谢 | 骨骼肌（`muscleGlucose` + 三区域 + `physicalActivity` + `muscleCondition`） | 胰岛素+运动→摄糖；区域糖原消耗；活动强度与可选 `activityKind` 标签；`muscleCondition` 参数门控（8 项默认全 `unset`）训练负荷/恢复债/力量耐力相对指数与失用分钟 | 胰岛素/收缩/AMPK/儿茶酚胺/皮质醇/GH/IGF-1/睾酮/甲状腺/FFA | 儿茶酚胺/皮质醇/GH/IGF-1/睾酮（小-中：当前以分钟-小时场景为主）；运动增强胰岛素敏感（中）；GLUT4/肌糖原上限/乳酸（中）；FFA 氧化（中） | 肌肉产热、乳酸/Cori 循环、蛋白储库、餐后葡萄糖处置 |
 | 代谢 | 脂肪组织（`adipose`，仅脂质预设） | 胰岛素→储存/动员；150 g 短程可动用库 | 胰岛素/儿茶酚胺/皮质醇/GH/性激素/瘦素/脂联素/FFA | 瘦素（大：长期食欲/能量平衡；当前短程库为中）；脂联素（中）；儿茶酚胺/皮质醇/GH/性激素（中）；脂肪分区/氧化/体重变化（大：长期） | 瘦素调节食欲、青春期和免疫；脂联素增胰岛素敏感、抗炎；儿茶酚胺促脂解；皮质醇促内脏脂肪 |
 | 代谢 | 脂质循环与肠淋巴（`lipidCirculation` + `intestinalLymph`，仅脂质预设） | 餐源 TG 一阶清除、脂肪储存比例、NEFA 当量；肠淋巴一阶转运 | 胰岛素/胰高血糖素/儿茶酚胺/甲状腺/皮质醇；脂蛋白脂酶/apoC-II/ANGPTL；FGF19 | 激素对 LPL/脂解的调节（中）；血清 TG/NEFA 浓度（中）；VLDL/乳糜微粒/氧化（中）；淋巴泵/免疫（小） | 脂蛋白运输、组织供能、必需脂肪酸和脂溶性维生素吸收 |
 | 代谢 | 能量平衡与慢组织（`energyBalance`，三份成人清单与脂质预设；默认数值全 unset） | 轮初 `bloodOxygen` 需氧需求→总支出代理；动作级 `eat`/`drink` 摄入账（保留 `known`/`estimated`/`unknown` 来源）；参数门控慢脂肪/瘦组织骨架与净能量分配（默认 8 项全 `unset`，体脂未知时 `slow*` 为 `null`）；参数门控脂肪氧化分解子账（`fatOxidationShareBase = null` 关闭；可选轮初活动强度、禁食、胰岛素、皮质醇、交感、T4、训练负荷驱动及 Weir/RQ 参数均 `unset`） | 能量摄入/消耗、活动/禁食、胰岛素/皮质醇/交感/甲状腺、训练、瘦素/GH/FFA/脂联素、年龄/性别/适应性产热；脂肪组织自身 RMR 与储存成本 | 瘦素/GH/IGF-1/FFA/脂联素/性激素长期调节（大：长期食欲与分布）；组织能量密度、盈余/缺口分配、最大速率（大：无登记人体来源，保持 `unset`）；慢体重回写 BMR/循环/热账（中-大，暂缓）；RQ/CO2/尿氮与底物精确换算（中：固定 `0.005` 对应约 RQ 0.96 上端）；EPOC/适应性产热/寒战入账（中） | 瘦素抑制食欲、GH 促脂解和蛋白合成、FFA 供能信号、甲状腺/交感调节产热与代谢率、性激素影响脂肪分布；能量账目前只读不写其他部位 |
@@ -104,7 +104,7 @@
 
 ## 证据与边界
 
-- **代码优先。** 本文按当前 HEAD 的脚本与清单核对。PTH/血钙由三份主清单加载，开发指南已同步。M58 增补 `energyBalance` 后三份主清单脚本/参数数为 47/42、女性 50/45、男性 49/44，脂质预设裸仓 54/49、装包后 56/51；仍未同步的其它 README 旧计数（如 43/46/45 或更早值）不在本任务改动范围，本文不沿用这些旧口径。
+- **代码优先。** 本文按当前 HEAD 的脚本与清单核对。PTH/血钙由三份主清单加载，开发指南已同步。M58 增补 `energyBalance`、M61 增补 `muscleCondition` 与 `activityKind` 后三份主清单脚本/参数数为 48/43、女性 51/46、男性 50/45，脂质预设裸仓 55/50、装包后 57/52；`muscleCondition` 全部 8 项参数默认 `unset/null`、`physicalActivity.activityKind` 初值 `null`。仍未同步的其它 README 旧计数（如 43/46/45 或更早值）不在本任务改动范围，本文不沿用这些旧口径。
 - **证据等级。** 相关参数绝大多数是 `design` / `source: null`；少数为 `prior`（如皮质醇 EC50/半衰期、T4 半衰期、口渴渗透阈），另有 1 项 `fitted_dev`（胃排空能量密度斜率）。当前没有 `validated` 字段，也没有实机人体校准。[`source-index.csv`](../organs/human-organs/references/source-index.csv) 现已登记 `136` 条文献（含 M6 餐后/钳夹/肠促胰素、五大缺口轴与后续校准来源，其中 `118` `registered`、`14` `candidate`、`4` `excluded`，全部已见结果项均标 `blinding = results_seen`，动物实验与动物试剂已显式单列或排除出人体定量依据）。表中“现实中的主要调节”只用于对照方向，不能当作模型已拟合的证据。
 - **不是医疗建议。** 表中激素名称、方向和“其他作用”是生理学教科书级摘要，省略了大量旁分泌、性别、年龄、疾病和个体差异；不能用于诊断或治疗。
 - **可选清单。** 脂质预设、女性/男性清单和 NSFW DLC 是独立清单/存档；同一份存档不要切换清单。表中标注“仅脂质预设”“仅女性”“仅男性”“NSFW DLC”的部位，不会在默认清单里出现。

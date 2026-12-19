@@ -2,9 +2,9 @@
 
 **功能标签：** 活动、糖代谢（骨骼肌活动状态与肌糖原代理）。
 
-骨骼肌目录是一组独立部位：`physicalActivity`（`activity.ts`）保存一次 `exercise` 或 `sex` 动作留下的活动剩余分钟和相对强度，供皮肤出汗、肺运动相关呼吸失水、区域糖原消耗与血氧需氧按轮初快照读取；其中 `sex` 现支持可选 `exertion`（`0 <= exertion <= 1`，缺省向后兼容沿用 `intensity`）以解耦“感官/局部性刺激强度”与“全身骨骼肌体力负荷”（`SRC-BOHLEN-1984`, `SRC-FRAPPIER-2013`），并在达成释放型 `orgasm`（非 `continueStimulation: true`）时同步终止配对性活动计时。`muscleGlucose`（`glucose-uptake.ts`）是摄糖聚合器：按轮初 `glucose.excessMassG` 与 `pancreasEndocrine.insulinPmolL` 计算摄糖请求，写 `uptakeRequestG`；下一轮 `glucose` 按请求结算，实际支付经 transfer 进入 `uptakeG`；再下一轮聚合器按区域份额转给已加载的区域。`muscleHead` / `muscleTrunk` / `muscleLimbs`（`regions/head.ts`、`trunk.ts`、`limbs.ts`，共享 `regions/region-core.ts`）各自持有区域糖原并按轮初活动消耗。这些脚本都不模拟肌肉收缩、运动类型、代谢产热、疲劳或能量代谢，也不消耗能量、产热、调节体温或自动运动；血氧隔室只把活动强度按 `design` 系数折算成需氧，不由肌糖原或能量代谢推导。从未 `exercise` / `sex` 时活动为 0、糖原消耗为 0，进行中的活动在没有新动作时仍按 `io.dt` 递减并保留强度，既有水账与口渴轨迹不变。
+骨骼肌目录是一组独立部位：`physicalActivity`（`activity.ts`）保存一次 `exercise` 或 `sex` 动作留下的活动剩余分钟、相对强度与可选活动类型标签 `activityKind`（`aerobic` / `resistance` / `mixed` / `unspecified` / `sex` / `null`），供皮肤出汗、肺运动相关呼吸失水、区域糖原消耗与血氧需氧按轮初快照读取；其中 `exercise` 可选 `exerciseKind`（四个训练标签，缺省记 `unspecified`，非法值使动作无效），`sex` 仍支持可选 `exertion`（`0 <= exertion <= 1`，缺省向后兼容沿用 `intensity`）以解耦“感官/局部性刺激强度”与“全身骨骼肌体力负荷”（`SRC-BOHLEN-1984`, `SRC-FRAPPIER-2013`），并在达成释放型 `orgasm`（非 `continueStimulation: true`）时同步终止配对性活动计时。`muscleCondition`（`condition.ts`）保存 `trainingLoad`、`recoveryDebt`、`strengthIndex`、`enduranceIndex` 与 `disuseMin`，按 8 项默认全部 `unset/null` 的参数门控读取轮初 `physicalActivity` 的剩余时间、强度与 `activityKind`；默认未配置时整段惰性，不改变任何既有部位轨迹。`muscleGlucose`（`glucose-uptake.ts`）是摄糖聚合器：按轮初 `glucose.excessMassG` 与 `pancreasEndocrine.insulinPmolL` 计算摄糖请求，写 `uptakeRequestG`；下一轮 `glucose` 按请求结算，实际支付经 transfer 进入 `uptakeG`；再下一轮聚合器按区域份额转给已加载的区域。`muscleHead` / `muscleTrunk` / `muscleLimbs`（`regions/head.ts`、`trunk.ts`、`limbs.ts`，共享 `regions/region-core.ts`）各自持有区域糖原并按轮初活动消耗。除 `muscleCondition` 的参数门控训练负荷/恢复/相对指数代理外，这些脚本都不模拟肌肉收缩、运动生理 MET、代谢产热、疲劳纤维募集、蛋白合成/激素或能量代谢，也不消耗能量、产热、调节体温或自动运动；血氧隔室只把活动强度按 `design` 系数折算成需氧，不由肌糖原或能量代谢推导。从未 `exercise` / `sex` 时活动为 0、类型为 `null`、糖原消耗为 0，进行中的活动在没有新动作时仍按 `io.dt` 递减并保留强度（及类型标签），既有水账与口渴轨迹不变。
 
-实现状态：`activity.ts`、`glucose-uptake.ts`（正常聚合器入口）、`glucose-uptake.no-limbs.ts`（缺四肢变体）与 `regions/{head,trunk,limbs}.ts` 均在 `organs/human-organs/skeletal-muscle/`；活动脚本无参数文件，模块定向测试见 [`test/organs.activity.test.mjs`](../../../test/organs.activity.test.mjs)；摄糖与区域脚本使用 `glucose-uptake.parameters.json`，测试见 [`test/organs.muscle-glucose.test.mjs`](../../../test/organs.muscle-glucose.test.mjs)、[`test/organs.muscle-regions.test.mjs`](../../../test/organs.muscle-regions.test.mjs) 与 [`test/organs.muscle-regions-gateway.test.mjs`](../../../test/organs.muscle-regions-gateway.test.mjs)。`exercise` / `sex` / `stop_exercise` 工具入口、皮肤/肺请求链、血氧需氧、根清单、体液出口、`glucose → muscleGlucose` 的实际支付 transfer 与 `muscleGlucose → 区域` 的分配 transfer 均已接入；当前根清单为 43 个部位、39 份唯一参数文件（女性清单 46 部位、42 份；男性清单 45 部位、41 份）。区域份额与消耗速率仍是 `design`，本文不把历史计数当作当前结果。完整契约见本文、[`regions/README.md`](regions/README.md)、[`skin`](../skin/README.md)、[`lungs`](../lungs/README.md) 与 `sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）。尚未做真实 DSH 会话、独立运动生理数据或临床验证。
+实现状态：`activity.ts`、`condition.ts`（`muscleCondition`，参数文件 `condition.parameters.json`）、`glucose-uptake.ts`（正常聚合器入口）、`glucose-uptake.no-limbs.ts`（缺四肢变体）与 `regions/{head,trunk,limbs}.ts` 均在 `organs/human-organs/skeletal-muscle/`；活动脚本无参数文件，模块定向测试见 [`test/organs.activity.test.mjs`](../../../test/organs.activity.test.mjs)；条件模块 8 项参数默认全部 `unset/null`，默认惰性且不改变既有轨迹，测试见 [`test/organs.condition.test.mjs`](../../../test/organs.condition.test.mjs) 与 [`test/organs.condition-gateway.test.mjs`](../../../test/organs.condition-gateway.test.mjs)；摄糖与区域脚本使用 `glucose-uptake.parameters.json`，测试见 [`test/organs.muscle-glucose.test.mjs`](../../../test/organs.muscle-glucose.test.mjs)、[`test/organs.muscle-regions.test.mjs`](../../../test/organs.muscle-regions.test.mjs) 与 [`test/organs.muscle-regions-gateway.test.mjs`](../../../test/organs.muscle-regions-gateway.test.mjs)。`exercise` / `sex` / `stop_exercise` 工具入口、皮肤/肺请求链、血氧需氧、根清单、体液出口、`glucose → muscleGlucose` 的实际支付 transfer 与 `muscleGlucose → 区域` 的分配 transfer 均已接入；当前根清单为 48 个部位、43 份唯一参数文件（女性清单 51 部位、46 份；男性清单 50 部位、45 份）。区域份额与消耗速率仍是 `design`，本文不把历史计数当作当前结果。完整契约见本文、[`regions/README.md`](regions/README.md)、[`skin`](../skin/README.md)、[`lungs`](../lungs/README.md) 与 `sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）。尚未做真实 DSH 会话、独立运动生理数据或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -20,6 +20,21 @@
 ```
 
 无本地参数文件的入口：[`activity.ts`](activity.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；输出字段和脚本内常量不是可覆盖 ID。
+
+### condition.parameters.json
+
+参数文件：[`condition.parameters.json`](condition.parameters.json)。入口及清单：[`condition.ts`](condition.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`condition.ts`](condition.ts)。
+
+| 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
+| --- | ---: | --- | --- | --- | --- |
+| `muscleCondition.trainingLoadHalfTimeMin` | `null` | `min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.trainingLoadGainPerStimulus` | `null` | `1/min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.recoveryDebtHalfTimeMin` | `null` | `min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.recoveryDebtGainPerStimulus` | `null` | `1/min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.strengthAdaptHalfTimeMin` | `null` | `min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.strengthGainPerLoad` | `null` | `1` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.enduranceAdaptHalfTimeMin` | `null` | `min` | `unset` | 无 | 未设值，不是 0。 |
+| `muscleCondition.enduranceGainPerLoad` | `null` | `1` | `unset` | 无 | 未设值，不是 0。 |
 
 ### glucose-uptake.parameters.json
 
@@ -41,7 +56,8 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `activity.ts` | `physicalActivity` | `remainingExerciseMin`、`intensity` | 自己的轮初状态；轮初 `sexualResponse` / `ovaries` / `testes` / `pituitary`（经共享 `evaluateSexualRelease`，位于 [`lib/sexual-release.js`](../../../lib/sexual-release.js)，判据参数在 `lib/sexual-release.parameters.json`）；`io.actions` 中的 `exercise` / `sex` / `stop_exercise` / `sleep` / `orgasm`；`io.dt`、`io.simulatedSeconds` | 无（共享判据参数在 `lib/sexual-release.parameters.json`） |
+| `activity.ts` | `physicalActivity` | `remainingExerciseMin`、`intensity`、`activityKind` | 自己的轮初状态；轮初 `sexualResponse` / `ovaries` / `testes` / `pituitary`（经共享 `evaluateSexualRelease`，位于 [`lib/sexual-release.js`](../../../lib/sexual-release.js)，判据参数在 `lib/sexual-release.parameters.json`）；`io.actions` 中的 `exercise` / `sex` / `stop_exercise` / `sleep` / `orgasm`；`io.dt`、`io.simulatedSeconds` | 无（共享判据参数在 `lib/sexual-release.parameters.json`） |
+| `condition.ts` | `muscleCondition` | `trainingLoad`、`recoveryDebt`、`strengthIndex`、`enduranceIndex`、`disuseMin` | 自己的轮初状态；轮初 `physicalActivity.remainingExerciseMin` / `intensity` / `activityKind`；`io.dt` | `condition.parameters.json`（8 项默认全 `unset/null`） |
 | `glucose-uptake.ts` / `glucose-uptake.no-limbs.ts` | `muscleGlucose` | `uptakeRequestG`、`uptakeG` | 自己的轮初状态；轮初 `glucose.excessMassG` / `concentrationMgDl`（未加载 glucose 时按 0）、`pancreasEndocrine.insulinPmolL / 60`（未加载胰腺时归一化因子按 1）、`physicalActivity.remainingExerciseMin` / `intensity`（可选）；各区域是否存在；`io.dt` | `glucose-uptake.parameters.json` |
 | `regions/head.ts` | `muscleHead` | `uptakeG`、`glycogenG`、`glycogenConsumedG` | 自己的轮初状态；`muscleGlucose.glycogenG`（仅旧档迁移）、`physicalActivity`；`io.dt` | `glucose-uptake.parameters.json` |
 | `regions/trunk.ts` | `muscleTrunk` | 同上 | 同上 | 同上 |
@@ -55,14 +71,15 @@
 
 ## 2. 字段与单位
 
-两个字段都是 `absolute` 状态，初值均为 0。
+三个字段都是 `absolute` 状态；`remainingExerciseMin` 与 `intensity` 初值为 0，`activityKind` 初值为 `null`。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `remainingExerciseMin` | `min` | 轮末剩余活动时间；先按 `io.dt` 递减，再被本轮合法 `exercise` / `sex` 的 `durationMin` 替换。0 表示没有剩余活动 |
 | `intensity` | `1` | 当前活动的模型内相对强度，范围 0…1；无活动时为 0。不是 MET、%VO₂max、心率、功率、RPE 或任何实测强度 |
+| `activityKind` | `-` | 可选活动类型标签：`aerobic` / `resistance` / `mixed` / `unspecified` / `sex` 或 `null`；无活动、剩余时间归零或旧档缺字段时为 `null`。只是动作来源标签，不是 MET 表分类、实测运动类型或运动质量 |
 
-`remainingExerciseMin` 是状态，不是累计运动时长、运动距离或历史总量；新动作替换而不是累加。`intensity` 是模型内相对量，1 只表示本模型的最大相对活动强度，不代表人群最大运动能力，也不能用 MET 表反推。时间原点：两个字段都是本轮轮末写出的状态，下一轮轮初才对 `skin`、`lungs`、`muscleGlucose` 与 `bloodOxygen` 可见；`io.simulatedSeconds` 不参与递减。
+`remainingExerciseMin` 是状态，不是累计运动时长、运动距离或历史总量；新动作替换而不是累加。`intensity` 是模型内相对量，1 只表示本模型的最大相对活动强度，不代表人群最大运动能力，也不能用 MET 表反推。时间原点：三个字段都是本轮轮末写出的状态，下一轮轮初才对 `skin`、`lungs`、`muscleGlucose`、`bloodOxygen` 与 `muscleCondition` 可见；`io.simulatedSeconds` 不参与递减。
 
 `muscleGlucose` 的两个字段也都是 `absolute`，初值均为 0：
 
@@ -88,19 +105,22 @@
 ```text
 remainingExerciseMin = max(0, prev.remainingExerciseMin − dtMin)
 intensity = remainingExerciseMin > 0 ? prev.intensity : 0
+activityKind = remainingExerciseMin > 0 ? normalize(prev.activityKind) : null
 
 for action in 本轮 io.actions（按到达顺序）:
   若 action.type === 'stop_exercise' 或 action.type === 'sleep':
-    remainingExerciseMin = 0, intensity = 0
+    remainingExerciseMin = 0, intensity = 0, activityKind = null
   否则若 action.type === 'orgasm' && releaseInfo.released && action.continueStimulation !== true && hasSexContext:
-    remainingExerciseMin = 0, intensity = 0
+    remainingExerciseMin = 0, intensity = 0, activityKind = null
   否则若 action 是合法 exercise:
     remainingExerciseMin = action.durationMin, intensity = action.intensity
+    activityKind = action.exerciseKind ?? 'unspecified'
   否则若 action 是合法 sex:
     effIntensity = action.exertion ?? action.intensity
     remainingExerciseMin = effIntensity === 0 ? 0 : action.durationMin
     intensity = effIntensity
-write({ remainingExerciseMin, intensity })
+    activityKind = effIntensity === 0 ? null : 'sex'
+write({ remainingExerciseMin, intensity, activityKind })
 ```
 
 合法 `exercise` 或 `sex` 必须同时满足：
@@ -108,26 +128,27 @@ write({ remainingExerciseMin, intensity })
 - `type === 'exercise'` 或 `type === 'sex'`；
 - `intensity` 是有限数且 `0 < intensity <= 1`；
 - `durationMin` 是有限数且 `> 0`；
+- 若为 `exercise` 且提供可选 `exerciseKind`，须为 `aerobic` / `resistance` / `mixed` / `unspecified` 之一；省略时存 `unspecified`，非法值（含 `sex`、数字、`null` 等）使整个 `exercise` 非法、不覆盖已有状态；`sex` 的 `exerciseKind` 在工具/翻译层被拒绝或清洗，`heartbeat` 忽略该字段并记 `activityKind = 'sex'`（`exertion = 0` 时清 `null`）；
 - 若为 `sex` 且提供可选 `exertion`，则 `exertion` 须有限且 `0 <= exertion <= 1`（`action-translator.js` 提示单人躺卧轻抚设为 `0–0.08`，伴侣爱抚 `0.08–0.20`，主动插入伴侣性交 `0.30–0.65`）。
 
-此外，`stop_exercise` 与 `sleep`（均无载荷）会在动作处理顺序中立即把 `remainingExerciseMin` 与 `intensity` 归零，用于提前中止当前运动或入睡停动；当 `orgasm` 达成释放（且未显式传入 `continueStimulation: true`、配对性活动仍活跃）时，也会同步清零配对的性活动体力负荷，防止高潮结束后仍虚挂“四肢发力”。若同轮其后又出现新的合法 `exercise` / `sex`，则按到达顺序继续替换；`sex.exertion = 0` 会使体力活动保持归零而不覆盖已有性反应刺激。
+此外，`stop_exercise` 与 `sleep`（均无载荷）会在动作处理顺序中立即把 `remainingExerciseMin`、`intensity` 与 `activityKind` 归零/清 `null`，用于提前中止当前运动或入睡停动；当 `orgasm` 达成释放（且未显式传入 `continueStimulation: true`、配对性活动仍活跃）时，也会同步清零配对的性活动体力负荷，防止高潮结束后仍虚挂“四肢发力”。若同轮其后又出现新的合法 `exercise` / `sex`，则按到达顺序继续替换；`sex.exertion = 0` 会使体力活动保持归零而不覆盖已有性反应刺激。
 
 “先按 `io.dt` 递减，再处理本轮动作”是轮初快照策略：本轮新动作从自己的完整 `durationMin` 开始，不从被本轮 `dt` 扣过的余量开始。这是动作策略（`design`/`policy`），不是运动生理规律。
 
-`body_act` 的载荷是 `{ type: "exercise", intensity, durationMin }` 或 `{ type: "sex", intensity, durationMin, exertion? }`，不需要 `volumeMl`、`energyKcal`、`mealKind` 或 `carbohydrateG`。两类动作共用核心范围校验；文献参考 `SRC-BOHLEN-1984`（男上位性交峰值摄氧量约 `3.3 MET`、女上位约 `2.5 MET`，非性交刺激显著更低但摘录未给数值）与 `SRC-FRAPPIER-2013`（年轻成人约 3.2–4.2 kcal/min ≈ 中低等步行），但具体 `exertion` 映射区间仍属 `design` 近似，不按姿势或心率实时反推能耗。
+`body_act` 的载荷是 `{ type: "exercise", intensity, durationMin, exerciseKind? }` 或 `{ type: "sex", intensity, durationMin, exertion? }`，不需要 `volumeMl`、`energyKcal`、`mealKind` 或 `carbohydrateG`；自然语言翻译路径在提示词/schema 中同样只允许 `exercise` 携带 `exerciseKind`，`sex` 即使被翻译出该字段也会在清洗时丢弃。两类动作共用核心范围校验；文献参考 `SRC-BOHLEN-1984`（男上位性交峰值摄氧量约 `3.3 MET`、女上位约 `2.5 MET`，非性交刺激显著更低但摘录未给数值）与 `SRC-FRAPPIER-2013`（年轻成人约 3.2–4.2 kcal/min ≈ 中低等步行），但具体 `exertion` 映射区间仍属 `design` 近似，不按姿势或心率实时反推能耗。
 
 ## 4. 活动模块的读写边界与旧档
 
 - `activity.ts` 是 `physicalActivity` 的唯一写者，只读自己的轮初状态、本轮 `io.actions` 与 `io.dt`。
 - 不调用 `transfer`，不写 `skin`、`lungs`、`bodyFluid`、`bladder`、`muscleGlucose`、任一区域或任何其他部位；活动本身不直接扣水或扣糖原。
 - `skin`、`lungs`、三个区域与 `bloodOxygen` 在下一轮读取本轮提交的活动状态，因此一次 `exercise` / `sex` 对出汗请求、肺失水请求、区域糖原消耗和血氧需氧都有一轮延迟；活动结束后同理，它们先读到剩余时间为 0，再在后续轮次停止请求/消耗。
-- 旧存档缺 `remainingExerciseMin` / `intensity` 时按 0 补齐，不反推历史活动；已有剩余时间和强度随存档保留，重启后可继续递减。
+- 旧存档缺 `remainingExerciseMin` / `intensity` 时按 0 补齐，缺 `activityKind` 或保存了未知值时归一为 `null`，不反推历史活动或旧 `exercise`/`sex` 的训练类型；已有剩余时间、强度与合法类型随存档保留，重启后可继续递减。
 - 旧自定义清单若没有 `physicalActivity`，`skin`、`lungs`、三个区域与 `bloodOxygen` 都按“无活动”处理（请求/消耗/活动氧耗 0），但本切片根清单包含该部位以提供 `exercise` / `sex` 能力；这不是运动模型的替代入口。
 
 ## 5. 活动模块的证据与未建模边界
 
 - 活动脚本没有参数文件，也没有登记来源；递减、归零清强度、“最后有效动作”和 `sex` 按体力活动计入都是 `design` / `policy`，不是人体测量、拟合或独立验证。
-- 不建 METs、能量消耗/kcal、摄氧量、心率、血压、血气、乳酸、疲劳、睡眠、运动类型、姿势、核心/皮肤温度、体温调节、汗液电解质、环境热应激、疾病或个体差异；肌糖原只按 §6 的固定速率代理消耗，不由 `intensity` 换算 MET 或能量。
+- 不建 METs、能量消耗/kcal、摄氧量、心率、血压、血气、乳酸、疲劳、睡眠分期、姿势、核心/皮肤温度、体温调节、汗液电解质、环境热应激、疾病或个体差异；运动类型只保存动作/`exerciseKind` 给出的枚举标签（不建 MET、%1RM、组数、肌纤维募集或运动质量），肌糖原只按 §6 的固定速率代理消耗，不由 `intensity` 或 `exerciseKind` 换算 MET 或能量。
 - `sex` 只是与 `exercise` 共用活动入口，不建性反应周期、激素、受孕/妊娠、性欲/情绪、伴侣或任何显性内容；性反应周期另见 `sexual-response`（M55 起随内容仓 `dsh-body-nsfw` 分发）。
 - 不声称真实的 DSH 会话验收、独立人体活动数据、运动生理验证或临床验证；`intensity=1` 只是模型内上限，不能写成任何实测强度或最大能力。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §3、[`2026-11-23-muscle-glucose-uptake-design.md`](../../../docs/superpowers/specs/2026-11-23-muscle-glucose-uptake-design.md) 与 [`2026-11-23-sexual-response-design.md`](../../../docs/superpowers/specs/2026-11-23-sexual-response-design.md)；出汗侧见 [`skin`](../skin/README.md)，运动相关呼吸失水侧见 [`lungs`](../lungs/README.md) 与 [`2026-11-23-respiratory-water-loss-design.md`](../../../docs/superpowers/specs/2026-11-23-respiratory-water-loss-design.md)，活动氧耗侧见 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md) 与 [`2026-11-23-blood-oxygen-design.md`](../../../docs/superpowers/specs/2026-11-23-blood-oxygen-design.md)。
@@ -240,3 +261,50 @@ write { uptakeG: 0, glycogenG, glycogenConsumedG: consumed }
 - 缺区域变体：复制清单，去掉 `regions/limbs.ts`，把聚合器换成 `glucose-uptake.no-limbs.ts`；只声明剩余区域，份额按剩余区域归一。不能只删区域脚本而保留正常入口，否则 `transferOut` 目标未声明会拒绝启动；同一清单不能同时加载两个聚合器入口。更细的左右臂/左右腿拆分、缺失肢体的质量推断与残肢局部代谢不在本切片内。
 - 不建肌糖原容量上限、静息周转、运动类型/MET、能量消耗、乳酸/Cori 循环、区域耗竭对活动或疲劳的反馈、肝糖原释放、胰岛素浓度或脂肪组织分区；肌肉不向血液释放葡萄糖。
 - 参数全部 `design`、`source: null`；`SRC-DALLAMAN-2007` §III.C.3 只支撑组织利用可分的结构方向，不支撑 0.5 g/min 最大速率、20 g 半饱和、1.0 敏感度、0.15 g/min 运动摄糖速率、0.5 g/min 总糖原消耗速率或 0.05/0.45/0.50 份额。未做真实 DSH 会话、独立肌糖原/血糖数据或临床验证；区域质量分布、按份额缩放的消耗速率和归一化都是工程假设。
+
+## 7. 肌肉条件模块（`muscleCondition`，`condition.ts`）
+
+`muscleCondition` 是独立部位，只写自己的五个字段；不发起或接受 `transfer`，不写 `bodyComposition`、`profile`、`interoception`、`reward` 或任何其他部位。它读取轮初 `physicalActivity.remainingExerciseMin`、`intensity` 与 `activityKind`（均按轮初快照，存在一轮滞后），并按同目录 `condition.parameters.json` 的 8 项参数门控动力学。**8 项参数默认全部 `value: null, status: unset, source: null`**；默认未配置时模块写回轮初状态（初值 `trainingLoad=0`、`recoveryDebt=0`、`strengthIndex=1`、`enduranceIndex=1`、`disuseMin=null`），不影响任何既有部位轨迹。
+
+### 7.1 字段
+
+| 字段 | 单位 | 模式 | 初值 | 含义 |
+| --- | --- | --- | ---: | --- |
+| `trainingLoad` | `1` | `absolute` | `0` | 结构化训练刺激负荷代理，指数衰减并钳到 `[0, 1]`；默认无参数配置时保持 0。不是能量消耗或实测负荷量 |
+| `recoveryDebt` | `1` | `absolute` | `0` | 结构化训练恢复债代理，指数衰减并钳到 `[0, 1]`；默认 0。不是生化恢复指标 |
+| `strengthIndex` | `1` | `absolute` | `1` | 力量适应相对指数；仅 `resistance` 或 `mixed` 活动的训练负荷推动其偏离 `1`，否则按半衰期回落到 `1`；下界 0 |
+| `enduranceIndex` | `1` | `absolute` | `1` | 耐力适应相对指数；仅 `aerobic` 或 `mixed` 活动的训练负荷推动其偏离 `1`，否则按半衰期回落到 `1`；下界 0 |
+| `disuseMin` | `min` | `absolute` | `null` | 在参数组就绪后统计非结构化活动/无结构化刺激的累计分钟；从未见到结构化刺激前保持 `null`，有结构化刺激时归 0 |
+
+### 7.2 参数（`condition.parameters.json`）
+
+| 参数 ID | 单位 | 默认值 | 状态 | 说明 |
+| --- | --- | ---: | --- | --- |
+| `muscleCondition.trainingLoadHalfTimeMin` | `min` | `null` | `unset` | `trainingLoad` 衰减半衰期，非 `null` 时须 `> 0` |
+| `muscleCondition.trainingLoadGainPerStimulus` | `1/min` | `null` | `unset` | 每单位结构化刺激（`min × intensity`）对 `trainingLoad` 目标的增益，非 `null` 时须 `>= 0` |
+| `muscleCondition.recoveryDebtHalfTimeMin` | `min` | `null` | `unset` | `recoveryDebt` 衰减半衰期，非 `null` 时须 `> 0` |
+| `muscleCondition.recoveryDebtGainPerStimulus` | `1/min` | `null` | `unset` | 每单位结构化刺激对 `recoveryDebt` 目标的增益，非 `null` 时须 `>= 0` |
+| `muscleCondition.strengthAdaptHalfTimeMin` | `min` | `null` | `unset` | `strengthIndex` 向目标适应的半衰期，非 `null` 时须 `> 0` |
+| `muscleCondition.strengthGainPerLoad` | `1` | `null` | `unset` | `strengthIndex` 目标相对 `trainingLoad` 的增益，非 `null` 时须 `>= 0` |
+| `muscleCondition.enduranceAdaptHalfTimeMin` | `min` | `null` | `unset` | `enduranceIndex` 向目标适应的半衰期，非 `null` 时须 `> 0` |
+| `muscleCondition.enduranceGainPerLoad` | `1` | `null` | `unset` | `enduranceIndex` 目标相对 `trainingLoad` 的增益，非 `null` 时须 `>= 0` |
+
+所有 8 项均为工程假设占位（`design`、`source: null`），没有登记人体来源；非 `null` 但非法（类型错、`NaN`/无穷、半衰期 `<= 0`、增益 `< 0` 等）在模块 import 时直接抛错。每组需成对就绪（如 `trainingLoad` 的两项都非 `null`）；只设一半时该组保持轮初值不变且不报错。修改参数或个体覆盖需停机改存档 `parameters` 再重启；默认全 `unset` 时模块惰性。
+
+### 7.3 动力学与 `activityKind`
+
+设 `dtMin = max(0, io.dt / 60)`，轮初活动状态为 `(remainingExerciseMin, intensity)`。`physicalActivity` 未加载按无活动处理；已加载但 `remainingExerciseMin` 缺失、非有限或为负，或 `intensity` 缺失、非有限或越出 `[0, 1]` 时抛错，本轮不写状态。`activityKind` 合法值仅 `aerobic` / `resistance` / `mixed` / `unspecified` 视为结构化训练标签；`sex` 不计结构化训练；缺失、`null`、非字符串或未知持久化值按 `null` 处理（与 `activity.ts` 归一一致，不反推历史且不因持久化未知值锁死 Gateway）。校验通过后 `activeMin = min(dtMin, remainingExerciseMin)`，`stimulus = activeMin × intensity`（无需再钳位）；仅当 `activityKind ∈ {aerobic, resistance, mixed, unspecified}` 且 `stimulus > 0` 时视为结构化训练轮次。
+
+- `trainingLoad`（当两项参数就绪）：`next = clamp(prev × 2^(−dtMin / trainingLoadHalfTimeMin) + trainingLoadGainPerStimulus × stimulus, 0, 1)`；无结构化刺激时 `stimulus = 0` 仍按半衰期衰减。轮初已存 `muscleCondition` 数值缺失/非法时回退初值（`disuseMin` 负值/非有限回退 `null`），已有越界存量按 `[0, 1]`（索引按下界 0）归一后续算；输出钳到 `[0, 1]` 是为兼容 `energyBalance` 等读取方的 `[0, 1]` 契约（工程归一界，不是诊断阈值或实测饱和）。
+- `recoveryDebt`（当两项参数就绪）：同形式 `next = clamp(prev × 2^(−dtMin / recoveryDebtHalfTimeMin) + recoveryDebtGainPerStimulus × stimulus, 0, 1)`。
+- `strengthIndex`（当两项参数就绪）：`mode = activityKind ∈ {resistance, mixed}` 且结构化刺激时，`target = 1 + strengthGainPerLoad × nextTrainingLoad`；否则 `target = 1`。`next = prev + (target − prev) × (1 − 2^(−dtMin / strengthAdaptHalfTimeMin))`，钳下界 0。若训练负荷参数组未就绪，`nextTrainingLoad` 取轮初 `prev.trainingLoad`（不更新）。
+- `enduranceIndex`（当两项参数就绪）：同上，仅 `mode = activityKind ∈ {aerobic, mixed}` 时目标 `1 + enduranceGainPerLoad × nextTrainingLoad`，否则目标 `1`。
+- `disuseMin`：当任一参数组就绪时，结构化训练轮次记 0；否则若轮初 `disuseMin` 非 `null` 则加 `dtMin`；从未有结构化刺激且轮初为 `null` 时保持 `null`（不把未知历史写成 0）。全部参数组未就绪时保持轮初值。
+- 未被目标组更新的字段一律写回轮初状态，因此参数未配置或成对不完整时不改变既有字段轨迹。
+
+时序与边界：
+
+- `activity.ts` 先写本轮 `physicalActivity`，`condition.ts` 同轮仍读轮初快照，因此新 `exercise`/`sex` 对 `muscleCondition` 有一轮滞后；`stop_exercise`/`sleep`/释放型 `orgasm` 清空活动后，条件模块下一轮读到无活动并按半衰期衰减/回落。
+- 全部脚本整轮原子提交；`condition.ts` 失败或参数非法不留下部分状态。旧档缺 `muscleCondition` 时由 `initialState` 补齐（`disuseMin = null`），不反推历史训练；已有状态跨重启保留。
+- 本切片不建 DOMS、蛋白合成、激素/月经交互、卧床失用、肌量（`profile.skeletalMuscleMassKg` 未新增）、慢肌纤维/区域肌量差异、`body_state`/`feelings` 焦点或 `energyBalance` 之外的写入联动；`energyBalance` 可读取本部位的 `trainingLoad`（已按 `[0, 1]` 校验）。
+- 证据边界：8 项参数全为 `design`、`source: null`、默认 `unset/null`；半衰期、增益、钳位与 `disuseMin` 语义都是工程占位，不称人体拟合或 `validated`。离线测试见 [`test/organs.condition.test.mjs`](../../../test/organs.condition.test.mjs) 与 [`test/organs.condition-gateway.test.mjs`](../../../test/organs.condition-gateway.test.mjs)。

@@ -45,6 +45,7 @@
     "../../human-organs/brain/thermoregulation.ts",
     "../../human-organs/brain/notify.ts",
     "../../human-organs/skeletal-muscle/activity.ts",
+    "../../human-organs/skeletal-muscle/condition.ts",
     "../../human-organs/lungs/respiratory-water-loss.ts",
     "../../human-organs/lungs/ventilation.ts",
     "../../human-organs/skin/sweat.ts",

@@ -1,6 +1,7 @@
 // 动作定量翻译官兼容入口：按职责拆分到 lib/translator/{validation,history-prompts,llm}.js。
 export {
   mealKinds,
+  exerciseKinds,
   BASE_ACTION_TYPES,
   NSFW_SEXUAL_ACTION_TYPES,
   NSFW_LACTATION_ACTION_TYPES,
