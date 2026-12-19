@@ -116,7 +116,7 @@
 <details>
 <summary>interoception.parameters.json</summary>
 
-参数文件：[`interoception.parameters.json`](interoception.parameters.json)。入口及清单：[`interoception.ts`](interoception.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`interoception.ts`](interoception.ts)。
+参数文件：[`interoception.parameters.json`](interoception.parameters.json)。入口及清单：[`interoception.ts`](interoception.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`interoception-params.ts`](interoception-params.ts)。
 
 一般体感继续运行；`nsfw: false` 将性唤起和性欲读数置零，并屏蔽放松评分中的余韵输入，不清除性反应部位的存档状态。
 

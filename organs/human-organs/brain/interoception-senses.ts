@@ -1,0 +1,445 @@
+/*
+ * 部位 `interoception` 各感觉通道计算纯模块：
+ * 分为基础七路/性反应通道（`computeBaseChannels`）与依赖 discomfort 的次级通道（`computeSecondaryChannels`）。
+ */
+import {
+  getThermalProfile,
+  hasParameterOverride,
+  scaleByBodyWeight,
+} from '../../../lib/parameters.js';
+import { appliedFeverOffsetC } from './thermoregulation-fever.ts';
+import {
+  clamp,
+  clampMm,
+  clampOrFallback,
+  finiteOr,
+  isFiniteNumber,
+  isPlainRecord,
+  localSetpointId,
+  muscleRegionBaselines,
+  type InteroceptionIO,
+  type InteroceptionParams,
+  type InteroceptionState,
+} from './interoception-params.ts';
+
+export type BaseChannels = {
+  hunger: number;
+  fullness: number;
+  thirst: number;
+  oralThirstReliefFraction: number;
+  urinaryUrgency: number;
+  uterineCrampMm: number;
+  mammaryFullness: number;
+  esophagealChoking: number;
+  sexualArousalMm: number;
+  afterglowMm: number;
+};
+
+export type SecondaryChannels = {
+  dyspneaMm: number;
+  stressMm: number;
+  sleepinessMm: number;
+  dryMouthMm: number;
+  libidoMm: number;
+  ovarianEstradiolLaggedPmolL: number | null;
+  ovarianProgesteroneLaggedNmolL: number | null;
+  bowelUrgencyMm: number;
+  heatMm: number;
+  coldMm: number;
+  hypocalcemiaMm: number;
+  hypercalcemiaMm: number;
+  hypoglycemiaMm: number;
+  palpitationMm: number;
+  sweatDampMm: number;
+  muscleFatigueMm: number;
+  muscleFatigueAcuteMm: number;
+  hedonicCalmMm: number;
+};
+
+function computeMuscleGlycogenDepletion(io: InteroceptionIO): number {
+  let totalGlycogen = 0;
+  let loadedBaselineTotal = 0;
+  for (const [regionId, baselineG] of muscleRegionBaselines) {
+    const region = io.read(regionId);
+    const glycogenG = region?.glycogenG;
+    if (!isFiniteNumber(glycogenG)) continue;
+    totalGlycogen += Math.max(0, glycogenG);
+    loadedBaselineTotal += scaleByBodyWeight(baselineG);
+  }
+  if (loadedBaselineTotal <= 0 || totalGlycogen >= loadedBaselineTotal) return 0;
+  return clamp((1 - totalGlycogen / loadedBaselineTotal) * 100, 0, 100);
+}
+
+export function computeBaseChannels(
+  io: InteroceptionIO,
+  prevInteroception: Readonly<Partial<InteroceptionState>> | null | undefined,
+  params: InteroceptionParams,
+  options: {
+    dtMin: number;
+    nsfwSexualEnabled: boolean;
+    nsfwLactationEnabled: boolean;
+  },
+): BaseChannels {
+  const { dtMin, nsfwSexualEnabled, nsfwLactationEnabled } = options;
+
+  const mechanical = clamp(finiteOr(io.read('stomachSensory')?.mechanical, 0), 0, 1);
+  const overfullnessMm = clamp(finiteOr(io.read('stomachSensory')?.overfullnessMm, 0), 0, 100);
+  const ghrelin = Math.max(0, finiteOr(io.read('stomachGhrelin')?.relativeConcentration, 1));
+  const nutrient = Math.max(0, finiteOr(io.read('duodenum')?.nutrientExposure, 0));
+  const hunger = clampOrFallback(
+    params.hungerBaseline
+      + params.hungerGhrelinGain * (ghrelin - 1)
+      + params.hungerMechanicalGain * mechanical
+      + params.hungerNutrientGain * nutrient,
+    params.hungerBaseline,
+  );
+  const fullness = clampOrFallback(
+    params.fullnessBaseline
+      + params.fullnessGhrelinGain * (ghrelin - 1)
+      + params.fullnessMechanicalGain * mechanical
+      + params.fullnessOverfullnessGainMm * overfullnessMm
+      + params.fullnessNutrientGain * nutrient
+      + params.fullnessIncretinGain * nutrient
+        / (nutrient + params.fullnessIncretinHalfSaturationKcalPerMin),
+    params.fullnessBaseline,
+  );
+  const slowThirstMm = clampMm(finiteOr(io.read('hypothalamusThirst')?.thirst, params.thirstFallbackMm));
+  const roundStartSeconds = io.read()?.simulatedSeconds;
+  const stomach = io.read('stomach');
+  // A snapshot may retain a removed provider's state. Only use the preceding round's intake.
+  const deliveredWaterMl = isFiniteNumber(stomach?.lastIntakeAt)
+    && stomach.lastIntakeAt === roundStartSeconds
+    ? Math.max(0, finiteOr(stomach.deliveredWaterMl, 0))
+    : 0;
+  const projectedAt = prevInteroception?.thirstProjectionAtSimulatedSeconds;
+  const gapMin = isFiniteNumber(projectedAt) && projectedAt >= 0
+    && isFiniteNumber(roundStartSeconds) && projectedAt < roundStartSeconds
+    ? (roundStartSeconds - projectedAt) / 60
+    : 0;
+  const roundStartRelief = clamp(finiteOr(prevInteroception?.oralThirstReliefFraction, 0), 0, 1)
+    * Math.pow(0.5, gapMin / params.oralReliefHalfTimeMin);
+  const doseFraction = -Math.expm1(-Math.LN2 * deliveredWaterMl / params.oralReliefHalfDoseMl);
+  const oralThirstReliefFraction = (roundStartRelief + (1 - roundStartRelief) * doseFraction)
+    * Math.pow(0.5, dtMin / params.oralReliefHalfTimeMin);
+  const thirst = slowThirstMm * (1 - oralThirstReliefFraction);
+  const bladderVolume = Math.max(0, finiteOr(io.read('bladder')?.volumeMl, 0));
+  const urinaryUrgency = clampOrFallback(
+    (100 * bladderVolume) / params.urinaryUrgencyReferenceVolumeMl,
+    0,
+  );
+  const uterineCrampMm = clamp(finiteOr(io.read('uterus')?.crampMm, 0), 0, 100);
+  const mammaryFullness = nsfwLactationEnabled
+    ? clamp(finiteOr(io.read('mammaryGlands')?.fullnessMm, 0), 0, 100)
+    : 0;
+  const esophagealChoking = clamp(finiteOr(io.read('esophagus')?.chokingMm, 0), 0, 100);
+  const sexualResponse = io.read('sexualResponse');
+  const sexualArousalMm = nsfwSexualEnabled
+    ? clamp(finiteOr(sexualResponse?.arousalMm, 0), 0, 100)
+    : 0;
+  const afterglowMm = nsfwSexualEnabled
+    ? clamp(finiteOr(sexualResponse?.afterglowMm, 0), 0, 100)
+    : 0;
+
+  return {
+    hunger,
+    fullness,
+    thirst,
+    oralThirstReliefFraction,
+    urinaryUrgency,
+    uterineCrampMm,
+    mammaryFullness,
+    esophagealChoking,
+    sexualArousalMm,
+    afterglowMm,
+  };
+}
+
+export function computeSecondaryChannels(
+  io: InteroceptionIO,
+  prevInteroception: Readonly<Partial<InteroceptionState>> | null | undefined,
+  params: InteroceptionParams,
+  options: {
+    dtMin: number;
+    nsfwSexualEnabled: boolean;
+    discomfort: number;
+    sexualArousalMm: number;
+    afterglowMm: number;
+  },
+): SecondaryChannels {
+  const { dtMin, nsfwSexualEnabled, discomfort, sexualArousalMm, afterglowMm } = options;
+
+  const oxygenDeficit = finiteOr(io.read('bloodOxygen')?.oxygenDeficit, 0);
+  const dyspneaMm = clamp(100 * oxygenDeficit, 0, 100);
+  const rawAdrenal = io.read('adrenal');
+  const cortisolRelative = isFiniteNumber(rawAdrenal?.cortisolNmolL)
+    ? Math.max(0, rawAdrenal.cortisolNmolL) / 180
+    : 0;
+  const rawSympatheticMm = (io as { read(id: string): Readonly<{ sympatheticMm?: unknown }> | undefined }).read('autonomic')?.sympatheticMm;
+  const sympatheticMm = isFiniteNumber(rawSympatheticMm) ? clamp(rawSympatheticMm, 0, 100) : 0;
+  const rawStressMm = Math.max(
+    clamp((100 * (cortisolRelative - 1)) / 2, 0, 100),
+    clamp(sympatheticMm * params.stressSympatheticWeight, 0, 100),
+  );
+  const reward = io.read('reward');
+  const hasReward = isPlainRecord(reward);
+  const wantingMm = hasReward ? clamp(finiteOr(reward.wantingMm, 0), 0, 100) : 0;
+  const hedonicMm = hasReward ? clamp(finiteOr(reward.hedonicMm, 0), 0, 100) : 0;
+  const satietyMm = hasReward ? clamp(finiteOr(reward.satietyMm, 0), 0, 100) : 0;
+  const hedonicCalmMm = clamp(
+    0.85 * Math.max(0, hedonicMm - 15) + 0.55 * afterglowMm - 0.5 * rawStressMm,
+    0,
+    100,
+  );
+  const stressMm = clamp(rawStressMm - 0.2 * hedonicCalmMm, 0, 100);
+
+  const activity = io.read('physicalActivity');
+  const remainingExerciseMin = Math.max(0, finiteOr(activity?.remainingExerciseMin, 0));
+  const activityIntensity = clamp(finiteOr(activity?.intensity, 0), 0, 1);
+  const exercising = remainingExerciseMin > 0 && activityIntensity > 0;
+  const moderateOrHigherExercise = remainingExerciseMin > 0
+    && activityIntensity >= params.palpitationMinExerciseIntensity;
+
+  const pineal = io.read('pineal');
+  const melatoninRelative = finiteOr(pineal?.melatoninRelative, 0);
+  const melatoninMm = clamp((100 * (melatoninRelative - 0.2)) / 1.6, 0, 100);
+  const sleep = io.read('sleep');
+  const arousalAntagonismMm = (!isPlainRecord(sleep) || sleep.sleeping === true)
+    ? 0
+    : (
+      params.sleepinessSympatheticSuppressionWeight * sympatheticMm
+      + (exercising ? params.sleepinessExerciseSuppressionGain * activityIntensity : 0)
+      + params.sleepinessArousalSuppressionWeight * sexualArousalMm
+      + params.sleepinessCortisolSuppressionGain * Math.max(0, cortisolRelative - 1.3)
+    );
+  let sleepinessMm: number;
+  if (!isPlainRecord(sleep)) {
+    sleepinessMm = melatoninMm;
+  } else {
+    const sleepPressureMm = clamp(finiteOr(sleep.sleepPressureMm, 0), 0, 100);
+    const rawInertiaMm = sleep.sleeping === true ? 0 : clamp(finiteOr(sleep.sleepInertiaMm, 0), 0, 100);
+    const effectiveInertiaMm = rawInertiaMm
+      * clamp(1 - sympatheticMm / 100, 0, 1)
+      * (exercising ? 0.4 : 1);
+    const baseSleepiness = isPlainRecord(pineal)
+      ? clamp(
+        params.sleepinessMelatoninWeight * melatoninMm + params.sleepinessPressureWeight * sleepPressureMm,
+        0,
+        100,
+      )
+      : sleepPressureMm;
+    const calmSleepinessNudgeMm = sleep.sleeping === true ? 0 : 0.12 * hedonicCalmMm;
+    sleepinessMm = clamp(
+      baseSleepiness - arousalAntagonismMm + params.sleepinessInertiaWeight * effectiveInertiaMm + calmSleepinessNudgeMm,
+      0,
+      100,
+    );
+  }
+
+  const mouthMoistureMm = io.read('salivaryGlands')?.mouthMoistureMm;
+  const dryMouthMm = isFiniteNumber(mouthMoistureMm)
+    ? clamp(100 - mouthMoistureMm, 0, 100)
+    : 0;
+  const rawTestosterone = io.read('testes')?.testosteroneRelative;
+  const hasTestes = isFiniteNumber(rawTestosterone);
+  const ovaries = io.read('ovaries');
+  const hasOvaries = !hasTestes && isPlainRecord(ovaries);
+  const rawGlucoseConcentrationMgDl = io.read('glucose')?.concentrationMgDl;
+  const hypoglycemiaMm = isFiniteNumber(rawGlucoseConcentrationMgDl)
+    ? clamp(
+      (params.hypoglycemiaThresholdMgDl - rawGlucoseConcentrationMgDl) * params.hypoglycemiaGainMmPerMgDl,
+      0,
+      100,
+    )
+    : 0;
+  let ovarianEstradiolLaggedPmolL: number | null = null;
+  let ovarianProgesteroneLaggedNmolL: number | null = null;
+  let endocrineLibidoMm = 0;
+  if (hasTestes) {
+    endocrineLibidoMm = rawTestosterone > 0
+      ? clamp(
+        params.maleLibidoMaxMm
+          / (1 + Math.pow(params.maleLibidoHalfSaturationRelative / rawTestosterone, params.maleLibidoHillCoefficient)),
+        0,
+        100,
+      )
+      : 0;
+  } else if (hasOvaries) {
+    const estradiolPmolL = Math.max(0, finiteOr(ovaries.estradiolPmolL, 140));
+    const progesteroneNmolL = Math.max(0, finiteOr(ovaries.progesteroneNmolL, 1));
+    // null survives Gateway default fill, so missing legacy saves hydrate cleanly without dipping to 0.
+    const prevLaggedE2 = isFiniteNumber(prevInteroception?.ovarianEstradiolLaggedPmolL)
+      ? Math.max(0, prevInteroception.ovarianEstradiolLaggedPmolL)
+      : null;
+    const prevLaggedP4 = isFiniteNumber(prevInteroception?.ovarianProgesteroneLaggedNmolL)
+      ? Math.max(0, prevInteroception.ovarianProgesteroneLaggedNmolL)
+      : null;
+    const dtHours = dtMin / 60;
+    ovarianEstradiolLaggedPmolL = prevLaggedE2 === null || params.ovarianEstradiolLagHalfTimeHours <= 0 || dtHours <= 0
+      ? estradiolPmolL
+      : estradiolPmolL
+        + (prevLaggedE2 - estradiolPmolL) * Math.pow(0.5, dtHours / params.ovarianEstradiolLagHalfTimeHours);
+    ovarianProgesteroneLaggedNmolL = prevLaggedP4 === null || params.ovarianProgesteroneLagHalfTimeHours <= 0 || dtHours <= 0
+      ? progesteroneNmolL
+      : progesteroneNmolL
+        + (prevLaggedP4 - progesteroneNmolL) * Math.pow(0.5, dtHours / params.ovarianProgesteroneLagHalfTimeHours);
+    const estradiolDrive = 20
+      + 48 * Math.pow(Math.max(0, ovarianEstradiolLaggedPmolL - 120) / 700, 0.75);
+    const progesteroneSuppression = 1.15 * Math.max(0, ovarianProgesteroneLaggedNmolL - 4);
+    endocrineLibidoMm = clamp(estradiolDrive - progesteroneSuppression, 0, 100);
+  }
+  const prolactinNgMl = Math.max(0, finiteOr(io.read('pituitary')?.prolactinNgMl, 8));
+  const wantingBoostMm = hasReward ? 0.25 * Math.max(0, wantingMm - 25) : 0;
+  const satietyPenaltyMm = hasReward ? 0.45 * satietyMm : 0;
+  const prolactinPenaltyMm = 0.7 * Math.max(0, prolactinNgMl - 15);
+  const sleepinessLibidoPenaltyMm = params.libidoSleepinessPenaltyGain
+    * Math.max(0, sleepinessMm - params.libidoSleepinessOnsetMm);
+  const physioLibidoPenaltyMm = 0.5 * discomfort
+    + 0.5 * hypoglycemiaMm
+    + 0.35 * Math.max(0, stressMm - 25)
+    + sleepinessLibidoPenaltyMm;
+  const cueDesireMm = finiteOr(io.readPublished?.('sexualDesire')?.cueDesireMm, 0);
+  const libidoMm = nsfwSexualEnabled
+    ? clamp(
+      endocrineLibidoMm + wantingBoostMm + cueDesireMm - satietyPenaltyMm - prolactinPenaltyMm - physioLibidoPenaltyMm,
+      0,
+      100,
+    )
+    : 0;
+  const colon = io.read('colon');
+  const rawBowelUrgencyMm = colon?.bowelUrgencyMm;
+  const stoolG = Math.max(0, finiteOr(colon?.stoolG, 0));
+  const bowelUrgencyMm = isFiniteNumber(rawBowelUrgencyMm)
+    ? clamp(rawBowelUrgencyMm, 0, 100)
+    : clamp(
+      (100 * stoolG) / params.bowelUrgencyReferenceStoolG,
+      0,
+      100,
+    );
+  const thermoregulation = io.read('thermoregulation');
+  const { baselineCoreC, coreBandRelative, normalCoreMinC, normalCoreMaxC } = io.getThermalProfile?.() ?? getThermalProfile();
+  const thermoSetpointC = finiteOr(thermoregulation?.setpointC, params.thermoregulationSetpointC);
+  let coreTemperatureC = finiteOr(thermoregulation?.coreTemperatureC, thermoSetpointC);
+  let heatThresholdC: number;
+  let coldThresholdC: number;
+  if (coreBandRelative) {
+    // 相对模式：以本体基线为中心、正常带上下界给偏置；显式局部设定点仍可替代中心。
+    const referenceC = hasParameterOverride(localSetpointId) ? params.thermoregulationSetpointC : baselineCoreC;
+    const relativeSetpointC = finiteOr(thermoregulation?.setpointC, referenceC);
+    coreTemperatureC = finiteOr(thermoregulation?.coreTemperatureC, referenceC);
+    heatThresholdC = Math.max(referenceC, relativeSetpointC) + (normalCoreMaxC - baselineCoreC);
+    const coldReferenceC = sleep?.sleeping === true ? Math.min(referenceC, relativeSetpointC) : referenceC;
+    coldThresholdC = coldReferenceC + (normalCoreMinC - baselineCoreC);
+  } else {
+    // legacy 模式：未提供新核心参考，保持固定体感参照的旧公式与数值。
+    heatThresholdC = Math.max(params.thermoregulationSetpointC, thermoSetpointC);
+    coldThresholdC = sleep?.sleeping === true
+      ? Math.min(params.thermoregulationSetpointC, thermoSetpointC)
+      : params.thermoregulationSetpointC;
+  }
+  const feverOffsetC = appliedFeverOffsetC(io);
+  const heatMm = clamp(
+    params.temperatureReadoutGainMmPerC * (coreTemperatureC - (heatThresholdC + feverOffsetC)),
+    0,
+    100,
+  );
+  const coldMm = clamp(
+    params.temperatureReadoutGainMmPerC * (coldThresholdC + feverOffsetC - coreTemperatureC),
+    0,
+    100,
+  );
+  const bloodCalciumMgDl = finiteOr(
+    io.read('bloodCalcium')?.mgDl,
+    params.calciumReferenceMgDl,
+  );
+  const hypocalcemiaMm = clamp(
+    params.calciumReadoutGainMmPerMgDl * (params.calciumReferenceMgDl - bloodCalciumMgDl),
+    0,
+    100,
+  );
+  const hypercalcemiaMm = clamp(
+    params.calciumReadoutGainMmPerMgDl * (bloodCalciumMgDl - params.calciumReferenceMgDl),
+    0,
+    100,
+  );
+
+  const rawHeartRatePerMin = io.read('heart')?.heartRatePerMin;
+  const hrPart = !moderateOrHigherExercise && isFiniteNumber(rawHeartRatePerMin)
+    ? clamp(
+      (rawHeartRatePerMin - params.palpitationRestHrThresholdPerMin) * params.palpitationHrGainMmPerBpm,
+      0,
+      100,
+    )
+    : 0;
+  const rawSystolicMmHg = io.read('blood')?.systolicMmHg;
+  const bpPart = isFiniteNumber(rawSystolicMmHg)
+    ? clamp(
+      (params.palpitationSbpThresholdMmHg - rawSystolicMmHg) * params.palpitationSbpGainMmPerMmHg,
+      0,
+      100,
+    )
+    : 0;
+  const sympPart = !moderateOrHigherExercise
+    ? clamp(
+      (sympatheticMm - params.palpitationSympatheticThresholdMm) * params.palpitationSympatheticGain,
+      0,
+      100,
+    )
+    : 0;
+  const palpitationMm = Math.max(hrPart, bpPart, sympPart);
+
+  const prevSweatDamp = clamp(finiteOr(prevInteroception?.sweatDampMm, 0), 0, 100);
+  const skin = io.read('skin');
+  const sweatVolumeMl = Math.max(0, finiteOr(skin?.sweatVolumeMl, 0));
+  const sweatRateMlMin = skin !== undefined && dtMin > 0 ? sweatVolumeMl / dtMin : 0;
+  // 按体重缩放室内最大有效蒸发参考上限，将实时汗率折算为 Gagge 皮肤湿润度稳态平衡目标，防止停活动后过冲
+  const targetSweatDampMm = clamp(
+    100 * (sweatRateMlMin / Math.max(0.1, params.sweatDampReferenceEvapRateMlMin)),
+    0,
+    100,
+  );
+  const sweatDampMm = dtMin > 0
+    ? clamp(
+      targetSweatDampMm
+        + (prevSweatDamp - targetSweatDampMm) * Math.pow(0.5, dtMin / params.sweatDampHalfTimeMin),
+      0,
+      100,
+    )
+    : prevSweatDamp;
+
+  const depletionMm = params.muscleFatigueDepletionWeight * computeMuscleGlycogenDepletion(io);
+  const savedAcuteMm = prevInteroception?.muscleFatigueAcuteMm;
+  // null survives the Gateway's default fill, so missing legacy state is not mistaken for zero.
+  const prevAcuteMm = isFiniteNumber(savedAcuteMm)
+    ? Math.max(0, savedAcuteMm)
+    : Math.max(0, clampMm(finiteOr(prevInteroception?.muscleFatigueMm, 0)) - depletionMm);
+  const activeMin = Math.min(dtMin, remainingExerciseMin);
+  const activeExponent = -Math.LN2 * activeMin / params.muscleFatigueHalfTimeMin;
+  const effectiveActiveMin = activeExponent === 0
+    ? activeMin
+    : activeMin * (Math.expm1(activeExponent) / activeExponent);
+  const muscleFatigueAcuteMm = prevAcuteMm * Math.pow(0.5, dtMin / params.muscleFatigueHalfTimeMin)
+    + params.muscleFatigueExerciseGainMmPerMin * activityIntensity * effectiveActiveMin
+      * Math.pow(0.5, (dtMin - activeMin) / params.muscleFatigueHalfTimeMin);
+  const muscleFatigueMm = clampMm(muscleFatigueAcuteMm + depletionMm);
+
+  return {
+    dyspneaMm,
+    stressMm,
+    sleepinessMm,
+    dryMouthMm,
+    libidoMm,
+    ovarianEstradiolLaggedPmolL,
+    ovarianProgesteroneLaggedNmolL,
+    bowelUrgencyMm,
+    heatMm,
+    coldMm,
+    hypocalcemiaMm,
+    hypercalcemiaMm,
+    hypoglycemiaMm,
+    palpitationMm,
+    sweatDampMm,
+    muscleFatigueMm,
+    muscleFatigueAcuteMm,
+    hedonicCalmMm,
+  };
+}
