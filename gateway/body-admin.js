@@ -22,8 +22,10 @@ import {
   preparedCheckpointVersion,
 } from './checkpoint.js';
 import { inspectReconcilePendingActions } from './actions.js';
+import { getBuildInfo } from './build-info.js';
 import { readManifest, readManifestFile, restoreBodyManifest, saveBodyManifest } from './config.js';
 import { jsonValuesEqual } from './logs.js';
+import { buildPartVersions, carryPartVersions } from './migration.js';
 import { createBodyRunner } from './runner.js';
 import { acquireStateOwner, canonicalStatePath, reserveStateOwner } from './state-owner.js';
 import { applyStartupScripts, startupRecord } from './startup.js';
@@ -1635,10 +1637,20 @@ export function createManagedBodyRegistry({
           nextRetired = fromOwnEntries(nextRetiredMap.entries());
         }
 
+        const nextFrozenPartIds = Object.keys(nextRetired);
+        const existingPartIds = [...new Set([...Object.keys(rawActive), ...Object.keys(rawRetired)])];
         const nextCheckpoint = {
           ...latestRaw,
           schemaVersion: preparedCheckpointVersion,
           bodyDefinition: dry.normalizedDefinition,
+          partVersions: carryPartVersions({
+            previousPartVersions: latestRaw.partVersions ?? null,
+            existingPartIds,
+            mounted: dry.modules,
+            activePartIds: Object.keys(nextParts),
+            retiredPartIds: nextFrozenPartIds,
+          }),
+          buildInfo: getBuildInfo(),
           nsfwSexual: Boolean(payload.nsfwSexual ?? latestRaw.nsfwSexual ?? latestRaw.nsfw),
           nsfwLactation: Boolean(payload.nsfwLactation ?? latestRaw.nsfwLactation ?? latestRaw.nsfw),
           snapshot: {
@@ -1646,7 +1658,6 @@ export function createManagedBodyRegistry({
             parts: nextParts,
           },
         };
-        const nextFrozenPartIds = Object.keys(nextRetired);
         if (nextFrozenPartIds.length > 0) nextCheckpoint.retiredParts = nextRetired;
         else delete nextCheckpoint.retiredParts;
         nextCheckpoint.nsfw = Boolean(nextCheckpoint.nsfwSexual || nextCheckpoint.nsfwLactation);
@@ -1785,6 +1796,8 @@ export function createManagedBodyRegistry({
           ...emptyCheckpoint(stamp),
           schemaVersion: preparedCheckpointVersion,
           bodyDefinition: dry.normalizedDefinition,
+          partVersions: buildPartVersions({ mounted: dry.modules }),
+          buildInfo: getBuildInfo(),
           nsfw: Boolean(payload.nsfwSexual || payload.nsfwLactation),
           nsfwSexual: Boolean(payload.nsfwSexual),
           nsfwLactation: Boolean(payload.nsfwLactation),

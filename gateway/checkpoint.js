@@ -5,7 +5,9 @@ import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { isCatalogItemId } from '../lib/food-catalog.js';
 import { isPercent } from '../lib/parameters.js';
 import { digestAction, makeActionRecord, pruneActions, setAction } from './actions.js';
+import { assertBuildInfo } from './build-info.js';
 import { heartbeatSeconds, maxNotificationTextLength } from './config.js';
+import { assertPartVersions } from './migration.js';
 import { maxRecentSexualCues } from './sexual-cues.js';
 
 export const preparedCheckpointVersion = 3;
@@ -264,7 +266,11 @@ function migrateCheckpoint(saved, statePath) {
   if (version > preparedCheckpointVersion) {
     throw new Error(`Unsupported body checkpoint schemaVersion ${version} at ${statePath}`);
   }
-  if (version === preparedCheckpointVersion) assertBodyDefinition(saved.bodyDefinition, statePath);
+  if (version === preparedCheckpointVersion) {
+    assertBodyDefinition(saved.bodyDefinition, statePath);
+    assertPartVersions(saved.partVersions, `partVersions at ${statePath}`);
+    assertBuildInfo(saved.buildInfo, `buildInfo at ${statePath}`);
+  }
   const migrated = version === 1 ? migrateV1(saved, statePath) : saved;
   return { ...migrated, active };
 }
@@ -300,6 +306,8 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   assertCheckpointNsfw(checkpoint.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(checkpoint.boundSessionId, statePath);
   assertDemandDecisions(checkpoint.demandDecisions, statePath);
+  assertPartVersions(checkpoint.partVersions, `partVersions at ${statePath}`);
+  assertBuildInfo(checkpoint.buildInfo, `buildInfo at ${statePath}`);
   const recentCues = checkpoint.recentSexualCueIds ?? [];
   if ((checkpoint.pendingSexualCue !== undefined && checkpoint.pendingSexualCue !== true)
     || !Array.isArray(recentCues) || recentCues.length > maxRecentSexualCues

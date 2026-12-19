@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
+import { getBuildInfo } from './build-info.js';
 import { createCheckpointStore, emptyCheckpoint, preparedCheckpointVersion } from './checkpoint.js';
 import { readBodyCreation, saveBodyManifest } from './config.js';
+import { buildPartVersions } from './migration.js';
 import { createBodyRunner } from './runner.js';
 import { applyStartupScripts, startupRecord } from './startup.js';
 
@@ -33,6 +35,8 @@ export async function createBody({ creationPath, statePath, now = Date.now } = {
       ...emptyCheckpoint(startedAtMs),
       schemaVersion: preparedCheckpointVersion,
       bodyDefinition,
+      partVersions: buildPartVersions({ mounted: modules }),
+      buildInfo: getBuildInfo(),
       nsfwSexual,
       nsfwLactation,
       snapshot,

@@ -3,10 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { isPlainObject as isRecord } from '../json-safe.js';
 import { bodyFileReference } from '../lib/body-files.js';
 import { createActionQueue } from './actions.js';
-import { createCheckpointStore, defaultMaxCheckpointBytes, preparedCheckpointVersion } from './checkpoint.js';
+import { getBuildInfo } from './build-info.js';
+import { createCheckpointStore, defaultMaxCheckpointBytes, fromOwnEntries, preparedCheckpointVersion } from './checkpoint.js';
 import { readManifest, restoreBodyManifest } from './config.js';
 import { takeDemandDecision } from './demand-decisions.js';
 import { createBodyLogStore, jsonValuesEqual } from './logs.js';
+import { buildPartVersions, DEFAULT_MODEL_VERSION, DEFAULT_STATE_VERSION } from './migration.js';
+import { createPreMigrationBackup } from './migration-backup.js';
 import { createBodyRunner, formatError } from './runner.js';
 import { buildDependencyGraph } from './graph.js';
 import { projectReads } from './reads.js';
@@ -138,6 +141,8 @@ function buildPublicSchema({ bodyId, active, loaded, modules, assembly }) {
       id: mod.id,
       origin,
       ...(scriptRef ? { scriptRef } : {}),
+      stateVersion: mod.stateVersion ?? DEFAULT_STATE_VERSION,
+      modelVersion: mod.modelVersion ?? DEFAULT_MODEL_VERSION,
       actionTypes: [...(mod.actionTypes ?? [])],
       fields: structuredClone(mod.fields ?? {}),
       ...(mod.display !== undefined ? { display: structuredClone(mod.display) } : {}),
@@ -334,11 +339,13 @@ export function startBodyRuntime({
   let stopping = false;
   let shutdown;
   let matchSexualCue;
+  const currentBuildInfo = getBuildInfo();
   let assemblyInfo = {
     checkpointVersion: bodyDefinition ? preparedCheckpointVersion : (saved?.schemaVersion ?? 2),
     sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
     manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
     host: normalizedHost,
+    buildInfo: currentBuildInfo,
   };
   let publicSchema = buildPublicSchema({
     bodyId: normalizedBodyId,
@@ -557,7 +564,72 @@ export function startBodyRuntime({
     }
 
     if (stopping) return null;
-    const initial = await simulation.restore(saved, modules, manifest.initializers);
+    let preparedSaved = saved;
+    let migrationResult = { migratedParts: [] };
+    if (saved !== null && saved.active !== false) {
+      if (!bodyDefinition) {
+        const savedActive = saved.snapshot?.parts ?? {};
+        const savedRetired = isRecord(saved.retiredParts) ? saved.retiredParts : {};
+        for (const mod of modules) {
+          const existsInSaved = Object.hasOwn(savedActive, mod.id) || Object.hasOwn(savedRetired, mod.id);
+          const sv = mod.stateVersion ?? DEFAULT_STATE_VERSION;
+          const mv = mod.modelVersion ?? DEFAULT_MODEL_VERSION;
+          if (existsInSaved && (sv !== DEFAULT_STATE_VERSION || mv !== DEFAULT_MODEL_VERSION)) {
+            throw new Error(
+              `Body part "${mod.id}" requires explicit state/model versioning (${sv}/${mv}), `
+              + `which is unsupported on legacy schemaVersion ${saved.schemaVersion} checkpoint at ${destination}; `
+              + 'convert to a v3 checkpoint first.',
+            );
+          }
+        }
+      } else {
+        migrationResult = await runner.migrateParts({
+          parts: saved.snapshot?.parts ?? {},
+          retiredParts: isRecord(saved.retiredParts) ? saved.retiredParts : {},
+          partVersions: saved.partVersions ?? null,
+          statePath: destination,
+          context: {
+            simulatedSeconds: saved.snapshot?.simulatedSeconds ?? 0,
+            wallTimeMs: saved.wallTimeMs ?? 0,
+            profile: bodyDefinition.profile ?? null,
+            parameters: bodyDefinition.parameters ?? null,
+            parameterFiles: bodyDefinition.parameterFiles ?? {},
+          },
+        });
+        const nextActiveParts = {
+          ...(saved.snapshot?.parts ?? {}),
+          ...migrationResult.activeUpdates,
+        };
+        const savedRetiredMap = isRecord(saved.retiredParts) ? saved.retiredParts : {};
+        const nextRetiredParts = {
+          ...savedRetiredMap,
+          ...migrationResult.retiredUpdates,
+        };
+        const mountedIds = new Set(modules.map(({ id }) => id));
+        const frozenPartIds = [...new Set([
+          ...Object.keys(nextRetiredParts).filter((id) => !mountedIds.has(id)),
+          ...Object.keys(nextActiveParts).filter((id) => !mountedIds.has(id)),
+        ])];
+        preparedSaved = {
+          ...saved,
+          partVersions: buildPartVersions({
+            mounted: modules,
+            frozenPartIds,
+            savedPartVersions: saved.partVersions ?? null,
+          }),
+          buildInfo: currentBuildInfo,
+          snapshot: {
+            ...saved.snapshot,
+            parts: fromOwnEntries(Object.entries(nextActiveParts)),
+          },
+          ...(Object.keys(nextRetiredParts).length > 0
+            ? { retiredParts: fromOwnEntries(Object.entries(nextRetiredParts)) }
+            : {}),
+        };
+      }
+    }
+
+    const initial = await simulation.restore(preparedSaved, modules, manifest.initializers);
     if (stopping) return null;
 
     loadedModuleIds = initial.active ? modules.map(({ id }) => id) : [];
@@ -566,6 +638,7 @@ export function startBodyRuntime({
       sourceKind: bodyDefinition ? 'v3-checkpoint' : 'manifest',
       manifestName: bodyDefinition || !absoluteManifestPath ? null : basename(absoluteManifestPath),
       host: normalizedHost,
+      buildInfo: currentBuildInfo,
     };
     publicSchema = buildPublicSchema({
       bodyId: normalizedBodyId,
@@ -590,6 +663,15 @@ export function startBodyRuntime({
       await beforeCommit();
     }
     if (stopping) return null;
+    if (
+      saved !== null
+      && saved.active !== false
+      && bodyDefinition
+      && (migrationResult.migratedParts.length > 0
+        || !jsonValuesEqual(saved.partVersions ?? null, initial.partVersions ?? null))
+    ) {
+      createPreMigrationBackup(destination, { stamp: now() });
+    }
     store.commit(initial);
     if (saved === null || (bodyDefinition && saved.startup === null)) {
       logStore.recordStateCommit(store.current, { reason: 'boot' });

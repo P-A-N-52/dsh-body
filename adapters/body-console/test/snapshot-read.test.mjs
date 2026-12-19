@@ -243,3 +243,20 @@ test('a deterministic load failure is not retried', () => {
   assert.equal(loadCalls, 1);
   assert.equal(statCalls, 1);
 });
+
+test('dsh-7ih.16: v3 checkpoint with partVersions and buildInfo stays read-only and deep-equal', () => {
+  const versioned = {
+    ...v3shape,
+    partVersions: { stomach: { stateVersion: 2, modelVersion: '2' } },
+    buildInfo: { packageName: 'dsh-body', packageVersion: '0.2.0' },
+  };
+  const path = join(root, 'v3versioned.json');
+  const raw = JSON.stringify(versioned, null, 2);
+  writeFileSync(path, raw);
+
+  const snap = readBodySnapshot(path);
+  assert.equal(snap.ok, true);
+  assert.equal(snap.consistency, 'verified');
+  assert.deepEqual(snap.checkpoint, versioned);
+  assert.equal(readFileSync(path, 'utf8'), raw, 'read-only snapshot must not rewrite versioned v3 file');
+});

@@ -115,6 +115,7 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
     },
     createInitialParts: () => request('createInitialParts'),
     captureParameters: () => request('captureParameters'),
+    migrateParts: (input) => request('migrateParts', input),
     initialize: (url, snapshot, context) => request('initialize', { url, snapshot, context }),
     heartbeat: (input) => request('heartbeat', input),
     close,

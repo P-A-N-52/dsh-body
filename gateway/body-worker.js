@@ -18,6 +18,7 @@ import {
   setWorkerParameterConfig,
 } from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
+import { getSavedPartVersion, migratePartState, normalizePartVersioning } from './migration.js';
 import { createFieldRegistry } from './operations.js';
 import { normalizeReads } from './reads.js';
 import { normalizeNsfwActionCategories } from './actions.js';
@@ -67,7 +68,7 @@ function freezeJson(value) {
 }
 
 function describe({
-  id, heartbeat, step, actionTypes = [], actionContracts, functions = {}, initialState = {}, resetOnStart = [], fields, reads, display, nsfwActionCategories, sexualCuePhrases,
+  id, heartbeat, step, actionTypes = [], actionContracts, functions = {}, initialState = {}, resetOnStart = [], fields, reads, display, nsfwActionCategories, sexualCuePhrases, stateVersion, modelVersion, migrations,
 }) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
@@ -120,21 +121,28 @@ function describe({
   }
   const readsCopy = normalizeReads(reads, id);
   const contractsCopy = normalizeActionContracts(actionContracts, id, actionTypes);
+  const versioning = normalizePartVersioning({ stateVersion, modelVersion, migrations }, id);
   if (sexualCuePhrases !== undefined && (!Array.isArray(sexualCuePhrases)
     || sexualCuePhrases.some((phrase) => typeof phrase !== 'string' || !phrase.trim()))) {
     throw new Error('sexualCuePhrases must be an array of nonempty strings');
   }
   return {
-    id,
-    initialState: initialStateCopy,
-    resetOnStart,
-    actionTypes,
-    fields: fieldsCopy,
-    ...(contractsCopy === undefined ? {} : { actionContracts: contractsCopy }),
-    ...(readsCopy === undefined ? {} : { reads: readsCopy }),
-    ...(displayCopy === undefined ? {} : { display: displayCopy }),
-    ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
-    ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
+    description: {
+      id,
+      initialState: initialStateCopy,
+      resetOnStart,
+      actionTypes,
+      fields: fieldsCopy,
+      stateVersion: versioning.stateVersion,
+      modelVersion: versioning.modelVersion,
+      ...(versioning.migrationSteps.length > 0 ? { migrationSteps: versioning.migrationSteps } : {}),
+      ...(contractsCopy === undefined ? {} : { actionContracts: contractsCopy }),
+      ...(readsCopy === undefined ? {} : { reads: readsCopy }),
+      ...(displayCopy === undefined ? {} : { display: displayCopy }),
+      ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
+      ...(Object.keys(categories).length > 0 ? { nsfwActionCategories: categories } : {}),
+    },
+    versioning,
   };
 }
 
@@ -183,10 +191,10 @@ async function describeModules() {
       } else if (features !== undefined) {
         throw new Error(`Body module at ${url} does not support feature selection`);
       }
-      const description = describe(script);
+      const { description, versioning } = describe(script);
       if (modules.has(description.id)) throw new Error('Heartbeat script ids must be unique');
       const { heartbeat, step, functions = {}, createInitialState } = script;
-      modules.set(description.id, { url, heartbeat, step, functions, inject, description, createInitialState });
+      modules.set(description.id, { url, heartbeat, step, functions, inject, description, versioning, createInitialState });
     });
   }
   warnOverridesMissingFromParameterFiles();
@@ -500,7 +508,62 @@ async function heartbeat({
   return { parts: Object.fromEntries(updates), notifications, adds, transfers, observedReads };
 }
 
-const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, initialize, heartbeat };
+async function migrateParts({
+  parts = {},
+  retiredParts = {},
+  partVersions = null,
+  statePath = null,
+  context = {},
+} = {}) {
+  await describeModules();
+  const activeUpdates = {};
+  const retiredUpdates = {};
+  const migratedParts = [];
+
+  for (const [id, { url, versioning }] of modules) {
+    const hasActive = isRecord(parts) && Object.hasOwn(parts, id);
+    const hasRetired = !hasActive && isRecord(retiredParts) && Object.hasOwn(retiredParts, id);
+    if (!hasActive && !hasRetired) continue;
+
+    const savedState = hasActive ? parts[id] : retiredParts[id];
+    const savedVersion = getSavedPartVersion(partVersions, id);
+    const outcome = await runScript('migrate', url, () => migratePartState({
+      partId: id,
+      partState: savedState,
+      savedVersion,
+      moduleVersion: versioning,
+      context,
+      statePath,
+    }));
+    if (outcome.migrated) {
+      if (hasActive) {
+        Object.defineProperty(activeUpdates, id, {
+          value: outcome.partState,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      } else {
+        Object.defineProperty(retiredUpdates, id, {
+          value: outcome.partState,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+      migratedParts.push({
+        partId: id,
+        from: savedVersion.stateVersion,
+        to: outcome.version.stateVersion,
+        steps: outcome.steps,
+      });
+    }
+  }
+
+  return { activeUpdates, retiredUpdates, migratedParts };
+}
+
+const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat };
 parentPort.on('message', async ({ operation, input }) => {
   try {
     parentPort.postMessage({ result: await operations[operation](input) });
