@@ -8,6 +8,7 @@ import { createBodyViewService, createViewRpcDispatcher } from './gateway/view-s
 import { createBodyHotReloader } from './gateway/watcher.js';
 import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
+import { createDshBindingController, resolveDshBindingConfig } from './lib/dsh-binding.js';
 import { formatBodyFeelingsContext, isWardrobeQuery, readRetiredPartIds, registerBodyTools } from './tools.js';
 
 export const name = 'dsh-body';
@@ -354,10 +355,13 @@ function resolveWatchOptions(rawWatch) {
   return { enabled: false };
 }
 
-function buildBodyCognitionPrompt() {
+function buildBodyCognitionPrompt({ autoBinding = false } = {}) {
+  const bindingLine = autoBinding
+    ? '虚拟身体可能已由插件按文件夹最新会话或固定会话自动绑定到当前会话；已启用自动绑定时不要主动调用 body_bind 抢占或更换绑定，仅当用户明确要求查看或操作绑定时才调用 body_bind；未启用自动绑定的身体仍默认不绑定任何会话。'
+    : '虚拟身体默认不绑定任何会话，也不要主动调用 body_bind 绑定身体；仅当用户明确要求将当前对话绑定到身体时才调用 body_bind。';
   const lines = [
     '【身体认知与纯感觉交互准则】',
-    '虚拟身体默认不绑定任何会话，也不要主动调用 body_bind 绑定身体；仅当用户明确要求将当前对话绑定到身体时才调用 body_bind。',
+    bindingLine,
     '只有当上下文中存在 [身体背景感受] 或当前会话已明确绑定到虚拟身体时，你才以纯主观定性感受体会自身状态（如饥饿、饱腹、口渴、口干、尿意、便意、呼吸顺畅或发闷、心跳起伏、冷暖出汗、肌肉疲乏、发虚头晕、手脚嘴边发麻抽紧或沉重倦怠、困倦与精力起伏、心绪紧绷或舒畅惬意，以及下腹不适与经期感受）。',
     '严禁在任何回复中凭空编造、扮演或输出具体生理数值、百分比、体积或计量单位（例如体温、心率、血压、毫升、千卡、毫克或分钟数）。',
     '在已绑定状态下，需要细致体会某处或全身状态时调用 body_state；要通过进食、喝水、运动、排尿、排便、中止运动（stop_exercise）、入睡（sleep）或醒来（wake_up）等行为回应身体需求时调用 body_act，并对吃喝/运动用 description 如实描述自然行为（如“吃了一口米饭”“慢跑一会”），无需自己估算或填入热量、毫升数与强度数字；进食或喝水后若返回定性味道与口感反馈（tasteFeedback），请直接以当下的感官体验自然回应。',
@@ -539,6 +543,10 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   if (specs.length > 1 && typeof translator?.historyPath === 'string' && translator.historyPath.trim()) {
     throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
   }
+  const {
+    policies: bindingPolicies,
+    explicitRouting: bindingExplicitRouting,
+  } = resolveDshBindingConfig(config, { specs, hasBodiesConfig, sessions });
 
   const resolvedRootStatePath = resolve(resolvedStatePath);
   const generationId = randomUUID();
@@ -559,6 +567,8 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   let teardownPromise = null;
   let registry = null;
   let hotReloader = null;
+  let bindingController = null;
+  let unregisterListeners = null;
   let activePumpRun = null;
   let pumpTimer = null;
   let routeCleanup = null;
@@ -592,6 +602,12 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       clearInterval(pumpTimer);
       pumpTimer = null;
     }
+    const listenerCleanup = unregisterListeners;
+    unregisterListeners = null;
+    if (typeof listenerCleanup === 'function') listenerCleanup();
+    const controllerToDispose = bindingController;
+    bindingController = null;
+    const controllerDispose = controllerToDispose?.dispose?.();
     const routeCleanupResult = routeCleanup?.();
     routeCleanup = null;
     const probes = globalThis[RUNTIME_PROBES_KEY];
@@ -608,6 +624,13 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     const reloaderClosed = currentReloader?.close?.();
     let record;
     teardownPromise = (async () => {
+      if (controllerDispose) {
+        try {
+          await controllerDispose;
+        } catch {
+          // 绑定队列已尽力排空，不阻塞关停。
+        }
+      }
       const tasks = [];
       if (routeCleanupResult && typeof routeCleanupResult.then === 'function') {
         tasks.push(routeCleanupResult);
@@ -761,6 +784,10 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     initialWriteFreezeReason: pluginWriteFreezeReason,
     onFacadeChanged(_nextFacade, nextEntries) {
       syncPumps(nextEntries);
+      const bindingUpdate = bindingController?.onFacadeChanged?.(nextEntries);
+      if (bindingUpdate && typeof bindingUpdate.catch === 'function') {
+        bindingUpdate.catch(() => undefined);
+      }
       hotReloader?.refresh?.();
     },
   });
@@ -796,6 +823,16 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     return;
   }
   coordinateBodyBind = (...args) => gateway.coordinateBodyBind(...args);
+
+  bindingController = createDshBindingController({
+    ctx,
+    policies: bindingPolicies,
+    explicitRouting: bindingExplicitRouting,
+    isExplicitRouting: () => Boolean(gateway.hasBodiesConfig),
+    resolveSessionTarget: (sessionId) => gateway.resolveSessionTarget?.(sessionId) ?? null,
+    getEntries: () => registry.getEntries(),
+  });
+  const bindingHasAutoBindings = Boolean(bindingController.hasAutoPolicies());
 
   registerBodyTools(ctx, gateway, { translator });
 
@@ -880,6 +917,65 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     return scoped?.getBoundSessionId() === sessionId ? scoped : null;
   }
 
+  function buildFeelingsContextText(requestSessionId) {
+    try {
+      if (disposed) return '';
+      if (typeof requestSessionId !== 'string' || !requestSessionId) return '';
+      const scoped = findBoundGateway(requestSessionId);
+      const view = typeof scoped?.getSessionView === 'function'
+        ? scoped.getSessionView(requestSessionId)
+        : null;
+      if (!view?.engaged) return '';
+      const snapshot = scoped.getState();
+      const scopedNsfwSexual = view.nsfwSexual;
+      const scopedNsfwLactation = view.nsfwLactation;
+      const base = formatBodyFeelingsContext(snapshot, {
+        nsfw: scopedNsfwSexual || scopedNsfwLactation,
+        nsfwSexual: scopedNsfwSexual,
+        nsfwLactation: scopedNsfwLactation,
+        dormant: false,
+        active: true,
+        retiredPartIds: readRetiredPartIds(scoped),
+      });
+      const parts = [];
+      if (base) parts.push(base);
+      if (scopedNsfwSexual) parts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
+      if (scopedNsfwLactation) parts.push(NSFW_LACTATION_CONTEXT_NOTICE);
+      if (view.sleeping) parts.push(SLEEP_CONTEXT_NOTICE);
+      return parts.join('\n');
+    } catch {
+      return '';
+    }
+  }
+
+  function refreshFeelingsContext(accepted, sessionId) {
+    if (!accepted || !Array.isArray(accepted.contexts)) return accepted;
+    const text = buildFeelingsContextText(sessionId);
+    const index = accepted.contexts.findIndex((entry) => entry?.name === 'dsh-body:feelings');
+    if (index < 0) {
+      if (!text) return accepted;
+      return {
+        ...accepted,
+        contexts: [...accepted.contexts, { name: 'dsh-body:feelings', text }],
+      };
+    }
+    if (accepted.contexts[index]?.text === text) return accepted;
+    const contexts = [...accepted.contexts];
+    contexts[index] = { ...contexts[index], text };
+    return { ...accepted, contexts };
+  }
+
+  function recordSexualCueForSession(sessionId, event) {
+    const scoped = findBoundGateway(sessionId);
+    const message = scoped && readUserMessage(event?.data);
+    if (!message) return;
+    try {
+      scoped.recordSexualCue({ sessionId, ...message });
+    } catch (error) {
+      console.error('Failed to record body keyword cue', error);
+    }
+  }
+
   function isBoundSleepingSession(sessionId) {
     // 睡眠判定收敛到会话视图：fatal 停机、暂停与休眠下视图必报 sleeping=false，
     // 宿主不再各自拼接 health+休眠+绑定三件套。
@@ -948,13 +1044,36 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   if (typeof ctx.on === 'function') {
     const registerListeners = () => {
       const disposers = [];
-      if (demandDecisions) {
+      if (demandDecisions || bindingHasAutoBindings) {
         disposers.push(ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-          const accepted = await next();
-          if (disposed) return accepted;
           const agent = context?.agent;
-          const sessionId = agent?.session?.id ?? agent?.id;
-          if (typeof sessionId !== 'string' || !context?.signal || context.signal.aborted) return accepted;
+          const sessionId = agent?.session?.id ?? agent?.id ?? context?.sessionId ?? null;
+          const autoSession = bindingHasAutoBindings
+            && typeof sessionId === 'string' && sessionId
+            && bindingController?.isAutoForSession?.(sessionId);
+          if (autoSession && !context?.signal?.aborted) {
+            try {
+              const pending = bindingController.ensureForSession(sessionId, {
+                cwd: agent?.session?.header?.cwd ?? null,
+              });
+              if (pending && typeof pending.then === 'function') await pending;
+            } catch (error) {
+              console.warn('[dsh-body] 无法确保会话自动绑定', error);
+            }
+          }
+          let accepted = await next();
+          if (disposed) return accepted;
+          if (autoSession) {
+            try {
+              accepted = refreshFeelingsContext(accepted, sessionId);
+            } catch (error) {
+              console.warn('[dsh-body] 无法刷新会话体感上下文', error);
+            }
+          }
+          if (!demandDecisions) return accepted;
+          if (typeof sessionId !== 'string' || !sessionId || !context?.signal || context.signal.aborted) {
+            return accepted;
+          }
           try {
             const index = accepted.contexts.findIndex(({ name }) => name === 'dsh-body:feelings');
             if (index < 0 || !accepted.tools.some(({ name }) => name === 'body_act')) return accepted;
@@ -980,18 +1099,74 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       }
       disposers.push(ctx.on('agent/disposed', (event) => {
         if (disposed) return;
+        bindingController?.handleAgentDisposed?.(event);
         const disposedSessionId = extractSessionId(event);
         if (!disposedSessionId) return;
         for (const entry of registry.getEntries()) {
+          if (bindingController?.isAutoBody?.(entry.id)) continue;
           if (entry.gateway.getBoundSessionId?.() === disposedSessionId) {
             entry.gateway.unbindSession(disposedSessionId).catch(reportUnbindError);
           }
         }
       }));
 
+      if (bindingHasAutoBindings) {
+        disposers.push(ctx.on('session/created', (session) => {
+          if (disposed) return;
+          const pending = bindingController?.handleSessionCreated?.(session);
+          if (pending && typeof pending.catch === 'function') pending.catch(() => undefined);
+        }));
+
+        disposers.push(ctx.on('session/disposed', (session) => {
+          if (disposed) return;
+          bindingController?.handleSessionDisposed?.(session);
+        }));
+
+        disposers.push(ctx.on('agent/created', (event) => {
+          if (disposed) return;
+          const pending = bindingController?.handleAgentCreated?.(event);
+          if (pending && typeof pending.catch === 'function') pending.catch(() => undefined);
+        }));
+
+        disposers.push(ctx.on('workspace/session-archived', (event) => {
+          if (disposed) return;
+          const pending = bindingController?.handleArchived?.(event);
+          if (pending && typeof pending.catch === 'function') pending.catch(() => undefined);
+        }));
+
+        disposers.push(ctx.on('agent/pre-step', async (payload, next) => {
+          if (!disposed) {
+            const agent = payload?.agent ?? null;
+            const sessionId = agent?.session?.id ?? agent?.id ?? payload?.sessionId ?? null;
+            if (typeof sessionId === 'string' && sessionId) {
+              try {
+                const pending = bindingController?.ensureForSession?.(sessionId, {
+                  cwd: agent?.session?.header?.cwd ?? payload?.cwd ?? null,
+                });
+                if (pending && typeof pending.then === 'function') await pending;
+              } catch (error) {
+                console.warn('[dsh-body] 无法确保会话自动绑定', error);
+              }
+            }
+          }
+          if (typeof next === 'function') return next();
+          return undefined;
+        }));
+      }
+
       disposers.push(ctx.on('tools/pre-execute', async (exec, next) => {
         if (!disposed) {
           const callerSessionId = extractSessionId(exec);
+          if (bindingHasAutoBindings && typeof callerSessionId === 'string' && callerSessionId) {
+            try {
+              const pending = bindingController?.ensureForSession?.(callerSessionId, {
+                cwd: exec?.agent?.session?.header?.cwd ?? exec?.session?.header?.cwd ?? null,
+              });
+              if (pending && typeof pending.then === 'function') await pending;
+            } catch (error) {
+              console.warn('[dsh-body] 无法确保会话自动绑定', error);
+            }
+          }
           if (isBoundSleepingSession(callerSessionId) && !isSleepExemptTool(exec)) {
             wakeBoundSession(callerSessionId, 'action').catch(reportWakeError);
           }
@@ -1005,17 +1180,35 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       disposers.push(ctx.on('session/event', (session, event) => {
         if (disposed) return;
         const sessionId = extractSessionId(session);
+        const autoSession = bindingHasAutoBindings
+          && typeof sessionId === 'string' && sessionId
+          && bindingController?.isAutoForSession?.(sessionId);
         if (event?.type === 'user/message') {
-          const scoped = findBoundGateway(sessionId);
-          const message = scoped && readUserMessage(event.data);
-          if (message) {
+          if (autoSession) {
+            let pending;
             try {
-              scoped.recordSexualCue({ sessionId, ...message });
+              pending = bindingController.handleSessionEvent(session, event);
             } catch (error) {
-              console.error('Failed to record body keyword cue', error);
+              console.warn('[dsh-body] 无法处理会话绑定事件', error);
+              recordSexualCueForSession(sessionId, event);
+              return;
             }
+            Promise.resolve(pending).catch((error) => {
+              console.warn('[dsh-body] 无法处理会话绑定事件', error);
+            }).finally(() => {
+              if (!disposed) recordSexualCueForSession(sessionId, event);
+            });
+            return;
           }
+          recordSexualCueForSession(sessionId, event);
           return;
+        }
+        if (autoSession) {
+          try {
+            bindingController.handleSessionEvent(session, event);
+          } catch {
+            // Metadata observation must never disrupt host events.
+          }
         }
         if (event?.type !== 'assistant/message') return;
         if (!isBoundSleepingSession(sessionId)) return;
@@ -1041,13 +1234,16 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       }));
 
       let listenersDisposed = false;
-      return () => {
+      const cleanupListeners = () => {
         if (listenersDisposed) return;
         listenersDisposed = true;
+        if (unregisterListeners === cleanupListeners) unregisterListeners = null;
         for (const dispose of disposers) {
           if (typeof dispose === 'function') dispose();
         }
       };
+      unregisterListeners = cleanupListeners;
+      return cleanupListeners;
     };
 
     if (typeof ctx.effect === 'function') {
@@ -1063,7 +1259,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     ctx.effect(() => systemPrompt.section({
       name: 'dsh-body:cognition',
       order: 120,
-      text: buildBodyCognitionPrompt(),
+      text: buildBodyCognitionPrompt({ autoBinding: bindingHasAutoBindings }),
     }));
   }
   if (typeof systemPrompt?.context === 'function') {
@@ -1071,42 +1267,22 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       name: 'dsh-body:feelings',
       order: 120,
       text: (ctxArg) => {
-        try {
-          if (disposed) return '';
-          const requestSessionId = ctxArg?.agent?.session?.id
-            ?? ctxArg?.agent?.id
-            ?? ctxArg?.sessionId
-            ?? null;
-          if (typeof requestSessionId !== 'string' || !requestSessionId) {
-            return '';
-          }
-          const scoped = findBoundGateway(requestSessionId);
-          const view = typeof scoped?.getSessionView === 'function'
-            ? scoped.getSessionView(requestSessionId)
-            : null;
-          if (!view?.engaged) return '';
-          const snapshot = scoped.getState();
-          const scopedNsfwSexual = view.nsfwSexual;
-          const scopedNsfwLactation = view.nsfwLactation;
-          const base = formatBodyFeelingsContext(snapshot, {
-            nsfw: scopedNsfwSexual || scopedNsfwLactation,
-            nsfwSexual: scopedNsfwSexual,
-            nsfwLactation: scopedNsfwLactation,
-            dormant: false,
-            active: true,
-            retiredPartIds: readRetiredPartIds(scoped),
-          });
-          const parts = [];
-          if (base) parts.push(base);
-          if (scopedNsfwSexual) parts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
-          if (scopedNsfwLactation) parts.push(NSFW_LACTATION_CONTEXT_NOTICE);
-          if (view.sleeping) parts.push(SLEEP_CONTEXT_NOTICE);
-          return parts.join('\n');
-        } catch {
-          return '';
-        }
+        const requestSessionId = ctxArg?.agent?.session?.id
+          ?? ctxArg?.agent?.id
+          ?? ctxArg?.sessionId
+          ?? null;
+        if (typeof requestSessionId !== 'string' || !requestSessionId) return '';
+        return buildFeelingsContextText(requestSessionId);
       },
     }));
+  }
+
+  if (bindingController) {
+    await bindingController.applyStartup();
+    if (disposed) {
+      await teardown();
+      return;
+    }
   }
 
   if (typeof ctx.effect === 'function') {
@@ -1162,6 +1338,12 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   }
 
   async function preparePluginForSwap() {
+    const listenerCleanup = unregisterListeners;
+    unregisterListeners = null;
+    if (typeof listenerCleanup === 'function') listenerCleanup();
+    const controllerToDispose = bindingController;
+    bindingController = null;
+    if (controllerToDispose) await controllerToDispose.dispose();
     await freezePluginWrites('Stopping dsh-body for plugin swap');
     const reloader = hotReloader;
     hotReloader = null;

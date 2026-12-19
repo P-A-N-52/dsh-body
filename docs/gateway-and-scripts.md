@@ -41,6 +41,7 @@
 | [`index.js`](../index.js) | DSH 插件入口，负责串行化启动和卸载实例（宿主重载插件时协调关停、避免 `EADDRINUSE`）、注册工具、接收宿主事件、挂载可选开发态监听（`watch` / `DSH_BODY_WATCH=1`）并注入身体上下文；DSH 宿主 `/dsh-body` owner-only RPC 现优先经 `webServer.register` + `connection.admit` 注册（兼容回退 `connection.rpc.handle`），并通过 `Symbol.for('dsh-body.updateGate')` 与 `Symbol.for('dsh-body.runtimeProbes')` 向独立可选宿主协调者 `adapters/dsh-updater/` 暴露拦写排空与运行版本探针（核心层对 `adapters/` 零 import）。 |
 | [`openclaw/index.js`](../openclaw/index.js) · [`openclaw/plugin.js`](../openclaw/plugin.js) · [`openclaw/translator.js`](../openclaw/translator.js) · [`openclaw.plugin.json`](../openclaw.plugin.json) | OpenClaw 原生插件入口、服务生命周期、工具工厂、防梦游/提示词钩子、通知泵与基于 `runtime.llm.complete` 的动作翻译官。 |
 | [`multibody.js`](../multibody.js) | 读取多身体部署，生成每具身体的清单、存档和端口配置，解析会话路由并协调独占绑定。 |
+| [`lib/dsh-binding.js`](../lib/dsh-binding.js) | DSH 适配器绑定策略与控制面：解析 `binding` / `perBody` 配置，经可选宿主服务读取会话元数据并维护 folder-latest / fixed-session 自动单会话绑定；未配置时保持 manual 兼容默认。 |
 | [`tools.js`](../tools.js) | 定义宿主工具及参数，处理会话权限，把提交快照转成可查询的定性体感。 |
 | [`action-translator.js`](../action-translator.js) | 校验完整动作，调用宿主模型翻译自然语言，维护每具身体的翻译参考历史。 |
 | [`notifications.js`](../notifications.js) | 向已绑定会话投递待发通知，将送达确认和宿主收件箱事件反馈给 Gateway。 |
@@ -868,11 +869,43 @@ try {
     - **纯感觉、零数值硬规则**：`contextText` / `wakeText` 必须是不含阿拉伯数字和数值单位的定性感受描述；若包含数字或未提供文本，`brainNotify` 与 `tools.js` 会强制回退为无数字的通用定性提示，不把 mm 读数、比例或分数发给大脑。
   - **体型缩放：** 若新器官带有与体重成比例的容量/消耗常数，建议接入 `scaleByBodyWeight(value, paramId)`（见上节 `lib/parameters.js`）。
 
+### DSH 适配器会话绑定策略（`binding`，当前实现）
+
+> 现状口径：以下为当前 HEAD 的 DSH 适配器实现；默认仍是 manual（不自动绑定、不自动换绑）。真实目标宿主 `0.2.3-alpha.2` 的宿主服务形态尚未探针验证，见本节末尾。
+
+会话绑定策略由各 harness 适配器自己实现：OpenClaw 适配器保持现有会话绑定不变；DSH 适配器（`index.js` + [`lib/dsh-binding.js`](../lib/dsh-binding.js)）新增可选的嵌套 `binding` 配置，在启动 Gateway 前解析并校验，非法配置直接抛 `TypeError` 拒绝启动。配置放在 DSH profile/home 的 `cordis.patch.yml` 中 `id: dsh-body` 行的 `config` 内（按行覆盖时需同时重述 `statePath` 等已有键）：
+
+```yaml
+- id: dsh-body
+  config:
+    statePath: /abs/state/body-state.json
+    binding:
+      mode: folder-latest        # folder-latest | fixed-session | manual（省略 binding 等价 manual）
+      folderPath: /abs/project   # folder-latest 可选（见下），必须是已存在的绝对目录
+      # sessionId: session-...   # fixed-session 必填非空字符串；其他模式不接受
+      perBody:                   # 可选：按身体 id 覆盖；未覆盖的身体回落顶层 binding
+        work:
+          mode: fixed-session
+          sessionId: session-work
+        home:
+          mode: folder-latest
+          folderPath: /abs/home
+```
+
+- **校验规则**：`binding` / `binding.perBody.*` 必须为普通对象，`mode` 只能是 `manual`、`folder-latest`、`fixed-session`（省略 `mode` 视为 `manual`）。`fixed-session` 要求非空 `sessionId` 且不接受 `folderPath`；`folder-latest` 不接受 `sessionId`，`folderPath` 省略时仅允许单身体无显式路由，给出时按 `realpath` 规范化并要求已存在且为目录；`manual` 不接受 `sessionId` / `folderPath`。`perBody` 键必须是当前 `bodies.json` / 单身体解析出的身体 id；多身体配置中固定会话 id 不得跨身体重复，规范化 `folderPath` 不得跨身体重复；显式路由存在（`bodies.json`、多身体或非空 `sessions`）时，`folder-latest` 必须显式给出 `folderPath`，`fixed-session` 的 `sessionId` 必须在 `sessions` 中显式映射到该身体（与 `coordinateBodyBind` 同口径）。显式路由启用期间（包括单身体运行期首次写入/启用 `bodies.json`）未显式映射的候选会话会被跳过并告警，路由状态每次求值按 live facade 重新读取。
+- **`folder-latest` 选择规则**：目标文件夹取配置的 `folderPath`；单身体未配置 `folderPath` 时为动态模式——启动时依次尝试存档 `boundSessionId` 对应会话的 `cwd`、全局最近 eligible 会话的 `cwd`，都没有则暂不改变现有绑定等待事件；运行中跟随触发裁决的会话 `cwd`（`session/event` 用户消息、`agent/pre-step`、`tools/pre-execute`、`system-prompt/assemble`）。候选会话的 `updatedAt = max(header.createdAt, 最近一条 source.kind === 'user' 的 user/message event.time)`，降序排列并以会话 id 字典序打破并列；过滤 `origin === 'subagent'`、已归档（`workspaceRegistry.archivedSessionIds` 与 `workspace/session-archived` 事件）、空白会话（宿主摘要 `blank: true` 或 `agents.turnBoundaryOf(session).lastTurn === 0`，但已观察到用户消息的会话视为非空白）、`cwd` 缺失或非绝对、非目标文件夹的会话；冷持久会话可作为候选。与宿主 UI 的“最近更新”口径一致，不按 `createdAt` 单独排序。
+- **宿主服务来源与降级**：依次尝试 `ctx.get('sessionController')` 列表摘要（含 `updatedAt` / `blank` / `cwd` / `origin`）、`sessionQuery.listSessions()`（合并内存维护的最近用户消息时间）、`sessions.list()` live 会话、`sessionPersistence.list()` 持久化摘要，并合并事件中观察到的 live 会话元数据；宿主返回的会话/摘要/事件对象可为普通对象或宿主类实例（配置校验仍只接受普通对象）。服务缺失、调用报错、返回形状无法识别或非空列表全部条目无法解析为会话记录时，视为该来源不可用并向下一来源降级；仅有可识别的列表（含合法空数组）才视为可用来源。若无任何可用列表来源，`folder-latest` 保留当前绑定（即使缓存中只有不匹配会话，也不误判为“无候选”而解绑）；有可用列表来源但目标文件夹确无 eligible 候选时解绑当前绑定回到休眠。
+- **启动与事件对齐**：启动阶段在启动冲突整理与 `coordinateBodyBind` 就绪后调用控制器 `applyStartup()`，`fixed-session` 对齐到配置会话（不要求该会话当前 live 或已持久化），`folder-latest` 按上面规则绑定或在已知文件夹无候选时解绑；已是目标绑定时为无操作，不重锚时钟。运行中监听并处理：`session/event`（仅可见用户消息更新活动时间并触发换绑；自动模式下性暗示关键词 cue 在换绑完成后记录）、`session/created` / `agent/created`（记录元数据；空白新会话不抢绑，已知非空白会话可触发求值）、`agent/pre-step` 与 `tools/pre-execute`（执行前 `await` 确保自动绑定；失败按次记录告警并调用 `next()`，不阻断工具/回合；`tools/pre-execute` 随后继续原有睡眠唤醒判断）、`system-prompt/assemble`（`await` 确保绑定并按新绑定重算 `dsh-body:feelings` 上下文项，弥补 `systemPrompt.context` 不能 `await` 导致的首轮晚一步）、`workspace/session-archived`（`folder-latest` 排除归档会话后重选或解绑；`fixed-session` 保持固定绑定）、`session/disposed` / `agent/disposed`（自动模式不因 live 会话离开或 Agent 销毁而解绑，仅观察元数据；manual 模式保留原有 `agent/disposed` 自动解绑）、`onFacadeChanged`（路由/拓扑变更后按 live 显式路由重新同步并对自动策略重新求值；单身体运行期启用 `bodies.json` 后未映射候选跳过，固定会话失去映射时解绑、恢复映射后重绑）。
+- **换绑清理与核心原语**：核心 Gateway 只新增仅供进程内适配器使用的 `handoverSession(sessionId, { expectedSessionId? })`（模拟层 `simulation.handover` + runtime/`gateway`/`createBodyAdapter` 委托；不新增 HTTP 路由、不进入 `body_bind`、不改存档 schema、维持 `boundSessionId` 单会话独占）。语义：当前已绑同一会话则无操作并确保心跳调度；当前未绑定则等同 `bind`（休眠激活重锚 `wallTimeMs`、放弃 `recovery`、按跳过轮数重映射待执行动作、不补算休眠时间）；当前绑其他会话且 `expectedSessionId` 匹配（或不传）时在单次原子提交中替换 `boundSessionId`，清理旧会话未投递通知、删除 `pendingSexualCue` 与 `demandDecisions`、移除 `activeBatch.sexualCue`，保留 `active` / `nsfw*` / 快照 / `wallTimeMs` / 在途批次与 `recovery`（连续运行不重锚；旧会话已排队/在途动作按原物理状态继续结算，旧会话后续调用因绑定不匹配被 `403`）；`expectedSessionId` 不匹配抛 `409` 且不改状态；写冻结抛 `503` / `DSH_WRITE_FROZEN`。`coordinateBodyBind` 仍生效，阻止绑定到其他身体已占用或显式映射不符的会话。适配器每个身体内部以串行队列求值，`409` 时按期望旧会话 CAS 重读重试一次；求值失败按次记录告警（不限于首次），不阻断宿主事件。
+- **HMR / 卸载清理**：`index.js` 的 `teardown` 与 `preparePluginForSwap` 会先注销新增监听器，并等待控制器队列排空后停止 Gateway；`preparePluginForSwap` 同时移除本轮登记的宿主事件监听器，避免热替换期间旧实例继续换绑；`onFacadeChanged` 在上报已释放后不再生效。提示词 `dsh-body:cognition` 在有自动策略时改写为说明自动绑定已启用、不要主动调用 `body_bind` 抢占/更换，manual 默认文案保持不变。
+- **多身体**：沿用 `bodies.json` 现有显式路由不变量；`fixed-session` 的固定会话在配置期校验显式映射，`folder-latest` 只选择 `resolveSessionTarget(sessionId)` 显式映射到该身体的候选，未映射候选跳过并告警；跨身体共享同一文件夹或固定会话在配置期拒绝。未实现“多身体按文件夹自动路由未映射会话”（需改 `coordinateBodyBind` 授权语义，留作后续）。
+- **未实机验证的宿主 API 边界**：上述服务名/方法形状按 `0.2.2-rc.5` 容器内源码口径并在当前仓以假宿主服务 + 真实 Gateway 测试覆盖，但尚未在真实 `0.2.3-alpha.2`（或真实部署 profile：web / headless / acp / sdk）探针确认 `sessionController.list` 本地可调用性与摘要字段、`sessionQuery.listSessions` / `sessionPersistence.list` 返回结构、`workspaceRegistry.archivedSessionIds` 形态与事件载荷（`session/created`、`session/disposed`、`agent/created`、`agent/disposed`、`agent/pre-step`、`system-prompt/assemble`、`workspace/session-archived`）以及多身体插件监听器可见范围；未核实的服务一律按可选降级处理。
+
 ### DSH 工具、`systemPrompt` 与通知泵
 
 可选的 [身体需求决策试点](./demand-decisions.md) 只在现有 Agent 下一次正常模型调用时提供一次口渴决策机会；不会替 Agent 喝水，也不会因此单独调用模型。
 
-`index.js` 默认以 `requireBinding: true`、`defaultNsfw: Boolean(config.nsfw)`（`defaultNsfwSexual` / `defaultNsfwLactation` 缺省回落 `defaultNsfw`）启动 Gateway（启动时保留存档里的 `boundSessionId`——绑定会话在宿主 `agents` 服务中暂不存活也不解绑，重启不掉绑定、身体不休眠；仅解绑与 `bodies.json` 显式映射冲突或跨身体重复占用的绑定。运行中监听 `agent/disposed` 在绑定会话销毁时自动解绑回休眠；已绑定期间其他会话的 `body_bind` 维持拒绝，不自动接管）。Gateway ready 后通过 `ctx.tools.register` 注册 **4** 个工具：
+`index.js` 默认以 `requireBinding: true`、`defaultNsfw: Boolean(config.nsfw)`（`defaultNsfwSexual` / `defaultNsfwLactation` 缺省回落 `defaultNsfw`）启动 Gateway（启动时保留存档里的 `boundSessionId`——绑定会话在宿主 `agents` 服务中暂不存活也不解绑，重启不掉绑定、身体不休眠；仅解绑与 `bodies.json` 显式映射冲突或跨身体重复占用的绑定。未配置 `binding` 时保持 manual 兼容默认：运行中监听 `agent/disposed` 在绑定会话销毁时自动解绑回休眠；已绑定期间其他会话的 `body_bind` 维持拒绝，不自动接管。配置 `binding` 后按[DSH 适配器会话绑定策略](#dsh-适配器会话绑定策略binding当前实现)由适配器维护绑定）。Gateway ready 后通过 `ctx.tools.register` 注册 **4** 个工具：
 
 
 多身体插件中，本机 `POST /bind` 和 `body_bind` 使用同一套会话映射与独占校验。已在存档中保留的旧会话可以继续绑定同一身体。冲突返回 `409`，启动绑定整理完成前返回 `503`。
@@ -899,7 +932,7 @@ try {
 
 ### OpenClaw 原生插件接入（当前实现）
 
-仓库根目录提供 [`openclaw.plugin.json`](../openclaw.plugin.json)，并在 [`package.json`](../package.json) 中通过 `"openclaw": { "extensions": ["./openclaw/index.js"] }` 声明原生插件入口，零第三方依赖，与 DSH 入口 [`index.js`](../index.js) 互不干扰：
+仓库根目录提供 [`openclaw.plugin.json`](../openclaw.plugin.json)，并在 [`package.json`](../package.json) 中通过 `"openclaw": { "extensions": ["./openclaw/index.js"] }` 声明原生插件入口，零第三方依赖，与 DSH 入口 [`index.js`](../index.js) 互不干扰。OpenClaw 适配器不读取 DSH 的 `binding` 配置，继续由自身会话绑定策略维护（`autoBindSessionKey` 启动绑定与 `body_bind` 手动绑定）：
 
 - **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`bootTimeoutMs`（身体 Gateway 就绪超时毫秒数，正整数，默认 `30000`）、`notificationIntervalMs`（通知泵轮询间隔毫秒数，正整数，默认 `1000`；schema 约束 `>= 100`）、`promptInjectionMode` 及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
 - **`promptInjectionMode` 只认两个字面值**（见 [`openclaw/plugin.js`](../openclaw/plugin.js) 的 `before_prompt_build` 钩子）：缺省或任何其他取值（如 `system-prompt-owner`——它不是合法值）都静默回落为 `"prependContext"`。`"prependContext"`（默认）把静态认知准则与动态体感、NSFW/睡眠提示合并为同一段 `prependContext` 注入，`systemPrompt` 不被改动；`"systemContext"` 把认知准则单独经 `appendSystemContext` 注入，动态体感与提示仍走 `prependContext`（当会话未绑定身体或身体休眠/暂停时，两种模式下都只有认知准则，没有动态部分）。
@@ -910,8 +943,9 @@ try {
 
 [`gateway/runtime.js`](../gateway/runtime.js) 把单体 Gateway 的全部仿真语义（时钟、动作队列、绑定、检查点提交、通知与观测历史）抽成不含任何监听端口的进程内内核；[`gateway.js`](../gateway.js) 收缩为 HTTP 外壳，外观与历史版本一致（同步返回 + `.ready` 承诺 + `get port()`），所有行为委托 runtime。`package.json` 的 `exports` 暴露 `dsh-body/runtime` 子路径（`"./runtime": "./gateway/runtime.js"`）：宿主与集成方按包名导入 `startBodyRuntime` / `createBodyAdapter`，与仓内相对路径导入同一模块（`gateway/runtime.js` 已在 `files` 内）。
 
-- **`startBodyRuntime(options)`**：与 `startGateway` 相同的启动参数减去 `port`（另有可选 `beforeCommit` 异步钩子，在首次存档提交之前执行——HTTP 外壳用它完成监听，保证「监听失败（含端口冲突）→ `ready` 拒绝 → 存档保持启动前原样」的语义两种入口完全一致）。返回的 runtime 同步可用、`.ready` 异步就绪；`ready` 解析出 `{ bodyId, port: null, statePath, active }`。暴露 `tick` / `submitAction` / `submitTranslatedActions` / `getTranslatedAction` / `getSnapshot`（`getState` 为同义别名）/ `getReceipt` / `getAction` / `getSchema` / `getConfig` / `getCapabilities` / `listActions` / `getNotifications` / `ackNotification` / `confirmNotificationInserted` / `getStateHistory` / `getNotificationHistory` / `bindSession` / `unbindSession` / `getHealth` / `isDormant` / `isFatal` / `getNsfw*` / `getBoundSessionId` / `getStatePath` / `subscribe` / `getSessionView` / `recordSexualCue` / `getNsfwActionCategories`。同存档同输入序列同固定墙钟下，进程内读取与 HTTP `/state`、`/actions/:id` 深相等（`test/gateway.runtime.test.mjs` 实测）。**生命周期由 owner（创建者）管理**：`stop()` 幂等，排空后清退全部订阅并释放写权；同一进程第二次独立挂载同一存档仍以 `DSH_STATE_IN_USE` 拒绝（绝不跨进程发现）。
+- **`startBodyRuntime(options)`**：与 `startGateway` 相同的启动参数减去 `port`（另有可选 `beforeCommit` 异步钩子，在首次存档提交之前执行——HTTP 外壳用它完成监听，保证「监听失败（含端口冲突）→ `ready` 拒绝 → 存档保持启动前原样」的语义两种入口完全一致）。返回的 runtime 同步可用、`.ready` 异步就绪；`ready` 解析出 `{ bodyId, port: null, statePath, active }`。暴露 `tick` / `submitAction` / `submitTranslatedActions` / `getTranslatedAction` / `getSnapshot`（`getState` 为同义别名）/ `getReceipt` / `getAction` / `getSchema` / `getConfig` / `getCapabilities` / `listActions` / `getNotifications` / `ackNotification` / `confirmNotificationInserted` / `getStateHistory` / `getNotificationHistory` / `bindSession` / `unbindSession` / `handoverSession` / `getHealth` / `isDormant` / `isFatal` / `getNsfw*` / `getBoundSessionId` / `getStatePath` / `subscribe` / `getSessionView` / `recordSexualCue` / `getNsfwActionCategories`。同存档同输入序列同固定墙钟下，进程内读取与 HTTP `/state`、`/actions/:id` 深相等（`test/gateway.runtime.test.mjs` 实测）。**生命周期由 owner（创建者）管理**：`stop()` 幂等，排空后清退全部订阅并释放写权；同一进程第二次独立挂载同一存档仍以 `DSH_STATE_IN_USE` 拒绝（绝不跨进程发现）。
 - **`gateway.createAdapter()` / `createBodyAdapter(runtime)`**：HTTP 外壳的 `createAdapter()` 直接委托 `createBodyAdapter(runtime)`，同进程的其他使用者可通过它共享现有身体。直接调用 `createBodyAdapter` 时须传入 `startBodyRuntime` 创建的实例，否则抛 `TypeError`。数据面与绑定/通知确认全部委托同一 runtime；`subscribe(listener)` 登记自己的监听器并返回退订函数；`close()` 幂等、只摘除自己登记的订阅（之后 `subscribe` 抛错，数据面仍可读），**不停止身体**——多个适配器可并存，关闭其一不影响其他适配器继续提交并接收结算事件。
+- **`handoverSession(sessionId, { expectedSessionId? })`（当前实现，仅适配器内部使用）**：runtime、`gateway` 与 `createBodyAdapter` 委托的原子换绑原语，**不暴露 HTTP 路由、不加入 `body_bind` action、不改变存档 schema 与 `boundSessionId` 单会话独占**。同会话 no-op；未绑定时等同 `bind`；已绑其他会话时按 `expectedSessionId` CAS（不匹配 `409`）在单次提交中替换绑定并清理旧会话通知 / `pendingSexualCue` / `demandDecisions` / `activeBatch.sexualCue`，保持时钟连续与既有快照/恢复预算/队列；写冻结返回 `503`；经 `coordinateBodyBind` 协调显式映射与跨身体占用。DSH 适配器（`lib/dsh-binding.js`）是当前唯一调用方，OpenClaw 适配器未接入。
 - **`recordSexualCue` 与 `getNsfwActionCategories`**：`recordSexualCue(input)` 由宿主关键词通道调用，仅在身体就绪、未停机、`nsfwSexual` 开启且已装载模块声明了 `sexualCuePhrases` 时按绑定会话与消息 ID 去重记录轮次信号（不含聊天原文），命中即提交存档返回 `true`，否则（含 fatal）返回 `false`；`getNsfwActionCategories()` 返回按类别聚合的受门控动作集合（模块 `nsfwActionCategories` 元数据聚合加内置基线，见第 3 节），`body_act` 翻译官的类别剔除经它读取。
 - **`subscribe` 发布语义**：只在**批次成功提交之后**按登记顺序同步发布 `{ type: 'settled', actionIds, notifications, simulatedSeconds, wallTimeMs, targetSimulatedSeconds }`（此刻回执已是 `applied`）；失败批次不发布；启动补算整体一次落盘、不逐轮发布，在线续跑的恢复轮提交时照常发布。监听器异常（同步 throw 或异步 reject）相互隔离并仅记日志，绝不回流仿真或阻断后续轮次。
 - **`getSessionView(sessionId)`**：把存档事实折叠为 `{ active, dormant, fatal, nsfw, nsfwSexual, nsfwLactation, bound, boundToOther, engaged, sleeping, snapshotSleeping, simulatedSeconds, wallTimeMs }`，不暴露原始 `boundSessionId`（归属语义收敛为 `bound` / `boundToOther` / `engaged`）。`engaged` 表示该会话当前真实参与这具身体（激活、非 fatal、非休眠且归属匹配；不要求绑定且未绑定的开放身体把任意非空会话视作参与方）。**`sleeping = engaged && 快照 sleeping`**：fatal 停机、暂停与休眠下必为 `false`（`snapshotSleeping` 仍如实保留停表那一刻的快照值）。普通降级（瞬时失败重试中）不停机，睡眠视图照常有效。DSH 与 OpenClaw 的体感注入、睡眠行为规则与防梦游唤醒全部经该视图裁决：`fatal` 后宿主静默（不注入实时体感、不再尝试 `wake_up`），诊断仍走 `body_state`（`health?.fatal` 时返回停机文案）与 `GET /health.fatal`；fatal 下 `body_bind` 重新绑定仍可用于迁移/诊断，但不再附带实时 `feeling`。

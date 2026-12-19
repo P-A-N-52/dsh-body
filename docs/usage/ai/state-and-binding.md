@@ -38,7 +38,7 @@
 
 ## 3. `body_bind` 参数与返回
 
-> **约束**：默认**不要主动调用 `body_bind`**，只在用户明确要求绑定、解绑或查询绑定状态时调用。
+> **约束**：默认**不要主动调用 `body_bind`**，只在用户明确要求绑定、解绑或查询绑定状态时调用。DSH 宿主插件可选配置 `binding`（`folder-latest` 当前文件夹最新会话 / `fixed-session` 固定会话）由适配器自动维护绑定；启用后模型同样无需主动调用 `body_bind`，仅用户明确要求查看或操作绑定时调用。OpenClaw 宿主维持现有会话绑定（`autoBindSessionKey` 启动绑定或 `body_bind` 手动绑定）。
 
 ### 参数
 
@@ -73,7 +73,7 @@
 
 ## 4. 常见错误与边界
 
-- **`dormant`（未绑定休眠）**：`body_state` 返回休眠提示；提交 `body_act` 会返回 `409`。需用户同意后再调用 `body_bind({ action: "bind" })`。
+- **`dormant`（未绑定休眠）**：`body_state` 返回休眠提示；提交 `body_act` 会返回 `409`。未启用自动绑定的身体需用户同意后再调用 `body_bind({ action: "bind" })`；启用自动绑定但文件夹暂无可用会话时也会保持休眠，由适配器在后续事件重新对齐。
 - **`paused` / 停机**：手动暂停或内部异常停机时，`body_state` 返回 `status: "paused"` 且不提供实时体感，无法通过普通动作恢复。
 - **已被其他会话绑定**：`body_bind` 返回 `ok: false`（`error` 提示已绑定其他会话），`body_state` 返回未绑定提示、`body_act` 返回 `403`。单具身体同一时间仅服务一个会话。
 - **排队动作不会立刻出现在 `body_state`**：刚提交且返回 `202 queued` 的动作会在下一轮结算后才体现在 `body_state` 中。

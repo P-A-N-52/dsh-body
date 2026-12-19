@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 import { checkpoint, launch, makeTempDir, rawRequest, until } from '../test-support/harness.mjs';
 import { blockingSource, counterSource } from '../test-support/models.mjs';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -507,4 +507,305 @@ test('POST /bind and /unbind validate HTTP methods, content-type, and payloads',
   const empty = await rawRequest(body.base, { method: 'POST', path: '/unbind' });
   assert.equal(empty.status, 200);
   assert.equal(body.gateway.getBoundSessionId(), null);
+});
+
+test('handoverSession wakes dormant like bind, is idempotent on the same session, and stays off HTTP/tools', async (t) => {
+  let nowMs = 1_000;
+  const body = await launch(t, {
+    modules: { 'probe.mjs': bindingProbeSource() },
+    catchUpMinutes: 10,
+    heartbeatIntervalMs: 60_000,
+    autoTick: false,
+    gatewayOptions: {
+      now: () => nowMs,
+      requireBinding: true,
+      defaultNsfw: true,
+    },
+  });
+  assert.equal(body.gateway.isDormant(), true);
+
+  nowMs = 6_010_000;
+  const handed = await body.gateway.handoverSession('  session-hand  ', { expectedSessionId: null });
+  assert.deepEqual(handed, {
+    ok: true,
+    active: true,
+    dormant: false,
+    boundSessionId: 'session-hand',
+    nsfw: true,
+    nsfwSexual: true,
+    nsfwLactation: true,
+  });
+  const health = await (await body.get('/health')).json();
+  assert.equal(health.dormant, false);
+  assert.equal(health.boundSessionId, 'session-hand');
+  assert.equal(health.wallTimeMs, 6_010_000);
+  assert.equal(health.simulatedSeconds, 0);
+  assert.equal(body.gateway.getState().parts.probe.rounds, 0);
+
+  const beforeNoop = body.state();
+  const noop = await body.gateway.handoverSession('session-hand');
+  assert.equal(noop.boundSessionId, 'session-hand');
+  assert.equal(noop.dormant, false);
+  assert.deepEqual(body.state(), beforeNoop);
+
+  const route = await rawRequest(body.base, {
+    method: 'POST',
+    path: '/handover',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'session-x' }),
+  });
+  assert.equal(route.status, 404);
+  const bindHttp = await body.post('/bind', { sessionId: 'session-x' });
+  assert.equal(bindHttp.status, 409);
+
+  const adapter = body.gateway.createAdapter();
+  assert.equal(typeof adapter.handoverSession, 'function');
+  adapter.close();
+
+  await assert.rejects(() => body.gateway.handoverSession(''), TypeError);
+  await assert.rejects(() => body.gateway.handoverSession('   '), TypeError);
+  await assert.rejects(() => body.gateway.handoverSession(42), TypeError);
+  await assert.rejects(() => body.gateway.handoverSession('session-x', { expectedSessionId: '' }), TypeError);
+  await assert.rejects(() => body.gateway.handoverSession('session-x', null), TypeError);
+});
+
+test('handoverSession atomically replaces binding with cleanup, preserves continuous clock/recovery, and enforces expected old session', async (t) => {
+  let nowMs = 1_000_000;
+  const interval = 60_000;
+  const wallTimeMs = nowMs;
+  const action = {
+    id: 'a1',
+    type: 'eat',
+    action: { id: 'a1', type: 'eat', volumeMl: 100 },
+    payloadDigest: 'sha256:test',
+    status: 'queued',
+    effectiveAt: 180,
+    receivedAtWallTimeMs: wallTimeMs,
+    queuedAtSimulatedSeconds: 120,
+    batchId: null,
+    attempts: 0,
+    lastError: null,
+    appliedAtSimulatedSeconds: null,
+    appliedAtWallTimeMs: null,
+    failedReason: null,
+  };
+  const makeNotification = (id, sessionId) => ({
+    id,
+    mode: 'context',
+    sessionId,
+    text: '身体感受：测试。',
+    createdAtSimulatedSeconds: 120,
+    createdAtWallTimeMs: wallTimeMs,
+  });
+  const seed = {
+    ...checkpoint({
+      wallTimeMs,
+      simulatedSeconds: 120,
+      pendingActionIds: ['a1'],
+      actions: { a1: action },
+      lastEffectiveAt: 180,
+      activeBatch: {
+        id: 180,
+        targetSimulatedSeconds: 180,
+        targetWallTimeMs: wallTimeMs + interval,
+        actionIds: ['a1'],
+        attempts: 0,
+        lastError: null,
+        startedAtWallTimeMs: wallTimeMs,
+        sexualCue: true,
+      },
+      notifications: [
+        makeNotification('n-a', 'session-a'),
+        makeNotification('n-b', 'session-b'),
+      ],
+    }),
+    boundSessionId: 'session-a',
+    pendingSexualCue: true,
+    demandDecisions: {
+      sessionId: 'session-a',
+      episodes: { thirst: { since: 60, handled: false, cooldownUntil: 0 } },
+    },
+    recovery: { remainingRounds: 1, cutoffWallTimeMs: wallTimeMs + 10 * interval },
+    active: true,
+    nsfw: true,
+    nsfwSexual: true,
+  };
+  const body = await launch(t, {
+    modules: { 'probe.mjs': bindingProbeSource() },
+    seed,
+    catchUpMinutes: 10,
+    heartbeatIntervalMs: interval,
+    autoTick: false,
+    gatewayOptions: {
+      now: () => nowMs,
+      requireBinding: true,
+      defaultNsfw: false,
+    },
+  });
+  const initial = body.state();
+  assert.equal(initial.boundSessionId, 'session-a');
+  assert.equal(initial.notifications.length, 2);
+  assert.equal(initial.activeBatch.sexualCue, true);
+  assert.deepEqual(initial.recovery, { remainingRounds: 1, cutoffWallTimeMs: wallTimeMs + 10 * interval });
+
+  await assert.rejects(
+    () => body.gateway.handoverSession('session-c', { expectedSessionId: 'session-b' }),
+    (error) => error?.statusCode === 409,
+  );
+  assert.deepEqual(body.state(), initial);
+  assert.equal(body.gateway.getBoundSessionId(), 'session-a');
+
+  const replaced = await body.gateway.handoverSession('session-b', { expectedSessionId: 'session-a' });
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.active, true);
+  assert.equal(replaced.dormant, false);
+  assert.equal(replaced.boundSessionId, 'session-b');
+  assert.equal(replaced.nsfw, true);
+  assert.equal(replaced.nsfwSexual, true);
+
+  const saved = body.state();
+  assert.equal(saved.boundSessionId, 'session-b');
+  assert.deepEqual(saved.notifications.map((item) => item.id), ['n-b']);
+  assert.equal(saved.pendingSexualCue, undefined);
+  assert.equal(saved.demandDecisions, undefined);
+  assert.equal(saved.activeBatch.sexualCue, undefined);
+  assert.deepEqual(saved.activeBatch.actionIds, ['a1']);
+  assert.equal(saved.activeBatch.targetWallTimeMs, wallTimeMs + interval);
+  assert.equal(saved.activeBatch.targetSimulatedSeconds, 180);
+  assert.deepEqual(saved.pendingActionIds, ['a1']);
+  assert.equal(saved.actions.a1.status, 'queued');
+  assert.deepEqual(saved.recovery, { remainingRounds: 1, cutoffWallTimeMs: wallTimeMs + 10 * interval });
+  assert.equal(saved.wallTimeMs, wallTimeMs);
+  assert.equal(saved.snapshot.simulatedSeconds, 120);
+  assert.equal(saved.active, true);
+  assert.equal(saved.nsfw, true);
+
+  const oldAct = await body.post('/actions', {
+    id: 'old-session-act',
+    type: 'eat',
+    volumeMl: 100,
+    sessionId: 'session-a',
+  });
+  assert.equal(oldAct.status, 403);
+  const newAct = await body.post('/actions', {
+    id: 'new-session-act',
+    type: 'eat',
+    volumeMl: 100,
+    sessionId: 'session-b',
+  });
+  assert.equal(newAct.status, 202);
+
+  const unchanged = body.state();
+  const noop = await body.gateway.handoverSession('session-b', { expectedSessionId: 'session-b' });
+  assert.equal(noop.boundSessionId, 'session-b');
+  assert.equal(body.state().wallTimeMs, unchanged.wallTimeMs);
+  assert.equal(body.state().snapshot.simulatedSeconds, unchanged.snapshot.simulatedSeconds);
+});
+
+test('handoverSession failure paths are atomic: coordinateBind rejection, write freeze, and adapter delegation', async (t) => {
+  let nowMs = 500_000;
+  const seed = {
+    ...checkpoint({
+      wallTimeMs: nowMs,
+      simulatedSeconds: 60,
+      notifications: [{
+        id: 'n-a',
+        mode: 'context',
+        sessionId: 'session-a',
+        text: '身体感受：测试。',
+        createdAtSimulatedSeconds: 60,
+        createdAtWallTimeMs: nowMs,
+      }],
+    }),
+    boundSessionId: 'session-a',
+  };
+  const body = await launch(t, {
+    modules: { 'probe.mjs': bindingProbeSource() },
+    seed,
+    autoTick: false,
+    gatewayOptions: {
+      now: () => nowMs,
+      requireBinding: true,
+      coordinateBind: async (sessionId, bind) => {
+        if (sessionId === 'blocked-session') {
+          const error = new Error('This session cannot bind to the requested body');
+          error.statusCode = 409;
+          throw error;
+        }
+        return bind();
+      },
+    },
+  });
+  const before = body.state();
+  await assert.rejects(
+    () => body.gateway.handoverSession('blocked-session', { expectedSessionId: 'session-a' }),
+    (error) => error?.statusCode === 409,
+  );
+  assert.deepEqual(body.state(), before);
+  assert.equal(body.gateway.getBoundSessionId(), 'session-a');
+
+  await body.gateway.setWriteFrozen(true, 'frozen for handover test');
+  await assert.rejects(
+    () => body.gateway.handoverSession('session-b', { expectedSessionId: 'session-a' }),
+    (error) => error?.statusCode === 503 && error?.code === 'DSH_WRITE_FROZEN',
+  );
+  assert.deepEqual(body.state(), before);
+  assert.equal(body.gateway.getBoundSessionId(), 'session-a');
+  await body.gateway.setWriteFrozen(false);
+
+  const adapter = body.gateway.createAdapter();
+  const delegated = await adapter.handoverSession('session-b', { expectedSessionId: 'session-a' });
+  assert.equal(delegated.ok, true);
+  assert.equal(delegated.boundSessionId, 'session-b');
+  assert.equal(body.gateway.getBoundSessionId(), 'session-b');
+  adapter.close();
+});
+
+
+test('handoverSession leaves memory and disk unchanged when the checkpoint commit fails', async (t) => {
+  const nowMs = 400_000;
+  const body = await launch(t, {
+    modules: { 'probe.mjs': bindingProbeSource() },
+    seed: {
+      ...checkpoint({
+        wallTimeMs: nowMs,
+        simulatedSeconds: 60,
+        notifications: [{
+          id: 'n-a',
+          mode: 'context',
+          sessionId: 'session-a',
+          text: '身体感受：测试。',
+          createdAtSimulatedSeconds: 60,
+          createdAtWallTimeMs: nowMs,
+        }],
+      }),
+      boundSessionId: 'session-a',
+    },
+    autoTick: false,
+    gatewayOptions: {
+      now: () => nowMs,
+      requireBinding: true,
+    },
+  });
+  const beforeDisk = body.state();
+  const beforeState = body.gateway.getState();
+  const beforeNotifications = body.gateway.getNotifications();
+  const stateDir = dirname(body.statePath);
+  const blockedDir = `${stateDir}.blocked`;
+
+  renameSync(stateDir, blockedDir);
+  writeFileSync(stateDir, 'not a directory');
+  try {
+    await assert.rejects(
+      () => body.gateway.handoverSession('session-b', { expectedSessionId: 'session-a' }),
+      (error) => error instanceof Error && !error.statusCode,
+    );
+    assert.equal(body.gateway.getBoundSessionId(), 'session-a');
+    assert.deepEqual(body.gateway.getState(), beforeState);
+    assert.deepEqual(body.gateway.getNotifications(), beforeNotifications);
+  } finally {
+    rmSync(stateDir, { force: true });
+    renameSync(blockedDir, stateDir);
+  }
+  assert.deepEqual(body.state(), beforeDisk);
 });

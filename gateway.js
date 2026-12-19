@@ -138,6 +138,7 @@ export function startGateway({
     'getNotificationHistory',
     'bindSession',
     'unbindSession',
+    'handoverSession',
     'isWriteFrozen',
     'getWriteFreezeReason',
     'setWriteFrozen',
