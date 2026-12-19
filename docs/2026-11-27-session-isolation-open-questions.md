@@ -71,3 +71,15 @@
 1. `~/.dsh/dsh-body/bodies.json` 是否存在、`sessions` 规则是否已覆盖目标会话（以及是否仍存在让子代理或未映射会话意外接入的需求）；
 2. 清单所在目录及 `$DSH_HOME/dsh-body/` 下是否存在残留的旧 `body-state.json` 或多余绑定；
 3. 目标 DSH 宿主版本（如 `0.2.3-alpha.2`）在 `systemPrompt.section`、`tools.register` 与各类通道插件（QQ/Web/子代理）中传入 `exec` / `ctxArg` 的实际会话 ID 字段与子代理继承策略（例如子代理是否会继承父会话的 `sessionId`——如果宿主侧子代理直接复用了父会话 ID，则插件层无法仅靠 `sessionId` 区分主会话与子代理）。
+
+---
+
+## 四、2026-12-20 更新：DSH 适配器绑定策略（M60，当前实现；默认仍手动）
+
+> 以下为当前 HEAD 已落地内容，不改变上述“默认仍需绑定”的基线；真实目标 DSH `0.2.3-alpha.2` 的宿主服务与事件仍未经实机探针验证。
+
+1. **职责下沉到各 harness 适配器**：OpenClaw 适配器保持不变（`autoBindSessionKey` 启动绑定与 `body_bind` 手动绑定）；DSH 适配器（`index.js` + `lib/dsh-binding.js`）新增可选 `binding` 配置，省略时完全保持上述 manual 行为。
+2. **DSH 两种自动模式**：`fixed-session` 启动/重连时对齐到配置的固定 `sessionId`（不要求会话当前 live 或已持久化）；`folder-latest` 在配置文件夹（单身体可省略 `folderPath` 动态跟随触发会话的 `cwd`）内按 `updatedAt = max(header.createdAt, 最近用户消息时间)` 选择最新 eligible 会话，过滤子代理、已归档、空白与文件夹外会话，并按 `session/event`、`session/created`、`agent/created`、`agent/pre-step`、`tools/pre-execute`、`system-prompt/assemble`、`workspace/session-archived` 与 `onFacadeChanged` 事件驱动对齐；自动模式下 live 会话 `session/disposed` / `agent/disposed` 不解绑，`fixed-session` 也不因归档解绑。
+3. **核心原语不改存档口径**：仅新增进程内适配器可用的原子 `handoverSession(nextSessionId, { expectedSessionId? })`（runtime / `gateway` / `createBodyAdapter`），不暴露 HTTP 路由或 `body_bind` 动作；维持 `boundSessionId` 单会话独占、无新存档字段，换绑时清理旧会话通知、`pendingSexualCue`、`demandDecisions` 与在途批次 `sexualCue`，保持时钟连续（休眠激活仍按 `bind` 重锚、不补算）。
+4. **多身体仍守显式映射**：`bodies.json` 存在显式 `sessions` 路由时，`fixed-session` 配置期要求固定会话显式映射到目标身体，`folder-latest` 只选择显式映射到该身体的候选并跳过未映射候选；“多身体按文件夹自动路由未映射会话”仍是后续设计，不在本次实现。
+5. **宿主服务降级与未验证项**：按 `0.2.2-rc.5` 源码口径将 `sessionController` / `sessionQuery` / `sessions` / `sessionPersistence` / `workspaceRegistry` 作为可选服务按序降级；服务缺失时保留当前绑定等待事件。真实 `0.2.3-alpha.2` 的实际方法形状、事件载荷与插件作用域仍待实机探针（详见 `docs/gateway-and-scripts.md` 的 DSH 适配器会话绑定策略一节）。

@@ -782,6 +782,80 @@ export function createBodySimulation({
     }
   }
 
+  function clearBoundSessionArtifacts(current, boundSessionId) {
+    const remainingNotifications = Array.isArray(current.notifications)
+      ? current.notifications.filter((notification) => notification?.sessionId !== boundSessionId)
+      : [];
+    const next = {
+      ...current,
+      notifications: remainingNotifications,
+    };
+    delete next.pendingSexualCue;
+    delete next.demandDecisions;
+    if (next.activeBatch?.sexualCue) {
+      const { sexualCue: _discardedCue, ...batch } = next.activeBatch;
+      next.activeBatch = batch;
+    }
+    return next;
+  }
+
+  async function handover(sessionId, { expectedSessionId = null } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new TypeError('sessionId must be a nonempty string');
+    }
+    const normalized = sessionId.trim();
+    let expected = null;
+    if (expectedSessionId !== null && expectedSessionId !== undefined) {
+      if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
+        throw new TypeError('expectedSessionId must be a nonempty string');
+      }
+      expected = expectedSessionId.trim();
+    }
+    const initial = store.current;
+    if (!initial) throw new Error('Body Gateway is not ready');
+    if (initial.boundSessionId === normalized) {
+      start();
+      return initial;
+    }
+    if (!initial.boundSessionId) {
+      return bind(normalized);
+    }
+    if (expected !== null && initial.boundSessionId !== expected) {
+      const error = new Error('Body Gateway is bound to a different session');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const pendingWork = stop();
+    if (pendingWork) await pendingWork.catch(() => undefined);
+    if (isStopping()) throw new Error('Body Gateway is stopping');
+    const current = store.current;
+    if (!current) throw new Error('Body Gateway is not ready');
+    if (current.boundSessionId === normalized) {
+      start();
+      return current;
+    }
+    if (expected !== null && current.boundSessionId !== expected) {
+      start();
+      const error = new Error('Body Gateway is bound to a different session');
+      error.statusCode = 409;
+      throw error;
+    }
+    if (!current.boundSessionId) {
+      return bind(normalized);
+    }
+    try {
+      const next = {
+        ...clearBoundSessionArtifacts(current, current.boundSessionId),
+        boundSessionId: normalized,
+      };
+      store.commit(next);
+      return next;
+    } finally {
+      start();
+    }
+  }
+
   async function unbind(expectedSessionId = null) {
     let expected = null;
     if (expectedSessionId !== null && expectedSessionId !== undefined) {
@@ -804,20 +878,10 @@ export function createBodySimulation({
         error.statusCode = 409;
         throw error;
       }
-      const remainingNotifications = Array.isArray(current.notifications)
-        ? current.notifications.filter((notification) => notification?.sessionId !== current.boundSessionId)
-        : [];
       const next = {
-        ...current,
+        ...clearBoundSessionArtifacts(current, current.boundSessionId),
         boundSessionId: null,
-        notifications: remainingNotifications,
       };
-      delete next.pendingSexualCue;
-      delete next.demandDecisions;
-      if (next.activeBatch?.sexualCue) {
-        const { sexualCue: _discardedCue, ...batch } = next.activeBatch;
-        next.activeBatch = batch;
-      }
       store.commit(next);
       return next;
     } finally {
@@ -834,6 +898,7 @@ export function createBodySimulation({
     resumeAutoHeartbeat,
     tick,
     bind,
+    handover,
     unbind,
     isDormant,
     isFatal: () => fatalFailure !== null,

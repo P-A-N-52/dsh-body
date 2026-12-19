@@ -496,6 +496,38 @@ export function startBodyRuntime({
     };
   }
 
+  async function handoverSession(sessionId, options = {}) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new TypeError('sessionId must be a nonempty string');
+    }
+    if (!isRecord(options)) {
+      throw new TypeError('options must be an object');
+    }
+    const { expectedSessionId = null } = options;
+    let expected = null;
+    if (expectedSessionId !== null && expectedSessionId !== undefined) {
+      if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
+        throw new TypeError('expectedSessionId must be a nonempty string');
+      }
+      expected = expectedSessionId.trim();
+    }
+    const normalized = sessionId.trim();
+    const handover = () => simulation.handover(normalized, { expectedSessionId: expected });
+    const updated = coordinateBind ? await coordinateBind(normalized, handover) : await handover();
+    return {
+      ok: true,
+      active: updated.active,
+      dormant: simulation.isDormant(updated),
+      boundSessionId: updated.boundSessionId ?? null,
+      nsfw: activeNsfw(updated),
+      nsfwSexual: activeNsfwSexual(updated),
+      nsfwLactation: activeNsfwLactation(updated),
+    };
+  }
+
   function requireReady() {
     if (!store.current) throw new Error('Body Gateway is not ready');
     return store.current;
@@ -909,6 +941,7 @@ export function startBodyRuntime({
     getNotificationHistory,
     bindSession,
     unbindSession,
+    handoverSession,
     getHealth(port = null) {
       requireReady();
       return {
@@ -1003,6 +1036,7 @@ export function createBodyAdapter(runtime) {
     getNotificationHistory: (options) => runtime.getNotificationHistory(options),
     bindSession: (sessionId) => runtime.bindSession(sessionId),
     unbindSession: (sessionId) => runtime.unbindSession(sessionId),
+    handoverSession: (sessionId, options) => runtime.handoverSession(sessionId, options),
     getHealth: (port) => runtime.getHealth(port),
     isDormant: () => runtime.isDormant(),
     isFatal: () => runtime.isFatal(),
