@@ -27,6 +27,7 @@ const partIds = [
   'clothing',
   'colon',
   'duodenum',
+  'energyBalance',
   'esophagus',
   'glucose',
   'heart',

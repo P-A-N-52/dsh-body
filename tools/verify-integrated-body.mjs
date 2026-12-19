@@ -6,10 +6,10 @@
  * 检查内容（与任务一一对应）：
  * 1. `verifyPackagedManifests`：npm pack 到临时目录并解包，从解包目录启动人体根/女/男清单与
  *    可选脂质预设，核对加载部位数与启动脚本数，并逐轮心跳若干轮。默认跑**裸主仓口径**
- *    （未拉 NSFW 包：46/49/48 部位；脂质预设的 `sexual-response` 可选条目静默裁剪，53 部位）。
+ *    （未拉 NSFW 包：47/50/49 部位；脂质预设的 `sexual-response` 可选条目静默裁剪，54 部位）。
  *    设 `DSH_BODY_NSFW_REPO=<dsh-body-nsfw 仓路径>` 且 `verifyPackagedManifests` 以
  *    `mountedPack: true` 调用时额外 clone 内容仓、放入两个安装链接并按实际 `readManifest`
- *    动态核对**拉包口径**（当前 2 脚本 DLC 为 48/51/50、脂质预设 55）。两种口径都只记录，不外推。
+ *    动态核对**拉包口径**（当前 2 脚本 DLC 为 49/52/51、脂质预设 56）。两种口径都只记录，不外推。
  * 2. `verifyThermalPair`：同一第三方包外脚本经 `io.getThermalProfile()` 并行读取 37 °C 默认
  *    人体与虚构 32 °C（31.5–32.5）个体；各自静态参考正确、互不污染、无 `body_act`，
  *    32 °C 个体安静基线无错误冷感/唤醒。
@@ -80,7 +80,8 @@ const LOW_CORE_PARAMETERS = {
 };
 const DEFAULT_BODY_COMPOSITION = { weightKg: 75, bodyFatPercent: null, fatMassKg: null, fatFreeMassKg: null };
 // 轮初快照允许为负的合法路径：夜间净热收支、热空气下的干换热（环境向核心传热）可以为负；
-// 过量饮水后缺水代理按定义钳到 [-1, 1]。
+// 过量饮水后缺水代理按定义钳到 [-1, 1]；能量平衡的净能量/累计净能量/未分配净能量与慢组织
+// 累计变化量按定义可为负（缺口）。
 const NEGATIVE_ALLOWED_PATHS = new Set([
   'thermoregulation.heatBalance.netHeatKcal',
   'thermoregulation.heatBalance.dryHeatLossKcal',
@@ -88,12 +89,16 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
   'thermoregulation.thermalExposure.airTrendCPerMin',
   'thermoregulation.thermalExposure.coreDeviationFromNormalBandC',
   'bodyFluid.waterDeficit',
+  'energyBalance.netEnergyKcal',
+  'energyBalance.cumulativeEnergyBalanceKcal',
+  'energyBalance.unallocatedEnergyKcal',
+  'energyBalance.slowMassChangeKg',
 ]);
 const PACKAGED_MANIFESTS = [
-  // 裸主仓（未拉 NSFW 包）基线：46/49/48 根/女/男清单部位；脂质预设含 2 条可选 NSFW 条目，
-  // 脚本文件缺失时 readManifest 静默裁剪（53 部位，missingScripts 有记录）。
+  // 裸主仓（未拉 NSFW 包）基线：47/50/49 根/女/男清单部位；脂质预设含 2 条可选 NSFW 条目，
+  // 脚本文件缺失时 readManifest 静默裁剪（54 部位，missingScripts 有记录）。
   // 无论是否挂载 NSFW 包，启动部位数统一按 readManifest(manifestPath).scripts.length 动态核对
-  // （当前 2 脚本 DLC 为 48/51/50、脂质预设 55）。
+  // （当前 2 脚本 DLC 为 49/52/51、脂质预设 56）。
   { label: 'root', file: 'body-modules.json' },
   { label: 'female', file: 'body-modules.female.json' },
   { label: 'male', file: 'body-modules.male.json' },
@@ -304,7 +309,7 @@ export async function verifyPackagedManifests({ workDir = null, mountedPack = fa
 
     // 拉包口径（可选）：把 dsh-body-nsfw 内容仓 clone 到解包目录同级并放入两个安装链接
     // （清单链接在解包根目录、器官目录链接在 organs/human-organs/ 下），随后各清单按
-    // readManifest 动态恢复装载 DLC 脚本（当前 2 脚本 DLC 为 48/51/50 与脂质预设 55）。
+    // readManifest 动态恢复装载 DLC 脚本（当前 2 脚本 DLC 为 49/52/51 与脂质预设 56）。
     // 内容仓不在时跳过拉包口径并如实记录，裸仓口径始终执行。
     let packInfo = null;
     if (mountedPack) {

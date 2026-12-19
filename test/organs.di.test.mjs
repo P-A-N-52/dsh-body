@@ -33,6 +33,7 @@ const partIds = [
   'clothing',
   'colon',
   'duodenum',
+  'energyBalance',
   'esophagus',
   'glucose',
   'heart',
@@ -167,7 +168,7 @@ function snapshot(parts) {
 
 test('the root manifest keeps the normal water chain with no DI variant loaded', () => {
   const manifest = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
-  assert.equal(manifest.scripts.length, 46);
+  assert.equal(manifest.scripts.length, 47);
   assert.ok(manifest.scripts.includes(normalAdhPath));
   assert.ok(manifest.scripts.includes(normalKidneyPath));
   assert.ok(manifest.scripts.includes(lungsPath));
@@ -252,8 +253,8 @@ test('a central DI manifest zeroes ADH and produces four mL per minute of urine'
     swaps: { [normalAdhPath]: centralAdhPath, [normalKidneyPath]: centralKidneyPath },
   });
   assert.deepEqual(gateway.getCapabilities(), {
-    drink: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands'],
-    eat: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands'],
+    drink: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance'],
+    eat: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance'],
     defecate: ['colon'],
     urinate: ['bladder'],
     sleep: ['sleep'],

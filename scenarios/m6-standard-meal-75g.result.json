@@ -33,7 +33,7 @@
     ]
   },
   "initialStateIdentical": true,
-  "moduleCount": 46,
+  "moduleCount": 47,
   "parameterDiff": {
     "liver.insulinSensitivity": {
       "control": 0.5,

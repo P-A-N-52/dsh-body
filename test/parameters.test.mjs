@@ -43,6 +43,7 @@ const parametersFiles = [
   { label: 'organs/human-organs/heart/heart.parameters.json', url: new URL('../organs/human-organs/heart/heart.parameters.json', import.meta.url) },
   { label: 'organs/human-compartments/blood/blood.parameters.json', url: new URL('../organs/human-compartments/blood/blood.parameters.json', import.meta.url) },
   { label: 'organs/human-compartments/blood-oxygen/oxygen.parameters.json', url: new URL('../organs/human-compartments/blood-oxygen/oxygen.parameters.json', import.meta.url) },
+  { label: 'organs/human-compartments/energy-balance/energy-balance.parameters.json', url: new URL('../organs/human-compartments/energy-balance/energy-balance.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/skin/sweat.parameters.json', url: new URL('../organs/human-organs/skin/sweat.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/lungs/respiratory-water-loss.parameters.json', url: new URL('../organs/human-organs/lungs/respiratory-water-loss.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/lungs/ventilation.parameters.json', url: new URL('../organs/human-organs/lungs/ventilation.parameters.json', import.meta.url) },
@@ -186,6 +187,26 @@ for (const { label, url } of parametersFiles) {
   });
 }
 
+test('energy balance keeps only the design oxygen conversion constant and leaves evidence-gated parameters unset', () => {
+  const url = new URL('../organs/human-compartments/energy-balance/energy-balance.parameters.json', import.meta.url);
+  const data = readParameters(url);
+  const byId = Object.fromEntries(data.parameters.map((entry) => [entry.id, entry]));
+  assert.equal(data.parameters.length, 26);
+  assert.equal(byId['energyBalance.kcalPerMlOxygen'].value, 0.005);
+  assert.equal(byId['energyBalance.kcalPerMlOxygen'].unit, 'kcal/mL');
+  assert.equal(byId['energyBalance.kcalPerMlOxygen'].status, 'design');
+  assert.equal(byId['energyBalance.kcalPerMlOxygen'].source, null);
+  for (const [id, entry] of Object.entries(byId)) {
+    if (id === 'energyBalance.kcalPerMlOxygen') continue;
+    assert.equal(entry.value, null, `${id} must default to null`);
+    assert.equal(entry.status, 'unset', `${id} must default to unset`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+  }
+  assert.deepEqual(loadParameters(url), Object.fromEntries(
+    data.parameters.map((entry) => [entry.id, entry.id === 'energyBalance.kcalPerMlOxygen' ? 0.005 : null]),
+  ));
+});
+
 test('breast composition has no default volume or fibroglandular percentage', () => {
   const url = new URL('../organs/human-organs/mammary-glands/composition.parameters.json', import.meta.url);
   assert.deepEqual(loadParameters(url), {
@@ -262,9 +283,10 @@ test('glucose parameters keep the fixed design defaults', () => {
   assert.deepEqual(byId['glucose.residualDisposalHalfTimeMin'].range, [10, 300]);
 });
 
-test('the parameter inventory covers fifty-six files across the adult manifests, optional chains, lib-level shared criteria and breast composition', () => {
-  // M55：response.parameters.json 随 sexual-response 迁 dsh-body-nsfw（57 → 56）。
-  assert.equal(parametersFiles.length, 56);
+test('the parameter inventory covers fifty-seven files across the adult manifests, optional chains, lib-level shared criteria, breast composition and energy balance', () => {
+  // M55：response.parameters.json 随 sexual-response 迁 dsh-body-nsfw（57 → 56）；
+  // M58：新增 energyBalance 参数文件（56 → 57）。
+  assert.equal(parametersFiles.length, 57);
   const labels = parametersFiles.map(({ label }) => label);
   assert.equal(
     labels.some((label) => label.includes('/skeletal-muscle/regions/')),
@@ -286,6 +308,7 @@ test('the parameter inventory covers fifty-six files across the adult manifests,
   assert.ok(labels.includes('organs/human-organs/heart/heart.parameters.json'));
   assert.ok(labels.includes('organs/human-compartments/blood/blood.parameters.json'));
   assert.ok(labels.includes('organs/human-compartments/blood-oxygen/oxygen.parameters.json'));
+  assert.ok(labels.includes('organs/human-compartments/energy-balance/energy-balance.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/brain/thermoregulation.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/ovaries/menstrual-cycle.parameters.json'));

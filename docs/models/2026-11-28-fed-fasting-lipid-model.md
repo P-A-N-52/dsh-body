@@ -1,5 +1,7 @@
 # 餐后到空腹：60 秒脂质守恒模型（M25 工作稿）
 
+**与 M58 能量平衡的边界（当前实现状态）：** 本文仍是 M25 设计稿与工作基线，不是当前实现清单。M58 已落地独立的 `energyBalance` 部位（能量流量/累计账、参数门控慢脂肪/瘦组织骨架与参数门控脂肪氧化分解子账，见 [`energy-balance` README](../../organs/human-compartments/energy-balance/README.md) 与 [使用指南](../gateway-and-scripts.md)）；它只读轮初 `bloodOxygen` 需氧需求与动作级摄入，不读取本稿或 `human-lipid` 预设的餐源 TG/短程 `adipose`/`lipidCirculation` 链，也不写回这些部位。本稿第 57 行的共享能量预算/氧化分配式仍未实现，不能当作 `energyBalance` 或脂质预设的现状；`energyBalance` 的 `fatOxidizedG` 仅由总支出与参数门控份额换算（且 `kcalPerKgFatMass` 等默认全 `null`/`unset`），不是本稿的餐源脂质氧化预算 $O$。在登记人体来源并统一 FM/湿脂肪组织、FFM 能量密度与 RQ 口径前，不要用本稿或测试值填仓库默认。
+
 **建议：先做一条长链膳食 TG 的账，保留能单独影响到账或有读者的库存。** 本稿沿用 M21/M22 的边界：肠淋巴在途不等于体液量，餐源循环甘油三酯（TG）不等于总血 TG，也不等于脂肪组织释放的非酯化脂肪酸（NEFA）。适用范围是普通混合餐至隔夜空腹，不做疾病、长期体重或生酮模型。在本稿基线 `64f2fef`，胃摄入解析处理能量/碳水等，未读 `fatG`；`pancreasEndocrine.insulinPmolL` 是浓度单位的模型代理。以下是 `design`，不是产品现状或人体参数默认值。
 
 ## 1. 口径、初值与读者

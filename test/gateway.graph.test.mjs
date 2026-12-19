@@ -184,7 +184,7 @@ test('buildDependencyGraph extracts reads/readBy, transfers, additive contributo
   ]);
 });
 
-test('real 46-module Gateway serves GET /graph with observed cycles/diffs, blocks POST, and keeps state checkpoint clean', async (t) => {
+test('real 47-module Gateway serves GET /graph with observed cycles/diffs, blocks POST, and keeps state checkpoint clean', async (t) => {
   silence(t);
   const dir = makeTempDir(t);
   const statePath = join(dir, 'body-state.json');
@@ -205,7 +205,7 @@ test('real 46-module Gateway serves GET /graph with observed cycles/diffs, block
   const beforeGraph = gateway.getGraph();
   assert.equal(beforeGraph.loaded, true);
   assert.equal(beforeGraph.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
-  assert.equal(beforeGraph.summary.declaredReadsModuleCount, 4);
+  assert.equal(beforeGraph.summary.declaredReadsModuleCount, 5);
   assert.equal(beforeGraph.summary.transferEdgeCount, 19);
   assert.equal(beforeGraph.generatedFrom.observedRounds, 0);
   assert.equal(beforeGraph.diagnostics.observedDiff.available, false);
@@ -254,7 +254,7 @@ test('real 46-module Gateway serves GET /graph with observed cycles/diffs, block
   const staticFromSchema = buildStaticGraphFromSchema(schema);
   assert.equal(staticFromSchema.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
   assert.equal(staticFromSchema.summary.transferEdgeCount, 19);
-  assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 4);
+  assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 5);
 });
 
 test('graph updates automatically when adding a custom module, handles self-reads safely, and ignores rolled-back failed batches', async (t) => {

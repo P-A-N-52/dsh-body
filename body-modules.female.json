@@ -12,6 +12,7 @@
     "./organs/human-organs/colon/colon.ts",
     "./organs/human-compartments/body-water/water.female.ts",
     "./organs/human-compartments/body-composition/composition.ts",
+    "./organs/human-compartments/energy-balance/energy-balance.ts",
     "./organs/human-compartments/glucose/glucose.female.ts",
     "./organs/human-organs/liver/glycogen.ts",
     "./organs/human-organs/kidney/gluconeogenesis.ts",

@@ -58,12 +58,14 @@ test('human-lipid keeps paced fat delivery, humidity and clothing heat, and fast
     }
     const snapshots = bodies.map(({ app, expected }) => {
       const { simulatedSeconds, parts } = app.gateway.getState();
-      const { bodyComposition, breastComposition, ...otherParts } = parts;
+      const { bodyComposition, breastComposition, energyBalance, ...otherParts } = parts;
       assert.equal(simulatedSeconds, round * 60);
       assert.deepEqual({ bodyComposition, breastComposition }, expected);
+      assert.equal(energyBalance.slowFatMassKg, weightKg * (expected.bodyComposition.bodyFatPercent / 100));
+      assert.equal(energyBalance.slowLeanMassKg, expected.bodyComposition.fatFreeMassKg);
       return otherParts;
     });
-    assert.deepEqual(snapshots[0], snapshots[1], `round ${round}: only the two readouts may differ`);
+    assert.deepEqual(snapshots[0], snapshots[1], `round ${round}: only the composition readouts and their energyBalance slow-mass mirror may differ`);
     timeline.push(snapshots[0]);
   }
 

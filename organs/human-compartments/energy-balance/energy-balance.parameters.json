@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 1,
+  "owner": "energyBalance",
+  "parameters": [
+    {
+      "id": "energyBalance.kcalPerMlOxygen",
+      "unit": "kcal/mL",
+      "value": 0.005,
+      "status": "design",
+      "source": null,
+      "note": "把轮初 bloodOxygen 需氧需求换算为本轮能量支出的固定工程系数（与 thermoregulation.metabolicFactor 同量）；固定值对应约 RQ 0.96 的上端，不追踪 CO2/RQ、尿氮或底物，不是间接测热实测，也不是 validated"
+    },
+    {
+      "id": "energyBalance.kcalPerKgFatMass",
+      "unit": "kcal/kg",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢脂肪质量变化的能量密度；必须在登记人体/组织学来源并先裁定 FM vs 湿脂肪组织口径后才可配置。慢组织换算需全部 8 项 M51 参数与 profile.bodyFatPercent 同时就绪"
+    },
+    {
+      "id": "energyBalance.kcalPerKgLeanMass",
+      "unit": "kcal/kg",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢去脂组织质量变化的能量密度；FFM/lean 口径（含结合水、糖原、骨）和文献值本身存在冲突，未登记来源前保持 unset"
+    },
+    {
+      "id": "energyBalance.fatShareOfSurplus",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "正净能量盈余分配到慢脂肪 vs 慢瘦组织的能量份额；分配随初始 FM/性别/年龄/运动变化，无固定常数依据，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatShareOfDeficit",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "负净能量缺口从慢脂肪 vs 慢瘦组织扣除的能量份额；无固定常数依据，保持 unset"
+    },
+    {
+      "id": "energyBalance.maxFatGainKgPerDay",
+      "unit": "kg/day",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢脂肪每日最大增长速率上限；无人体生理上限证据，仅作可选工程限幅，保持 unset"
+    },
+    {
+      "id": "energyBalance.maxFatLossKgPerDay",
+      "unit": "kg/day",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢脂肪每日最大减少速率上限；无统一人体速率常数，保持 unset"
+    },
+    {
+      "id": "energyBalance.maxLeanGainKgPerDay",
+      "unit": "kg/day",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢瘦组织每日最大增长速率上限；无人体最大速率证据，保持 unset"
+    },
+    {
+      "id": "energyBalance.maxLeanLossKgPerDay",
+      "unit": "kg/day",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "慢瘦组织每日最大减少速率上限；失用/饥饿/衰老情境不可互换，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationShareBase",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "脂肪氧化能量占本轮总支出的基线份额，也是整个脂肪氧化分解子账的唯一启用开关；null 时整个子账关闭且其他驱动/RQ 参数必须为 null；无通用人体值"
+    },
+    {
+      "id": "energyBalance.fatOxidationActivityPeakIntensity",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "活动强度倒 U 曲线的峰值位置（模型内相对 intensity，不是 %VO2max/MET）；与之下/之上增益成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationActivityGainBelowPeak",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "活动强度低于峰值时每单位 intensity 的脂肪氧化份额增益；需与峰值及之上损失成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationActivityLossAbovePeak",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "活动强度高于峰值时每单位 intensity 的脂肪氧化份额损失；需与峰值及之下增益成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationFastingGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "禁食时长驱动的份额增益；读取轮初 stomachGhrelin.minutesSinceEnergyIntake，需与半时成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationFastingHalfTimeMin",
+      "unit": "min",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "禁食驱动饱和半时；需与基础增益成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationInsulinReferencePmolL",
+      "unit": "pmol/L",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "胰岛素中性参照（不硬编码 60）；高于参照时由下一项抑制脂肪氧化份额，需成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationInsulinSuppressionGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "胰岛素高于参照时对脂肪氧化份额的抑制增益；方向由脂解胰岛素敏感性证据支撑，幅度无默认，需与参照成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationCortisolReferenceNmolL",
+      "unit": "nmol/L",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "皮质醇中性参照（不硬编码 180）；高于参照时由下一项促进脂肪氧化份额，需成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationCortisolGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "皮质醇高于参照时对脂肪氧化份额的促进增益；方向由脂解证据支撑，幅度无默认，需与参照成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationSympatheticGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "交感张力代理 autonomic.sympatheticMm（/100 归一）对脂肪氧化份额的促进增益；方向由运动期脂解证据支撑，幅度无默认，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationThyroxineGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "甲状腺素相对量高于 1 时对脂肪氧化份额的促进增益；bloodOxygen 已用 T4 缩放基础氧耗，此项独立于总支出，需防重复解释，保持 unset"
+    },
+    {
+      "id": "energyBalance.fatOxidationTrainingLoadGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "可选 muscleCondition.trainingLoad（0–1 归一）对脂肪氧化份额的促进增益；肌肉条件部位当前未建模，保持 unset"
+    },
+    {
+      "id": "energyBalance.weirO2KcalPerL",
+      "unit": "kcal/L",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "可选两底物 RQ 代理的 Weir O2 系数（候选量级需登记来源后作为 prior，不得直接写默认）；与其余三项 RQ 参数成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.weirCo2KcalPerL",
+      "unit": "kcal/L",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "可选两底物 RQ 代理的 Weir CO2 系数；需与其余三项 RQ 参数成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.rqFat",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "脂肪氧化 RQ 端点（候选值待登记来源）；需与其余三项 RQ 参数成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.rqCarb",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "碳水氧化 RQ 端点（候选值待登记来源）；需与其余三项 RQ 参数成组配置，保持 unset"
+    }
+  ]
+}
