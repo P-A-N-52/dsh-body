@@ -41,7 +41,7 @@ curl -fsS http://127.0.0.1:3210/health
 
 - Gateway 默认仅监听本机 `127.0.0.1:3210`，**没有令牌鉴权**，请勿直接转发到公网。
 - 默认身体存档保存在 `$DSH_HOME/dsh-body/body-state.json`（通常是 `~/.dsh/dsh-body/body-state.json`）。
-- 进入对话后，先通过 `body_bind` 将当前会话绑定到身体，身体即从休眠状态唤醒并开始运转。
+- 进入对话后，先通过 `body_bind` 将当前会话绑定到身体，身体即从休眠状态唤醒并开始运转。日常上手步骤、常见操作与报错排查见[使用说明（面向使用者）](docs/usage/human-guide.md)。
 
 ### 不装 DSH，直接本地试跑
 
@@ -90,13 +90,16 @@ node tools/create-body.mjs body-modules.json /path/to/new/body-state.json
 
 > 另附未挂入默认清单的可选替换脚本（如中枢/肾性尿崩症变体、缺四肢肌肉摄糖入口等），按需在清单里替换即可。具体公式、字段与单位见各器官目录的 `README.md`。
 
-### 提供给 AI 的 3 个工具
+### 提供给 AI 的 4 个工具
 
 | 工具 | 作用 |
 | --- | --- |
 | `body_bind` | 绑定、解绑当前会话与身体，或查询绑定与运行状态。 |
 | `body_state` | 获取纯定性、零数字的当前主观感受（可查看全局，也可聚焦某个部位或不适项）。 |
-| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wear_layer`、`remove_layer`；也自动接纳自定义器官声明的新动作。 |
+| `body_act` | 提交身体动作：日常包括 `eat`、`drink`、`urinate`、`defecate`、`exercise`、`stop_exercise`、`sleep`、`wake_up`，以及环境/穿衣动作 `set_environment`、`wardrobe`、`wear_layer`、`remove_layer`；也自动接纳自定义器官声明的新动作。 |
+| `body_intake` | 只读发现与查询版本化固定餐品预设及饮食辅助函数（提交摄入仍走 `body_act`）。 |
+
+> 注：`body_intake` 当前由 DSH 插件提供；OpenClaw 入口当前暴露 `body_bind`、`body_state`、`body_act` 3 个工具。面向 AI 的分层使用入口见 [`docs/usage/ai/README.md`](docs/usage/ai/README.md)。
 
 ## 自定义与扩展
 
@@ -140,14 +143,16 @@ flowchart TD
   - Phase 2 拖拽式器官节点/连线编辑器、`inject` 路径映射编辑、自动依赖求解器、24h+ 长时程历史时序存储与 SSE/WS 推送仍处于暂缓状态；
   - 一具身体目前仅支持单会话独占绑定，不支持多会话共用同一具身体；
   - 暂未建模免疫系统与默认发热驱动源、精细左右肌群/关节疲劳酸痛、血气酸碱平衡、药物代谢（PK/PD）与临床疾病诊断；
-  - 不接自动天气服务、不会自动穿脱衣物、不在运行中的 Worker 内做原地热替换；器官脚本与参数更新已支持受控重载（管理面 `reloadBody` 或 DSH 侧显式开启的开发态 `watch`，预检通过后停旧启新、身体运行无需重启宿主，入口按宿主管理面区分，宿主插件自身的代码更新不属于受控重载，详见[使用指南](docs/gateway-and-scripts.md#前端观测与受控配置层当前实现)），Worker 也不是安全沙箱。
+  - 不接自动天气服务、不会自动穿脱衣物、不在运行中的 Worker 内做原地热替换；器官脚本与参数更新已支持受控重载（管理面 `reloadBody` 或 DSH 侧显式开启的开发态 `watch`，预检通过后停旧启新、身体运行无需重启宿主，入口按宿主管理面区分，宿主插件自身的代码更新不属于受控重载，详见[开发指南](docs/gateway-and-scripts.md#前端观测与受控配置层当前实现)），Worker 也不是安全沙箱。
 - **验收状态说明**：核心 Gateway、基础三清单与多身体路由已有单元测试、离线重放与容器内 DSH 挂接观察；选配脂质链、热平衡、重启保活与前端观测/Phase 1 受控配置原型已通过单元测试、真实 Gateway 联测（[`tools/verify-integrated-body.mjs`](tools/verify-integrated-body.mjs)、`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`）及本地无头 Chrome 1440×900 / 360×800 双视口零溢出校验，但前端面板尚未在真实运行中的 DSH Web / Electron 容器画面中完成端到端实机联调。
 
 ## 文档与代码导航
 
 | 入口 | 看这里了解什么 |
 | --- | --- |
-| [`docs/gateway-and-scripts.md`](docs/gateway-and-scripts.md) | **最推荐先读**：完整配置、HTTP 接口、存档字段、参数定制、气候衣层、多身体以及手写第一个器官脚本的教程。 |
+| [`docs/usage/human-guide.md`](docs/usage/human-guide.md) | **首次使用先读**：能做什么、常见操作怎么说、如何区分排队与生效，以及常见报错排查（不塞开发细节）。 |
+| [`docs/usage/ai/README.md`](docs/usage/ai/README.md) | **面向 AI 的分层入口**：工具总览、动作类别路由与核心行为约束；选定类别后再按需展开参数、单位与返回含义。 |
+| [`docs/gateway-and-scripts.md`](docs/gateway-and-scripts.md) | **开发参考**：完整配置、HTTP 接口、存档字段、参数定制、气候衣层、多身体以及手写第一个器官脚本的教程。 |
 | [项目结构与文件职责](docs/gateway-and-scripts.md#项目结构与文件职责) | 查运行入口、Gateway 内部文件、器官目录、测试工具和文档归属。 |
 | [JSON 文件分工](docs/gateway-and-scripts.md#2-有哪些-json分别由谁管理) | 查清单、单体存档、部署配置、参数、历史和离线输入由谁读写及何时生效。 |
 | [`docs/gateway-operations.md`](docs/gateway-operations.md) | 跨器官操作层（`write` / `add` / `transfer`）规则与结算边界。 |

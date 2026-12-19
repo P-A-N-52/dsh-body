@@ -1,0 +1,82 @@
+# 状态感知与绑定（AI 类别参考）
+
+> 返回上级：[AI 使用入口](./README.md)
+
+## 1. 对应工具
+
+- `body_state`：读取当前主观定性体感（只读，不入队）。
+- `body_bind`：绑定、解绑当前会话与身体，或查看当前绑定状态。
+
+## 2. `body_state` 参数与返回
+
+### 参数（均可选）
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | :---: | --- |
+| `focus` | `string` | 否 | 聚焦某类体感区域；省略或传 `"all"` 表示全局查看。常见取值：`all`、`hunger`、`thirst`、`urinary`、`bowel`、`respiration`、`circulation`、`temperature`、`clothing`、`shower`、`bed`、`ac`、`sleep`、`activity`、`fatigue`、`metabolism`、`stress`、`discomfort`、`reproductive`。 |
+| `part` | `string` | 否 | `focus` 的别名（同时传时以 `part` 优先，建议只传 `focus`）。 |
+
+### 返回字段含义
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `status` | `"active" \| "sleeping" \| "dormant" \| "paused"` | 身体当前运行态：`active` 清醒运行、`sleeping` 睡眠中、`dormant` 未绑定休眠、`paused` 暂停或异常停机。 |
+| `focus` | `string` | 本次生效的聚焦区域名。 |
+| `feelings` | `Array<{ area, level, feeling }> \| null` | 分区体感列表；`level` 为 `steady` / `mild` / `marked` / `strong` / `urgent`，`feeling` 为无数字中文体感句；查到未开启或不存在的区域时为 `null`。 |
+| `summary` | `string` | 纯定性中文汇总；全局查看时若有穿着、淋浴、在床或开空调状态会附简短摘要行。 |
+| `wearing` | `string[]`（可选） | 当前在穿衣物的可读名称列表（有穿着时出现）。 |
+
+### 调用示例
+
+```json
+// 全局查看
+{}
+
+// 只看口渴与口干感受
+{ "focus": "thirst" }
+```
+
+## 3. `body_bind` 参数与返回
+
+> **约束**：默认**不要主动调用 `body_bind`**，只在用户明确要求绑定、解绑或查询绑定状态时调用。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | :---: | --- |
+| `action` | `"bind" \| "unbind" \| "status"` | 否 | 操作类型，缺省为 `"bind"`。 |
+| `sessionId` | `string` | 否 | 可选会话标识；若当前调用上下文已带会话标识，传入不一致的值会被拒绝。 |
+
+### 返回字段含义
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `ok` | `boolean` | 本次操作是否成功。 |
+| `bound` | `boolean` | 身体当前是否已绑定到某个会话。 |
+| `dormant` | `boolean` | 身体当前是否处于未绑定休眠态。 |
+| `active` | `boolean` | 身体当前是否处于启用状态（`false` 表示手动暂停）。 |
+| `feeling` | `string`（可选） | 绑定成功且身体正常运行时附带的背景感受摘要。 |
+| `error` | `string`（可选） | 失败原因说明。 |
+
+### 调用示例
+
+```json
+// 查询绑定状态
+{ "action": "status" }
+
+// 用户明确要求绑定时
+{ "action": "bind" }
+
+// 用户明确要求解绑时
+{ "action": "unbind" }
+```
+
+## 4. 常见错误与边界
+
+- **`dormant`（未绑定休眠）**：`body_state` 返回休眠提示；提交 `body_act` 会返回 `409`。需用户同意后再调用 `body_bind({ action: "bind" })`。
+- **`paused` / 停机**：手动暂停或内部异常停机时，`body_state` 返回 `status: "paused"` 且不提供实时体感，无法通过普通动作恢复。
+- **已被其他会话绑定**：`body_bind` 返回 `ok: false`（`error` 提示已绑定其他会话），`body_state` 返回未绑定提示、`body_act` 返回 `403`。单具身体同一时间仅服务一个会话。
+- **排队动作不会立刻出现在 `body_state`**：刚提交且返回 `202 queued` 的动作会在下一轮结算后才体现在 `body_state` 中。
+
+---
+需要了解内部状态字段或配置机制时，请参阅[Gateway 开发指南](../../gateway-and-scripts.md)。
