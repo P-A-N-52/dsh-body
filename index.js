@@ -828,6 +828,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     ctx,
     policies: bindingPolicies,
     explicitRouting: bindingExplicitRouting,
+    isExplicitRouting: () => Boolean(gateway.hasBodiesConfig),
     resolveSessionTarget: (sessionId) => gateway.resolveSessionTarget?.(sessionId) ?? null,
     getEntries: () => registry.getEntries(),
   });

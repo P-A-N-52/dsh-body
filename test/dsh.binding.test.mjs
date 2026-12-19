@@ -195,12 +195,34 @@ function notification(id, sessionId, wallTimeMs) {
   };
 }
 
-function headerRecord(id, cwd, createdAt, extra = {}) {
-  return { header: { id, cwd, createdAt, ...extra } };
-}
-
 function summaryRecord(id, cwd, updatedAt, extra = {}) {
   return { id, cwd, updatedAt, blank: false, ...extra };
+}
+
+class FakeHeader {
+  constructor(id, cwd, createdAt, extra = {}) {
+    Object.assign(this, { id, cwd, createdAt, ...extra });
+  }
+}
+
+class FakeSession {
+  constructor(id, cwd, createdAt, extra = {}) {
+    this.id = id;
+    this.header = new FakeHeader(id, cwd, createdAt, extra);
+    Object.assign(this, extra);
+  }
+}
+
+class FakeSummary {
+  constructor(id, cwd, updatedAt, extra = {}) {
+    Object.assign(this, { id, cwd, updatedAt, blank: false, ...extra });
+  }
+}
+
+class FakeAgent {
+  constructor(session) {
+    this.session = session;
+  }
 }
 
 function probeForPath(statePath) {
@@ -590,8 +612,8 @@ test('folder-latest without folderPath follows the triggering session folder, re
   const phrase = 'I want sexual intimacy with you';
   const manifestPath = setupManifest(dir, { phrases: [phrase] });
   const records = [
-    headerRecord('s-a', folderA, 1000),
-    headerRecord('s-b', folderB, 2000),
+    new FakeHeader('s-a', folderA, 1000),
+    new FakeHeader('s-b', folderB, 2000),
   ];
   const services = {
     sessionQuery: { async listSessions() { return records; } },
@@ -715,8 +737,8 @@ test('optional host services degrade: sessions.list and sessionPersistence sourc
 
   const statePath = join(dir, 'state', 'body-state.json');
   const liveSessions = [
-    { id: 'live-blank', header: { id: 'live-blank', cwd: folder, createdAt: 9000 } },
-    { id: 'live-ok', header: { id: 'live-ok', cwd: folder, createdAt: 1000 } },
+    new FakeSession('live-blank', folder, 9000),
+    new FakeSession('live-ok', folder, 1000),
   ];
   const agents = new Map();
   agents.turnBoundaryOf = (session) => ({
@@ -743,8 +765,8 @@ test('optional host services degrade: sessions.list and sessionPersistence sourc
 
   const statePath2 = join(dir, 'state2', 'body-state.json');
   const persisted = { headers: [
-    { id: 'cold-1', cwd: folder, createdAt: 100 },
-    { id: 'cold-2', cwd: folder, createdAt: 200 },
+    new FakeHeader('cold-1', folder, 100),
+    new FakeHeader('cold-2', folder, 200),
   ] };
   const host2 = makeHost(home, {
     services: { sessionPersistence: { async list() { return persisted; } } },
@@ -758,6 +780,170 @@ test('optional host services degrade: sessions.list and sessionPersistence sourc
   });
   assert.equal(readState(statePath2).boundSessionId, 'cold-2');
   await host2.disposeAll();
+});
+
+test('class-instance host sessions are accepted from sessionController and session/created, agent/created, and session/event', async (t) => {
+  quiet(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-binding-class-'));
+  const home = join(dir, 'profile');
+  const statePath = join(dir, 'state', 'body-state.json');
+  const folder = join(dir, 'folder');
+  mkdirSync(folder, { recursive: true });
+  const manifestPath = setupManifest(dir);
+  const summaries = [new FakeSummary('s-start', folder, 1000)];
+  const host = makeHost(home, {
+    services: { sessionController: { async list() { return [...summaries]; } } },
+  });
+  t.after(async () => {
+    await host.disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await apply(host.ctx, {
+    manifestPath,
+    statePath,
+    port: 0,
+    binding: { mode: 'folder-latest', folderPath: folder },
+  });
+  assert.equal(readState(statePath).boundSessionId, 's-start');
+
+  host.emit('session/event', new FakeSession('s-event', folder, 2000), {
+    type: 'user/message',
+    time: 3000,
+    data: {
+      id: 'm-event',
+      role: 'user',
+      source: { kind: 'user' },
+      content: [{ type: 'text', text: 'hello' }],
+    },
+  });
+  await until(() => readState(statePath).boundSessionId === 's-event');
+
+  host.emit('session/created', new FakeSession('s-created', folder, 4000, { blank: false }));
+  await until(() => readState(statePath).boundSessionId === 's-created');
+
+  host.emit('agent/created', {
+    agent: new FakeAgent(new FakeSession('s-agent', folder, 5000, { blank: false })),
+  });
+  await until(() => readState(statePath).boundSessionId === 's-agent');
+});
+
+test('folder-latest preserves the current binding on malformed or unusable list results and degrades to the next valid source', async (t) => {
+  quiet(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-binding-unusable-'));
+  const home = join(dir, 'profile');
+  const folder = join(dir, 'folder');
+  mkdirSync(folder, { recursive: true });
+  const manifestPath = setupManifest(dir);
+  const wall = Date.now();
+
+  function seedPreservedBinding(statePath) {
+    writeSeed(statePath, {
+      ...checkpoint({
+        wallTimeMs: wall,
+        simulatedSeconds: 120,
+        activeBatch: {
+          id: 180,
+          targetSimulatedSeconds: 180,
+          targetWallTimeMs: wall + 60_000,
+          actionIds: [],
+          attempts: 0,
+          lastError: null,
+          startedAtWallTimeMs: wall,
+          sexualCue: true,
+        },
+        notifications: [notification('n-keep', 'keep-session', wall)],
+      }),
+      boundSessionId: 'keep-session',
+      pendingSexualCue: true,
+      demandDecisions: {
+        sessionId: 'keep-session',
+        episodes: { thirst: { since: 60, handled: false, cooldownUntil: 0 } },
+      },
+    });
+  }
+
+  const unusableCases = [
+    ['unrecognized wrapper', () => ({ data: [] })],
+    ['primitive result', () => 'not-a-list'],
+    ['all invalid array items', () => [{ foo: 'bar' }, { id: '   ' }]],
+    ['wrapper with invalid items', () => ({ sessions: [{ nope: true }] })],
+  ];
+  for (const [index, [label, loadResult]] of unusableCases.entries()) {
+    const statePath = join(dir, 'state', `preserve-${index}`, 'body-state.json');
+    seedPreservedBinding(statePath);
+    const host = makeHost(home, {
+      services: { sessionController: { async list() { return loadResult(); } } },
+    });
+    try {
+      await apply(host.ctx, {
+        manifestPath,
+        statePath,
+        port: 0,
+        demandDecisions: true,
+        binding: { mode: 'folder-latest', folderPath: folder },
+      });
+      const state = readState(statePath);
+      assert.equal(state.boundSessionId, 'keep-session', label);
+      assert.deepEqual(state.notifications.map((item) => item.id), ['n-keep'], label);
+      assert.equal(state.pendingSexualCue, true, label);
+      assert.deepEqual(state.demandDecisions, {
+        sessionId: 'keep-session',
+        episodes: { thirst: { since: 60, handled: false, cooldownUntil: 0 } },
+      }, label);
+      assert.equal(state.activeBatch?.sexualCue, true, label);
+    } finally {
+      await host.disposeAll();
+    }
+  }
+
+  const degradeCases = [
+    ['malformed shape', () => ({ data: [] })],
+    ['all unusable items', () => [{ nope: true }, { id: '' }]],
+  ];
+  for (const [index, [label, loadResult]] of degradeCases.entries()) {
+    const statePath = join(dir, 'state', `degrade-${index}`, 'body-state.json');
+    seedPreservedBinding(statePath);
+    const host = makeHost(home, {
+      services: {
+        sessionController: { async list() { return loadResult(); } },
+        sessionQuery: {
+          async listSessions() { return [new FakeSummary(`s-good-${index}`, folder, 5000)]; },
+        },
+      },
+    });
+    try {
+      await apply(host.ctx, {
+        manifestPath,
+        statePath,
+        port: 0,
+        binding: { mode: 'folder-latest', folderPath: folder },
+      });
+      assert.equal(readState(statePath).boundSessionId, `s-good-${index}`, label);
+    } finally {
+      await host.disposeAll();
+    }
+  }
+
+  const emptyStatePath = join(dir, 'state', 'empty', 'body-state.json');
+  seedPreservedBinding(emptyStatePath);
+  const emptyHost = makeHost(home, {
+    services: {
+      sessionController: { async list() { return { data: [] }; } },
+      sessionQuery: { async listSessions() { return []; } },
+    },
+  });
+  try {
+    await apply(emptyHost.ctx, {
+      manifestPath,
+      statePath: emptyStatePath,
+      port: 0,
+      binding: { mode: 'folder-latest', folderPath: folder },
+    });
+    assert.equal(readState(emptyStatePath).boundSessionId ?? null, null);
+  } finally {
+    await emptyHost.disposeAll();
+  }
 });
 
 test('multi-body binding honors explicit bodies.json mapping for folder-latest and fixed-session and rejects unmapped candidates', async (t) => {
@@ -915,6 +1101,83 @@ test('multi-body fixed-session unbinds when routing no longer explicitly maps th
   assert.equal(routeRes.ok, true);
   await until(() => (readState(alphaState).boundSessionId ?? null) === null);
   assert.equal(readState(betaState).boundSessionId ?? null, null);
+});
+
+test('folder-latest follows live routing when bodies.json is enabled at runtime', async (t) => {
+  quiet(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-binding-route-live-'));
+  const home = join(dir, 'profile');
+  const stateDir = join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  const manifestPath = setupManifest(dir);
+  const folder = join(dir, 'folder');
+  mkdirSync(folder, { recursive: true });
+  const statePath = join(stateDir, 'body-state.json');
+  const summaries = [
+    summaryRecord('s-newest', folder, 3000),
+    summaryRecord('s-target', folder, 2000),
+    summaryRecord('s-other', folder, 1000),
+  ];
+  const host = makeHost(home, {
+    services: { sessionController: { async list() { return [...summaries]; } } },
+  });
+  host.connectRpc();
+  t.after(async () => {
+    await host.disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await apply(host.ctx, {
+    manifestPath,
+    statePath,
+    port: 0,
+    binding: { mode: 'folder-latest', folderPath: folder },
+  });
+  assert.equal(readState(statePath).boundSessionId, 's-newest');
+
+  let route = await host.callRpc('updateSessionRoutes', { sessions: { 's-target': 'main' } });
+  assert.equal(route.ok, true);
+  await until(() => readState(statePath).boundSessionId === 's-target');
+
+  route = await host.callRpc('updateSessionRoutes', { sessions: { 's-other': 'main' } });
+  assert.equal(route.ok, true);
+  await until(() => readState(statePath).boundSessionId === 's-other');
+
+  route = await host.callRpc('updateSessionRoutes', { sessions: {} });
+  assert.equal(route.ok, true);
+  await until(() => (readState(statePath).boundSessionId ?? null) === null);
+});
+
+test('fixed-session follows live routing when bodies.json is enabled at runtime', async (t) => {
+  quiet(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-binding-fixed-live-'));
+  const home = join(dir, 'profile');
+  const stateDir = join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  const manifestPath = setupManifest(dir);
+  const statePath = join(stateDir, 'body-state.json');
+  const host = makeHost(home);
+  host.connectRpc();
+  t.after(async () => {
+    await host.disposeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await apply(host.ctx, {
+    manifestPath,
+    statePath,
+    port: 0,
+    binding: { mode: 'fixed-session', sessionId: 's-fixed' },
+  });
+  assert.equal(readState(statePath).boundSessionId, 's-fixed');
+
+  let route = await host.callRpc('updateSessionRoutes', { sessions: { 's-other': 'main' } });
+  assert.equal(route.ok, true);
+  await until(() => (readState(statePath).boundSessionId ?? null) === null);
+
+  route = await host.callRpc('updateSessionRoutes', { sessions: { 's-fixed': 'main' } });
+  assert.equal(route.ok, true);
+  await until(() => readState(statePath).boundSessionId === 's-fixed');
 });
 
 test('auto binding prompt wording and system-prompt/assemble refresh feelings context after ensuring binding', async (t) => {
@@ -1089,4 +1352,40 @@ test('binding controller retries a 409 handover and serializes per-body evaluati
   await controller.dispose();
   assert.equal(controller.isDisposed(), true);
   assert.equal(controller.ensureForSession('any-session'), null);
+});
+
+test('binding controller logs every failed evaluation, not only the first', async () => {
+  const { createDshBindingController } = await import('../lib/dsh-binding.js');
+  const warnings = [];
+  let attempts = 0;
+  const gateway = {
+    getBoundSessionId: () => null,
+    async handoverSession() {
+      attempts += 1;
+      const error = new Error('Body Gateway is bound to a different session');
+      error.statusCode = 409;
+      throw error;
+    },
+    async unbindSession() {
+      return { ok: true, boundSessionId: null };
+    },
+  };
+  const controller = createDshBindingController({
+    ctx: { get: () => null },
+    policies: new Map([
+      ['main', { mode: 'fixed-session', folderPath: null, sessionId: 'fixed-session' }],
+    ]),
+    explicitRouting: false,
+    getEntries: () => [{ id: 'main', gateway }],
+    logger: { warn(message) { warnings.push(message); } },
+  });
+  await controller.ensureForSession('any-session');
+  await controller.ensureForSession('any-session');
+  await controller.whenIdle();
+  assert.equal(attempts, 4);
+  assert.equal(
+    warnings.filter((message) => message.includes('binding evaluation failed for body "main"')).length,
+    2,
+  );
+  await controller.dispose();
 });
