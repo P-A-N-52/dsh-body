@@ -1,17 +1,22 @@
-// design：仿真注射的葡萄糖按质量进入可及池，当轮浓度与各汇仍使用轮初余额。
-import { FLUID_INJECTION_ACTION, sumFluidInjections } from '../../../lib/fluid-injection.js';
-import type { GlucoseIO } from './glucose-core.ts';
-import { heartbeat as settleGlucose } from './glucose.ts';
+/*
+ * 葡萄糖隔室（glucose）仿真注射兼容入口：委托 `glucose-module.ts` 默认启用 `fluidInjection` 功能。
+ * design：仿真注射的葡萄糖按质量进入可及池，当轮浓度与各汇仍使用轮初余额。
+ */
+import { createGlucoseModule, glucoseFeatureCatalog } from './glucose-module.ts';
 
-export { fields, id, initialState, reads } from './glucose.ts';
-export const actionTypes = [FLUID_INJECTION_ACTION];
+export const id = 'glucose';
+export const featureCatalog = glucoseFeatureCatalog;
+export const defaultFeatures: readonly string[] = ['fluidInjection'];
 
-export function heartbeat(io: GlucoseIO & { readonly actions: readonly unknown[] }): void {
-  const { glucoseG } = sumFluidInjections(io.actions);
-  settleGlucose({
-    ...io,
-    write(next) {
-      io.write({ ...next, glucoseMassG: next.glucoseMassG + glucoseG });
-    },
-  });
+export function createModule({ features = [] }: { features?: readonly string[] } = {}) {
+  return createGlucoseModule([...defaultFeatures, ...features]);
 }
+
+const glucose = createModule();
+
+export const actionTypes = glucose.actionTypes;
+export const actionContracts = glucose.actionContracts;
+export const initialState = glucose.initialState;
+export const fields = glucose.fields;
+export const reads = glucose.reads;
+export const heartbeat = glucose.heartbeat;

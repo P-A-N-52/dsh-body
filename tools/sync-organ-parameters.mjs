@@ -217,7 +217,9 @@ function inventory() {
   }
   for (const [path, label] of manifests) {
     for (const script of json(path).scripts) {
-      const file = fromDir(dirname(path), script);
+      const scriptPath = typeof script === 'string' ? script : script?.path;
+      if (typeof scriptPath !== 'string') continue;
+      const file = fromDir(dirname(path), scriptPath);
       if (file.startsWith('organs/')) addEntry(file, { label, path });
     }
   }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { createParameterFileReference } from '../lib/body-files.js';
-import { FLUID_INJECTION_ACTION } from '../lib/fluid-injection.js';
+import { normalizeActionContracts, validateActionContracts } from '../lib/module-features.js';
 import {
   getBodyProfile,
   getCapturedParameterFiles,
@@ -67,7 +67,7 @@ function freezeJson(value) {
 }
 
 function describe({
-  id, heartbeat, step, actionTypes = [], functions = {}, initialState = {}, resetOnStart = [], fields, reads, display, nsfwActionCategories, sexualCuePhrases,
+  id, heartbeat, step, actionTypes = [], actionContracts, functions = {}, initialState = {}, resetOnStart = [], fields, reads, display, nsfwActionCategories, sexualCuePhrases,
 }) {
   if (typeof id !== 'string' || !id || typeof (heartbeat ?? step) !== 'function' || !isRecord(initialState)) {
     throw new Error('Expected an id, a heartbeat function (or legacy step) and an object for initialState');
@@ -119,6 +119,7 @@ function describe({
     assertJsonValue(displayCopy, 'display');
   }
   const readsCopy = normalizeReads(reads, id);
+  const contractsCopy = normalizeActionContracts(actionContracts, id, actionTypes);
   if (sexualCuePhrases !== undefined && (!Array.isArray(sexualCuePhrases)
     || sexualCuePhrases.some((phrase) => typeof phrase !== 'string' || !phrase.trim()))) {
     throw new Error('sexualCuePhrases must be an array of nonempty strings');
@@ -129,6 +130,7 @@ function describe({
     resetOnStart,
     actionTypes,
     fields: fieldsCopy,
+    ...(contractsCopy === undefined ? {} : { actionContracts: contractsCopy }),
     ...(readsCopy === undefined ? {} : { reads: readsCopy }),
     ...(displayCopy === undefined ? {} : { display: displayCopy }),
     ...(sexualCuePhrases === undefined ? {} : { sexualCuePhrases }),
@@ -171,9 +173,16 @@ function warnOverridesMissingFromParameterFiles() {
 
 async function describeModules() {
   if (descriptions) return descriptions;
-  for (const { url, inject } of workerData.scripts) {
+  for (const { url, inject, features } of workerData.scripts) {
     await runScript('describe', url, async () => {
-      const script = await import(url);
+      const namespace = await import(url);
+      let script = namespace;
+      if (typeof namespace.createModule === 'function') {
+        script = namespace.createModule({ features: features ?? [] });
+        if (!isRecord(script)) throw new Error('createModule must return a module object');
+      } else if (features !== undefined) {
+        throw new Error(`Body module at ${url} does not support feature selection`);
+      }
       const description = describe(script);
       if (modules.has(description.id)) throw new Error('Heartbeat script ids must be unique');
       const { heartbeat, step, functions = {}, createInitialState } = script;
@@ -209,16 +218,9 @@ async function describeModules() {
     ]),
   ]));
   const registry = createFieldRegistry(loaded, { ioFunctions });
-  const injectionHandlers = loaded.filter(({ actionTypes }) => actionTypes.includes(FLUID_INJECTION_ACTION));
-  if (injectionHandlers.length > 0) {
-    const water = registry.get('bodyFluid')?.get('waterVolumeMl');
-    const glucose = registry.get('glucose')?.get('glucoseMassG');
-    if (injectionHandlers.length !== 2
-      || !injectionHandlers.some(({ id }) => id === 'bodyFluid') || water?.mode !== 'absolute' || water.unit !== 'mL'
-      || !injectionHandlers.some(({ id }) => id === 'glucose') || glucose?.mode !== 'absolute' || glucose.unit !== 'g') {
-      throw new Error('inject_fluid requires paired bodyFluid.waterVolumeMl (mL) and glucose.glucoseMassG (g) handlers');
-    }
-  }
+  validateActionContracts(loaded, {
+    getField: (partId, fieldName) => registry.get(partId)?.get(fieldName),
+  });
   descriptions = loaded;
   return descriptions;
 }

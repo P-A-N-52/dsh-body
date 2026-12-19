@@ -35,7 +35,7 @@ function parseManifest(spec, scriptUrl) {
     if (typeof entry === 'string') return { url: scriptUrl(entry), inject: null };
     if (!isRecord(entry)) throw new Error('An entry in scripts must be a path or an object with a path');
 
-    const { path: relativePath, inject = {} } = entry;
+    const { path: relativePath, inject = {}, features } = entry;
     const url = scriptUrl(relativePath);
     if (!isRecord(inject)) throw new Error(`inject for ${relativePath} must be an object`);
     const bindings = Object.entries(inject);
@@ -45,7 +45,30 @@ function parseManifest(spec, scriptUrl) {
         throw new Error(`inject for ${relativePath} must map names to [partId, ...stateKeys]`);
       }
     }
-    return { url, inject: bindings };
+    let normalizedFeatures;
+    if (features !== undefined) {
+      if (!Array.isArray(features)) {
+        throw new Error(`features for ${relativePath} must be an array of unique nonempty strings`);
+      }
+      const seen = new Set();
+      normalizedFeatures = [];
+      for (let index = 0; index < features.length; index++) {
+        const feature = features[index];
+        if (!(index in features) || typeof feature !== 'string' || !feature || feature.trim() !== feature || feature.length > 64) {
+          throw new Error(`features for ${relativePath} must be an array of unique nonempty strings`);
+        }
+        if (seen.has(feature)) {
+          throw new Error(`features for ${relativePath} contains duplicate feature "${feature}"`);
+        }
+        seen.add(feature);
+        normalizedFeatures.push(feature);
+      }
+    }
+    return {
+      url,
+      inject: bindings,
+      ...(normalizedFeatures === undefined ? {} : { features: normalizedFeatures }),
+    };
   }
 
   return {
@@ -84,9 +107,14 @@ export function readBodyCreation(path) {
 
 export function saveBodyManifest({ scripts, initializers, thermalDefaults, catchUpMinutes, scriptTimeoutMs }) {
   return {
-    scripts: scripts.map(({ url, inject }) => {
+    scripts: scripts.map(({ url, inject, features }) => {
       const path = bodyFileReference(url);
-      return inject === null ? path : { path, inject: Object.fromEntries(inject) };
+      if (inject === null && features === undefined) return path;
+      return {
+        path,
+        ...(inject === null ? {} : { inject: Object.fromEntries(inject) }),
+        ...(features === undefined ? {} : { features: [...features] }),
+      };
     }),
     startupScripts: initializers.map(bodyFileReference),
     thermalDefaults,

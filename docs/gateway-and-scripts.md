@@ -99,7 +99,7 @@
 | `experiments/nonhuman-traits/presets.json` | 实验作者维护，由同目录 `demo.mjs` 读取 | 为非人形特征实验选择脚本和预设。 |
 | `experiments/nonhuman-traits/traits.parameters.json` | 实验作者维护，由同目录 `design.mjs` 读取 | 为非人形特征实验提供工程参数。 |
 
-**清单字段。** 可选的 [`thermalDefaults`](#按身体配置温度参考) 声明温度参考预设。`scripts` 是心跳脚本数组，支持 `{ "path": "...", "inject": { ... } }` 和旧版字符串路径。`startupScripts`、`catchUpMinutes`（720）与 `scriptTimeoutMs`（10000）含义不变。三份主清单的硬 transfer 闭包仍为根/男性 15 部位、女性 17 部位。
+**清单字段。** 可选的 [`thermalDefaults`](#按身体配置温度参考) 声明温度参考预设。`scripts` 是心跳脚本数组，支持 `{ "path": "...", "inject": { ... }, "features": [...] }` 和旧版字符串路径（对象条目无论是否带 `features` 均走 DI 上下文、不暴露 `io.call`；可组合模块经 `createModule({ features })` 按目录内 `priority` 确定性装配，不依赖 `features` 书写顺序；不支持功能选择的模块声明 `features` 会启动报错）。`startupScripts`、`catchUpMinutes`（720）与 `scriptTimeoutMs`（10000）含义不变。三份主清单的硬 transfer 闭包仍为根/男性 15 部位、女性 17 部位。
 
 **女性与男性清单。** [`body-modules.female.json`](../body-modules.female.json) 与 [`body-modules.male.json`](../body-modules.male.json) 各自使用独立 `statePath`；部位和参数数量见上表。`bodyComposition` 与 `breastComposition` 在三份成人清单都可用；泌乳模块 `mammaryGlands` 仍仅在女性清单加载；`sexual-response` 由 NSFW DLC 包按需合并（见上表），不在任何主清单内。女性生殖链已升级为：`ovaries` 采用 `SRC-STRICKER-2006` 每日血清中位数插值物理浓度（`estradiolPmolL`、`progesteroneNmolL`、`lhIuL`、`fshIuL`）与慢性高催乳素/泌乳抑制度 `cycleSuppression`；`uterus` 经量参考调整为 `30 mL/周期`（对齐 `SRC-HALLBERG-1966` 总体中位数，保留单口径水账）、支持黄体平台 `0.9`（`SRC-BAKOS-1994`）以及高潮/催产素相关 `contractionMm` 与 `pelvicCongestionMm`；`mammaryGlands` 实现非妊娠高 PRL + 机械排空刺激诱导状态机（区分 `galactorrhea` 溢乳与 `lactating` 规整产奶，支持 `profile.lactating: true`）、局部充盈自抑制 `1 − DF²` 与催产素门控 `express_milk` / `breastfeed` 喷乳反射（保持合成入池一次记水账、绝不双扣体液）；详见 [`ovaries`](../organs/human-organs/ovaries/README.md)、[`uterus`](../organs/human-organs/uterus/README.md) 与 [`mammary-glands`](../organs/human-organs/mammary-glands/README.md)。
 
@@ -155,7 +155,11 @@ node tools/create-body.mjs docs/examples/body-create.example.json /path/to/new/b
 
 #### 选配仿真注射
 
-从[注射建档示例](./examples/body-create.injection.example.json)创建独立的 v3 存档。要给使用普通 `water.ts` / `glucose.ts` 的自定义身体加注射能力，在创建清单中成对换成 `water.injection.ts` / `glucose.injection.ts`，保留原有上下游脚本。建档和启动都会校验水、糖两个动作处理者。单边装配会报错。女性清单的水糖入口还承担子宫和乳腺结算，女性注射入口待扩展。
+从[注射建档示例](./examples/body-create.injection.example.json)创建独立的 v3 存档。水、糖现通过统一的可组合功能装配层（[`lib/module-features.js`](../lib/module-features.js)、`water-module.ts`、`glucose-module.ts`）覆盖**基础/女性 × 注入开/关四组合**：
+- **基础 + 注入**：可沿用旧兼容路径 `water.injection.ts` / `glucose.injection.ts`，或在创建清单中使用规范对象条目 `{ "path": ".../body-water/water.ts", "features": ["fluidInjection"] }` 与 `{ "path": ".../glucose/glucose.ts", "features": ["fluidInjection"] }`；
+- **女性 + 注入**：在女性创建清单中成对使用 `{ "path": ".../body-water/water.ts", "features": ["female", "fluidInjection"] }` 与 `{ "path": ".../glucose/glucose.ts", "features": ["female", "fluidInjection"] }`（或在 `water.female.ts` / `glucose.female.ts` 上追加 `"features": ["fluidInjection"]`），保留子宫/乳腺上下游脚本。
+
+旧路径 `water.ts` / `water.female.ts` / `water.injection.ts` 与 `glucose.ts` / `glucose.female.ts` / `glucose.injection.ts` 均保留为薄包装并维持原有静态导出与字符串清单兼容；建档与启动时按模块声明的 `actionContracts` 统一校验成对处理者与载荷契约（单边装配、第三处理者或单位/模式不匹配均在写档前失败）。脂质预设链路当前为单入口固定转移图，本阶段保持原有字符串入口、暂不迁移至 `features`。
 
 ```sh
 node tools/create-body.mjs docs/examples/body-create.injection.example.json /path/to/new/body-state.json

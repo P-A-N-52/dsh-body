@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
-import { FLUID_INJECTION_ACTION, parseFluidInjection } from '../lib/fluid-injection.js';
+import { collectActionPayloadContracts, validateActionPayload } from '../lib/module-features.js';
 import { heartbeatSeconds } from './config.js';
 
 const maxActionIdLength = 256;
@@ -155,6 +155,7 @@ export function inspectReconcilePendingActions({
 }) {
   const registeredModuleIds = new Set();
   const actionHandlers = new Map();
+  const payloadContracts = collectActionPayloadContracts(modules);
   const aggregated = aggregateNsfwActions(modules);
   const gate = createCategoryGate({
     sexualActions: [...LEGACY_SEXUAL_ACTIONS, ...aggregated.nsfwSexual],
@@ -181,7 +182,7 @@ export function inspectReconcilePendingActions({
       registeredModuleIds,
     });
     const failedReason = availability?.failedReason
-      ?? (record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null ? 'invalid-payload' : null);
+      ?? (validateActionPayload(record.action, payloadContracts.get(record.type)) !== null ? 'invalid-payload' : null);
     if (failedReason !== null) {
       affected.push({ id, type: record.type, failedReason });
     }
@@ -198,6 +199,7 @@ export function createActionQueue({
   isNsfwLactationEnabled = () => false,
 }) {
   const actionHandlers = new Map();
+  const payloadContracts = new Map();
   let gate = createCategoryGate({
     sexualActions: LEGACY_SEXUAL_ACTIONS,
     lactationActions: LEGACY_LACTATION_ACTIONS,
@@ -216,6 +218,9 @@ export function createActionQueue({
       isNsfwSexualEnabled,
       isNsfwLactationEnabled,
     });
+    for (const [type, contract] of collectActionPayloadContracts(modules)) {
+      payloadContracts.set(type, contract);
+    }
     for (const { id, actionTypes } of modules) {
       registeredModuleIds.add(id);
       for (const type of actionTypes) {
@@ -358,10 +363,11 @@ export function createActionQueue({
         },
       };
     }
-    if (action.type === FLUID_INJECTION_ACTION && parseFluidInjection(action) === null) {
+    const payloadError = validateActionPayload(action, payloadContracts.get(action.type));
+    if (payloadError !== null) {
       return {
         statusCode: 400,
-        body: { error: 'inject_fluid requires a positive volumeMl and accepts an optional nonnegative glucoseG within the supported numeric range' },
+        body: { error: payloadError },
       };
     }
     if (checkpoint.pendingActionIds.length >= maxPendingActions) {
@@ -469,7 +475,7 @@ export function createActionQueue({
         registeredModuleIds,
       });
       let failedReason = availability?.failedReason ?? null;
-      if (failedReason === null && record.type === FLUID_INJECTION_ACTION && parseFluidInjection(record.action) === null) {
+      if (failedReason === null && validateActionPayload(record.action, payloadContracts.get(record.type)) !== null) {
         failedReason = 'invalid-payload';
       }
       if (failedReason !== null) {

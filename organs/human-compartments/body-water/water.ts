@@ -1,42 +1,21 @@
 /*
- * 体液隔室（bodyFluid）正常入口；部位 `bodyFluid` 的唯一写者，固定“肾 → 肺 → 汗”三出口。
- * 方程、证据边界与水账都在共享核心 `water-core.ts`；同一清单不能同时加载 `water.ts` 与
- * `water.female.ts`。
- *
- * 本入口只读轮初 `kidney.urineProductionRequestMl`、`lungs.respiratoryWaterLossRequestMl` 与
- * `skin.sweatRequestMl`，按给定顺序从轮初 `waterVolumeMl` 支付，请求超出余量时钳到余量。
- * `waterVolumeMl` 的 `transferOut` 固定为膀胱、肺与皮肤三路；缺失任一目标部位的清单会在
- * `createFieldRegistry` 启动校验时报字段配对错误。三路请求都缺失、为负或非有限时按 0，与
- * 历史直接调用行为一致。
- *
- * 女性变体 `water.female.ts` 在本入口之后追加第四出口 `uterus.bleedingMl`；根清单不加载它。
+ * 体液隔室（bodyFluid）规范与基础入口；部位 `bodyFluid` 的唯一写者。
+ * 通过 `water-module.ts` 复用 `createBodyWater(outlets)`，默认装配基础三出口
+ * （肾 → 肺 → 汗）；清单对象条目可通过 `features` 组合 `female`、`fluidInjection`。
  */
-import { createBodyWater } from './water-core.ts';
+import { createWaterModule, waterFeatureCatalog } from './water-module.ts';
 
 export const id = 'bodyFluid';
-export const actionTypes: string[] = [];
+export const featureCatalog = waterFeatureCatalog;
+export const defaultFeatures: readonly string[] = [];
 
-const bodyWater = createBodyWater([
-  {
-    requestPart: 'kidney',
-    requestField: 'urineProductionRequestMl',
-    toPart: 'bladder',
-    toField: 'volumeMl',
-  },
-  {
-    requestPart: 'lungs',
-    requestField: 'respiratoryWaterLossRequestMl',
-    toPart: 'lungs',
-    toField: 'respiratoryWaterLossMl',
-  },
-  {
-    requestPart: 'skin',
-    requestField: 'sweatRequestMl',
-    toPart: 'skin',
-    toField: 'sweatVolumeMl',
-  },
-]);
+export function createModule({ features = [] }: { features?: readonly string[] } = {}) {
+  return createWaterModule([...defaultFeatures, ...features]);
+}
 
+const bodyWater = createModule();
+
+export const actionTypes = bodyWater.actionTypes;
 export const initialState = bodyWater.initialState;
 export const fields = bodyWater.fields;
 export const heartbeat = bodyWater.heartbeat;

@@ -51,7 +51,7 @@
 
 ## 2. 字段与单位
 
-选配入口 `glucose.injection.ts` 复用普通三汇，与水隔室的注射入口成对挂载。葡萄糖账在 `glucoseMassG` 写回时加入本轮已结算的 `glucoseG` 合计。当轮浓度仍用轮初质量计算。 [选配仿真注射](../../../docs/gateway-and-scripts.md#选配仿真注射)
+`fluidInjection` 功能（由 `glucose-module.ts` 的 `glucoseFeatureCatalog` 声明，兼容入口 `glucose.injection.ts` 默认启用；或经 `{ "path": ".../glucose.ts", "features": ["female", "fluidInjection"] }` 组合女性四汇+注射）通过 `actionContracts` 与水隔室成对挂载，`reads` 随最终汇列表自动生成。葡萄糖账在 `glucoseMassG` 写回时加入本轮已结算的 `glucoseG` 合计，当轮浓度与各汇结算仍使用轮初余额。 [选配仿真注射](../../../docs/gateway-and-scripts.md#选配仿真注射)
 
 所有字段均为 `absolute`。
 

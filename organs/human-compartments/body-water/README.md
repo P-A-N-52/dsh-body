@@ -4,9 +4,9 @@
 
 `bodyFluid` 是一个工程隔室，不是解剖器官，因此放在 `organs/human-compartments/body-water/`。它维护“已吸收、尚未离开体液”的水量，并在同一轮向膀胱转出肾脏请求的尿量、向肺转出运动相关呼吸失水、向皮肤转出实际汗液；女性变体另向子宫转出月经失水、向乳腺转出乳汁水。小肠吸收水与结肠残渣水回收都经 `transferIn` 进入体液。下丘脑的 ADH 与口渴脚本只读它的水分亏缺代理。
 
-结算逻辑在共享核心 `water-core.ts`：正常入口 `water.ts` 固定“肾 → 肺 → 汗”三出口，女性变体 `water.female.ts` 在同一列表末位追加 `uterus.bleedingMl` 第四出口与 `mammaryGlands.milkMl` 第五出口。两个入口导出相同的 `id` / `initialState` / `heartbeat`，`fields` 除 `waterVolumeMl.transferOut` 末位多两项外相同；同一清单不能同时加载；根清单只用 `water.ts`，女性清单 `body-modules.female.json` 才用 `water.female.ts`。两者复用同一份 `water.parameters.json`，不新增参数文件。
+结算逻辑在共享核心 `water-core.ts`，功能装配在 `water-module.ts`（`waterFeatureCatalog` 声明 `base`、`female`、`fluidInjection` 三个功能，按 `priority` 确定性合并，与书写顺序无关）。正常入口 `water.ts` 默认装配“肾 → 肺 → 汗”三出口，女性兼容入口 `water.female.ts` 默认追加 `uterus.bleedingMl` 第四出口与 `mammaryGlands.milkMl` 第五出口，注射兼容入口 `water.injection.ts` 默认在基础三出口上启用 `fluidInjection`。所有入口均导出 `createModule({ features })` 与原有静态契约；在清单对象条目中使用 `{ "path": ".../water.ts", "features": ["female", "fluidInjection"] }` 即可组合女性+注射。同一清单不能同时加载多个 `bodyFluid` 入口；所有组合复用同一份 `water.parameters.json`，不新增参数文件。
 
-选配入口 `water.injection.ts` 复用普通三出口，在本部位 `waterVolumeMl` 写回时加入 `inject_fluid` 的载液量。它和葡萄糖选配入口成对挂载，水账将本轮已结算的 `volumeMl` 合计为外源流入。血容量代理沿既有轮初读数更新。 [选配仿真注射](../../../docs/gateway-and-scripts.md#选配仿真注射)
+`fluidInjection` 功能（及兼容入口 `water.injection.ts`）在本部位 `waterVolumeMl` 写回时加入 `inject_fluid` 的载液量，当轮出口仍按轮初余额分配。它通过 `actionContracts` 声明与 `glucose.glucoseMassG` 成对挂载，水账将本轮已结算的 `volumeMl` 合计为外源流入。血容量代理沿既有轮初读数更新。 [选配仿真注射](../../../docs/gateway-and-scripts.md#选配仿真注射)
 
 实现状态：脚本、参数与定向测试已在 `organs/human-compartments/body-water/`；根清单当前为 43 个部位、39 份唯一参数文件；女性清单为 46 个部位、42 份唯一参数文件，并使用独立 `statePath`；男性清单为 45 个部位、41 份唯一参数文件。按去重并集计，全库共 47 份参数文件：根清单 39 份（已包含 `parathyroid` 与 `calcium` 各一份），女性清单独有 3 份（`ovaries`、`uterus`、`mammary-glands`），男性清单独有 2 份（`testes`、`epididymis`），另有 3 份不随主清单加载的 DI 变体。三份清单分别加载 39 / 42 / 41 份；三个肌肉区域共享 `skeletal-muscle/glucose-uptake.parameters.json`，`water.female.ts` 复用 `water.parameters.json`，饥饿素经 `motility-core.ts` 复用 `motility.parameters.json`，共享文件只计一次。乳腺切片把 `water.female.ts` 的出口从四路扩到五路，并按设计在 `glucose.female.ts` 末位增加乳糖汇；结肠切片把残渣水回收加入 `transferIn`，不新增出口。既有 M3 水链与 M19 验收记录保持原口径，乳腺与结肠切片没有重做真实 DSH 会话，也没有独立人体数据或临床验证。
 

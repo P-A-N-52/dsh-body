@@ -87,13 +87,13 @@
 | 待实现 | 成人清单生成 | 构建时从共同脚本清单和各预设差异生成三份成人清单及挂载计数说明，逐套核对路径、顺序和装载结果。 |
 | 待实测 | 目标环境性能 | 记录目标宿主、磁盘、存档大小和身体数，测大存档冷启动、稳定运行和本机 HTTP 延迟，取得基线后再决定优化项。 |
 | 待实机验收 | 真实 DSH 长时运行 | 在当前版本观察多分钟定时通知，完成尿意提醒、显式排尿和重启补算的闭环，记录宿主投递与回执。用真实在线模型重测自然语言饮食、运动估算准确率和延迟。 [宿主验收口径](./gateway-and-scripts.md) · [尿意提醒计划](./superpowers/plans/2026-11-22-urinary-notification.md) |
-| 已实现并通过 Gateway 回归 | 仿真注射首版 | 普通水糖配对支持 `inject_fluid`，验证了载液与葡萄糖当轮入账、非法载荷、重复提交、缺少配对和失败后重启。 [使用方法](./gateway-and-scripts.md#选配仿真注射) |
+| 已实现并通过 Gateway 回归 | 仿真注射与水糖可组合装配（`dsh-7ih.15`） | 经 `features` 配置支持基础/女性 × 注入开/关四组合，保留旧兼容入口与声明驱动的配对/载荷校验；验证了单写者、结算顺序、容量、守恒与失败回滚重启。 [使用方法](./gateway-and-scripts.md#选配仿真注射) |
 | 已通过 Gateway 回放 | 已建立泌乳的维持与停止 | 两组各跑 4,320 轮，逐轮核对水、乳汁库存和葡萄糖账，重启后首个待排乳会话只结算一次。 [运行命令](../organs/human-organs/mammary-glands/README.md#在仿真中维持泌乳) |
 | 已实现并通过 Gateway 回归 | M6 低胰岛素响应对照、肝糖胰岛素抑制与最小 GLP-1/GIP 餐后反馈 | 提供可选低响应预设 [`organs/presets/low-insulin-response`](../organs/presets/low-insulin-response/README.md)、75 g 标准餐对照脚本 [`verify-m6-insulin-response.mjs`](../tools/verify-m6-insulin-response.mjs)，已完成 `liver.outputG` 直接胰岛素抑制与 `smallIntestine.incretinRelative -> pancreasEndocrine` 可关闭最小 GLP-1/GIP 反馈及 Gateway 回归（46 部位清单不变）。 [M6 结果与肠促胰素最小反馈](./2026-12-06-m6-comparison-and-incretin-scope.md) |
 
 ### 仿真注射
 
-首版用普通水糖选配入口提供 `inject_fluid`，成对挂载后才声明能力。支持一次合成水载液和可选的葡萄糖流入，使用现有结构化动作、轮次结算和回执。女性水糖入口的注射配对待扩展。新增内容物先确认消费模块、物质账和证据。 [注射建档示例](./examples/body-create.injection.example.json)
+水、糖现经统一功能目录（`water-module.ts`、`glucose-module.ts` 与 `lib/module-features.js`）以 `features` 组合基础/女性与 `fluidInjection` 四种装配（旧 `water.injection.ts` / `glucose.injection.ts` 等入口继续兼容），成对挂载后才声明 `inject_fluid` 能力。支持一次合成水载液和可选的葡萄糖流入，使用现有结构化动作、轮次结算和回执。新增内容物先确认消费模块、物质账和证据。 [注射建档示例](./examples/body-create.injection.example.json)
 
 水、糖的选配入口继续由各自隔室结算存量。体液沿用轮初余额分配出口，注入的水计入当轮外部流入。可选葡萄糖按质量入账。两隔室使用同一份载荷解析，同轮原子提交。后续轮次沿既有读写链更新血容量代理和血糖浓度。 [水隔室](../organs/human-compartments/body-water/water.injection.ts) · [葡萄糖隔室](../organs/human-compartments/glucose/glucose.injection.ts)
 
