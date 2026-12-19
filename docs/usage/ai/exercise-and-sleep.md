@@ -52,6 +52,8 @@
 - **确认生效**：等待后续轮次结算后，调用 `body_state` 观察变化：
   - 查看活动状态：`body_state({ focus: "activity" })`
   - 查看肌肉疲乏与出汗冷热：`body_state({ focus: "fatigue" })`、`body_state({ focus: "temperature" })`
+  - 查看力量、耐力与恢复感：`body_state({ focus: "condition" })`（未启用或未偏离基线时返回中性描述）
+  - 查看体型变化感：`body_state({ focus: "body" })`（未知或无明显变化时返回中性描述）
   - 查看睡眠与困倦：`body_state({ focus: "sleep" })`（睡眠中 `status` 会变为 `"sleeping"`）
 - **睡眠防梦游提示**：处于睡眠状态时，如果触发对话发言或普通主动行为，身体会自动转醒；不要在身体沉睡时假装同时清醒活动。
 

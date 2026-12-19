@@ -13,8 +13,10 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | :---: | --- |
-| `focus` | `string` | 否 | 聚焦某类体感区域；省略或传 `"all"` 表示全局查看。常见取值：`all`、`hunger`、`thirst`、`urinary`、`bowel`、`respiration`、`circulation`、`temperature`、`clothing`、`shower`、`bed`、`ac`、`sleep`、`activity`、`fatigue`、`metabolism`、`stress`、`discomfort`、`reproductive`。 |
+| `focus` | `string` | 否 | 聚焦某类体感区域；省略或传 `"all"` 表示全局查看。常见取值：`all`、`hunger`、`thirst`、`urinary`、`bowel`、`respiration`、`circulation`、`temperature`、`clothing`、`shower`、`bed`、`ac`、`sleep`、`activity`、`fatigue`、`body`、`condition`、`metabolism`、`stress`、`discomfort`、`reproductive`。 |
 | `part` | `string` | 否 | `focus` 的别名（同时传时以 `part` 优先，建议只传 `focus`）。 |
+
+> `body`（别名 `weight`、`bodyweight`、`shape`、`build`、`bodycomposition`、`energyBalance`、`体型`、`体重`、`胖瘦`）与 `condition`（别名 `fitness`、`training`、`recovery`、`endurance`、`muscleCondition`）仅在显式指定 `focus`/`part` 时返回，不进入 `all` 全局摘要或每轮背景上下文。两者只按方向给出零数字定性描述（体型变化感、力量/耐力与恢复感），未启用、未知或未偏离基线时返回中性句，不输出任何数值、单位或指数。
 
 ### 返回字段含义
 
