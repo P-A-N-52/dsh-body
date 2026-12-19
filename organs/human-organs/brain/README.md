@@ -178,7 +178,7 @@
 <details>
 <summary>notify.parameters.json</summary>
 
-参数文件：[`notify.parameters.json`](notify.parameters.json)。入口及清单：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`sleep.ts`](sleep.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`autonomic.ts`](autonomic.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`reward.ts`](reward.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`notify.ts`](notify.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`wake-evaluation.ts`](wake-evaluation.ts)、[`notify.ts`](notify.ts)。
+参数文件：[`notify.parameters.json`](notify.parameters.json)。入口及清单：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`sleep.ts`](sleep.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`autonomic.ts`](autonomic.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`reward.ts`](reward.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）；[`notify.ts`](notify.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`wake-evaluation.ts`](wake-evaluation.ts)、[`notify-policy.ts`](notify-policy.ts)。
 
 通知策略，不是生理阈值；普通通知、睡眠阈值和紧急路径不同，NSFW 信号另受 `nsfw` 门控。
 
@@ -186,25 +186,25 @@
 
 | 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
 | --- | ---: | --- | --- | --- | --- |
-| `brainNotify.hunger.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.hunger.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.fullness.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.fullness.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.urinary.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.urinary.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.thirst.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.thirst.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.default.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.default.strong` | `85` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`、`notify.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
-| `brainNotify.resetBelow` | `40` | `mm` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.baseIntervalMin` | `20` | `min` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.maxIntervalMin` | `240` | `min` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.urgentBaseIntervalMin` | `5` | `min` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.urgentMaxIntervalMin` | `60` | `min` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
-| `brainNotify.wakeAtLevel` | `3` | `1` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.hunger.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.hunger.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.fullness.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.fullness.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.urinary.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.urinary.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.thirst.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.thirst.strong` | `85` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.default.marked` | `65` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.default.strong` | `85` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`、`notify-policy.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
+| `brainNotify.resetBelow` | `40` | `mm` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.baseIntervalMin` | `20` | `min` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.maxIntervalMin` | `240` | `min` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.urgentBaseIntervalMin` | `5` | `min` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.urgentMaxIntervalMin` | `60` | `min` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.wakeAtLevel` | `3` | `1` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 | `brainNotify.sleepImportantThresholdMm` | `92` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
 | `brainNotify.deepSleepImportantThresholdMm` | `95` | `mm` | `policy` | 无 | 读取：`wake-evaluation.ts`。消费入口：[`hypothalamus-endocrine.ts`](hypothalamus-endocrine.ts)、[`sleep.ts`](sleep.ts)、[`autonomic.ts`](autonomic.ts)、[`reward.ts`](reward.ts)、[`notify.ts`](notify.ts)。 |
-| `brainNotify.maxTrackedSessions` | `32` | `1` | `policy` | 无 | 读取：`notify.ts`。消费入口：[`notify.ts`](notify.ts)。 |
+| `brainNotify.maxTrackedSessions` | `32` | `1` | `policy` | 无 | 读取：`notify-policy.ts`。消费入口：[`notify.ts`](notify.ts)。 |
 
 </details>
 
