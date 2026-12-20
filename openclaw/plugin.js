@@ -1,11 +1,17 @@
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { startGateway } from '../gateway.js';
 import { createManagedBodyRegistry } from '../gateway/body-admin.js';
 import { isPlainObject } from '../json-safe.js';
+import {
+  awaitBodyReady,
+  composeBodyFeelingsParts,
+  createWakeGuards,
+  isSleepExemptBodyAction,
+  SLEEP_EXEMPT_TOOL_NAMES,
+} from '../lib/host-body-rules.js';
 import { resolveBodySpecs } from '../multibody.js';
 import { createNotificationPump } from '../notifications.js';
-import { createBodyTools, formatBodyFeelingsContext, isWardrobeQuery, readRetiredPartIds } from '../tools.js';
+import { createBodyTools, formatBodyFeelingsContext, readRetiredPartIds } from '../tools.js';
 import { createOpenClawActionTranslator } from './translator.js';
 
 const DEFAULT_NOTIFICATION_INTERVAL_MS = 1000;
@@ -13,16 +19,6 @@ const DEFAULT_BOOT_TIMEOUT_MS = 30_000;
 const DEFAULT_AGENT_ID = 'main';
 const MAX_SEEN_CUE_MESSAGES = 512;
 
-const NSFW_SEXUAL_CONTEXT_NOTICE = '[亲密能力] 当前身体已开启亲密互动能力（body_act 支持 sex、orgasm，并可用 description 描述行为）。';
-const NSFW_LACTATION_CONTEXT_NOTICE = '[泌乳能力] 当前身体已开启泌乳护理能力（body_act 支持 express_milk、breastfeed，并可用 description 描述行为）。';
-
-const SLEEP_CONTEXT_NOTICE = [
-  '[睡眠状态行为规则]',
-  '你当前正处于睡眠状态，请保持安静，不要主动在对话或群聊中搭话，也不要发起吃喝、运动等日常身体活动。',
-  '若在睡眠状态下强行回复文本消息或调用非豁免操作工具，身体将会被自动唤醒并脱离睡眠状态。',
-].join(' ');
-
-const SLEEP_EXEMPT_TOOL_NAMES = new Set(['body_state', 'body_bind']);
 const TOOL_NAMES = ['body_act', 'body_state', 'body_bind'];
 const TOOL_LABELS = {
   body_act: 'Body Action',
@@ -68,7 +64,7 @@ function isSleepExemptTool(toolName, params) {
   if (SLEEP_EXEMPT_TOOL_NAMES.has(toolName)) return true;
   if (toolName === 'body_act') {
     const actionType = params?.type ?? params?.action;
-    if (actionType === 'sleep' || actionType === 'wake_up' || isWardrobeQuery(actionType, params?.op)) return true;
+    if (isSleepExemptBodyAction(actionType, params?.op)) return true;
   }
   return false;
 }
@@ -144,34 +140,6 @@ function extractBodyMessageText(message) {
 function formatBodyNotifyEventText(message) {
   const text = extractBodyMessageText(message).trim();
   return `[身体通知 / body-notify] ${text}`;
-}
-
-async function awaitBodyReady(entry, timeoutMs) {
-  let timer;
-  try {
-    const info = await Promise.race([
-      Promise.resolve(entry.gateway.ready),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`Body "${entry.id}" boot timed out after ${timeoutMs} ms`));
-        }, timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-    if (!info) {
-      throw new Error(`Body "${entry.id}" stopped before becoming ready`);
-    }
-    return { ok: true, entry, info };
-  } catch (error) {
-    try {
-      await entry.gateway.stop?.();
-    } catch {
-      // 忽略启动失败身体自身的退出清理异常
-    }
-    return { ok: false, entry, error };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function buildFallbackToolStubs() {
@@ -274,7 +242,6 @@ export function createOpenClawBodyPlugin({
         timer: null,
         toolsByGateway: new WeakMap(),
         translatorsByGateway: new WeakMap(),
-        wakeStateByGateway: new WeakMap(),
         seenCueMessages: new Set(),
       };
 
@@ -322,56 +289,7 @@ export function createOpenClawBodyPlugin({
         return scoped?.getBoundSessionId?.() === sessionId ? scoped : null;
       }
 
-      function isBoundSleepingSession(sessionId) {
-        // 睡眠判定收敛到会话视图：fatal 停机、暂停与休眠下视图必报 sleeping=false。
-        const scoped = findBoundGateway(sessionId);
-        if (!scoped || typeof scoped.getSessionView !== 'function') return false;
-        return scoped.getSessionView(sessionId).sleeping === true;
-      }
-
-      function getWakeState(scoped) {
-        let state = runtimeState.wakeStateByGateway.get(scoped);
-        if (!state) {
-          state = { inFlight: false, lastActionId: null, lastSessionId: null, lastSimSec: null };
-          runtimeState.wakeStateByGateway.set(scoped, state);
-        }
-        return state;
-      }
-
-      async function wakeBoundSession(sessionId, reason) {
-        if (!isBoundSleepingSession(sessionId)) return;
-        const scoped = findBoundGateway(sessionId);
-        if (!scoped || typeof scoped.submitAction !== 'function') return;
-        const state = getWakeState(scoped);
-        if (state.inFlight) return;
-        if (state.lastActionId && typeof scoped.getAction === 'function') {
-          const existing = scoped.getAction(state.lastActionId);
-          if (existing?.status === 'queued') return;
-        } else {
-          const currentSimSec = scoped.getState?.()?.simulatedSeconds ?? null;
-          if (state.lastSessionId === sessionId && currentSimSec !== null && currentSimSec === state.lastSimSec) {
-            return;
-          }
-        }
-        state.inFlight = true;
-        try {
-          const actionId = randomUUID();
-          const simSec = scoped.getState?.()?.simulatedSeconds ?? null;
-          const receipt = await scoped.submitAction({
-            id: actionId,
-            type: 'wake_up',
-            sessionId,
-            reason,
-          });
-          if (receipt?.statusCode === 202 || receipt?.body?.status === 'queued') {
-            state.lastActionId = actionId;
-            state.lastSessionId = sessionId;
-            state.lastSimSec = simSec;
-          }
-        } finally {
-          state.inFlight = false;
-        }
-      }
+      const { isBoundSleepingSession, wakeBoundSession } = createWakeGuards({ findBoundGateway });
 
       function rememberCueKey(key) {
         if (runtimeState.seenCueMessages.has(key)) return false;
@@ -539,10 +457,13 @@ export function createOpenClawBodyPlugin({
                 active: true,
                 retiredPartIds: readRetiredPartIds(scoped),
               });
-              if (base) dynamicParts.push(base);
-              if (scopedNsfwSexual) dynamicParts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
-              if (scopedNsfwLactation) dynamicParts.push(NSFW_LACTATION_CONTEXT_NOTICE);
-              if (view.sleeping) dynamicParts.push(SLEEP_CONTEXT_NOTICE);
+              const composed = composeBodyFeelingsParts({
+                feelingsText: base,
+                nsfwSexual: scopedNsfwSexual,
+                nsfwLactation: scopedNsfwLactation,
+                sleeping: view.sleeping,
+              });
+              if (composed) dynamicParts.push(composed);
             }
           } catch (error) {
             logger.error?.('[dsh-body] Failed to format body feelings context', error);

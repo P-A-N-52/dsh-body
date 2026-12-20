@@ -9,7 +9,14 @@ import { createBodyHotReloader } from './gateway/watcher.js';
 import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
 import { createDshBindingController, resolveDshBindingConfig } from './lib/dsh-binding.js';
-import { formatBodyFeelingsContext, isWardrobeQuery, readRetiredPartIds, registerBodyTools } from './tools.js';
+import {
+  awaitBodyReady,
+  composeBodyFeelingsParts,
+  createWakeGuards,
+  isSleepExemptBodyAction,
+  SLEEP_EXEMPT_TOOL_NAMES,
+} from './lib/host-body-rules.js';
+import { formatBodyFeelingsContext, readRetiredPartIds, registerBodyTools } from './tools.js';
 
 export const name = 'dsh-body';
 export const inject = ['tools', 'agents'];
@@ -371,17 +378,6 @@ function buildBodyCognitionPrompt({ autoBinding = false } = {}) {
   return lines.join('\n');
 }
 
-const NSFW_SEXUAL_CONTEXT_NOTICE = '[亲密能力] 当前身体已开启亲密互动能力（body_act 支持 sex、orgasm，并可用 description 描述行为）。';
-const NSFW_LACTATION_CONTEXT_NOTICE = '[泌乳能力] 当前身体已开启泌乳护理能力（body_act 支持 express_milk、breastfeed，并可用 description 描述行为）。';
-
-const SLEEP_CONTEXT_NOTICE = [
-  '[睡眠状态行为规则]',
-  '你当前正处于睡眠状态，请保持安静，不要主动在对话或群聊中搭话，也不要发起吃喝、运动等日常身体活动。',
-  '若在睡眠状态下强行回复文本消息或调用非豁免操作工具，身体将会被自动唤醒并脱离睡眠状态。',
-].join(' ');
-
-const SLEEP_EXEMPT_TOOL_NAMES = new Set(['body_state', 'body_bind']);
-
 function reportDeliveryError(error) {
   console.error('Failed to deliver body notifications', error);
 }
@@ -447,8 +443,8 @@ function isSleepExemptTool(exec) {
   if (toolName === 'body_act') {
     const args = exec?.arguments ?? exec?.args;
     const actionType = args?.type ?? args?.action;
-    if (actionType === 'sleep' || actionType === 'wake_up') return true;
-    if (isWardrobeQuery(actionType, args?.op)) return true;
+    if (isSleepExemptBodyAction(actionType, args?.op)) return true;
+    // DSH 特有豁免：只读环境查询与踢被子不打断睡眠；OpenClaw 端不放行，产品对齐另行决定。
     if (actionType === 'set_environment' && (args?.op === 'describe' || args?.op === 'inspect')) {
       return true;
     }
@@ -479,34 +475,6 @@ function resolveBootTimeoutMs(value) {
     throw new TypeError('bootTimeoutMs must be a positive integer');
   }
   return parsed;
-}
-
-async function awaitBodyReady(entry, timeoutMs) {
-  let timer;
-  try {
-    const info = await Promise.race([
-      Promise.resolve(entry.gateway.ready),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`Body "${entry.id}" boot timed out after ${timeoutMs} ms`));
-        }, timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-    if (!info) {
-      throw new Error(`Body "${entry.id}" stopped before becoming ready`);
-    }
-    return { ok: true, entry, info };
-  } catch (error) {
-    try {
-      await entry.gateway.stop?.();
-    } catch {
-      // 忽略启动失败身体自身的退出清理异常
-    }
-    return { ok: false, entry, error };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export async function apply(ctx, config = {}) {
@@ -938,12 +906,12 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
         active: true,
         retiredPartIds: readRetiredPartIds(scoped),
       });
-      const parts = [];
-      if (base) parts.push(base);
-      if (scopedNsfwSexual) parts.push(NSFW_SEXUAL_CONTEXT_NOTICE);
-      if (scopedNsfwLactation) parts.push(NSFW_LACTATION_CONTEXT_NOTICE);
-      if (view.sleeping) parts.push(SLEEP_CONTEXT_NOTICE);
-      return parts.join('\n');
+      return composeBodyFeelingsParts({
+        feelingsText: base,
+        nsfwSexual: scopedNsfwSexual,
+        nsfwLactation: scopedNsfwLactation,
+        sleeping: view.sleeping,
+      });
     } catch {
       return '';
     }
@@ -977,58 +945,10 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     }
   }
 
-  function isBoundSleepingSession(sessionId) {
-    // 睡眠判定收敛到会话视图：fatal 停机、暂停与休眠下视图必报 sleeping=false，
-    // 宿主不再各自拼接 health+休眠+绑定三件套。
-    const scoped = findBoundGateway(sessionId);
-    if (!scoped || typeof scoped.getSessionView !== 'function') return false;
-    return scoped.getSessionView(sessionId).sleeping === true;
-  }
-
-  const wakeStateByGateway = new WeakMap();
-  function getWakeState(scoped) {
-    let state = wakeStateByGateway.get(scoped);
-    if (!state) {
-      state = { inFlight: false, lastActionId: null, lastSessionId: null, lastSimSec: null };
-      wakeStateByGateway.set(scoped, state);
-    }
-    return state;
-  }
-
-  async function wakeBoundSession(sessionId, reason) {
-    if (disposed || !isBoundSleepingSession(sessionId)) return;
-    const scoped = findBoundGateway(sessionId);
-    if (!scoped || typeof scoped.submitAction !== 'function') return;
-    const state = getWakeState(scoped);
-    if (state.inFlight) return;
-    if (state.lastActionId && typeof scoped.getAction === 'function') {
-      const existing = scoped.getAction(state.lastActionId);
-      if (existing?.status === 'queued') return;
-    } else {
-      const currentSimSec = scoped.getState?.()?.simulatedSeconds ?? null;
-      if (state.lastSessionId === sessionId && currentSimSec !== null && currentSimSec === state.lastSimSec) {
-        return;
-      }
-    }
-    state.inFlight = true;
-    try {
-      const actionId = randomUUID();
-      const simSec = scoped.getState?.()?.simulatedSeconds ?? null;
-      const receipt = await scoped.submitAction({
-        id: actionId,
-        type: 'wake_up',
-        sessionId,
-        reason,
-      });
-      if (receipt?.statusCode === 202 || receipt?.body?.status === 'queued') {
-        state.lastActionId = actionId;
-        state.lastSessionId = sessionId;
-        state.lastSimSec = simSec;
-      }
-    } finally {
-      state.inFlight = false;
-    }
-  }
+  const { isBoundSleepingSession, wakeBoundSession } = createWakeGuards({
+    findBoundGateway,
+    isDisposed: () => disposed,
+  });
 
   syncPumps(registry.getEntries());
   function runAllPumps() {
