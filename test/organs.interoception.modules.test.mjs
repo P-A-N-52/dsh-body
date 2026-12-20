@@ -40,7 +40,11 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.deepEqual(interoception.actionTypes, []);
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
   assert.equal(interoception.reads.scan, true);
-  assert.equal(interoception.reads.fields.length, 43);
+  assert.equal(interoception.reads.fields.length, 45);
+  assert.deepEqual(interoception.reads.fields.slice(-2), [
+    { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
+    { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },
+  ]);
   assert.equal(interoception.reads.published.length, 3);
 });
 
@@ -102,6 +106,132 @@ test('interoception submodules compute base channels, discomfort aggregation, an
   interoception.heartbeat(io);
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0], assembled);
+});
+
+test('computeSecondaryChannels gates acute fatigue with nullable muscleCondition feedback and falls back neutral', (t) => {
+  t.after(() => setWorkerParameterConfig());
+  function fatigue(parts, params, { prev, dtMin = 1 } = {}) {
+    const { io } = makeMockIo(parts, { dt: dtMin * 60, simulatedSeconds: dtMin * 60 });
+    return computeSecondaryChannels(io, prev, params, {
+      dtMin,
+      nsfwSexualEnabled: false,
+      discomfort: 0,
+      sexualArousalMm: 0,
+      afterglowMm: 0,
+    });
+  }
+  function expectedAcute({
+    prevAcute = 0,
+    gain = 2.1,
+    intensity = 0.8,
+    remainingMin = 10,
+    dtMin = 10,
+    halfTimeMin = 30,
+    gainScale = 1,
+  } = {}) {
+    const activeMin = Math.min(dtMin, remainingMin);
+    const exponent = -Math.LN2 * activeMin / halfTimeMin;
+    const effectiveActiveMin = exponent === 0
+      ? activeMin
+      : activeMin * (Math.expm1(exponent) / exponent);
+    return prevAcute * Math.pow(0.5, dtMin / halfTimeMin)
+      + gain * intensity * effectiveActiveMin * gainScale
+        * Math.pow(0.5, (dtMin - activeMin) / halfTimeMin);
+  }
+
+  // Default parameters are null: muscleCondition readings must not change the old formula.
+  setWorkerParameterConfig({});
+  const defaultParams = loadInteroceptionParams();
+  const exerciseParts = { physicalActivity: { remainingExerciseMin: 10, intensity: 0.8 } };
+  const plain = fatigue(exerciseParts, defaultParams, { dtMin: 10 });
+  const withCondition = fatigue({
+    ...exerciseParts,
+    muscleCondition: { enduranceIndex: 1.8, recoveryDebt: 1 },
+  }, defaultParams, { dtMin: 10 });
+  assert.equal(plain.muscleFatigueAcuteMm, withCondition.muscleFatigueAcuteMm);
+  assert.equal(plain.muscleFatigueMm, withCondition.muscleFatigueMm);
+  assert.ok(Math.abs(plain.muscleFatigueAcuteMm - 15.0004122963) < 1e-9);
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.muscleFatigue.enduranceRelief': 1,
+      'interoception.muscleFatigue.recoveryDebtProlongation': 1,
+    },
+  });
+  const params = loadInteroceptionParams();
+
+  // enduranceRelief scales the exercise gain by clamp(1 - relief * max(0, index - 1), 0, 1).
+  const moderated = fatigue({
+    ...exerciseParts,
+    muscleCondition: { enduranceIndex: 1.5, recoveryDebt: 0 },
+  }, params, { dtMin: 10 });
+  const expectedModerated = expectedAcute({ gainScale: 0.5 });
+  assert.ok(Math.abs(moderated.muscleFatigueAcuteMm - expectedModerated) < 1e-9);
+  assert.ok(moderated.muscleFatigueAcuteMm < plain.muscleFatigueAcuteMm);
+
+  const clampedRelief = fatigue({
+    ...exerciseParts,
+    muscleCondition: { enduranceIndex: 4, recoveryDebt: 0 },
+  }, params, { dtMin: 10 });
+  assert.equal(clampedRelief.muscleFatigueAcuteMm, 0, 'relief factor clamps at zero');
+
+  // Missing, non-object or invalid muscleCondition readings fall back neutral (index 1, debt 0).
+  for (const muscleCondition of [
+    undefined,
+    null,
+    'bad',
+    [],
+    { enduranceIndex: 1, recoveryDebt: 0 },
+    { enduranceIndex: -2, recoveryDebt: -1 },
+    { enduranceIndex: Number.NaN, recoveryDebt: Number.NaN },
+    { enduranceIndex: '2', recoveryDebt: '1' },
+    { enduranceIndex: Number.POSITIVE_INFINITY, recoveryDebt: Number.POSITIVE_INFINITY },
+  ]) {
+    const neutral = fatigue({ ...exerciseParts, muscleCondition }, params, { dtMin: 10 });
+    assert.equal(neutral.muscleFatigueAcuteMm, plain.muscleFatigueAcuteMm, String(muscleCondition));
+  }
+
+  // recoveryDebtProlongation lengthens the effective half-time by (1 + prolongation * clamp(debt, 0, 1)).
+  const restingPrev = { muscleFatigueAcuteMm: 80 };
+  const noDebt = fatigue({ muscleCondition: { enduranceIndex: 1, recoveryDebt: 0 } }, params, {
+    prev: restingPrev,
+    dtMin: 30,
+  });
+  assert.ok(Math.abs(noDebt.muscleFatigueAcuteMm - 40) < 1e-9, 'debt zero keeps 30-min half-time');
+  const fullDebt = fatigue({ muscleCondition: { enduranceIndex: 1, recoveryDebt: 1 } }, params, {
+    prev: restingPrev,
+    dtMin: 30,
+  });
+  const expectedFullDebt = 80 * Math.pow(0.5, 30 / 60);
+  assert.ok(Math.abs(fullDebt.muscleFatigueAcuteMm - expectedFullDebt) < 1e-9, 'debt one doubles half-time');
+  const partialDebt = fatigue({ muscleCondition: { enduranceIndex: 1, recoveryDebt: 0.5 } }, params, {
+    prev: restingPrev,
+    dtMin: 30,
+  });
+  assert.ok(Math.abs(partialDebt.muscleFatigueAcuteMm - 80 * Math.pow(0.5, 30 / 45)) < 1e-9);
+  const clampedDebt = fatigue({ muscleCondition: { enduranceIndex: 1, recoveryDebt: 4 } }, params, {
+    prev: restingPrev,
+    dtMin: 30,
+  });
+  assert.ok(Math.abs(clampedDebt.muscleFatigueAcuteMm - expectedFullDebt) < 1e-9, 'debt clamps to [0, 1]');
+
+  // Exercise during prolonged recovery uses the longer half-time in both active and residual terms.
+  const prolongedExercise = fatigue({
+    ...exerciseParts,
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 1 },
+  }, params, { dtMin: 10 });
+  const expectedProlonged = expectedAcute({ halfTimeMin: 60 });
+  assert.ok(Math.abs(prolongedExercise.muscleFatigueAcuteMm - expectedProlonged) < 1e-9);
+
+  // Depletion stays a separate readout, unaffected by the gain scaling or half-time override.
+  const depleted = fatigue({
+    muscleHead: { glycogenG: 7.5 },
+    muscleTrunk: { glycogenG: 67.5 },
+    muscleLimbs: { glycogenG: 75 },
+    muscleCondition: { enduranceIndex: 4, recoveryDebt: 1 },
+  }, params);
+  assert.equal(depleted.muscleFatigueAcuteMm, 0);
+  assert.equal(depleted.muscleFatigueMm, 25, 'depletion contribution is not double-counted or scaled');
 });
 
 test('interoception-params rejects non-positive override with original parameter id', (t) => {

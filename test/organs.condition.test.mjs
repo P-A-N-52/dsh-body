@@ -134,6 +134,11 @@ test('muscleCondition rejects non-null parameter values outside its hard bounds'
     ['strengthGainPerLoad negative', { 'muscleCondition.strengthGainPerLoad': -1 }],
     ['enduranceAdaptHalfTimeMin zero', { 'muscleCondition.enduranceAdaptHalfTimeMin': 0 }],
     ['enduranceGainPerLoad negative', { 'muscleCondition.enduranceGainPerLoad': -1 }],
+    ['recoveryDebtAdaptationPenalty negative', { 'muscleCondition.recoveryDebtAdaptationPenalty': -0.01 }],
+    ['recoveryDebtAdaptationPenalty above one', { 'muscleCondition.recoveryDebtAdaptationPenalty': 1.01 }],
+    ['recoveryDebtAdaptationPenalty NaN', { 'muscleCondition.recoveryDebtAdaptationPenalty': Number.NaN }],
+    ['recoveryDebtAdaptationPenalty Infinity', { 'muscleCondition.recoveryDebtAdaptationPenalty': Number.POSITIVE_INFINITY }],
+    ['recoveryDebtAdaptationPenalty string', { 'muscleCondition.recoveryDebtAdaptationPenalty': '0.5' }],
   ];
   for (const [label, parameters] of invalidCases) {
     await assert.rejects(() => importModule(parameters), /muscleCondition/, label);
@@ -161,6 +166,112 @@ test('partial parameter groups leave their field unchanged instead of throwing',
     saved,
     'incomplete pairs disable every group and write the saved state back',
   );
+});
+
+test('recoveryDebtAdaptationPenalty stays inert when null or zero and lowers adaptation targets when debt is nonzero', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const baselineModule = await importModule(FULL_PARAMS);
+  const explicitNullModule = await importModule({
+    ...FULL_PARAMS,
+    'muscleCondition.recoveryDebtAdaptationPenalty': null,
+  });
+  const zeroModule = await importModule({
+    ...FULL_PARAMS,
+    'muscleCondition.recoveryDebtAdaptationPenalty': 0,
+  });
+  const penaltyModule = await importModule({
+    ...FULL_PARAMS,
+    'muscleCondition.recoveryDebtAdaptationPenalty': 1,
+  });
+  const halfPenaltyModule = await importModule({
+    ...FULL_PARAMS,
+    'muscleCondition.recoveryDebtAdaptationPenalty': 0.5,
+  });
+
+  const input = { physicalActivity: activity(30, 1, 'mixed') };
+  const baseline = round(baselineModule.heartbeat, input).written;
+  assert.deepEqual(round(explicitNullModule.heartbeat, input).written, baseline, 'explicit null matches old formula');
+  assert.deepEqual(round(zeroModule.heartbeat, input).written, baseline, 'zero penalty matches old formula');
+
+  const penalized = round(penaltyModule.heartbeat, input).written;
+  const halfPenalized = round(halfPenaltyModule.heartbeat, input).written;
+  const adaptation = 1 - 2 ** (-1 / 60);
+  const expectedDebt = 0.005;
+  const expectedLoad = 0.01;
+  const expectedEffectiveLoad = expectedLoad * (1 - 1 * expectedDebt);
+  const expectedHalfEffectiveLoad = expectedLoad * (1 - 0.5 * expectedDebt);
+  assertClose(penalized.trainingLoad, baseline.trainingLoad, 'penalty does not change trainingLoad');
+  assertClose(penalized.recoveryDebt, baseline.recoveryDebt, 'penalty does not change recoveryDebt');
+  assertClose(
+    penalized.strengthIndex,
+    1 + 0.5 * expectedEffectiveLoad * adaptation,
+    'penalty scales strength target through effectiveLoad',
+  );
+  assertClose(
+    penalized.enduranceIndex,
+    1 + 0.4 * expectedEffectiveLoad * adaptation,
+    'penalty scales endurance target through effectiveLoad',
+  );
+  assertClose(
+    halfPenalized.strengthIndex,
+    1 + 0.5 * expectedHalfEffectiveLoad * adaptation,
+    'half penalty uses half the recovery-debt suppression',
+  );
+  assert.ok(penalized.strengthIndex < halfPenalized.strengthIndex);
+  assert.ok(halfPenalized.strengthIndex < baseline.strengthIndex);
+  assert.ok(penalized.enduranceIndex < baseline.enduranceIndex);
+  assert.equal(penalized.disuseMin, 0);
+
+  // Saved debt above one is normalized to the bounded [0, 1] contract before the penalty.
+  const saved = {
+    trainingLoad: 0.5,
+    recoveryDebt: 1,
+    strengthIndex: 1.2,
+    enduranceIndex: 1.3,
+    disuseMin: 10,
+  };
+  const savedInput = { state: saved, physicalActivity: activity(30, 1, 'mixed') };
+  const nested = round(penaltyModule.heartbeat, savedInput).written;
+  const nestedBaseline = round(baselineModule.heartbeat, savedInput).written;
+  const nextLoad = Math.min(1, 0.5 * 2 ** (-1 / 60) + 0.01);
+  const nextDebt = Math.min(1, 1 * 2 ** (-1 / 120) + 0.005);
+  const effective = nextLoad * (1 - nextDebt);
+  assertClose(nested.trainingLoad, nextLoad, 'load dynamics unchanged by the penalty');
+  assertClose(nested.trainingLoad, nestedBaseline.trainingLoad, 'penalty does not change next trainingLoad');
+  assertClose(nested.recoveryDebt, nextDebt, 'penalty does not change next recoveryDebt');
+  assertClose(nested.recoveryDebt, nestedBaseline.recoveryDebt, 'debt dynamics match baseline');
+  assertClose(
+    nested.strengthIndex,
+    saved.strengthIndex + ((1 + 0.5 * effective) - saved.strengthIndex) * (1 - 2 ** (-1 / 60)),
+    'strength target applies the penalty to the next load and debt',
+  );
+  assertClose(
+    nested.enduranceIndex,
+    saved.enduranceIndex + ((1 + 0.4 * effective) - saved.enduranceIndex) * (1 - 2 ** (-1 / 60)),
+    'endurance target applies the penalty to the next load and debt',
+  );
+  assert.ok(nested.strengthIndex < nestedBaseline.strengthIndex);
+  assert.ok(nested.enduranceIndex < nestedBaseline.enduranceIndex);
+  assert.equal(nested.disuseMin, 0);
+
+  const clampedDebt = round(penaltyModule.heartbeat, {
+    state: { ...saved, recoveryDebt: 3 },
+    physicalActivity: activity(30, 1, 'mixed'),
+  }).written;
+  assertClose(clampedDebt.recoveryDebt, nextDebt, 'saved debt above one clamps before penalty');
+  assertClose(clampedDebt.strengthIndex, nested.strengthIndex, 'clamped debt equals bounded debt=1');
+  assert.ok(Number.isFinite(clampedDebt.strengthIndex) && clampedDebt.strengthIndex >= 0);
+  assertJsonValue(clampedDebt);
+  assertJsonValue(nested);
+
+  // With no stimulus the penalty cannot manufacture adaptation from an all-default state.
+  assert.deepEqual(round(penaltyModule.heartbeat, { physicalActivity: activity(0, 0, null) }).written, {
+    trainingLoad: 0,
+    recoveryDebt: 0,
+    strengthIndex: 1,
+    enduranceIndex: 1,
+    disuseMin: null,
+  });
 });
 
 test('resistance stimulus raises training load, recovery debt and strength without touching endurance', async (t) => {

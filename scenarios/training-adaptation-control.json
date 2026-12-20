@@ -1,0 +1,72 @@
+{
+  "id": "training-adaptation-control",
+  "source": null,
+  "note": "Test-only synthetic control arm (no exercise), NOT human evidence and NOT default parameters: v0.2 parameters are explicit test-only overrides used to replay the inert default body alongside the moderate and excess arms.",
+  "startTime": "2026-12-20T08:00:00+00:00",
+  "timezone": "+00:00",
+  "profile": {
+    "weightKg": 75,
+    "heightCm": 170,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "muscleCondition.trainingLoadHalfTimeMin": 120,
+    "muscleCondition.trainingLoadGainPerStimulus": 0.02,
+    "muscleCondition.recoveryDebtHalfTimeMin": 120,
+    "muscleCondition.recoveryDebtGainPerStimulus": 0.025,
+    "muscleCondition.strengthAdaptHalfTimeMin": 120,
+    "muscleCondition.strengthGainPerLoad": 0.5,
+    "muscleCondition.enduranceAdaptHalfTimeMin": 120,
+    "muscleCondition.enduranceGainPerLoad": 0.5,
+    "muscleCondition.recoveryDebtAdaptationPenalty": 1,
+    "interoception.muscleFatigue.enduranceRelief": 1,
+    "interoception.muscleFatigue.recoveryDebtProlongation": 2
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [
+      0,
+      11,
+      12,
+      21,
+      22,
+      60,
+      71,
+      72,
+      81,
+      82,
+      120,
+      180,
+      240,
+      300,
+      311,
+      312,
+      321,
+      322,
+      340,
+      360
+    ],
+    "signals": [
+      "muscleCondition.trainingLoad",
+      "muscleCondition.recoveryDebt",
+      "muscleCondition.strengthIndex",
+      "muscleCondition.enduranceIndex",
+      "muscleCondition.disuseMin",
+      "interoception.muscleFatigueAcuteMm",
+      "interoception.muscleFatigueMm",
+      "physicalActivity.remainingExerciseMin",
+      "physicalActivity.intensity",
+      "physicalActivity.activityKind",
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "energyBalance.expenditureEnergyKcal",
+      "skin.sweatRequestMl",
+      "lungs.respiratoryWaterLossRequestMl",
+      "thermoregulation.coreTemperatureC",
+      "muscleLimbs.glycogenConsumedG",
+      "bodyFluid.waterVolumeMl",
+      "heart.heartRatePerMin"
+    ]
+  }
+}

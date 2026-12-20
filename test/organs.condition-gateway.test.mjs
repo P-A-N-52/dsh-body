@@ -518,6 +518,153 @@ test('a failed batch rolls back muscleCondition and physicalActivity together, a
   assert.equal(next.parts.muscleCondition.disuseMin, 0);
 });
 
+test('recoveryDebtAdaptationPenalty suppresses strength and endurance adaptation without changing load or debt, and persists across restart', async (t) => {
+  const penalizedParameters = {
+    ...CONFIGURED,
+    'muscleCondition.recoveryDebtAdaptationPenalty': 1,
+  };
+  const control = await boot(t, { seed: seedBody({ parameters: CONFIGURED }) });
+  const penalized = await boot(t, { seed: seedBody({ parameters: penalizedParameters }) });
+
+  for (const app of [control, penalized]) {
+    await postAction(app, {
+      id: 'penalty-exercise',
+      type: 'exercise',
+      intensity: 1,
+      durationMin: 30,
+      exerciseKind: 'mixed',
+    });
+  }
+  assert.deepEqual((await tick(control)).parts.muscleCondition, BASELINE_CONDITION);
+  assert.deepEqual((await tick(penalized)).parts.muscleCondition, BASELINE_CONDITION);
+
+  const firstControl = (await tick(control)).parts.muscleCondition;
+  const firstPenalized = (await tick(penalized)).parts.muscleCondition;
+  const adaptation = 1 - 2 ** (-1 / 2);
+  const effectiveLoad = 0.1 * (1 - 0.05);
+  assert.equal(firstControl.trainingLoad, 0.1);
+  assert.equal(firstControl.recoveryDebt, 0.05);
+  assertClose(firstPenalized.trainingLoad, firstControl.trainingLoad, 'penalty never changes training load');
+  assertClose(firstPenalized.recoveryDebt, firstControl.recoveryDebt, 'penalty never changes recovery debt');
+  assertClose(
+    firstControl.strengthIndex,
+    1 + 0.5 * 0.1 * adaptation,
+    'unpenalized strength uses raw training load',
+  );
+  assertClose(
+    firstPenalized.strengthIndex,
+    1 + 0.5 * effectiveLoad * adaptation,
+    'penalized strength uses effective load',
+  );
+  assertClose(
+    firstPenalized.enduranceIndex,
+    1 + 0.4 * effectiveLoad * adaptation,
+    'penalized endurance uses effective load',
+  );
+  assert.ok(firstPenalized.strengthIndex < firstControl.strengthIndex);
+  assert.ok(firstPenalized.enduranceIndex < firstControl.enduranceIndex);
+
+  for (let round = 0; round < 4; round += 1) {
+    const controlState = (await tick(control)).parts.muscleCondition;
+    const penalizedState = (await tick(penalized)).parts.muscleCondition;
+    assertClose(penalizedState.trainingLoad, controlState.trainingLoad, `round ${round}: load matches`);
+    assertClose(penalizedState.recoveryDebt, controlState.recoveryDebt, `round ${round}: debt matches`);
+    assert.ok(penalizedState.strengthIndex < controlState.strengthIndex, `round ${round}: strength lower`);
+    assert.ok(penalizedState.enduranceIndex < controlState.enduranceIndex, `round ${round}: endurance lower`);
+    assertJsonValue(penalizedState);
+  }
+
+  const beforeStop = penalized.gateway.getState();
+  await penalized.gateway.stop();
+  const saved = JSON.parse(readFileSync(penalized.statePath, 'utf8'));
+  assert.deepEqual(saved.snapshot.parts.muscleCondition, beforeStop.parts.muscleCondition);
+
+  const restarted = await boot(t, { statePath: penalized.statePath });
+  const resumed = restarted.gateway.getState();
+  assert.deepEqual(resumed.parts.muscleCondition, saved.snapshot.parts.muscleCondition);
+  const nextPenalized = (await tick(restarted)).parts.muscleCondition;
+  const nextControl = (await tick(control)).parts.muscleCondition;
+  assertClose(nextPenalized.trainingLoad, nextControl.trainingLoad, 'restart keeps load dynamics');
+  assertClose(nextPenalized.recoveryDebt, nextControl.recoveryDebt, 'restart keeps debt dynamics');
+  assert.ok(nextPenalized.strengthIndex < nextControl.strengthIndex, 'restart keeps penalty active');
+  assert.ok(nextPenalized.enduranceIndex < nextControl.enduranceIndex, 'restart keeps penalty active');
+
+  const legacy = await boot(t, {
+    seed: seedBody({
+      parameters: penalizedParameters,
+      parts: {
+        physicalActivity: { remainingExerciseMin: 5, intensity: 0.6 },
+      },
+    }),
+  });
+  assert.deepEqual(legacy.gateway.getState().parts.muscleCondition, BASELINE_CONDITION);
+  const legacyTick = await tick(legacy);
+  assert.deepEqual(legacyTick.parts.muscleCondition, BASELINE_CONDITION, 'legacy activity without kind stays inert');
+});
+
+test('recoveryDebtAdaptationPenalty failures roll back with the batch and retry applies the exercise once', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const countPath = join(dir, 'flaky-penalty-count');
+  const app = await bootCustom(t, {
+    seed: seedBody({
+      parameters: {
+        ...CONFIGURED,
+        'muscleCondition.recoveryDebtAdaptationPenalty': 1,
+      },
+    }),
+    modules: {
+      'activity.mjs': `export * from '${activityUrl}';`,
+      'condition.mjs': `export * from '${conditionUrl}';`,
+      'flaky.mjs': `
+        import { readFileSync, writeFileSync } from 'node:fs';
+        export const id = 'flaky';
+        export const actionTypes = [];
+        export const fields = {};
+        export const initialState = {};
+        export function heartbeat() {
+          let count = 0;
+          try { count = Number(readFileSync(${JSON.stringify(countPath)}, 'utf8')) || 0; } catch {}
+          count += 1;
+          writeFileSync(${JSON.stringify(countPath)}, String(count));
+          if (count === 1) throw new Error('planned penalized condition retry failure');
+        }
+      `,
+    },
+  });
+
+  await postAction(app, {
+    id: 'penalty-retry-exercise',
+    type: 'exercise',
+    intensity: 1,
+    durationMin: 30,
+    exerciseKind: 'resistance',
+  });
+  const failed = await app.tick();
+  assert.deepEqual(failed, { ran: true, failed: true });
+  const afterFailure = JSON.parse(readFileSync(app.statePath, 'utf8'));
+  assert.deepEqual(afterFailure.snapshot.parts.muscleCondition, BASELINE_CONDITION);
+  assert.equal(afterFailure.snapshot.parts.physicalActivity.remainingExerciseMin, 0);
+  assert.equal(app.gateway.getReceipt('penalty-retry-exercise').status, 'queued');
+
+  const retried = await tick(app);
+  assert.deepEqual(retried.parts.muscleCondition, BASELINE_CONDITION, 'retry reads the rolled-back baseline');
+  assert.equal(retried.parts.physicalActivity.remainingExerciseMin, 30);
+  assert.equal(app.gateway.getReceipt('penalty-retry-exercise').status, 'applied');
+
+  const applied = await tick(app);
+  const condition = applied.parts.muscleCondition;
+  const adaptation = 1 - 2 ** (-1 / 2);
+  assertClose(condition.trainingLoad, 0.1, 'retry applies the resistance stimulus once');
+  assertClose(condition.recoveryDebt, 0.05, 'retry applies the debt stimulus once');
+  assertClose(
+    condition.strengthIndex,
+    1 + 0.5 * (0.1 * (1 - 0.05)) * adaptation,
+    'penalty is applied once on the retried round without double counting',
+  );
+  assert.equal(condition.disuseMin, 0);
+});
+
 test('energyBalance can read bounded trainingLoad from muscleCondition without snapshot feedback', async (t) => {
   const app = await boot(t, {
     seed: seedBody({

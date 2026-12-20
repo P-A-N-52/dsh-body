@@ -5,18 +5,24 @@
  * `physicalActivity`、`interoception`、`body_state`/`feelings`、通知或任何其他部位。
  *
  * 模型定位（design）：本部位是小时—天级的慢训练状态，与 `interoception.muscleFatigueMm`
- * （分钟级急性体感，30 min 半时）分开，不写体感、不发通知；`energyBalance`（M58）可选读取
- * 本部位的 `trainingLoad`（0–1 归一）作为脂肪氧化子账的训练负荷增益输入。`strengthIndex` /
+ * （分钟级急性体感，默认 30 min 半时）分开，不写体感、不发通知；`energyBalance`（M58）可选读取
+ * 本部位的 `trainingLoad`（0–1 归一）作为脂肪氧化子账的训练负荷增益输入；`interoception`
+ * （M90）可选读取轮初 `enduranceIndex` 与 `recoveryDebt`，仅在显式非 null 的
+ * `interoception.muscleFatigue.enduranceRelief` / `recoveryDebtProlongation` 覆盖下改变
+ * 急性肌肉疲劳的加荷缩放与恢复半时（默认参数 null 时逐位保持旧公式）。`strengthIndex` /
  * `enduranceIndex` 是相对基线 1 的模型指数，不是牛顿、VO2max、MET 或任何实测能力；
  * `trainingLoad` / `recoveryDebt` 是无量纲模型状态；`disuseMin` 是未收到结构化训练刺激的
- * 模型计时，不直接导致肌量/力量下降，也不把“没有 exercise 动作”当成卧床失用。
+ * 模型计时，不直接导致肌量/力量下降，也不把“没有 exercise 动作”当成卧床失用。本部位
+ * 不建 DOMS、离心/新颖刺激、激素/性腺交互、蛋白合成、卧床失用、过训练阈值、慢质量耦合或
+ * 肌量（`profile.skeletalMuscleMassKg` 未新增），也不把训练不足表示为低于基线的失训指数。
  *
  * 证据方向（均未登记为参数来源，参数默认全部 null/unset）：有氧与抗阻是运动适应连续谱的
  * 两端（Egan & Zierath 2013 方向）；早期力量变化与肌量/肥大并非同一过程（Gabriel 2006
- * 方向）；训练剂量与适应方向见 M54 调研；慢恢复/延迟酸痛只支持“跨小时—天”方向，本脚本
- * 不建 DOMS、离心/新颖刺激、睡眠恢复修正、过训练阈值或肌量/力量耦合。全部参数文件条目
- * 为 `unset` + `value: null` + `source: null`，只有显式参数覆盖（测试或个体配置）才启用
- * 对应动力学组；无证据数值不得写成默认值或 `validated`。
+ * 方向）；训练剂量与适应方向见 M54 调研；恢复不足限制适应仅方向参考 Meeusen 2013 /
+ * Kreher 2012 候选。慢恢复/延迟酸痛只支持“跨小时—天”方向，本脚本不建 DOMS、离心/新颖
+ * 刺激、睡眠恢复修正、过训练临床阈值或肌量/力量耦合。全部 9 项参数文件条目为
+ * `unset` + `value: null` + `source: null`，只有显式参数覆盖（测试或个体配置）才启用
+ * 对应动力学组或恢复债适应惩罚；无证据数值不得写成默认值或 `validated`。
  *
  * 读取（轮初快照）：
  *   上游 `physicalActivity` 缺席按无活动处理；已加载但 `remainingExerciseMin` 缺失/
@@ -42,11 +48,18 @@
  *     recoveryDebtNext = clamp(prev × 2^(−dtMin / halfTime)
  *                              + gain × (structured ? stimulus : 0), 0, 1)
  *   strengthIndex 组就绪：
- *     strengthTarget = strengthMode ? 1 + strengthGainPerLoad × trainingLoadNext : 1
+ *     effectiveLoad = recoveryDebtAdaptationPenalty === null
+ *       ? trainingLoadNext
+ *       : trainingLoadNext × (1 − recoveryDebtAdaptationPenalty × clamp(recoveryDebtNext, 0, 1))
+ *     strengthTarget = strengthMode ? 1 + strengthGainPerLoad × effectiveLoad : 1
  *     strengthIndexNext = max(0, prev + (strengthTarget − prev)
  *                                × (1 − 2^(−dtMin / strengthAdaptHalfTimeMin)))
  *   enduranceIndex 组就绪同理：仅 enduranceMode 时目标为
- *     1 + enduranceGainPerLoad × trainingLoadNext，其余轮次向基线 1 回退。
+ *     1 + enduranceGainPerLoad × effectiveLoad，其余轮次向基线 1 回退。
+ *   （`recoveryDebtAdaptationPenalty` 默认 null/unset：null 时 effectiveLoad 逐位等于
+ *   trainingLoadNext，旧公式与轨迹不变；非 null 时按本轮 recoveryDebt 折减有效负荷，
+ *   表达恢复不足限制长期适应。它只改目标输入，不改 trainingLoad/recoveryDebt/disuseMin
+ *   自身动态或衰减。）
  *   disuseMin（任一组就绪时跟踪）：structured → 0；否则 prev 非 null → prev + dtMin；
  *     prev 为 null（从未收到结构化刺激）保持 null。
  * 组不完整（成对参数只设一项）时该组保持轮初值不变；全部参数未配置时五个字段逐项写回
@@ -156,6 +169,11 @@ const enduranceGainPerLoad = optionalParameter(
   'muscleCondition.enduranceGainPerLoad',
   parameters['muscleCondition.enduranceGainPerLoad'],
   { min: 0 },
+);
+const recoveryDebtAdaptationPenalty = optionalParameter(
+  'muscleCondition.recoveryDebtAdaptationPenalty',
+  parameters['muscleCondition.recoveryDebtAdaptationPenalty'],
+  { min: 0, max: 1 },
 );
 
 const trainingLoadGroupReady = trainingLoadHalfTimeMin !== null && trainingLoadGainPerStimulus !== null;
@@ -307,16 +325,20 @@ export function heartbeat(io: IO): void {
     );
   }
 
+  const adaptationLoad = recoveryDebtAdaptationPenalty === null
+    ? trainingLoad
+    : trainingLoad * (1 - recoveryDebtAdaptationPenalty * clamp(recoveryDebt, 0, 1));
+
   let strengthIndex = prevStrengthIndex;
   if (strengthGroupReady) {
-    const target = strengthMode ? 1 + strengthGainPerLoad * trainingLoad : 1;
+    const target = strengthMode ? 1 + strengthGainPerLoad * adaptationLoad : 1;
     const adaptation = 1 - decayFactor(dtMin, strengthAdaptHalfTimeMin);
     strengthIndex = Math.max(0, prevStrengthIndex + (target - prevStrengthIndex) * adaptation);
   }
 
   let enduranceIndex = prevEnduranceIndex;
   if (enduranceGroupReady) {
-    const target = enduranceMode ? 1 + enduranceGainPerLoad * trainingLoad : 1;
+    const target = enduranceMode ? 1 + enduranceGainPerLoad * adaptationLoad : 1;
     const adaptation = 1 - decayFactor(dtMin, enduranceAdaptHalfTimeMin);
     enduranceIndex = Math.max(0, prevEnduranceIndex + (target - prevEnduranceIndex) * adaptation);
   }

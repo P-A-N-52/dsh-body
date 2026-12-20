@@ -65,6 +65,15 @@
       "status": "unset",
       "source": null,
       "note": "有氧/混合刺激下耐力指数目标随训练负荷的增益；无幅度来源，保持 unset；需与 enduranceAdaptHalfTimeMin 成组配置"
+    },
+    {
+      "id": "muscleCondition.recoveryDebtAdaptationPenalty",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "range": [0, 1],
+      "note": "可选：轮初/本轮 recoveryDebt 按 effectiveLoad = trainingLoad × (1 − penalty × clamp(recoveryDebt, 0, 1)) 折减力量/耐力适应目标的有效负荷，表达恢复不足限制长期适应；仅方向参考 Meeusen 2013、Kreher 2012 候选（无幅度来源），保持 null/unset；null 时保持现公式"
     }
   ]
 }

@@ -44,7 +44,7 @@ const parametersUrl = new URL('../organs/human-organs/brain/interoception.parame
 const parameterValues = loadParameters(parametersUrl);
 const parameterFile = JSON.parse(readFileSync(parametersUrl, 'utf8'));
 
-function round(inputs = {}) {
+function round(inputs = {}, beat = heartbeat) {
   const parts = {
     interoception: inputs.interoception,
     stomach: inputs.stomach,
@@ -78,9 +78,10 @@ function round(inputs = {}) {
     muscleHead: inputs.muscleHead,
     muscleTrunk: inputs.muscleTrunk,
     muscleLimbs: inputs.muscleLimbs,
+    muscleCondition: inputs.muscleCondition,
   };
   let written;
-  heartbeat({
+  beat({
     read: (partId) => partId === undefined ? { simulatedSeconds: inputs.snapshotSeconds ?? 0 } : parts[partId],
     actions: [],
     dt: inputs.dt ?? 60,
@@ -1259,6 +1260,165 @@ test('legacy saturation gives a bounded estimate, while a stored zero acute burd
   assertClose(saturated.muscleFatigueMm, 97.8301970013, 'readout after one resting round');
   const restored = round({ interoception: { muscleFatigueMm: 100, muscleFatigueAcuteMm: 0 } });
   assert.equal(restored.muscleFatigueMm, 0);
+});
+
+test('muscleCondition readings stay neutral with nullable default parameters and new entries are unset', () => {
+  const exercise = { physicalActivity: { remainingExerciseMin: 10, intensity: 0.8 }, dt: 600 };
+  const baseline = round(exercise);
+  const conditioned = round({
+    ...exercise,
+    muscleCondition: { enduranceIndex: 2, recoveryDebt: 1 },
+  });
+  assert.equal(baseline.muscleFatigueMm, conditioned.muscleFatigueMm);
+  assert.equal(baseline.muscleFatigueAcuteMm, conditioned.muscleFatigueAcuteMm);
+  assertClose(baseline.muscleFatigueMm, 15.0004122963, 'default formula unchanged');
+
+  for (const [id, range] of [
+    ['interoception.muscleFatigue.enduranceRelief', [0, 2]],
+    ['interoception.muscleFatigue.recoveryDebtProlongation', [0, 4]],
+  ]) {
+    const entry = parameterFile.parameters.find((parameter) => parameter.id === id);
+    assert.equal(entry?.value, null);
+    assert.equal(entry?.status, 'unset');
+    assert.equal(entry?.source, null);
+    assert.equal(entry?.unit, '1');
+    assert.deepEqual(entry?.range, range);
+    assert.equal(parameterValues[id], null);
+  }
+});
+
+test('muscle-fatigue feedback parameters require explicit non-null overrides and reject invalid values', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  const exercise = { physicalActivity: { remainingExerciseMin: 10, intensity: 0.8 }, dt: 600 };
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.muscleFatigue.enduranceRelief': null,
+      'interoception.muscleFatigue.recoveryDebtProlongation': null,
+    },
+  });
+  const nullOverrides = await import('../organs/human-organs/brain/interoception.ts?training-feedback-null');
+  assert.equal(
+    round({ ...exercise, muscleCondition: { enduranceIndex: 2, recoveryDebt: 1 } }, nullOverrides.heartbeat).muscleFatigueMm,
+    round(exercise).muscleFatigueMm,
+    'explicit null overrides preserve the old formula',
+  );
+
+  for (const [paramId, tag] of [
+    ['interoception.muscleFatigue.enduranceRelief', 'relief'],
+    ['interoception.muscleFatigue.recoveryDebtProlongation', 'prolongation'],
+  ]) {
+    const max = tag === 'relief' ? 2 : 4;
+    for (const bad of [-0.01, max + 0.01]) {
+      setWorkerParameterConfig({ parameters: { [paramId]: bad } });
+      await assert.rejects(
+        import(`../organs/human-organs/brain/interoception.ts?training-bad-${tag}-${String(bad).replace(/[^0-9]/g, '_')}`),
+        new RegExp(`${paramId.replaceAll('.', '\\.')}.*must be null or a finite number`),
+        `${paramId}=${String(bad)}`,
+      );
+    }
+    for (const nonNumeric of ['0.5', Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => setWorkerParameterConfig({ parameters: { [paramId]: nonNumeric } }),
+        /must be null or a finite number/,
+        `${paramId} override validation rejects ${String(nonNumeric)}`,
+      );
+    }
+    setWorkerParameterConfig({ parameters: { [paramId]: 0 } });
+    const zeroModule = await import(`../organs/human-organs/brain/interoception.ts?training-zero-${tag}`);
+    assert.equal(
+      round({ ...exercise, muscleCondition: { enduranceIndex: 2, recoveryDebt: 1 } }, zeroModule.heartbeat).muscleFatigueMm,
+      round(exercise).muscleFatigueMm,
+      `${paramId}=0 keeps the old formula`,
+    );
+  }
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.muscleFatigue.enduranceRelief': 1,
+      'interoception.muscleFatigue.recoveryDebtProlongation': 1,
+    },
+  });
+  const feedback = await import('../organs/human-organs/brain/interoception.ts?training-feedback-on');
+
+  // Endurance index above 1 reduces exercise gain; clamp at zero; neutral fallback otherwise.
+  const baseline = round(exercise, feedback.heartbeat);
+  const reduced = round({
+    ...exercise,
+    muscleCondition: { enduranceIndex: 1.5, recoveryDebt: 0 },
+  }, feedback.heartbeat);
+  assertClose(reduced.muscleFatigueMm, baseline.muscleFatigueMm / 2, 'relief 1 at index 1.5 halves gain', 1e-8);
+  assert.equal(round({
+    ...exercise,
+    muscleCondition: { enduranceIndex: 3, recoveryDebt: 0 },
+  }, feedback.heartbeat).muscleFatigueMm, 0, 'gain scale clamps at zero');
+  for (const muscleCondition of [
+    undefined,
+    { enduranceIndex: 1, recoveryDebt: 0 },
+    { enduranceIndex: -1, recoveryDebt: 0 },
+    { enduranceIndex: Number.NaN, recoveryDebt: 0 },
+    { enduranceIndex: '2', recoveryDebt: 0 },
+  ]) {
+    assert.equal(
+      round({ ...exercise, muscleCondition }, feedback.heartbeat).muscleFatigueMm,
+      baseline.muscleFatigueMm,
+      `neutral fallback for ${JSON.stringify(muscleCondition)}`,
+    );
+  }
+
+  // Recovery debt prolongs the half-time for both resting decay and active rounds.
+  const restBaseline = round({ interoception: { muscleFatigueAcuteMm: 80 }, dt: 30 * 60 }, feedback.heartbeat);
+  assertClose(restBaseline.muscleFatigueAcuteMm, 40, 'debt absent keeps 30-min half-time');
+  const restProlonged = round({
+    interoception: { muscleFatigueAcuteMm: 80 },
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 1 },
+    dt: 30 * 60,
+  }, feedback.heartbeat);
+  assertClose(restProlonged.muscleFatigueAcuteMm, 80 * Math.pow(0.5, 30 / 60), 'debt 1 doubles the half-time to 60 min', 1e-8);
+  const restHalf = round({
+    interoception: { muscleFatigueAcuteMm: 80 },
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 0.5 },
+    dt: 30 * 60,
+  }, feedback.heartbeat);
+  assertClose(restHalf.muscleFatigueAcuteMm, 80 * Math.pow(0.5, 30 / 45), 'half debt gives 45-min half-time', 1e-8);
+  const restClamped = round({
+    interoception: { muscleFatigueAcuteMm: 80 },
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 4 },
+    dt: 30 * 60,
+  }, feedback.heartbeat);
+  assertClose(restClamped.muscleFatigueAcuteMm, restProlonged.muscleFatigueAcuteMm, 'debt clamps to [0, 1]', 1e-8);
+  const restNeutral = round({
+    interoception: { muscleFatigueAcuteMm: 80 },
+    muscleCondition: { recoveryDebt: Number.NaN },
+    dt: 30 * 60,
+  }, feedback.heartbeat);
+  assertClose(restNeutral.muscleFatigueAcuteMm, 40, 'invalid debt falls back to zero');
+
+  const activeProlonged = round({
+    ...exercise,
+    interoception: { muscleFatigueAcuteMm: 80 },
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 1 },
+  }, feedback.heartbeat);
+  assert.ok(activeProlonged.muscleFatigueAcuteMm > 80 * Math.pow(0.5, 10 / 30),
+    'prolonged half-time leaves higher residual after exercise');
+
+  const depleted = round({
+    muscleHead: { glycogenG: 7.5 },
+    muscleTrunk: { glycogenG: 67.5 },
+    muscleLimbs: { glycogenG: 75 },
+    muscleCondition: { enduranceIndex: 3, recoveryDebt: 1 },
+  }, feedback.heartbeat);
+  assert.equal(depleted.muscleFatigueAcuteMm, 0);
+  assert.equal(depleted.muscleFatigueMm, 25, 'glycogen depletion is neither scaled nor double-counted');
+
+  const capped = round({
+    interoception: { muscleFatigueAcuteMm: 100 },
+    physicalActivity: { remainingExerciseMin: 10, intensity: 1 },
+    muscleCondition: { enduranceIndex: 1, recoveryDebt: 1 },
+    dt: 600,
+  }, feedback.heartbeat);
+  assert.ok(Number.isFinite(capped.muscleFatigueMm));
+  assert.ok(capped.muscleFatigueMm <= 100 && capped.muscleFatigueAcuteMm >= 0);
 });
 
 test('uterineCrampMm exposes clamped uterus.crampMm and handles missing or invalid values', () => {

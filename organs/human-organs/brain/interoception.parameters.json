@@ -327,6 +327,24 @@
       "note": "轮初肌糖原亏空用 0–100 百分刻度；此权重只影响当轮读数，不累积；design"
     },
     {
+      "id": "interoception.muscleFatigue.enduranceRelief",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 2],
+      "source": null,
+      "note": "可选：轮初 muscleCondition.enduranceIndex 超过基线 1 时按 relief × max(0, enduranceIndex − 1) 削弱同等活动急性肌肉疲劳加荷（因子 clamp(1 − relief × max(0, enduranceIndex − 1), 0, 1)）；仅方向候选（Holloszy & Coyle 1984、Kiens 1993 等待登记），无人体幅度/半时来源，保持 null/unset；null 时保持现公式"
+    },
+    {
+      "id": "interoception.muscleFatigue.recoveryDebtProlongation",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 4],
+      "source": null,
+      "note": "可选：轮初 muscleCondition.recoveryDebt（0–1）使急性肌肉疲劳有效半时延长为 halfTimeMin × (1 + prolongation × clamp(recoveryDebt, 0, 1))；无恢复半时定量来源，保持 null/unset；null 时保持现公式"
+    },
+    {
       "id": "interoception.sleepiness.melatoninWeight",
       "unit": "1",
       "value": 0.4,
