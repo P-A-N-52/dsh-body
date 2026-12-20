@@ -127,6 +127,16 @@
 
 **单写者归属（当前实现）。** 每份存档同一时刻只允许一个运行实例写入。`startGateway` 在读档前先独占存档：在规范路径（解开目录与文件软链接后的真实路径，原子替换也落在该路径）旁边的持久文件 `<statePath>.owner-lock` 上，用内置 SQLite `DatabaseSync` 的 `BEGIN EXCLUSIVE` 事务持系统级排他锁。锁由操作系统维护，进程崩溃或被 SIGKILL 时内核自动释放，不依赖 PID 文件；sidecar 只经 SQLite 访问，永不删除，也不写业务数据。第二个实例（同进程或跨进程）挂载同一存档时 `.ready` 以 `code: 'DSH_STATE_IN_USE'` 拒绝；正常 `stop()` 排空后与启动失败时释放写权，之后可由新实例接管。软链接路径解析到同一规范路径因此同样互斥；悬空或无法经 `realpath` 解析的软链接（含路径中间成分）在取锁前以 `code: 'DSH_STATE_UNRESOLVABLE_PATH'` 拒绝挂载，不建链接旁锁、不在链接处新建或替换链接；具有多个硬链接的存档文件拒绝挂载（`code: 'DSH_STATE_HARDLINKED'`，原子替换会让各链接副本分叉）。受控管理事务（配置/装配写回、单体与全量重载、回滚）在停旧、替换、回滚、启新全程经进程内**独占交接预留**持有同一路径写权：预留在事务开始（停机之前）从在役实例铸造，到事务收尾 `dispose` 才松手；继任实例只有在原实例完全释放（排空完成或启动失败自杀）后才能凭预留 attach，detach 后可用同一预留再次 attach（回滚重启）。每份存档同一时刻只允许一个活动预留，预留对象只经 `reserveStateOwner(gateway)` 内部铸造、不进公开 API。新目标存档（换路径重载、新建身体）在任何写盘与停机之前先独占获取并转持为预留，占用冲突在此刻失败、服务与文件尚未被触碰；回滚写回同样在预留保护下进行。正常路径不凭路径复用写权；只读查询（预检、读取校验、观测视图）不取写权。文件锁要求本地文件系统语义：面向支持 POSIX fcntl 锁的本地磁盘，网络文件系统（NFS/SMB 等）锁语义依平台而异，不作为支持目标。
 
+**SQLite 锁错误分类与 Node 版本兼容（当前实现，2026-12-20 实测）。** `gateway/state-owner.js` 只在 `error.code === 'ERR_SQLITE_ERROR'` 且 `(error.errcode & 0xff) === 5`（SQLITE_BUSY）时把加锁失败映射为 `DSH_STATE_IN_USE` 并把原始错误挂在 `cause`，其他 SQLite 或文件系统错误原样抛出。下表为本机在 Node v22.24.0（SQLite 3.54.1）、v24.19.0（3.53.3）、v24.24.0（3.54.1）与 v26.15.1（3.54.1）的实测结果：
+
+| 场景 | node:sqlite 原始字段 | 状态锁行为 |
+| --- | --- | --- |
+| 另一进程持有同存档 `<statePath>.owner-lock` 的 `BEGIN EXCLUSIVE` | `code: 'ERR_SQLITE_ERROR'`、`errcode: 5`、`errstr: 'database is locked'` | 映射为 `DSH_STATE_IN_USE`，`cause` 保留上述原始错误 |
+| 持有进程正常 `release()` 或 SIGKILL 终止后重新获取 | — | 获取成功 |
+| sidecar 文件内容损坏（非 SQLite 文件） | `code: 'ERR_SQLITE_ERROR'`、`errcode: 26`（SQLITE_NOTADB）、`errstr: 'file is not a database'` | 原样抛出，不映射为 `DSH_STATE_IN_USE`，不附 `cause` |
+
+Node 22 会在 stderr 输出 `ExperimentalWarning: SQLite is an experimental feature`，不影响锁语义与 stdout JSON 协议。契约由 `test/gateway.sqlite-lock-compat.test.mjs` 固定，随 `npm test` 在当前 Node 离线运行；跨版本矩阵显式运行 `node tools/verify-sqlite-lock-compat.mjs --versions 22,24,26`（经 `npx --yes node@<版本>` 解析，首次需要 npm registry 或本地缓存；`--node <路径>` 可指定本机二进制），`npm run verify:sqlite-lock` 则在当前 Node 运行同一测试。
+
 **管理面原子写与持久性。** `gateway/body-admin.js` 的存档与 `bodies.json` 写回共用 `lib/atomic-write.js`：临时文件名为 `.<name>.tmp-<pid>-<uuid>` 并以 `wx` 独占创建（不依赖 `Date.now()` 命名），写入后先 `fsync` 临时文件，再 `rename` 原子替换，POSIX 上进一步 `fsync` 父目录；Windows 跳过父目录同步，POSIX 上不支持的目录同步错误码降级忽略。`rename` 前任一步失败会清理本轮临时文件并保留旧目标。该保证覆盖原子可见性与管理面写的掉电持久性；运行期 `gateway/checkpoint.js` 心跳提交仍沿用原有原子替换流程。
 
 ### 创建后按单一存档启动
