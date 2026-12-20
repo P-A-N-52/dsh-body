@@ -310,6 +310,7 @@ test('progressive disclosure (describe / inspect), on-demand focus (bed / ac), i
   assert.equal(inspected.receipt.ac.targetTemperatureC, 26);
   assert.equal(inspected.receipt.ac.timerMin, 60);
   assert.equal(inspected.receipt.airTemperatureC, 25, 'room temp must remain 25 °C despite AC setpoint 26 °C');
+  assert.equal(inspected.receipt.lightLux, null, 'inspect exposes lightLux (default unprovided null)');
   assert.equal(inspected.receipt.beddingCatalog.thin_duvet.thermalResistanceClo.value, null);
 
   const acFocus = await tools.body_state.execute({ focus: 'ac' }, fakeExec({ callId: 'focus-ac' }));
@@ -453,12 +454,12 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   const { gateway, tools, statePath } = await startBody(t);
   const act = (args, callId) => tools.body_act.execute(args, fakeExec({ callId }));
 
-  // 1. set_environment full list must disclose ALL 13 consumable op entries
-  //    (bed/AC 8 with change_duvet as select_duvet alias + weather/indoor/exposure 4 + inspect).
+  // 1. set_environment full list must disclose ALL 14 consumable op entries
+  //    (bed/AC 8 with change_duvet as select_duvet alias + weather/indoor/exposure/light 5 + inspect).
   const EXPECTED_ENV_OPS = [
     'enter_bed', 'leave_bed', 'select_duvet', 'cover_duvet', 'pull_back_duvet',
     'uncover_duvet', 'kick_off_duvet', 'set_ac',
-    'set_outdoor_weather', 'clear_outdoor_weather', 'set_indoor', 'set_exposure',
+    'set_outdoor_weather', 'clear_outdoor_weather', 'set_indoor', 'set_exposure', 'set_light',
     'inspect',
   ];
   const envListed = await act({ type: 'set_environment', op: 'describe' }, 'disc-env-list');
@@ -608,6 +609,13 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.deepEqual(exposureSpec.receipt.parameters.properties.environment.enum, ['indoor', 'outdoor_sheltered', 'outdoor_exposed']);
   assert.equal(exposureSpec.receipt.parameters.properties.rainSheltered.type, 'boolean');
 
+  const lightSpec = await act({ type: 'set_environment', op: 'describe', name: 'set_light' }, 'disc-light');
+  assert.equal(lightSpec.ok, true, 'set_light must be discoverable');
+  assert.deepEqual(lightSpec.receipt.parameters.required, ['type', 'op', 'lux']);
+  assert.deepEqual(lightSpec.receipt.parameters.properties.lux.type, ['number', 'null']);
+  assert.equal(lightSpec.receipt.parameters.properties.lux.minimum, 0);
+  assert.equal(lightSpec.receipt.example.arguments.op, 'set_light');
+
   // 2. wardrobe full list must disclose ALL consumable ops (management 9 + shower/skin 4 + role-facing reads 4).
   const EXPECTED_WARDROBE_OPS = [
     'seed_starter', 'add', 'wear', 'remove', 'hang', 'move', 'wash', 'dry_garment', 'configure_moisture',
@@ -711,4 +719,27 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.deepEqual(gateway.getState().parts.clothing.wardrobe, {});
   assert.equal(gateway.getState().parts.climate.outdoor, null);
   assert.equal(gateway.getState().parts.climate.indoor, null);
+});
+
+test('set_light via body_act queues lux, inspect exposes lightLux, and invalid lux leaves state unchanged', async (t) => {
+  const { gateway, tools } = await startBody(t);
+  const accepted = await tools.body_act.execute(
+    { type: 'set_environment', op: 'set_light', lux: 450 },
+    fakeExec({ callId: 'light-450' }),
+  );
+  assert.equal(accepted.ok, true);
+  await gateway.tick();
+  const inspected = await tools.body_act.execute(
+    { type: 'set_environment', op: 'inspect' },
+    fakeExec({ callId: 'inspect-light' }),
+  );
+  assert.equal(inspected.receipt.lightLux, 450);
+
+  gateway.submitAction({ id: 'bad-light', type: 'set_environment', op: 'set_light', lux: -3 });
+  await gateway.tick();
+  const afterBad = await tools.body_act.execute(
+    { type: 'set_environment', op: 'inspect' },
+    fakeExec({ callId: 'inspect-light-bad' }),
+  );
+  assert.equal(afterBad.receipt.lightLux, 450);
 });

@@ -96,6 +96,7 @@ test('human-lipid keeps paced fat delivery, humidity and clothing heat, and fast
       fanLevel: null,
       timerMin: null,
     },
+    lightLux: null,
   });
   assert.deepEqual(first.clothing.wornLayerIds, ['tshirt', 'jacket']);
   const previousHeat = first.thermoregulation.heatBalance;

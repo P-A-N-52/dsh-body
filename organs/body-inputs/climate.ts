@@ -66,6 +66,7 @@ type ClimateState = {
   exposure: ExposureState;
   bed: BedState;
   ac: AcState;
+  lightLux: number | null;
 };
 
 export const initialState: ClimateState = {
@@ -78,6 +79,7 @@ export const initialState: ClimateState = {
   },
   bed: createDefaultBedState() as BedState,
   ac: createDefaultAcState() as AcState,
+  lightLux: null,
 };
 
 export const fields = {
@@ -88,6 +90,7 @@ export const fields = {
   exposure: { unit: 'record', mode: 'absolute' },
   bed: { unit: 'record', mode: 'absolute' },
   ac: { unit: 'record', mode: 'absolute' },
+  lightLux: { unit: 'lx', mode: 'absolute' },
 };
 
 type IO = {
@@ -172,6 +175,9 @@ export function heartbeat(io: IO): void {
   let exposure = cloneExposure(prev?.exposure);
   let bed = cloneBedState(prev?.bed) as BedState;
   let ac = cloneAcState(prev?.ac) as AcState;
+  let lightLux = typeof prev?.lightLux === 'number' && Number.isFinite(prev.lightLux) && prev.lightLux >= 0
+    ? prev.lightLux
+    : null;
   let changed = false;
 
   // Refresh staleness flag deterministically against simulation wallTimeMs when a TTL exists.
@@ -276,6 +282,22 @@ export function heartbeat(io: IO): void {
       continue;
     }
 
+    if (op === 'set_light') {
+      if (action.lux === null) {
+        if (lightLux !== null) {
+          lightLux = null;
+          changed = true;
+        }
+        continue;
+      }
+      if (typeof action.lux !== 'number' || !Number.isFinite(action.lux) || action.lux < 0) continue;
+      if (lightLux !== action.lux) {
+        lightLux = action.lux;
+        changed = true;
+      }
+      continue;
+    }
+
     // Explicit bed, duvet, and virtual AC state/command ops (invalid inputs never write state;
     // AC target temperature NEVER overwrites room airTemperatureC/indoor).
     const bedAcResult = applyBedAcAction(bed, ac, action, {
@@ -316,6 +338,7 @@ export function heartbeat(io: IO): void {
       exposure,
       bed,
       ac,
+      lightLux,
     });
   }
 }

@@ -27,6 +27,7 @@ const climateExtras = {
     fanLevel: null,
     timerMin: null,
   },
+  lightLux: null,
 };
 const climateState = (airTemperatureC, relativeHumidityPct) => ({
   airTemperatureC, relativeHumidityPct, ...climateExtras,
@@ -278,4 +279,36 @@ test('a failed batch commits no input; startup retries it once before later queu
   await tick(resumed);
   assert.deepEqual(parts(resumed).climate, climateState(16, 50));
   assert.deepEqual(resumed.state().pendingActionIds, []);
+});
+
+test('set_light sets, clears, ignores invalid lux payloads, and persists lightLux across restart', async (t) => {
+  const body = await boot(t);
+  assert.equal(parts(body).climate.lightLux, null);
+  await post(body, { id: 'light-on', type: 'set_environment', op: 'set_light', lux: 300 });
+  await tick(body);
+  assert.equal(parts(body).climate.lightLux, 300);
+
+  for (const [idx, extra] of [
+    { lux: -1 },
+    { lux: '500' },
+    {},
+    { lux: { value: 500 } },
+    { lux: true },
+  ].entries()) {
+    await post(body, { id: `light-bad-${idx}`, type: 'set_environment', op: 'set_light', ...extra });
+  }
+  await tick(body);
+  assert.equal(parts(body).climate.lightLux, 300, 'invalid lux payloads never write state');
+  assert.equal(body.gateway.getReceipt('light-bad-0').status, 'applied');
+
+  await post(body, { id: 'light-zero', type: 'set_environment', op: 'set_light', lux: 0 });
+  await tick(body);
+  assert.equal(parts(body).climate.lightLux, 0, '0 lx is explicit darkness, distinct from null');
+
+  await body.gateway.stop();
+  const restarted = await boot(t, { statePath: body.statePath });
+  assert.equal(parts(restarted).climate.lightLux, 0, 'explicit darkness persists across restart');
+  await post(restarted, { id: 'light-clear', type: 'set_environment', op: 'set_light', lux: null });
+  await tick(restarted);
+  assert.equal(parts(restarted).climate.lightLux, null, 'null clears explicit light back to 未提供');
 });

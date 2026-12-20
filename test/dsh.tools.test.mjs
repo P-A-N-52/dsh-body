@@ -513,6 +513,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     sleepStage: 'awake',
     sleepInertiaMm: 0,
     wakeEvent: 'none',
+    sleepOnsetDriveMm: 0.08,
   });
   assert.deepEqual(all.parts.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
   assert.equal(all.parts.interoception.sexualArousalMm, 0);

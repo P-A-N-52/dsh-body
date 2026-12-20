@@ -1,0 +1,22 @@
+{
+  "id": "s03-light-evening-delay",
+  "source": null,
+  "note": "S03 夜间早期显式光照延迟相位的方向性场景（design，摘要级证据方向，不是人体拟合或独立验证）：本地时间 23:00（PRC 关键相位 05:00 之前）清醒设置眼位照度 1000 lx 持续 60 min 后清除为 null；预期 pineal.circadianPhaseShiftMin 变为负值（延迟），清除后保持负值不再增长，后续 circadianCurve 相位随生物钟后移。",
+  "startTime": "2026-12-20T23:00:00+00:00",
+  "timezone": "+00:00",
+  "profile": { "timezoneOffsetMin": 0 },
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "type": "set_environment", "op": "set_light", "lux": 1000 },
+      { "atMin": 60, "type": "set_environment", "op": "set_light", "lux": null }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 30, 60, 61, 120, 1439, 1441],
+    "signals": [
+      "pineal.circadianPhaseShiftMin",
+      "pineal.melatoninRelative",
+      "climate.lightLux"
+    ]
+  }
+}

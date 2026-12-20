@@ -1,6 +1,6 @@
 # 脑：体感、睡眠节律与上报（brain）
 
-`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃过充盈胀感、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满（含过充盈胀感项）、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm` 与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）、享乐饱足抑制（`satietyMm`）与具体高热量食物渴望状态（`foodCraving` + 可选扩展 `sensations.foodCraving`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
+`brain/` 目前有十一个脚本：`interoception.ts` 把胃壁机械感受、胃过充盈胀感、胃饥饿素、十二指肠营养暴露、下丘脑口渴驱动、膀胱充盈、子宫痉挛、乳腺胀奶、食管呛咳与结肠便意/粪便量汇成 0–100 mm 的饥饿、饱满（含过充盈胀感项）、口渴、尿意、不适、痛经、胀奶、便意等代理，再由七路（含子宫痉挛、乳腺胀奶与食管呛咳，外加非标扩展 `discomfortMm` / `discomfort: true`）超出舒适区的强度取最大值得到不适代理；同时软读性反应周期 `sexualResponse.arousalMm` 写 `sexualArousalMm`，结合性激素（男性 `testes.testosteroneRelative`；女性 `ovaries.estradiolPmolL` / `progesteroneNmolL`）、中枢奖赏 `reward`、`pituitary.prolactinNgMl`、躯体不适、低血糖与压力写 `libidoMm`，软读 `reward.hedonicMm`、`sexualResponse.afterglowMm` 与原始压力写 `hedonicCalmMm`（并提供轻度压力缓冲与静息安静困倦轻推），软读血氧池 `bloodOxygen.oxygenDeficit` 写 `dyspneaMm`，软读肾上腺 `adrenal.cortisolNmolL`（除以 180 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，联合松果体 `pineal.melatoninRelative` 与睡眠节律 `sleep` 写 `sleepinessMm`，软读唾液腺 `salivaryGlands.mouthMoistureMm` 写 `dryMouthMm`，软读核心温度与动态设定点写 `heatMm` / `coldMm`，软读血钙 `bloodCalcium.mgDl` 写 `hypocalcemiaMm` / `hypercalcemiaMm`，软读血糖 `glucose.concentrationMgDl` 写 `hypoglycemiaMm`，软读心率/收缩压写 `palpitationMm`，并按自身上一轮状态指数衰减叠加汗率写 `sweatDampMm`、叠加运动与三分区肌糖原亏空写 `muscleFatigueMm`。其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm`（用于 `hedonicCalmMm`）受 `getNsfwSexualSetting()` 门控、`mammaryFullnessMm`（含 `discomfort` 内的 `mammaryGlands.fullnessMm` 贡献）受 `getNsfwLactationSetting()` 门控（对应类别 `false` 时置 0，未配置时各自回退旧版 `nsfw`）；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出也不触发通知。`sleep.ts` 维护清醒/睡眠双稳态、睡眠分期、`sleepInertiaMm`、热调制入睡驱动 `sleepOnsetDriveMm`（默认等于 `sleepPressureMm`）与 `wakeEvent`（`sleep` / `wake_up` 动作及主动/重要/惊醒唤醒）。`autonomic.ts` 维护交感/副交感/惊醒状态（含性释放后副交感余韵回升）。`reward.ts` 维护中枢欲望（`wantingMm`）、享乐（`hedonicMm`）、享乐饱足抑制（`satietyMm`）与具体高热量食物渴望状态（`foodCraving` + 可选扩展 `sensations.foodCraving`）。`notify.ts` 读取除食管呛咳、`discomfort`、`hedonicCalmMm` 与钙读数外的主观体感（4 类核心 + 15 类扩展体感 + `bladder.involuntaryVoidedMl` 漏尿边沿 + `sexualResponse.lastOrgasmAtSimMin` 5 min 防陈旧高潮边沿 + 可扩展 `sensations`），按三档双轨指数退避、缓解重置（含泌乳挤奶/哺乳缓解）、睡眠门控、NSFW 门控与多感受零数字聚合策略调用 `io.notify`。`hypothalamus-adh.ts` 把体液亏缺与血容量亏缺映射成相对 ADH 水平；`hypothalamus-thirst.ts` 把同一水量亏缺映射成口渴驱动；`hypothalamus-endocrine.ts` 与 `pituitary.ts` 构成 HPT/HPA 轴与催乳素/催产素中枢环节；`thermoregulation.ts` 由产热与散热积分核心温度，并驱动出汗、喘息与冷热读数。十一个脚本只写自己的部位，不写其他器官。
 
 实现状态：脚本与参数已在 `organs/human-organs/brain/`，十一个大脑脚本（含中枢奖赏 `reward.ts`）均随三份主清单及选配脂质清单加载；`body_bind` / `body_state`（纯定性零数值）/ `body_act` 工具（含进食/饮水翻译官顺手返回的零数字纯文本 `tasteFeedback`）、DSH `systemPrompt` 挂载与通知投递在 `index.js` / `tools.js` / `notifications.js`。当前根清单 45 部位、40 份唯一参数文件，女性清单 48 部位、43 份，男性清单 47 部位、42 份，选配脂质清单 52 部位、47 份，全库共 55 份唯一参数文件；`uterus`、`ovaries` 与 `mammaryGlands` 只随女性清单 `body-modules.female.json` 加载，`testes` / `epididymis` 只随男性清单 `body-modules.male.json` 加载，`parathyroid` 与 `bloodCalcium` 已挂载进三份主清单及选配脂质清单。
 
@@ -306,6 +306,8 @@
 | `sleep.inertiaDeepWakeMm` | `65` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
 | `sleep.inertiaStartleWakeMm` | `25` | `mm` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
 | `sleep.inertiaHalfTimeMin` | `20` | `min` | `design` | 无 | 读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
+| `sleep.thermalOnsetDpgGainMmPerC` | `null` | `mm/°C` | `unset` | 无 | 未设值，不是 0。读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
+| `sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC` | `null` | `mm/(kcal/(min·°C))` | `unset` | 无 | 未设值，不是 0。读取：`sleep.ts`。消费入口：[`sleep.ts`](sleep.ts)。 |
 
 </details>
 
@@ -503,7 +505,7 @@
 | --- | --- | --- | --- | --- |
 | `interoception.ts` | `interoception` | `hunger`、`fullness`、`thirst`、`urinaryUrgency`、`discomfort`、`sexualArousalMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`libidoMm`、`bowelUrgencyMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm`、`hypoglycemiaMm`、`palpitationMm`、`sweatDampMm`、`muscleFatigueMm`、`uterineCrampMm`、`mammaryFullnessMm`、`hedonicCalmMm`；持久化 `muscleFatigueAcuteMm` / `oralThirstReliefFraction`，随口渴提交 `thirstProjectionAtSimulatedSeconds`；可选 `sensations` | 自身上一轮 `sweatDampMm` / `muscleFatigueAcuteMm` / `oralThirstReliefFraction`；轮初 `stomach.deliveredWaterMl` / `lastIntakeAt`、`stomachSensory.mechanical`、`stomachGhrelin.relativeConcentration`、`duodenum.nutrientExposure`、`hypothalamusThirst.thirst`、`bladder.volumeMl`、`uterus.crampMm`、`mammaryGlands.fullnessMm`、`esophagus.chokingMm`、`colon`、`sexualResponse.arousalMm`/`afterglowMm`、`bloodOxygen.oxygenDeficit`、`adrenal.cortisolNmolL`、`autonomic.sympatheticMm`、`pineal.melatoninRelative`、`sleep`、`salivaryGlands.mouthMoistureMm`、`testes.testosteroneRelative`、`ovaries.estradiolPmolL`/`progesteroneNmolL`、`pituitary.prolactinNgMl`、`reward.wantingMm`/`hedonicMm`/`satietyMm`、`thermoregulation.coreTemperatureC`/`setpointC`、`bloodCalcium.mgDl`、`glucose.concentrationMgDl`、`heart.heartRatePerMin`、`blood.systolicMmHg`、`physicalActivity`、`skin.sweatVolumeMl`、`muscleHead`/`muscleTrunk`/`muscleLimbs.glycogenG`、他部位 `discomfortMm` / `sensations`；`getNsfwSexualSetting()` / `getNsfwLactationSetting()`、`io.dt` | `interoception.parameters.json` |
 | `notify.ts` | `brainNotify` | `lastSessionId`、`sessions`（含双轨时间戳/退避步数、`lastInvoluntaryVoidedMl`、`lastOrgasmAtSimMin`、`levels`、`sensations`、`sensationLevels`、`wasSleeping`、`sleepBacklog`） | `interoception`（4 核 + 15 扩展 + 可选 `sensations`）、轮初 `bladder.voidedMl`/`involuntaryVoidedMl`、`colon.defecatedG`、`sleep.sleeping`、`blood.systolicMmHg`、`uterus.crampMm`、`mammaryGlands.fullnessMm`/`ejectedMilkMl`/`lactating`、`sexualResponse.phase`/`lastOrgasmAtSimMin`；`io.actions`（`sessionId` 与缓解动作，含 `express_milk` / `breastfeed`）、`io.boundSessionId`、`io.suppressNotifications`、`io.simulatedSeconds`、`getNsfwSexualSetting()` | `notify.parameters.json` |
-| `sleep.ts` | `sleep` | `sleeping`、`sleepPressureMm`、`sleepDurationMin`、`sleepStage`、`sleepInertiaMm`、`wakeEvent` | 自己的轮初状态；轮初 `pineal.melatoninRelative`、`autonomic.sympatheticMm` 及危机/不适相关部位；`io.actions` 中的 `sleep` / `wake_up` / 主动唤醒动作；`io.dt` | `sleep.parameters.json` |
+| `sleep.ts` | `sleep` | `sleeping`、`sleepPressureMm`、`sleepDurationMin`、`sleepStage`、`sleepInertiaMm`、`wakeEvent`、`sleepOnsetDriveMm` | 自己的轮初状态；轮初 `pineal.melatoninRelative`、`autonomic.sympatheticMm`、可选 `thermoregulation`（`regionalThermal` 的 hands/feet/chest 皮温与 `heatBalance.vasodilationConductanceKcalMinPerC`，仅热增益开启时参与调制）及危机/不适相关部位；`io.actions` 中的 `sleep` / `wake_up` / 主动唤醒动作；`io.dt` | `sleep.parameters.json` |
 | `autonomic.ts` | `autonomic` | `sympatheticMm`、`parasympatheticMm`、`startleActive` | 自己的轮初状态；`sleep`、`pineal`、`physicalActivity`、`glucose`、`bloodOxygen`、`blood`、`thermoregulation`、`interoception`、`uterus`、`sexualResponse`（含 `afterglowMm` 与经共享 `evaluateSexualRelease`（[`lib/sexual-release.js`](../../../lib/sexual-release.js)）判定的释放）、`reward.hedonicMm`、`pituitary.oxytocinPgMl`、`ovaries`、`testes`、`io.actions`、`io.dt`、`io.simulatedSeconds`、`getNsfwSexualSetting()` | `autonomic.parameters.json` |
 | `hypothalamus-adh.ts` | `hypothalamusAdh` | `relativeConcentration` | `bodyFluid.waterDeficit`；轮初 `blood.bloodVolumeMl`（可选） | `hypothalamus-adh.parameters.json` |
 | `hypothalamus-thirst.ts` | `hypothalamusThirst` | 慢驱动 `thirst` | `bodyFluid.waterVolumeMl`（缺失时读 `waterDeficit`） | `hypothalamus-thirst.parameters.json` |
@@ -532,7 +534,7 @@
 | `bowelUrgencyMm` | `mm` | 便意的 0–100 mm 代理；优先读 `colon.bowelUrgencyMm`，缺失或非有限时回落 `clamp(100 × colon.stoolG / 200, 0, 100)`，不是直肠压力、肛门直肠测压值或临床便意评分 |
 | `dyspneaMm` | `mm` | 气促的 0–100 mm 代理；`clamp(100 × bloodOxygen.oxygenDeficit, 0, 100)`，不是呼吸困难量表、呼吸功或血气指标 |
 | `stressMm` | `mm` | 压力的 0–100 mm 代理；结合 `adrenal.cortisolNmolL / 180` 归一化皮质醇与 `autonomic.sympatheticMm`，并受 `hedonicCalmMm × 0.2` 轻度缓冲，不是应激量表、皮质醇浓度或临床压力评估 |
-| `sleepinessMm` | `mm` | 困倦的 0–100 mm 代理；未加载 `sleep` 时保留松果体公式；加载 `sleep` 时结合 `pineal.melatoninRelative`（Process C）、`sleep.sleepPressureMm`（Process S）、`sleepInertiaMm` 与清醒期交感/上行唤醒拮抗（`sympatheticMm` / 运动 / 性唤起 / 高皮质醇），非实测睡眠量表 |
+| `sleepinessMm` | `mm` | 困倦的 0–100 mm 代理；未加载 `sleep` 时保留松果体公式；加载 `sleep` 时结合 `pineal.melatoninRelative`（Process C）、`sleep.sleepOnsetDriveMm`（缺失时回退 `sleep.sleepPressureMm`；默认两者相等）、`sleepInertiaMm` 与清醒期交感/上行唤醒拮抗（`sympatheticMm` / 运动 / 性唤起 / 高皮质醇），非实测睡眠量表 |
 | `dryMouthMm` | `mm` | 口干的 0–100 mm 代理；`salivaryGlands.mouthMoistureMm` 有限时为 `clamp(100 − mouthMoistureMm, 0, 100)`，未加载、缺失或非有限时按 `0`；不是口干量表、口腔黏膜湿度、唾液渗透压或临床干燥症指标 |
 | `heatMm` | `mm` | 越过轮初热阈值的 0–100 mm 工程代理；相对模式热阈值为 `max(体感参考点, 基础设定点) + 正常带上界偏置 + 发热增量`（legacy 模式无带偏置、参照固定 `37`，见下文「个体冷热参考」） |
 | `coldMm` | `mm` | 低于轮初冷阈值的 0–100 mm 工程代理；清醒用体感参考点、睡中用 `min(体感参考点, 基础设定点)`，相对模式各加正常带下界偏置，再加发热增量。不是冷感觉量表或临床低体温分级 |
@@ -585,7 +587,8 @@ stressMm        = clamp(rawStressMm − 0.2 × hedonicCalmMm, 0, 100)
 mammaryFullnessMm = mammaryFullness
 melatoninMm     = clamp(100 × (finiteOr(pineal.melatoninRelative, 0) − 0.2) / 1.6, 0, 100)
 sleepinessMm    = sleep 未加载 ? melatoninMm
-                : clamp((pineal 已加载 ? 0.4 × melatoninMm + 0.8 × sleepPressureMm : sleepPressureMm) + sleepInertiaMm + (sleeping ? 0 : 0.12 × hedonicCalmMm − arousalAntagonismMm), 0, 100)
+                : clamp((pineal 已加载 ? 0.4 × melatoninMm + 0.8 × sleepOnsetDriveMm : sleepOnsetDriveMm) + sleepInertiaMm + (sleeping ? 0 : 0.12 × hedonicCalmMm − arousalAntagonismMm), 0, 100)
+# sleepOnsetDriveMm = sleep.sleepOnsetDriveMm 有限 ? clamp(sleep.sleepOnsetDriveMm, 0, 100) : clamp(sleep.sleepPressureMm, 0, 100)
 dryMouthMm     = salivaryGlands.mouthMoistureMm 有限
   ? clamp(100 − salivaryGlands.mouthMoistureMm, 0, 100)
   : 0                                                       // 未加载、缺失或非有限按 0
@@ -623,7 +626,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 - `sweatDampMm` 的平衡半衰期 5 min 属 `design`；`referenceEvapRateMlMin = 4.5 mL/min` 按体重缩放，机制对标 `SRC-GAGGE-1967` / `SRC-CRAMER-2019` / `SRC-FUKAZAWA-2009`，替代旧版 117 倍累积过冲。
 - **疲劳恢复（`design`）：** 急性负担 `A` 与读数 `F`（`muscleFatigueMm`）分离。活动的前 `activeMin` 分钟一边加荷一边恢复，剩余时间只恢复。满强度、未亏糖的首个活动分钟约 2.076 mm（旧版 2.1 mm）；长轮不再把整轮负荷加在末尾。糖原亏空按有效肌区的总存量与总基线计算，基线 `muscleHead` 15 g、`muscleTrunk` 135 g、`muscleLimbs` 150 g 按体重缩放；无有效肌区时 `D=0`，运动仍可产生 `A`。固定 `D`、无活动时 `F` 趋向 `clamp(0.5 × D, 0, 100)`，不逐轮累加亏空。缺 `A` 的旧档首轮用 `max(0, clamp(F_old, 0, 100) − 0.5 × D)` 有界估计；若 `F_old=100`，不能反推出唯一急性负担，也无法剥离旧规则曾重复累加的亏空。新档 `F=0` 推得 `A=0`，首次提交后继续持久化 `A`，重启不再从 `F` 估计。例：旧 `F=45`、`D=10`，估 `A=40`，休息 20 min 得 `F≈30.1984`。
 - **快速解渴（`design`）：** 入胃水提交后下一轮才产生缓解。`U` 只取实际交付量，复用原胃 `lastIntakeAt` 核对轮初仿真秒；缺失或旧读数不补剂量。相同轮内水量先合计；跨轮分片之间会衰减，不能把同剂量瞬饮与分片当成同一时间曲线。20 mL 从 `R=0` 开始，首次可见 `R≈0.35355`（已含 1 min 衰减）；供水不足时 `R` 变小，口渴可以回来。保存/重启接续已提交的 `R` 与仍待读的一轮胃观察；新档或旧档没有 `R` 时按 0 开始。若脚本缺席时仿真仍推进，重新启用只按非负有限提交戳与轮初仿真秒之差衰减已知残余，不回放缺席期间的饮水；随后只接收仍新鲜的 `U`，按本轮 `dtMin` 衰减一次。同一快照重启、暂停或失败重试不计入额外时间；无戳、未来戳也不补算，不看墙钟。快信号只影响主观口渴及其既有消费者，不写慢驱动、体液、ADH、尿请求或口干；口干仍由轮初唾液湿润度计算。`body_state` 只在 `thirstProjectionAtSimulatedSeconds` 等于已提交快照的 `simulatedSeconds` 且 `R` 有效（包括 0）时优先用有限的 `interoception.thirst`；不看墙钟。无时间戳的旧档、尚未提交或时间戳过期时照旧优先慢驱动，慢驱动缺失时才回退内感受。换清单移除生产者后，原读数只在同一快照上有效；第一轮新提交后便不会再遮住慢驱动。动作、提醒政策与阈值不变，没有新增工具或自动饮水。
-- `sleepinessMm` 在未加载 `sleep` 时逐点保持原 `pineal` 公式；同时加载 `sleep` 时融合 `pineal`、`sleepPressureMm`、`sleepInertiaMm` 与清醒期交感/性唤起/高皮质醇拮抗及轻度 `0.12 × hedonicCalmMm` 放松助眠偏置（以上权重均为脚本内 `design` 常数）。
+- `sleepinessMm` 在未加载 `sleep` 时逐点保持原 `pineal` 公式；同时加载 `sleep` 时融合 `pineal`、`sleepOnsetDriveMm`（优先 `sleep.sleepOnsetDriveMm`，缺失或非有限时回退 `sleepPressureMm`；默认热增益关闭时两者逐轮相等，旧轨迹不变）、`sleepInertiaMm` 与清醒期交感/性唤起/高皮质醇拮抗及轻度 `0.12 × hedonicCalmMm` 放松助眠偏置（以上权重均为脚本内 `design` 常数）。
 - M19 真实 DSH 会话（2026-11-22，33/33 verdicts，证据 `/tmp/dsh-body/m19-real-dsh.syuWHR/`）早于本次更新，仅验证过当时 `thirst` / `urinaryUrgency` / `discomfort` 读数与 `interoception` 一轮偏移。
 
 默认 `initialState` 中 `hunger` 为 50 mm，`oralThirstReliefFraction`、`thirstProjectionAtSimulatedSeconds` 与 `muscleFatigueAcuteMm` 为 `null`（未初始化或尚无本版本的提交标记），其余固定字段为 0；无扩展感受时不写 `sensations` 键。
@@ -638,6 +641,7 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 | `sleepStage` | `1` | 工程睡眠分期 `'awake' / 'light' / 'deep' / 'rem'`，初值 `'awake'`；不是 PSG/EEG 分期 |
 | `sleepInertiaMm` | `mm` | 醒后睡眠惯性（昏沉）代理 0–100 mm，初值 `0`；按 20 min 半衰期消退，不是认知测验或实测困倦 |
 | `wakeEvent` | `1` | 同轮醒因 `'none' / 'natural' / 'action' / 'important' / 'startle' / 'speech'`，初值 `'none'`；只在轮初睡眠中脱离睡眠的当轮非 `'none'` |
+| `sleepOnsetDriveMm` | `mm` | 入睡驱动代理 0–100 mm，初值 `0`；轮末清醒时 `clamp(sleepPressureMm + 热调制, 0, 100)`，睡中调制为 0（等于 `sleepPressureMm`）。默认两个热增益 unset/null 关闭时逐轮精确等于 `sleepPressureMm`；不改 `sleepPressureMm` 的 Process S 定义或睡眠分期/自然醒；不是实测入睡潜伏期（SOL） |
 
 稳态与唤醒判据由共享模块 [`wake-evaluation.ts`](wake-evaluation.ts)（`settleSleepRound`）统一结算，`sleep.ts` 只在其上叠加睡眠惯性；`autonomic` / `reward` / `notify` / `hypothalamusEndocrine` 读同一判据，`heart/heart.ts` 持独立副本（一致性与保留分歧见文末对照注记）。动作处理、分期、恢复与自然醒的数值中，`sleep.*` 参数除 `sleep.dyspneaCrisisMm` 为 `policy` 外全部 `design`、`source: null`；危机与重要阈值另引用 `brainNotify.default.strong`（85 mm）与 `brainNotify.sleepImportantThresholdMm` / `deepSleepImportantThresholdMm`（92 / 95 mm）三项 `policy` 提醒策略值：
 
@@ -694,6 +698,23 @@ discomfort     = max(excess(hunger), excess(fullness), excess(thirst),
 - 注入只在轮初睡眠中脱离睡眠的当轮：`'natural'` → `15 mm`；`'startle'` → `25 mm`；其余醒因按轮初分期 `'deep'` → `65 mm`、`'light'` / `'rem'` → `40 mm`。优先级 `natural` > `startle` > 分期档——自然醒与惊醒不被深睡高惯性覆盖，惊醒因交感冲量压过睡意而残留低于普通打断。
 - 轮初清醒无注入：持续清醒按 `0.5^(dtMin / 20)` 指数消退；同轮入睡又被唤醒（`sleep` 后接 `wake_up` 或主动动作）同样只消退不注入。持续睡眠的轮次写 `0`。
 
+**S05 入睡驱动热调制（`sleepOnsetDriveMm`，`design`，默认关闭）：**
+
+```text
+regional = 轮初 thermoregulation.regionalThermal（缺失/非法按无）
+distalC = (hands.skinTemperatureC + feet.skinTemperatureC) / 2   // 仅当 hands/feet/chest 三区温度均有限
+DPGproxyC = distalC − chest.skinTemperatureC                     // 工程代理，不是实测胸骨/远端皮温或 DPG
+vaso = heatBalance.vasodilationConductanceKcalMinPerC            // 仅有限且 >= 0 时采用
+thermalOnsetModifierMm = clamp(
+  (gainDpg !== null && DPGproxyC 有效 ? gainDpg × DPGproxyC : 0)
+  + (gainVaso !== null && vaso 有效 ? gainVaso × vaso : 0), −100, 100)   // 仅 next.sleeping === false 计算，睡中 = 0
+sleepOnsetDriveMm = clamp(next.sleepPressureMm + (next.sleeping ? 0 : thermalOnsetModifierMm), 0, 100)
+```
+
+- `gainDpg = sleep.thermalOnsetDpgGainMmPerC`（`mm/°C`）与 `gainVaso = sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC`（`mm/(kcal/(min·°C))`）默认均为 `null`（`unset`，默认关闭，不是 0）；按 `parameters['id'] ?? null` 读取以兼容旧 v3 冻结参数缺键，显式覆盖须为非负有限数，否则 import/模块加载时报错。被 `thermoregulation` 缺失、非记录或任一分区温度缺失/非有限时对应项按 0 跳过，不使整轮失败；负或非有限的 `vaso` 忽略。
+- 方向依据（摘要级、`results_seen`）：更高 DPG/远端温暖/血管舒张导度 → 更高 `sleepOnsetDriveMm`（更易入睡倾向），冷肢/血管舒张受损 → 负方向，见 `SRC-KRAUCHI-2000`/`SRC-KRAUCHI-2007`/`SRC-PACHE-2001`/`SRC-HAGHAYEGH-2019`；`SRC-RAYMANN-2008` 仅为睡眠中皮肤加温旁证。证据无定量 SOL-°C 斜率，故两个增益不填数值默认。
+- 缺失安全回退：`thermoregulation` 未加载、`regionalThermal`/`heatBalance` 缺失或字段非法时跳过相应项；`sleepPressureMm`、`sleepStage`、自然醒与 `wake-evaluation.ts` 的 Process S 判据均不读该调制；不建自动入睡或真实 SOL 计时器。
+
 `sleep.ts` 的分期与唤醒全部为工程代理，不建真实脑电 PSG/EEG 波形与外源唤醒反射。**转醒由共享判据自动结算，不以通知或显式 `wake_up` 为前提**：睡眠中紧急危机同轮直接惊醒（`wakeEvent: 'startle'`）、体感跨过抬高阈值（92/95 mm）同轮常规唤醒（`'important'`）、满足自然醒条件同轮转醒（`'natural'`），都不需要任何动作输入；`wake_up` 与主动动作只是额外的唤醒路径。`brainNotify` 只负责把已发生的转醒告知会话——非紧急脱离睡眠当轮强制 `mode: 'wake'` 告知已醒并集中补发 `sleepBacklog`，紧急危机按紧急通道发送 `mode: 'wake'` 并压制普通与重要两级暂存；未跨过睡眠抬高门槛的信号（例如深睡口渴 90 mm）不唤醒也不投递，只转入 `sleepBacklog` 待醒后补发。`sleep.ts` 自身不读 `brainNotify`；`sleep` 动作同时也会被 `skeletal-muscle/activity.ts` 读取并清空进行中的运动。
 
 **与 `heart/heart.ts` 的睡眠契约对照（dsh-iax 钉桩，[`test/organs.wake-parity.test.mjs`](../../../test/organs.wake-parity.test.mjs)）：** `heart` 不 import 共享模块，持独立的动作扫描循环与危机判据副本。两侧已钉住一致：主动唤醒动作九项集合与同轮末尾覆盖顺序、危机数值边界（含严格小于的 `systolicMmHg < 78`）、严格布尔 `startle`、惊醒压过同轮 `sleep` 动作、惊醒当轮交感下限 `85 mm`（心率约 `141.4 bpm`，绕过 `autonomic` 的一轮滞后；非惊醒的同轮唤醒只回到清醒底盘 `70 bpm`）与睡眠心率底盘乘数（`light 0.86 / deep 0.78 / rem 0.94`）。明确保留的分歧（按 dsh-iax 选项 b 不对齐，测试锁定防漂移）：① 扩展感受 `urgent: true`——本侧任意有限强度即判紧急，`heart` 另要求 `intensityMm >= 65 mm`；② 扩展感受的 NSFW 可见性过滤只在本侧生效，`heart` 不过滤；③ `natural` / `important` 唤醒 `heart` 不参与判据——唤醒当轮仍按轮初睡眠底盘算心率，滞后一轮才回清醒底盘（`action` / `speech` / `startle` 唤醒无此滞后，两侧同轮一致）。
@@ -723,7 +744,7 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 
 `heatBalance.garmentThermal` 列出每件干热路径、未知件、按 `profile` 身高体重算出的 Mosteller 面积 A（m²）和整身等效附加热阻（m²·K/W）。所有衣柜单品（含三款短袖与 `jacket_design`）及未被在穿实例覆盖的抽象 `tshirt`/`jacket` 层均统一走 `thermoregulation.garmentResistance.*` 串联干热阻（老 v3 冻结快照缺键时回退设计默认；显式 `null` 或 `hairband_design` 仍保持未知）；蒸发透过倍率仍独立由 `clothing.parameters.json` 维护。跨槽整件只加一次。湿衣按本区水量与参考容量的比值折减阻力，整件按覆盖面积加权。旧式定量回放（显式 `moistureConfig` 不含 `exposure`）保留整身干热阻不随含水折减，湿感仍按局部含水计算。设裸体基础与舒张总导度为 G₀（W/K），以等效干交换倍率 D = 1 / (1 + G₀ × ΣR_eff / A) 与 G₀ 相乘计算串联导度，再按带符号温差交换热量。
 
-`regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。
+`regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。手/足/胸代理皮温与 `heatBalance.vasodilationConductanceKcalMinPerC` 在 `sleep` 热增益开启时可被当作远端散热代理读取（见 `sleep` 的 S05 热调制），但它们不是实测 DPG、皮肤血流、微循环或选择性远端血管舒张。
 
 `thermalExposure` 记录轮初至轮末的核心温度、变化率（°C/min）、相对正常带的有符号偏离和回归方向，按环境切段并以模拟秒计时。空气舒适带齐全时累计同侧暴露时间。局部感觉不重复扣热。证据见 [Luo 2020](../skin/references/notes/luo-2020.md) 的局部差异与 [Helland 2025](../skeletal-muscle/references/notes/helland-2025.md) 的湿衣冷暴露方向；日常单品默认值和感觉时间尺度都是工程估值。
 
@@ -948,7 +969,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ### `sleep.parameters.json`
 
-共 23 项参数（完整列表见文首自动生成的参数表）：清醒压力累积 0.08 mm/min、入睡恢复半衰期 150 min、自然醒门槛/最短时长/褪黑素上限（`naturalWakeMelatoninCeilingRelative = 1.45`）、饱睡门槛、90 min 周期与深浅睡分期、入睡惰性分级（`inertiaNaturalWakeMm = 15` / `inertiaLightWakeMm = 40` / `inertiaDeepWakeMm = 65` / `inertiaStartleWakeMm = 25`，半衰期 20 min）与高危唤醒阈值。除 `sleep.dyspneaCrisisMm` 标 `policy` 外全部 `status: "design"`、`source: null`：均属工程稳态睡眠代理，不是人类 PSG / EEG 实测值。
+共 25 项参数（完整列表见文首自动生成的参数表）：清醒压力累积 0.08 mm/min、入睡恢复半衰期 150 min、自然醒门槛/最短时长/褪黑素上限（`naturalWakeMelatoninCeilingRelative = 1.45`）、饱睡门槛、90 min 周期与深浅睡分期、入睡惰性分级（`inertiaNaturalWakeMm = 15` / `inertiaLightWakeMm = 40` / `inertiaDeepWakeMm = 65` / `inertiaStartleWakeMm = 25`，半衰期 20 min）与高危唤醒阈值；另加 2 项 S05 热调制增益 `sleep.thermalOnsetDpgGainMmPerC` 与 `sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC`，默认 `status: "unset"`、`value: null`、`source: null`（关闭，不是 0；方向依据 `SRC-KRAUCHI-2000`/`SRC-KRAUCHI-2007`/`SRC-PACHE-2001`/`SRC-HAGHAYEGH-2019`/`SRC-RAYMANN-2008`，摘要无定量斜率）。除 `sleep.dyspneaCrisisMm` 标 `policy` 与上述 2 项 `unset` 外，其余全部 `status: "design"`、`source: null`：均属工程稳态睡眠代理，不是人类 PSG / EEG 实测值。
 
 ### `notify.parameters.json`（提醒策略）
 
@@ -985,11 +1006,13 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 
 ## 5. 调节方式
 
-`interoception` 汇聚来自胃、十二指肠、下丘脑、膀胱、子宫、乳腺、食管、结肠、性反应、血氧、肾上腺、松果体、睡眠节律、唾液腺、睾丸、体温调节、血钙、血糖、心率/血压、体力活动、皮肤与三分区肌糖原及非标扩展 `sensations` 的读数（`sweatDampMm`、`muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 从自身轮初状态接续）；`sleep` 维护清醒/睡眠双稳态、90 min 工程分期、Process S 睡眠压力、睡眠惯性与同轮醒因（`wakeEvent`），`sleep` 动作同时清零 `physicalActivity`；`hypothalamusThirst` 只读轮初体液缺水；`hypothalamusAdh` 读同一水量亏缺与轮初 `blood.bloodVolumeMl`；`thermoregulation` 读轮初氧耗、汗液、温湿度、衣层与设定点信号写核心温度；内分泌下丘脑与垂体脚本只读轮初快照和外周激素。以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
+`interoception` 汇聚来自胃、十二指肠、下丘脑、膀胱、子宫、乳腺、食管、结肠、性反应、血氧、肾上腺、松果体、睡眠节律、唾液腺、睾丸、体温调节、血钙、血糖、心率/血压、体力活动、皮肤与三分区肌糖原及非标扩展 `sensations` 的读数（`sweatDampMm`、`muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 从自身轮初状态接续）；`sleep` 维护清醒/睡眠双稳态、90 min 工程分期、Process S 睡眠压力、睡眠惯性、热调制入睡驱动 `sleepOnsetDriveMm`（默认等于 `sleepPressureMm`）与同轮醒因（`wakeEvent`），`sleep` 动作同时清零 `physicalActivity`；`sleep` 另读轮初 `thermoregulation`（仅热增益开启时参与）；`hypothalamusThirst` 只读轮初体液缺水；`hypothalamusAdh` 读同一水量亏缺与轮初 `blood.bloodVolumeMl`；`thermoregulation` 读轮初氧耗、汗液、温湿度、衣层与设定点信号写核心温度；内分泌下丘脑与垂体脚本只读轮初快照和外周激素。以下调节方式**尚未接入**，不能按当前脚本行为推断它们已建模：
 
 - 恶心、腹胀、疼痛、过度饱满（撑感）等独立症状；`discomfort` 只是七个内置感受（含子宫痉挛、乳腺胀奶、食管呛咳）及非标扩展贡献超出 70 mm 舒适区后的最大强度代理，不是其中任何一项的独立测量或评分；`esophagus.chokingMm` 只留在 `discomfort` 内，不单独输出字段也不触发 `brainNotify`；
 - 餐食成分（脂肪 / 蛋白 / 碳水比例）、黏度、能量密度、温度、碳酸与甜味剂；
-- 餐时表、餐前预期、主动外部传感器级环境光照或独立手动光照动作、REM 梦境内容生成与疾病（当前 `pineal` 仅通过本地日光时段与清醒/闭眼入睡推导光照抑制代理）；
+- 餐时表、餐前预期、REM 梦境内容生成与疾病；自动由天气/室内外/时间推算环境照度、光照光谱/波长/视网膜通路、光史敏感性适应与自由运行/时差模型（当前 `pineal` 已支持显式 `climate.lightLux` / `set_environment(set_light)` 与有界 PRC 相位状态，缺省时仍走本地日光时段与清醒/闭眼入睡的旧代理）；
+- 自动入睡与真实入睡潜伏期（SOL）计时器或自动缩短 `sleep` 动作延迟、睡眠中皮肤加温改睡眠深度（`SRC-RAYMANN-2008` 仅旁证，不改 `sleepStage`）、真实皮肤血流/微循环/选择性远端血管舒张与 DPG 实测校准、把手/足加温目标或沐浴温度写成默认参数；
+- S05 皮温/血管舒张与入睡驱动证据笔记（均摘要级、`results_seen`，不得称 `validated`）：[`references/notes/krauchi-2000.md`](references/notes/krauchi-2000.md)（`SRC-KRAUCHI-2000`，DPG 是 SOL 最佳预测变量方向）、[`references/notes/krauchi-2007.md`](references/notes/krauchi-2007.md)（`SRC-KRAUCHI-2007`，远端血管舒张/热失与入睡综述）、[`references/notes/raymann-2008.md`](references/notes/raymann-2008.md)（`SRC-RAYMANN-2008`，睡眠中皮肤 +0.4°C 加深睡眠旁证，不改睡眠分期）、[`references/notes/haghayegh-2019.md`](references/notes/haghayegh-2019.md)（`SRC-HAGHAYEGH-2019`，睡前温水浴缩短 SOL 方向）、[`references/notes/pache-2001.md`](references/notes/pache-2001.md)（`SRC-PACHE-2001`，血管痉挛综合征冷肢/血管舒张受损与 SOL 延长方向）。
 - 节律/睡眠/自主神经/HPA/睾酮参考笔记见：[`references/notes/borbely-2016.md`](references/notes/borbely-2016.md)（`SRC-BORBELY-2016`）、[`references/notes/phillips-2007.md`](references/notes/phillips-2007.md)（`SRC-PHILLIPS-2007`）、[`references/notes/dijk-1995.md`](references/notes/dijk-1995.md)（`SRC-DIJK-1995`）、[`references/notes/somers-1993.md`](references/notes/somers-1993.md)（`SRC-SOMERS-1993`）、[`../pineal/references/notes/zeitzer-2000.md`](../pineal/references/notes/zeitzer-2000.md)（`SRC-ZEITZER-2000`）、[`../adrenal/references/notes/clow-2004.md`](../adrenal/references/notes/clow-2004.md)（`SRC-CLOW-2004`）、[`../testes/references/notes/leproult-2011.md`](../testes/references/notes/leproult-2011.md)（`SRC-LEPROULT-2011`）。
 - 昼夜、自主神经与防梦游设计见：[`docs/superpowers/specs/2026-11-25-circadian-sleep-autonomic-design.md`](../../../docs/superpowers/specs/2026-11-25-circadian-sleep-autonomic-design.md)。
 - 个体差异（指脑部脚本内部的年龄/性别/BMI/胃排空/膀胱容量参数；顶层个体差异 `profile` 与稀疏 `parameters` 覆盖由 `lib/parameters.js` 注入，其中 `profile.timezoneOffsetMin` 控制生物钟时区偏移）；
@@ -1043,12 +1066,13 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 ## 7. 当前限制
 
 - **体感提醒与无数字交互已接通，但仍属离线与 Gateway 测试口径**：`interoception` 只发布体感与内部恢复状态（不调用 `io.notify`）；`brainNotify` 覆盖 4 项核心 + 17 项扩展体感 + 漏尿边沿 + 高潮事件边沿 + 可扩展 `sensations` 并调用 `io.notify`，`notifications.js` 按 `mode` 投递到已绑定会话，`tools.js` (`body_state`) 转为纯定性零数值感受描述（含 `discomfort`、`wakeEvent`、`reward` 与排乳等待前兆）。M19 真实 DSH 会话早于本次更新；新的通知策略、`sleep` 闭环、休眠绑定、纯感觉交互、`logs/` 状态与通知滚动历史文件以及 `agent/inbox/inserted` 阅读回执链目前仅覆盖于离线单元与真实 Gateway / 模拟宿主集成测试，尚无新的真实 DSH 会话或独立人体验证；多会话并发绑定仍未实现。
-- **不是生理测量**：23 个 `interoception` 输出、3 个 `reward` 输出与 6 个 `sleep` 字段都是主观评分或工程代理，不能当作物理长度、神经放电、激素浓度、胃容积、膀胱压力、血气、血糖、PSG/EEG 分期或残余尿诊断。过充盈胀感（M49）与排空容量因子都是 `design` 工程代理：GLP-1/CCK 浓度不建模，胃容量硬上限截断与溢出拒绝不建模（胃体积可以超过任何参考量，只按容量因子减速排空）。
+- **不是生理测量**：23 个 `interoception` 输出、3 个 `reward` 输出与 7 个 `sleep` 字段都是主观评分或工程代理，不能当作物理长度、神经放电、激素浓度、胃容积、膀胱压力、血气、血糖、PSG/EEG 分期或残余尿诊断。过充盈胀感（M49）与排空容量因子都是 `design` 工程代理：GLP-1/CCK 浓度不建模，胃容量硬上限截断与溢出拒绝不建模（胃体积可以超过任何参考量，只按容量因子减速排空）。
 - **通知不自动产生进食/饮水/排泄/入睡动作**：提醒只发纯定性体感文本；`drink` / `eat` / `urinate` / `defecate` / `sleep` / `wake_up` / `stop_exercise` 仍由会话通过 `body_act` 显式触发。
 - **尿意没有生理阈值**：`urinaryUrgency` 只按膀胱体积归一化，并在 410 mL 处饱和；65/85 mm 只是提醒 policy，不是排尿阈值；600 mL 非自主排空是工程兜底，发生时会发出一次漏尿 `wake` 感知文本。
 - **不适、血钙提醒与食管呛咳边界**：`discomfort` 只取各分量超出 70 mm 的最大值；`esophagus.chokingMm` 只留在 `discomfort` 第七路，不单独输出字段也不发通知；`hypocalcemiaMm` 与 `hypercalcemiaMm` 现已同步接入 `interoception`、`brainNotify`（作为第 16/17 项标准扩展体感，`>= 65 / 85 mm`，达标时 `mode: 'wake'`）、`wake-evaluation`（睡眠期超重要阈值触发 `wakeEvent: 'important'`）与 `body_state`（`>= 85 mm` 均标为 `urgent`）。
 - **没有餐时表与餐前预期**：不能按钟点预测下一餐；饥饿素现由胃脚本按空腹时长做工程上升，是 `design`。
 - **没有渗透压、EEG 实测或个体化**：两个下丘脑脚本不读血浆/尿渗透压或 RAAS；`sleep` 仅以 `light/deep/rem` 90 分钟工程周期与 20 min 睡眠惯性代理分期，不建真实脑电 PSG/EEG 波形；年龄、性别、BMI 与膀胱容量差异不自动进入脑内参数。
+- **睡眠与热调制边界：** `sleep` 仍仅由显式 `sleep` 动作触发入睡，不建自动入睡、真实入睡潜伏期（SOL）计时器或自动缩短睡眠动作延迟；`sleepStage`、自然醒与 `sleepPressureMm` 不被热调制改变；`sleepOnsetDriveMm` 是工程入睡倾向代理，两个热增益默认 `unset/null` 关闭，DPG 代理（hands/feet 均温 − chest）与 `vasodilationConductanceKcalMinPerC` 不是实测 DPG、皮肤血流或 SSR，不供绝对阈值或个体斜率。
 
 ## 8. 体感提醒（`brainNotify`）
 

@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { loadInteroceptionParams } from '../organs/human-organs/brain/interoception-params.ts';
+import { computeSecondaryChannels } from '../organs/human-organs/brain/interoception-senses.ts';
+import { setWorkerParameterConfig } from '../lib/parameters.js';
 import { checkpoint } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,7 +63,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     manifestPath: maleManifestPath,
     parts: {
       testes: { testosteroneRelative: 1 },
-      sleep: { sleeping: false, sleepPressureMm: 10, sleepInertiaMm: 0 },
+      sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
       pineal: { melatoninRelative: 0.4 },
     },
   });
@@ -68,7 +71,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     manifestPath: maleManifestPath,
     parts: {
       testes: { testosteroneRelative: 1 },
-      sleep: { sleeping: false, sleepPressureMm: 90, sleepInertiaMm: 0 },
+      sleep: { sleeping: false, sleepPressureMm: 90, sleepOnsetDriveMm: 90, sleepInertiaMm: 0 },
       pineal: { melatoninRelative: 1.6 },
     },
   });
@@ -91,7 +94,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     manifestPath: femaleManifestPath,
     parts: {
       ovaries: { cycleDay: 16.5, estradiolPmolL: 820, progesteroneNmolL: 1.5 },
-      sleep: { sleeping: false, sleepPressureMm: 10, sleepInertiaMm: 0 },
+      sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
       pineal: { melatoninRelative: 0.4 },
     },
   });
@@ -99,7 +102,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     manifestPath: femaleManifestPath,
     parts: {
       ovaries: { cycleDay: 16.5, estradiolPmolL: 820, progesteroneNmolL: 1.5 },
-      sleep: { sleeping: false, sleepPressureMm: 90, sleepInertiaMm: 0 },
+      sleep: { sleeping: false, sleepPressureMm: 90, sleepOnsetDriveMm: 90, sleepInertiaMm: 0 },
       pineal: { melatoninRelative: 1.6 },
     },
   });
@@ -121,10 +124,67 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     seedExtras: { nsfw: false, nsfwSexual: false, nsfwLactation: false },
     parts: {
       testes: { testosteroneRelative: 1 },
-      sleep: { sleeping: false, sleepPressureMm: 90, sleepInertiaMm: 0 },
+      sleep: { sleeping: false, sleepPressureMm: 90, sleepOnsetDriveMm: 90, sleepInertiaMm: 0 },
       pineal: { melatoninRelative: 1.6 },
     },
   });
   await gatedOff.tick();
   assert.equal(gatedOff.getState().parts.interoception.libidoMm, 0);
+});
+
+test('Gateway: interoception sleepiness follows sleep.sleepOnsetDriveMm when it differs from sleepPressureMm', async (t) => {
+  const { gateway: rested } = await startBody(t, {
+    manifestPath: maleManifestPath,
+    parts: {
+      testes: { testosteroneRelative: 1 },
+      sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
+      pineal: { melatoninRelative: 0.4 },
+    },
+  });
+  const { gateway: thermalDrive } = await startBody(t, {
+    manifestPath: maleManifestPath,
+    parts: {
+      testes: { testosteroneRelative: 1 },
+      sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 100, sleepInertiaMm: 0 },
+      pineal: { melatoninRelative: 0.4 },
+    },
+  });
+  await rested.tick();
+  await thermalDrive.tick();
+  const r = rested.getState().parts.interoception;
+  const d = thermalDrive.getState().parts.interoception;
+  assert.ok(d.sleepinessMm > 70, `thermal onset drive raises sleepiness (${d.sleepinessMm})`);
+  assert.ok(d.sleepinessMm > r.sleepinessMm + 50, 'onset drive drives sleepiness above pressure-only baseline');
+  assert.ok(d.libidoMm < r.libidoMm - 6, `thermal onset drive gently lowers libido (${d.libidoMm} vs ${r.libidoMm})`);
+});
+
+test('interoception sleepiness falls back to sleepPressureMm when sleepOnsetDriveMm is absent', (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  setWorkerParameterConfig({ nsfw: false });
+  const params = loadInteroceptionParams();
+  const sleepinessFor = (sleep) => {
+    const io = {
+      dt: 60,
+      simulatedSeconds: 600,
+      read: (partId) => {
+        if (partId === 'sleep') return sleep;
+        if (partId === 'pineal') return { melatoninRelative: 1 };
+        return undefined;
+      },
+      write: () => {},
+    };
+    return computeSecondaryChannels(io, undefined, params, {
+      dtMin: 1,
+      nsfwSexualEnabled: false,
+      discomfort: 0,
+      sexualArousalMm: 0,
+      afterglowMm: 0,
+    }).sleepinessMm;
+  };
+  const fallback = sleepinessFor({ sleeping: false, sleepPressureMm: 50 });
+  assert.ok(Math.abs(fallback - 60) < 1e-12, `missing field falls back to sleepPressureMm (${fallback})`);
+  const explicitZero = sleepinessFor({ sleeping: false, sleepPressureMm: 50, sleepOnsetDriveMm: 0 });
+  assert.ok(Math.abs(explicitZero - 20) < 1e-12, `explicit 0 drive is honored, not treated as missing (${explicitZero})`);
+  const explicitHigh = sleepinessFor({ sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 90 });
+  assert.ok(Math.abs(explicitHigh - 92) < 1e-12, `finite drive overrides pressure (${explicitHigh})`);
 });

@@ -1,0 +1,28 @@
+{
+  "id": "s05-thermal-onset-warm",
+  "source": null,
+  "note": "S05 皮温/血管舒张调制入睡驱动的方向性场景（design；两个热增益默认 unset/null，此场景用 test-only 参数覆盖开启以演示方向，不是人体斜率，也不得标 validated）：22:00 起先在温暖室内（34 °C）让手/足远端皮温与热失代理升高，远端-近端皮温梯度代理（hands/feet 均温 − chest）与 vasodilationConductanceKcalMinPerC 转正后 sleep.sleepOnsetDriveMm 高于同刻 sleep.sleepPressureMm（更易入睡倾向）；45 min 后转凉（15 °C），远端皮温梯度转负，onset drive 落到 pressure 之下并被下限钳到 0；过程 S sleepPressureMm 本身保持原有线性累积。注意这把项目标对手足进行了温和被动加温，只作远端散热/血管舒张方向演示。",
+  "startTime": "2026-12-20T22:00:00+00:00",
+  "timezone": "+00:00",
+  "profile": { "timezoneOffsetMin": 0 },
+  "parameters": {
+    "sleep.thermalOnsetDpgGainMmPerC": 2,
+    "sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC": 100
+  },
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "type": "set_environment", "airTemperatureC": 34, "relativeHumidityPct": 35 },
+      { "atMin": 45, "type": "set_environment", "airTemperatureC": 15, "relativeHumidityPct": 40 }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 5, 10, 20, 30, 45, 55, 60, 75],
+    "signals": [
+      "thermoregulation.regionalThermal",
+      "thermoregulation.heatBalance",
+      "sleep.sleepPressureMm",
+      "sleep.sleepOnsetDriveMm",
+      "interoception.sleepinessMm"
+    ]
+  }
+}

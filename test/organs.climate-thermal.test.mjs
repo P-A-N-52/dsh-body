@@ -73,6 +73,7 @@ const climateState = (airTemperatureC, relativeHumidityPct) => ({
     fanLevel: null,
     timerMin: null,
   },
+  lightLux: null,
 });
 const shirt = { wornLayerIds: ['tshirt'] };
 const thermo = (coreTemperatureC, setpointC = 37) => ({ coreTemperatureC, setpointC });

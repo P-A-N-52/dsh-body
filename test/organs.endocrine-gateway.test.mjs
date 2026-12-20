@@ -294,3 +294,50 @@ test('resting baseline keeps HPT steady, drives HPA morning/evening circadian rh
   assert.ok(stressedParts.hypothalamusEndocrine.trhRelative > 1, 'cold raises TRH');
   assert.ok(stressedParts.hypothalamusEndocrine.crhRelative > 1, 'hypoglycemia raises CRH');
 });
+
+test('set_light explicit lux moves pineal phase through the real Gateway, persists across restart, and clears to null', async (t) => {
+  const startSimSeconds = 23 * 3600 - 60;
+  const body = await startBody(t, {
+    simulatedSeconds: startSimSeconds,
+    wallTimeMs: startSimSeconds * 1000,
+    profile: { timezoneOffsetMin: 0 },
+  });
+  let gateway = await body.start();
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.climate.lightLux, null);
+  assert.equal(gateway.getState().parts.pineal.circadianPhaseShiftMin, 0, 'default no-light input leaves phase unchanged');
+
+  const queued = gateway.submitAction({ id: 'light-1000', type: 'set_environment', op: 'set_light', lux: 1000 });
+  assert.equal(queued.statusCode, 202);
+  await gateway.tick();
+  let state = gateway.getState();
+  assert.equal(state.parts.climate.lightLux, 1000);
+  assert.equal(state.parts.pineal.circadianPhaseShiftMin, 0, 'set_light round still reads round-start null snapshot');
+
+  await gateway.tick();
+  state = gateway.getState();
+  // Test harness freezes now() at the initial wall time, so targetWallTimeMs is fixed at 23:00 local.
+  const hour = 23;
+  const expectedDelta = 67 * (1000 / 1100) * Math.sin((2 * Math.PI * (hour - 5)) / 24) * (1 / 60);
+  assert.ok(expectedDelta < 0, 'evening light produces a delay');
+  assert.ok(
+    Math.abs(state.parts.pineal.circadianPhaseShiftMin - expectedDelta) < 1e-9,
+    `phase shift ${state.parts.pineal.circadianPhaseShiftMin} != ${expectedDelta}`,
+  );
+  const committedShift = state.parts.pineal.circadianPhaseShiftMin;
+
+  await gateway.stop();
+  gateway = await body.start();
+  const restored = gateway.getState();
+  assert.equal(restored.parts.pineal.circadianPhaseShiftMin, committedShift, 'restart keeps committed phase shift');
+  assert.equal(restored.parts.climate.lightLux, 1000, 'restart keeps explicit lightLux');
+
+  const cleared = gateway.submitAction({ id: 'light-clear', type: 'set_environment', op: 'set_light', lux: null });
+  assert.equal(cleared.statusCode, 202);
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.climate.lightLux, null);
+  await gateway.tick();
+  const afterClear = gateway.getState().parts.pineal.circadianPhaseShiftMin;
+  await gateway.tick();
+  assert.equal(gateway.getState().parts.pineal.circadianPhaseShiftMin, afterClear, 'null light keeps shift without further growth');
+});

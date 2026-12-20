@@ -215,18 +215,21 @@ export function computeSecondaryChannels(
   if (!isPlainRecord(sleep)) {
     sleepinessMm = melatoninMm;
   } else {
-    const sleepPressureMm = clamp(finiteOr(sleep.sleepPressureMm, 0), 0, 100);
+    const rawOnsetDriveMm = sleep.sleepOnsetDriveMm;
+    const sleepOnsetDriveMm = isFiniteNumber(rawOnsetDriveMm)
+      ? clamp(rawOnsetDriveMm, 0, 100)
+      : clamp(finiteOr(sleep.sleepPressureMm, 0), 0, 100);
     const rawInertiaMm = sleep.sleeping === true ? 0 : clamp(finiteOr(sleep.sleepInertiaMm, 0), 0, 100);
     const effectiveInertiaMm = rawInertiaMm
       * clamp(1 - sympatheticMm / 100, 0, 1)
       * (exercising ? 0.4 : 1);
     const baseSleepiness = isPlainRecord(pineal)
       ? clamp(
-        params.sleepinessMelatoninWeight * melatoninMm + params.sleepinessPressureWeight * sleepPressureMm,
+        params.sleepinessMelatoninWeight * melatoninMm + params.sleepinessPressureWeight * sleepOnsetDriveMm,
         0,
         100,
       )
-      : sleepPressureMm;
+      : sleepOnsetDriveMm;
     const calmSleepinessNudgeMm = sleep.sleeping === true ? 0 : 0.12 * hedonicCalmMm;
     sleepinessMm = clamp(
       baseSleepiness - arousalAntagonismMm + params.sleepinessInertiaWeight * effectiveInertiaMm + calmSleepinessNudgeMm,

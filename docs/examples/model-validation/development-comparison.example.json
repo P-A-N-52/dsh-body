@@ -52,9 +52,9 @@
     }
   ],
   "baseline": {
-    "replayKey": "4f8f6ff42a9641ef4a8521c8e944879a2cd34365344f15e3287372cc271fc1e0",
+    "replayKey": "b7b7718882888d239ae87854c3b7b355ad8549d2658beb41db35a9ec8febc46c",
     "controls": {
-      "initialStateSha256": "3e69bc2c1db34645d1139e4dbdaff1d48d18e685c1a6062d0e155873712062af",
+      "initialStateSha256": "37d82ac6238fd8bf356b5458e6b16ea6cecf39b2a952d883f0ad1a2f54109728",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -63,11 +63,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "f70bfbb17af7afc35df158571804a92bf8b4d3322a102848e484966aee5c9fa7",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "06608992f1c04bfa6e36ab246853501fdc244f1a33359e75cbaaddaf9967196b"
+      "controlSha256": "3486143c1ec301aac23b84695e05f53285f6e4f3d6da14c482c955b32c4a8ad7"
     },
     "versions": {
       "parameters": {
-        "setSha256": "dca297ebb538eba596340cab2bbaabec093919e257af3dba705ffe5fb6686992",
+        "setSha256": "fa55648bc1d5b3dacc86bd793876f3a147c169462fca38be4d2ebc7a480767b8",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -143,7 +143,7 @@
           },
           {
             "path": "organs/human-organs/brain/sleep.parameters.json",
-            "sha256": "a920732ca4e6e1535c5e8b4e0059d3cb3012417235369ac9a79bc00d3188e76a"
+            "sha256": "255827283b4c4848d372c4b166431fc96128aed65672ca20c3d9454ba15b793b"
           },
           {
             "path": "organs/human-organs/brain/thermoregulation.parameters.json",
@@ -203,7 +203,7 @@
           },
           {
             "path": "organs/human-organs/pineal/melatonin.parameters.json",
-            "sha256": "d6b220cef5bc1cb883252294113be07f1d92db5219c09eedf2d0aa86a1090e7f"
+            "sha256": "ffdb40605aa73601e41ae01934a37f4eb8fac4d85262db53b3ac777732b40b3f"
           },
           {
             "path": "organs/human-organs/salivary-glands/saliva.parameters.json",
@@ -247,19 +247,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "f1278891007ca25f4c08a02f31d590b54d050700b03b56c75f3969a068efa555",
+        "sourceIndexSha256": "96bcb82eee614bf6a01ecf27cefd5d8204d78ef662525ad4efb13f98cc016a60",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "c244b1c47b8d0410e55efdb19c96c29f00cc0cf824dd43294762654e08aeb9d4"
+        "sha256": "76f1a7a4dbb6de301142e742932a0c0f7bd9e6476453f4d03b860bbf4526e05e"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "f70bfbb17af7afc35df158571804a92bf8b4d3322a102848e484966aee5c9fa7",
-        "runtimeSha256": "84ab22a13fe923842627161ed82fce8f30f8c8bd1faa89b1ab8f72135949f5c8"
+        "runtimeSha256": "fbd6ba4bbe03ab8780bb861250b3b5707c00dad25ba31ef69c94adc523918062"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -368,9 +368,9 @@
     ]
   },
   "candidate": {
-    "replayKey": "66d9436732db059b3a9abbd2508ed038bc4663dd5998b5631fb4e2a7fe77ac35",
+    "replayKey": "f5e6cc9493a81f07aebe9ed08714e06a2f6644abbbb8a04e3bf7b3a1f3aca04a",
     "controls": {
-      "initialStateSha256": "3e69bc2c1db34645d1139e4dbdaff1d48d18e685c1a6062d0e155873712062af",
+      "initialStateSha256": "37d82ac6238fd8bf356b5458e6b16ea6cecf39b2a952d883f0ad1a2f54109728",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -379,11 +379,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "f70bfbb17af7afc35df158571804a92bf8b4d3322a102848e484966aee5c9fa7",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "06608992f1c04bfa6e36ab246853501fdc244f1a33359e75cbaaddaf9967196b"
+      "controlSha256": "3486143c1ec301aac23b84695e05f53285f6e4f3d6da14c482c955b32c4a8ad7"
     },
     "versions": {
       "parameters": {
-        "setSha256": "dca297ebb538eba596340cab2bbaabec093919e257af3dba705ffe5fb6686992",
+        "setSha256": "fa55648bc1d5b3dacc86bd793876f3a147c169462fca38be4d2ebc7a480767b8",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -459,7 +459,7 @@
           },
           {
             "path": "organs/human-organs/brain/sleep.parameters.json",
-            "sha256": "a920732ca4e6e1535c5e8b4e0059d3cb3012417235369ac9a79bc00d3188e76a"
+            "sha256": "255827283b4c4848d372c4b166431fc96128aed65672ca20c3d9454ba15b793b"
           },
           {
             "path": "organs/human-organs/brain/thermoregulation.parameters.json",
@@ -519,7 +519,7 @@
           },
           {
             "path": "organs/human-organs/pineal/melatonin.parameters.json",
-            "sha256": "d6b220cef5bc1cb883252294113be07f1d92db5219c09eedf2d0aa86a1090e7f"
+            "sha256": "ffdb40605aa73601e41ae01934a37f4eb8fac4d85262db53b3ac777732b40b3f"
           },
           {
             "path": "organs/human-organs/salivary-glands/saliva.parameters.json",
@@ -566,19 +566,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "f1278891007ca25f4c08a02f31d590b54d050700b03b56c75f3969a068efa555",
+        "sourceIndexSha256": "96bcb82eee614bf6a01ecf27cefd5d8204d78ef662525ad4efb13f98cc016a60",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "c244b1c47b8d0410e55efdb19c96c29f00cc0cf824dd43294762654e08aeb9d4"
+        "sha256": "76f1a7a4dbb6de301142e742932a0c0f7bd9e6476453f4d03b860bbf4526e05e"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "f70bfbb17af7afc35df158571804a92bf8b4d3322a102848e484966aee5c9fa7",
-        "runtimeSha256": "84ab22a13fe923842627161ed82fce8f30f8c8bd1faa89b1ab8f72135949f5c8"
+        "runtimeSha256": "fbd6ba4bbe03ab8780bb861250b3b5707c00dad25ba31ef69c94adc523918062"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

@@ -183,6 +183,7 @@ export const reads = {
     { source: 'pineal.melatoninRelative', unit: '1', optionalPart: true, fallback: 0 },
     { source: 'sleep.sleeping', unit: '1', optionalPart: true, fallback: false },
     { source: 'sleep.sleepPressureMm', unit: 'mm', optionalPart: true, fallback: 0 },
+    { source: 'sleep.sleepOnsetDriveMm', unit: 'mm', optionalPart: true, optionalField: true, fallback: 0 },
     { source: 'sleep.sleepInertiaMm', unit: 'mm', optionalPart: true, fallback: 0 },
     { source: 'salivaryGlands.mouthMoistureMm', unit: 'mm', optionalPart: true, fallback: null },
     { source: 'testes.testosteroneRelative', unit: '1', optionalPart: true, fallback: null },

@@ -40,7 +40,7 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.deepEqual(interoception.actionTypes, []);
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
   assert.equal(interoception.reads.scan, true);
-  assert.equal(interoception.reads.fields.length, 42);
+  assert.equal(interoception.reads.fields.length, 43);
   assert.equal(interoception.reads.published.length, 2);
 });
 
