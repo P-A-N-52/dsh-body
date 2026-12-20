@@ -1,9 +1,12 @@
 // 子进程帮手：在独立进程里挂载一具真实 Gateway（hold/probe），或仅经
-// acquireStateOwner 持有/探测存档写锁（owner-hold/owner-try），用于跨进程单写者验收。
+// acquireStateOwner 持有/探测存档写锁（owner-hold/owner-try/owner-race），用于跨进程单写者验收。
 // 用法:
 //   node test-support/state-owner-child.mjs <hold|probe> <manifestPath> <statePath> [actionId:type]
 //   node test-support/state-owner-child.mjs <owner-hold|owner-try> <statePath>
-// 协议: stdout 每行一条 JSON。hold 就绪后持续持有存档直到进程被杀或 stdin 结束；probe 结算后立即 stop 退出。
+//   node test-support/state-owner-child.mjs owner-race <statePath>
+// 协议: stdout 每行一条 JSON。hold 就绪后持续持有存档直到进程被杀或 stdin 结束；probe 结算后立即 stop 退出；
+// owner-race 先报 waiting，收到 stdin 数据后同时发起获取：成功者报 ready 并持有到 stdin 结束，
+// 失败者报 fail 后以退出码 2 退出。
 import { acquireStateOwner } from '../gateway/state-owner.js';
 
 console.log = () => {};
@@ -46,6 +49,35 @@ if (mode === 'owner-hold' || mode === 'owner-try') {
     report('fail', { error: serializeError(error) });
     process.exitCode = 2;
   }
+} else if (mode === 'owner-race') {
+  const [statePath] = args;
+  let started = false;
+  let facade = null;
+  report('waiting');
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', () => {
+    if (started) return;
+    started = true;
+    try {
+      facade = acquireStateOwner(statePath);
+      report('ready', { canonicalPath: facade.canonicalPath, lockPath: facade.lockPath });
+    } catch (error) {
+      report('fail', { error: serializeError(error) });
+      process.exitCode = 2;
+      process.stdin.destroy();
+    }
+  });
+  process.stdin.on('end', () => {
+    if (!facade) {
+      if (!started) {
+        report('fail', { code: null, message: 'stdin ended before the start signal' });
+        process.exitCode = 3;
+      }
+      return;
+    }
+    facade.release();
+    process.stdout.write(`${JSON.stringify({ status: 'released' })}\n`, () => process.exit(0));
+  });
 } else {
   const [manifestPath, statePath, actSpec] = args;
   const { startGateway } = await import('../gateway.js');

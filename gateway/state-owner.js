@@ -6,6 +6,10 @@ export const STATE_IN_USE_CODE = 'DSH_STATE_IN_USE';
 export const STATE_HARDLINKED_CODE = 'DSH_STATE_HARDLINKED';
 export const STATE_UNRESOLVABLE_CODE = 'DSH_STATE_UNRESOLVABLE_PATH';
 const SQLITE_BUSY = 5;
+// 连接级短忙等（毫秒）：并发首启的共享→排他锁升级竞态交给 SQLite 重试串行化，
+// 胜者先持锁，败者等待超时后仍以 SQLITE_BUSY 映射为 DSH_STATE_IN_USE。
+// 50 ms 是本机多进程压测支持的工程取值，不是经证明的最优值。
+const SQLITE_BUSY_TIMEOUT_MS = 50;
 
 function createUnresolvableStateError(statePath, cause) {
   const error = new Error(
@@ -226,6 +230,7 @@ export function acquireStateOwner(statePath, { reservation = null } = {}) {
 
   const database = new DatabaseSync(lockPath);
   try {
+    database.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
     database.exec('BEGIN EXCLUSIVE');
     database.exec('CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK (id = 1))');
   } catch (error) {
