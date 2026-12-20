@@ -5,11 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/harness.mjs';
-import { createBodyTools } from '../tools.js';
+import { checkpoint, nsfwPackPartIds, nsfwPackPresent, startRealBody } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const rootManifestPath = join(root, 'body-modules.json');
 const initialBodyWaterMl = 30000;
 const packMounted = nsfwPackPresent();
 const partIds = [
@@ -74,6 +72,7 @@ function fakeExec({ sessionId = 'water-session', callId = 'call-1' } = {}) {
 }
 
 function silence(t) {
+  // 仅 inline 清单的 legacy motility 用例使用：它的启动不走 startRealBody。
   for (const method of ['log', 'error', 'warn']) {
     try {
       t.mock.method(console, method, () => {});
@@ -83,28 +82,15 @@ function silence(t) {
   }
 }
 
-async function startBody(t, { parts = {} } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-water-'));
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify(checkpoint({
-    wallTimeMs: 0,
-    simulatedSeconds: 0,
-    parts,
-    profile: { timezoneOffsetMin: 0 },
-  })));
-  const gateway = startGateway({
-    manifestPath: rootManifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+function startBody(t, { parts = {} } = {}) {
+  return startRealBody(t, {
+    seed: checkpoint({
+      wallTimeMs: 0,
+      simulatedSeconds: 0,
+      parts,
+      profile: { timezoneOffsetMin: 0 },
+    }),
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, statePath, dir, tools: createBodyTools(gateway) };
 }
 
 function waterTotal(parts, initialMl = initialBodyWaterMl, cumulativeSweatMl = 0) {
@@ -183,7 +169,6 @@ test('the legacy motility entry still starts alone without water targets', async
 });
 
 test('an old root checkpoint keeps old stomach values and only fills new parts', async (t) => {
-  silence(t);
   const legacyStomach = {
     volumeMl: 240,
     energyKcal: 50,
@@ -356,7 +341,6 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
 });
 
 test('240 mL drink over 120 rounds conserves water and moves every signal', async (t) => {
-  silence(t);
   const control = await startBody(t);
   const drink = await startBody(t);
   assert.equal(
@@ -432,7 +416,6 @@ test('240 mL drink over 120 rounds conserves water and moves every signal', asyn
 });
 
 test('a 3-round drink keeps its pending queue water in the ledger every round', async (t) => {
-  silence(t);
   const { gateway } = await startBody(t);
   const intakeMl = 240;
   assert.equal(
@@ -469,7 +452,6 @@ test('a 3-round drink keeps its pending queue water in the ledger every round', 
 });
 
 test('a legacy queue without water metadata releases no water', async (t) => {
-  silence(t);
   const legacyStomach = {
     volumeMl: 100,
     energyKcal: 0,
@@ -501,7 +483,6 @@ test('a legacy queue without water metadata releases no water', async (t) => {
 });
 
 test('a mixed meal keeps non-water stomach content separate from the water ledger', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t);
   await tools.body_act.execute({ type: 'drink', volumeMl: 240 }, fakeExec({ sessionId: 'mixed', callId: 'drink' }));
   await tools.body_act.execute(
@@ -535,7 +516,6 @@ test('a mixed meal keeps non-water stomach content separate from the water ledge
 });
 
 test('urinate voids the round-start bladder once and same-round urine stays', async (t) => {
-  silence(t);
   const { gateway, statePath, tools } = await startBody(t, {
     parts: {
       bladder: { volumeMl: 250, voidedMl: 0 },
@@ -596,7 +576,6 @@ test('urinate voids the round-start bladder once and same-round urine stays', as
 });
 
 test('two different urinate actions in one round void only once', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t, {
     parts: {
       bladder: { volumeMl: 250, voidedMl: 0 },
@@ -625,7 +604,6 @@ test('two different urinate actions in one round void only once', async (t) => {
 });
 
 test('a non-zero urinate keeps the drink ledger and leaves the same-round urine', async (t) => {
-  silence(t);
   const { gateway, statePath, tools } = await startBody(t);
   const intakeMl = 240;
   const voidRound = 20;
@@ -750,7 +728,6 @@ test('a non-zero urinate keeps the drink ledger and leaves the same-round urine'
 });
 
 test('an overflow bladder voids involuntarily and keeps the water ledger', async (t) => {
-  silence(t);
   const overflowMl = 650;
   const { gateway, tools } = await startBody(t, {
     parts: {
@@ -812,7 +789,6 @@ test('an overflow bladder voids involuntarily and keeps the water ledger', async
 });
 
 test('a 600 mL round-start bladder does not void until the next overflow round', async (t) => {
-  silence(t);
   const { gateway } = await startBody(t, {
     parts: {
       bladder: {
@@ -855,7 +831,6 @@ test('a 600 mL round-start bladder does not void until the next overflow round',
 });
 
 test('urinate takes priority over overflow voiding and its retry does not void again', async (t) => {
-  silence(t);
   const overflowMl = 650;
   const { gateway, statePath, tools } = await startBody(t, {
     parts: {
@@ -910,7 +885,6 @@ test('urinate takes priority over overflow voiding and its retry does not void a
 });
 
 test('an old bladder checkpoint without subtotals loads with design zeros and can still void', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t, {
     parts: {
       bladder: { volumeMl: 250, voidedMl: 7 },

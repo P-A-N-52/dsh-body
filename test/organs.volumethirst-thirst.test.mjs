@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
 import { assertJsonValue } from '../json-safe.js';
 import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 import {
@@ -34,12 +32,10 @@ import {
   SIGNAL_PRIORITY,
   THIRST_VOLUME_CLAUSES,
 } from '../organs/human-organs/brain/notify-text.ts';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 import { validateScenarioStrict } from '../tools/model-validation/schema.mjs';
-import { createBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const manifestPath = join(root, 'body-modules.json');
 const parametersUrl = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
 const parameterFile = JSON.parse(readFileSync(parametersUrl, 'utf8'));
 const interoParametersReference = 'organs/human-organs/brain/interoception.parameters.json';
@@ -204,22 +200,6 @@ function notifyRound({
   return { written, notifications };
 }
 
-function makeTaskTempDir() {
-  const parent = join(tmpdir(), 'dsh-body');
-  mkdirSync(parent, { recursive: true });
-  return mkdtempSync(join(parent, 'volumethirst.'));
-}
-
-function silence(t) {
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // A previous gateway in the same test already mocked this method.
-    }
-  }
-}
-
 function bodyFluidState(waterMl, sodiumPoolMmol, potassiumPoolMmol) {
   const ecfOsmoles = 1.9 * sodiumPoolMmol + 190;
   const icfOsmoles = 1.9 * potassiumPoolMmol;
@@ -240,34 +220,17 @@ function bodyFluidState(waterMl, sodiumPoolMmol, potassiumPoolMmol) {
   };
 }
 
-async function startBody(t, { parts = {}, withSession = true } = {}) {
-  silence(t);
-  const dir = makeTaskTempDir();
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(
-    statePath,
-    JSON.stringify(checkpoint({
+function startBody(t, { parts = {}, withSession = true } = {}) {
+  return startRealBody(t, {
+    seed: checkpoint({
       wallTimeMs: 0,
       simulatedSeconds: 0,
       parts: {
         ...(withSession ? { brainNotify: { lastSessionId: SESSION_ID } } : {}),
         ...parts,
       },
-    })),
-  );
-  const gateway = startGateway({
-    manifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+    }),
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, tools: createBodyTools(gateway), dir };
 }
 
 function fakeExec(sessionId = SESSION_ID) {

@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
 import { readManifest } from '../gateway/config.js';
 import { getFullIntakeExposureSpecs } from '../lib/food-catalog.js';
-import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+import { checkpoint, nsfwPackPresent, startRealBody } from '../test-support/harness.mjs';
 import { buildActionPayload, buildBodyFeelingsSummary, createBodyTools, registerBodyTools } from '../tools.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,8 +25,8 @@ function assertNoDigits(value, label = 'result') {
   assert.equal(/[\d０-９]/u.test(json), false, `${label} must not contain digits: ${json}`);
 }
 
-async function startBody(t, {
-  manifestPath = join(root, 'body-modules.json'),
+function startBody(t, {
+  manifestSource,
   parts = {},
   profile,
   parameters,
@@ -42,37 +40,24 @@ async function startBody(t, {
   nsfwLactation,
   boundSessionId,
 } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-tools-'));
-  const statePath = join(dir, 'body-state.json');
-  const seed = {
-    ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts, profile }),
-    ...(parameters !== undefined ? { parameters } : {}),
-    ...(active !== undefined ? { active } : {}),
-    ...(nsfw !== undefined ? { nsfw } : {}),
-    ...(nsfwSexual !== undefined ? { nsfwSexual } : {}),
-    ...(nsfwLactation !== undefined ? { nsfwLactation } : {}),
-    ...(boundSessionId !== undefined ? { boundSessionId } : {}),
-  };
-  writeFileSync(statePath, JSON.stringify(seed));
-  t.mock.method(console, 'log', () => {});
-  t.mock.method(console, 'error', () => {});
-  const gateway = startGateway({
-    manifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+  return startRealBody(t, {
+    manifestSource,
     requireBinding,
-    defaultNsfw,
-    ...(defaultNsfwSexual !== undefined ? { defaultNsfwSexual } : {}),
-    ...(defaultNsfwLactation !== undefined ? { defaultNsfwLactation } : {}),
+    seed: {
+      ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts, profile }),
+      ...(parameters !== undefined ? { parameters } : {}),
+      ...(active !== undefined ? { active } : {}),
+      ...(nsfw !== undefined ? { nsfw } : {}),
+      ...(nsfwSexual !== undefined ? { nsfwSexual } : {}),
+      ...(nsfwLactation !== undefined ? { nsfwLactation } : {}),
+      ...(boundSessionId !== undefined ? { boundSessionId } : {}),
+    },
+    gatewayOptions: {
+      defaultNsfw,
+      ...(defaultNsfwSexual !== undefined ? { defaultNsfwSexual } : {}),
+      ...(defaultNsfwLactation !== undefined ? { defaultNsfwLactation } : {}),
+    },
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, statePath, tools: createBodyTools(gateway) };
 }
 
 function actionId(sessionId, callId) {
@@ -787,8 +772,8 @@ test('body_state returns strictly zero-digit qualitative feelings, honors focus/
     mammaryGlands: { fullnessMm: 86 },
   };
 
-  const femaleManifestPath = join(root, 'body-modules.female.json');
-  const { tools: safeTools } = await startBody(t, { manifestPath: femaleManifestPath, parts, defaultNsfw: false });
+  const femaleManifest = join(root, 'body-modules.female.json');
+  const { tools: safeTools } = await startBody(t, { manifestSource: femaleManifest, parts, defaultNsfw: false });
   const safeAll = await safeTools.body_state.execute({}, fakeExec({ callId: 'safe-all' }));
   assertNoDigits(safeAll, 'safeAll');
   assert.equal(safeAll.status, 'active');
@@ -823,7 +808,7 @@ test('body_state returns strictly zero-digit qualitative feelings, honors focus/
     });
   }
 
-  const { tools: nsfwTools } = await startBody(t, { manifestPath: femaleManifestPath, parts, defaultNsfw: true });
+  const { tools: nsfwTools } = await startBody(t, { manifestSource: femaleManifest, parts, defaultNsfw: true });
   const nsfwAll = await nsfwTools.body_state.execute({}, fakeExec({ callId: 'nsfw-all' }));
   assertNoDigits(nsfwAll, 'nsfwAll');
   assert.ok(nsfwAll.feelings.some((f) => f.area === 'sexual'));
@@ -1283,7 +1268,7 @@ test('body_act dynamically exposes extra capability actionTypes while keeping bu
 
 test('body_act gates express_milk and breastfeed by nsfw and validates payloads cleanly', async (t) => {
   const gated = await startBody(t, {
-    manifestPath: join(root, 'body-modules.female.json'),
+    manifestSource: join(root, 'body-modules.female.json'),
     defaultNsfw: false,
   });
   assert.equal(gated.tools.body_act.parameters.properties.type.enum.includes('express_milk'), false);
@@ -1297,7 +1282,7 @@ test('body_act gates express_milk and breastfeed by nsfw and validates payloads 
   assert.equal(blocked.statusCode, 400);
 
   const enabled = await startBody(t, {
-    manifestPath: join(root, 'body-modules.female.json'),
+    manifestSource: join(root, 'body-modules.female.json'),
     defaultNsfw: true,
     parts: {
       mammaryGlands: {
@@ -1355,7 +1340,7 @@ test('body_act gates express_milk and breastfeed by nsfw and validates payloads 
 
 test('body_state emits zero-digit qualitative feedback across newly exposed reproductive, secretory, cardiorespiratory and reward cues', async (t) => {
   const female = await startBody(t, {
-    manifestPath: join(root, 'body-modules.female.json'),
+    manifestSource: join(root, 'body-modules.female.json'),
     defaultNsfw: true,
     parts: {
       salivaryGlands: { salivaRateMlPerMin: 1.5, mealStimulusMin: 3, mouthMoistureMm: 90 },
@@ -1464,7 +1449,7 @@ test('body_state emits zero-digit qualitative feedback across newly exposed repr
   assert.ok(femaleState.feelings.some((f) => f.area === 'mammary' && f.feeling.includes('乳汁')));
 
   const male = await startBody(t, {
-    manifestPath: join(root, 'body-modules.male.json'),
+    manifestSource: join(root, 'body-modules.male.json'),
     defaultNsfw: true,
     parts: {
       epididymis: { storedSemenMl: 0, ejaculatedMl: 2.8 },
@@ -1481,7 +1466,7 @@ test('body_state emits zero-digit qualitative feedback across newly exposed repr
   assert.ok(maleSexState.feelings.some((f) => f.area === 'sexual' && f.feeling.includes('渴望')));
 
   const maskedMale = await startBody(t, {
-    manifestPath: join(root, 'body-modules.male.json'),
+    manifestSource: join(root, 'body-modules.male.json'),
     defaultNsfw: false,
     parts: {
       epididymis: { storedSemenMl: 0, ejaculatedMl: 2.8 },
@@ -1495,7 +1480,7 @@ test('body_state emits zero-digit qualitative feedback across newly exposed repr
 
 test('body_state surfaces discomfort focus, wakeEvent, reward wanting/satiety, and pending milk letdown without digits', async (t) => {
   const { tools } = await startBody(t, {
-    manifestPath: join(root, 'body-modules.female.json'),
+    manifestSource: join(root, 'body-modules.female.json'),
     defaultNsfw: true,
     parts: {
       sleep: {
@@ -1565,7 +1550,7 @@ test('body_state focus redaction and feelings follow the per-category switches',
   // lactation-only body: sexual focus redacts, mammary focus stays visible.
   // 女性清单装载 milk 模块，express_milk/breastfeed 才能进 capabilities（dsh-qto）。
   const lactationOnly = await startBody(t, {
-    manifestPath: join(root, 'body-modules.female.json'),
+    manifestSource: join(root, 'body-modules.female.json'),
     parts,
     nsfw: false,
     nsfwLactation: true,

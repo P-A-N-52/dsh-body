@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { startGateway } from '../gateway.js';
 import {
   FEMININE_EVERYDAY_WARDROBE,
   getGarmentTemplate,
@@ -12,12 +11,11 @@ import {
   resolveCurrentlyWornDisplayNames,
 } from '../lib/wardrobe.js';
 import { wornByZone } from '../lib/wardrobe-slots.js';
-import { createBodyTools, formatBodyFeelingsContext } from '../tools.js';
+import { formatBodyFeelingsContext } from '../tools.js';
 import { seedStarterWardrobeArchive } from '../tools/seed-starter-wardrobe.mjs';
-import { checkpoint, makeTempDir } from '../test-support/harness.mjs';
+import { checkpoint, makeTempDir, startRealBody } from '../test-support/harness.mjs';
 
 const now = Date.parse('2026-12-09T09:00:00+08:00');
-const fullManifest = fileURLToPath(new URL('../body-modules.json', import.meta.url));
 const maleManifest = fileURLToPath(new URL('../body-modules.male.json', import.meta.url));
 
 function fakeExec(overrides = {}) {
@@ -27,35 +25,7 @@ function fakeExec(overrides = {}) {
   };
 }
 
-async function startBody(t, { manifestPath = fullManifest, seed = null } = {}) {
-  const dir = makeTempDir();
-  const statePath = join(dir, 'body-state.json');
-  if (seed) {
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, JSON.stringify(seed));
-  }
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // Already mocked in this test.
-    }
-  }
-  const gateway = startGateway({
-    manifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => now,
-  });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  const tools = createBodyTools(gateway, { defaultNsfw: false });
-  return { dir, statePath, gateway, tools };
-}
+const startBody = (t, options = {}) => startRealBody(t, { now: () => now, ...options });
 
 function assertMatchesBodyStateSchema(tools, result) {
   const schema = tools.body_state.output.schema;
@@ -247,7 +217,7 @@ test('real mix-and-match outfits: blouse+skirt+cardigan -> remove cardigan -> sw
 });
 
 test('style tags do not restrict who can wear any item (male manifest can freely wear skirt and cardigan)', async (t) => {
-  const maleBody = await startBody(t, { manifestPath: maleManifest });
+  const maleBody = await startBody(t, { manifestSource: maleManifest });
   for (const act of [
     { id: 'seed-f', type: 'wardrobe', op: 'seed_starter', pack: 'feminine' },
     { id: 'wear-m-skirt', type: 'wardrobe', op: 'wear', instanceId: 'everyday-aline-skirt' },
