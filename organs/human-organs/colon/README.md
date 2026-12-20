@@ -83,10 +83,10 @@ discomfortMm = clamp(lactoseDiscomfortMm + stimulus × coldDiscomfortGain × col
 
 - 同轮多个 `defecate` 仅结算一次。排便轮不另增粪量，仍可能有残余冷刺激造成的便意。空肠腔或无粪便时排水为 0。没有自动排便反射。
 - 水账按 `轮初残渣水 + 当轮小肠转入 = 轮末残渣水 + 回收量 + 排出水` 核对。只从轮初存量回收、排出，同轮小肠转入下轮才可用。回收是内部转移，`reclaimedWaterMl` 提交后为 0；全身离体水账只计 `defecatedWaterTotalMl` 一次。
-- `interoception` 软读轮初便意，字段缺失时按粪量回落，供 `brainNotify` 使用。`body_state({focus:'bowel'})` 只给定性感受；只有刚排出粪便和水、便性达到阈值时才描述稀便。
+- `interoception` 软读轮初便意，字段缺失时按粪量回落，供 `brainNotify` 使用；自 M98 起另可选轮初软读 `discomfortMm`（部位缺失、字段缺失或非有限按 0；已加载但字段缺失或单位不符由 Gateway 读取契约拒绝），经 `interoception.pain.bowelDiscomfortGain`（默认 1，`design`）仅作疼痛代理 `painMm` 三源之一（取最大不求和），只供 `body_state` `pain` 焦点/all 摘要零数字文案，不写回本部位、不进入 `discomfort` 或通知。`body_state({focus:'bowel'})` 只给定性感受；只有刚排出粪便和水、便性达到阈值时才描述稀便。
 
 ## 3. 证据与限制
 
-基础回收率、粪量形成、便意、乳糖发酵及腹冷反应均为 `design` 工程代理。手部冷压（[Ford 1996](references/notes/ford-1996.md)）和 IBS 患者饮冷水（[Zuo 2006](references/notes/zuo-2006.md)）仅提供间接背景，未据此标定腹壁受冷的效应。无临床腹泻诊断、Bristol 分型、感染或炎症机制、电解质与粪便能量账、结肠分段转运和括约肌模型。
+基础回收率、粪量形成、便意、乳糖发酵及腹冷反应均为 `design` 工程代理。手部冷压（[Ford 1996](references/notes/ford-1996.md)）和 IBS 患者饮冷水（[Zuo 2006](references/notes/zuo-2006.md)）仅提供间接背景，未据此标定腹壁受冷的效应。无临床腹泻诊断、Bristol 分型、感染或炎症机制、电解质与粪便能量账、结肠分段转运和括约肌模型。M98 仅以可选轮初软读把 `discomfortMm` 作为 `interoception.painMm` 的三源之一（1:1 设计增益、取最大值不求和），`discomfortMm` 仍是乳糖发酵/腹冷不适代理，不是疼痛 VAS、临床腹痛、乳糖不耐受或肠易激诊断测量；无新增字段、参数、动作、transfer 或通知，也不由疼痛回写结肠。
 
 测试：[基础回收](../../../test/organs.colon.test.mjs)、[腹冷与水账](../../../test/organs.cold-bowel.test.mjs)、[真实冷热场景](../../../test/organs.wardrobe-journey.test.mjs)。

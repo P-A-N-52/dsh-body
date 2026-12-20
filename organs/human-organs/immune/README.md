@@ -2,9 +2,9 @@
 
 **功能标签：** 免疫/体温（最小炎症发热驱动薄切片）。
 
-本目录目前只有一个部位 `feverDrive`，脚本为 [`fever-drive.ts`](fever-drive.ts)，没有 `transfer`、通知或其他器官读取。它用显式结构化动作 `set_inflammation` 设置炎症目标 `severity`（0–1，0 清除；可选 `durationMin` 定时到点清零），经一阶半时动力学得到归一化致热驱动 `pyrogenicDrive`，再线性缩放为发布通道 `setpointOffsetC`（°C 温差，非负有限）。时间原点：`inflammationSeverity` 是轮末命令目标（非实测严重度），`inflammationRemainingMin` 是轮末剩余仿真分钟（0 表示持续或已到期），`pyrogenicDrive` 是轮末 0–1 归一化驱动（非细胞因子/PGE2 浓度），`setpointOffsetC` 是轮末发布输出。
+本目录目前只有一个部位 `feverDrive`，脚本为 [`fever-drive.ts`](fever-drive.ts)，没有 `transfer`、通知或对其他器官的读取。它用显式结构化动作 `set_inflammation` 设置炎症目标 `severity`（0–1，0 清除；可选 `durationMin` 定时到点清零），经一阶半时动力学得到归一化致热驱动 `pyrogenicDrive`，再线性缩放为发布通道 `setpointOffsetC`（°C 温差，非负有限）。时间原点：`inflammationSeverity` 是轮末命令目标（非实测严重度），`inflammationRemainingMin` 是轮末剩余仿真分钟（0 表示持续或已到期），`pyrogenicDrive` 是轮末 0–1 归一化驱动（非细胞因子/PGE2 浓度），`setpointOffsetC` 是轮末发布输出。已发布读数仅供其他部位经 `io.readPublished('feverDrive')` 采用，禁止直读本部位：`thermoregulation` 采用 `setpointOffsetC`，`interoception` 只读 `pyrogenicDrive` 作疼痛炎症分量（design，不新增通知或自动行为）。
 
-实现状态：脚本、3 项参数（`fever-drive.parameters.json`）与 5 篇证据笔记已落地；根 / 女性 / 男性 / human-lipid 预设 / low-insulin-response 镜像清单均追加该脚本，`thermoregulation` 从下一轮起经 `io.readPublished('feverDrive')` 采用其发布值。动作不加入 `TRANSLATABLE_ACTION_TYPES`，只能经 `POST /actions` / `body_act` 结构化直传；非法载荷在域内忽略（状态不变）。本目录只覆盖显式最小发热驱动，`systems/immune/README.md` 仍是 legacy evidence only，指向本目录。证据多仅摘要、非独立人体定量验证，参数无 `validated`。
+实现状态：脚本、3 项参数（`fever-drive.parameters.json`）与 8 篇证据笔记已落地；根 / 女性 / 男性 / human-lipid 预设 / low-insulin-response 镜像清单均追加该脚本，`thermoregulation` 从下一轮起经 `io.readPublished('feverDrive')` 采用其发布值，`interoception` 自 M98 起只经 `io.readPublished('feverDrive')` 读取 `pyrogenicDrive` 作为疼痛炎症分量（默认上限 40 mm，design）。动作不加入 `TRANSLATABLE_ACTION_TYPES`，只能经 `POST /actions` / `body_act` 结构化直传；非法载荷在域内忽略（状态不变）。本目录只覆盖显式最小发热驱动，`systems/immune/README.md` 仍是 legacy evidence only，指向本目录。证据多仅摘要、非独立人体定量验证，参数无 `validated`。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -33,8 +33,8 @@
 
 - `actionTypes = ['set_inflammation']`；无 `transfer`、无 `notify`、无 `resetOnStart`。
 - 动作载荷：`severity` 必填有限数且 `0 ≤ severity ≤ 1`（0 清除）；`durationMin` 可选有限数且 `≥ 0`（省略或 0 表示持续，`> 0` 表示定时到点清零）。缺字段、非有限数、字符串、越界值为非法动作，整条忽略；同轮多个合法动作按 `io.actions` 顺序最后者覆盖（不累加不叠加），非法动作不覆盖此前合法动作。
-- 只读自身，不读其他器官；`thermoregulation` 下一轮经 `io.readPublished('feverDrive')?.setpointOffsetC` 采用一次（上一成功轮实际提交值，缺省 0，发布恢复遵 Gateway 规则）。其他器官不得直读 `feverDrive`。
-- 不新增 `transfer`、水账或 HPA/自主神经/心率/困倦接线。
+- 只读自身，不读其他器官；`thermoregulation` 下一轮经 `io.readPublished('feverDrive')?.setpointOffsetC` 采用一次（上一成功轮实际提交值，缺省 0，发布恢复遵 Gateway 规则）；`interoception` 只经 `io.readPublished('feverDrive')?.pyrogenicDrive` 读上一成功提交发布值用于 `painMm` 炎症分量（`painInflammatoryMaxMm = 40`，design；重启/未发布按 0；禁止直读 `feverDrive`）。其他器官不得直读 `feverDrive`。
+- 不新增 `transfer`、水账或 HPA/自主神经/心率/困倦接线；M98 只增加 `interoception` 的已发布读取消费者，不新增字段、动作或通知。
 
 ## 2. 字段与单位
 
@@ -83,10 +83,11 @@ prevDrive = clamp(prev.pyrogenicDrive, 0, 1)
 - SRC-KRABBE-2005：低剂量内毒素下细胞因子显著升高而体温可不变，支持 `severity` 必须由调用方显式给出、不建炎症/细胞因子→发热自动阈值。
 - SRC-BLOMQVIST-2018：PGE2/EP3 为发热最终介质、MnPO→DMH/rMR 环路驱动产热/寒战/皮肤血管收缩与机制性心动过速，支撑“设定点上移”机制方向；不提供人体剂量-反应、幅度、半时或 HR 定量系数。
 - 笔记：[`harmon-2021.md`](references/notes/harmon-2021.md)、[`pernerstorfer-1999.md`](references/notes/pernerstorfer-1999.md)、[`krabbe-2005.md`](references/notes/krabbe-2005.md)、[`blomqvist-2018.md`](references/notes/blomqvist-2018.md)、[`lenhardt-1996.md`](references/notes/lenhardt-1996.md)。
+- M98 疼痛方向笔记：`SRC-WEGNER-2014`（[`wegner-2014.md`](references/notes/wegner-2014.md)，摘要，健康男性 LPS 0.8 ng/kg 后 3 h PPT 下降、MPS/冷痛不变、与 IL-6/负面情绪相关；摘要未报 n）、`SRC-BENSON-2012`（[`benson-2012.md`](references/notes/benson-2012.md)，摘要，n=11 健康男性 LPS 0.4 ng/kg 降低内脏感觉/疼痛阈值并增加不适/便意）、`SRC-HIJMA-2020`（[`hijma-2020.md`](references/notes/hijma-2020.md)，摘要，n=24 健康男性 1/2 ng/kg LPS 整体未显著影响任何疼痛模态、仅 post-hoc 首 3 h 阈值降低，作者结论不适合作为验证模型）。三者仅支撑炎症→疼痛方向须保守、非线性和在 `interoception.painMm` 中取最大值不求和；`inflammatoryMaxMm = 40` 是使孤立炎症停在 mild 档、低于 65 通知阈值的 `design` 上限，不是幅度拟合、mm 标定或临床痛评分，全部 `abstract_only`/`abstract_read`/`results_seen`、非 `validated`。
 
 ## 5. 未建模与已接/未接消费者
 
-- **已接线下游（方向正确、非定量验证）：** `thermoregulation` 在下一轮采用 `setpointOffsetC` 写入 `feverSetpointOffsetC`，进而平移寒战、血管舒张、核心温积分与 `regionalThermal` 末梢收缩标志；`skin` 的热致出汗、`interoception` 的冷热感与 `lungsVentilation` 的热性喘息读取体温上一成功轮已采用的偏移各加一次。升温期寒战/冷感、退热期血管舒张/出汗的时程方向由 Lenhardt 1996 与模型动力学给出，仅为工程方向回放。
+- **已接线下游（方向正确、非定量验证）：** `thermoregulation` 在下一轮采用 `setpointOffsetC` 写入 `feverSetpointOffsetC`，进而平移寒战、血管舒张、核心温积分与 `regionalThermal` 末梢收缩标志；`skin` 的热致出汗、`interoception` 的冷热感与 `lungsVentilation` 的热性喘息读取体温上一成功轮已采用的偏移各加一次。M98 另由 `interoception` 只经 `io.readPublished('feverDrive')?.pyrogenicDrive` 读取 `pyrogenicDrive` 形成 `painMm` 炎症分量（默认上限 40 mm、design，取最大值不求和，仅 `body_state` `pain` 焦点/all 摘要零数字文案；不进入 `discomfort` 或通知）。升温期寒战/冷感、退热期血管舒张/出汗的时程方向由 Lenhardt 1996 与模型动力学给出，疼痛方向仅由 Wegner 2014/Benson 2012/Hijma 2020 的摘要级异质方向背景保守支撑；均为工程方向回放，不是定量验证。
 - **未接消费者（明确差距）：** 本次不把发热接入 `heart`（心率）、`sleepinessMm`（困倦）、HPA（`hypothalamusEndocrine`）或 `autonomic` 冷响应；这些证据只有方向或分组不明，无每 °C 定量系数。`heart` 仍只在睡眠期极端冷热危机（`interoception.heatMm/coldMm >= 85`）触发惊醒心率下限，清醒发热不改 HR；`sleepinessMm` 无发热项。不宣称满足“心率/困倦自动生效”。
 - `set_inflammation` 是显式结构化输入，不从自然语言、关键词、衣物、环境或检测到的炎症推断；`severity` 是命令目标，不是临床诊断或实测严重度。
 - **不建模：** 完整免疫/感染/病况引擎（五级全身/局部免疫档位、病原体/感染/脓毒症/过敏/自身免疫/伤口）、白细胞/抗体/细胞因子/PGE2 浓度状态、肝/免疫/HPA 闭环、退热药/NSAIDs 动作或药代、棕色脂肪/非寒战产热、临床发热分度/惊厥/败血症/死亡结局、病原体/剂量→severity 阈值、发热×月经周期定量交互。

@@ -1,0 +1,42 @@
+{
+  "id": "pain-inflammatory-uterine",
+  "source": null,
+  "note": "工程回放（test-only，女体清单）：set_inflammation 脉冲 + 经期第 2 天子宫痉挛 + 结肠乳糖产气共同进入内感受疼痛代理 painMm（design，取最大不求和）；只做方向、快照滞后、对照与边界检查，非人体疼痛测量或临床数据，不是独立验证或 validated。",
+  "startTime": "2026-12-20T08:00:00+00:00",
+  "timezone": "+00:00",
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "thermoregulation.coreTemperatureC": 37,
+    "ovaries.cycleDay": 2,
+    "colon.lactoseGasLoadG": 3.2
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "pain-fever",
+        "type": "set_inflammation",
+        "severity": 1,
+        "durationMin": 180
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 20, 29, 30, 45, 60, 90, 120, 150, 179, 180, 181, 209, 210, 240, 270, 300, 360],
+    "signals": [
+      "feverDrive.inflammationSeverity",
+      "feverDrive.inflammationRemainingMin",
+      "feverDrive.pyrogenicDrive",
+      "feverDrive.setpointOffsetC",
+      "interoception.painMm",
+      "interoception.discomfort",
+      "uterus.crampMm",
+      "colon.discomfortMm",
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.sodiumPoolMmol",
+      "bodyFluid.potassiumPoolMmol"
+    ]
+  }
+}

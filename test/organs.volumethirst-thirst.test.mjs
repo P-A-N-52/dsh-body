@@ -568,7 +568,7 @@ test('discomfort depends only on subjective T, not component split or relief fla
 
 test('volumethirst parameters default to design placeholders, backfill missing frozen entries and accept null overrides', async (t) => {
   t.after(() => setWorkerParameterConfig());
-  assert.equal(parameterFile.parameters.length, 70);
+  assert.equal(parameterFile.parameters.length, 75);
   const expected = [
     ['interoception.thirst.volumeMarkedMm', 5, 'mm', [0, 100]],
     ['interoception.thirst.volumeShareThreshold', 0.5, '1', [0, 1]],

@@ -306,7 +306,7 @@
       "status": "design",
       "range": [0, 2],
       "source": null,
-      "note": "自主交感张力投射到 stressMm 应激体感的权重；design"
+      "note": "交感张力投射到 acuteStressMm 的权重（acuteStressMm = clamp(本项 × autonomic.sympatheticMm, 0, 100)，经与 slowStressMm 的 max 进入 stressMm）；默认 0.9 与旧实现逐位等价，非人体拟合，design"
     },
     {
       "id": "interoception.sweatDamp.halfTimeMin",
@@ -626,6 +626,51 @@
       "status": "design",
       "source": null,
       "note": "M76 第三阶段 coolingSeekingMm 的映射增益；须有限且 >= 0，输出钳 [0, 100]，默认 1（design 占位）。仅作体感/动机读数与 body_state temperature 区零数字句，不自动减衣、调温、调用 body_act 或发通知；无人体增益证据，不是 validated"
+    },
+    {
+      "id": "interoception.stress.cortisolReferenceNmolL",
+      "unit": "nmol/L",
+      "value": 180,
+      "status": "design",
+      "source": "SRC-KEENAN-2004",
+      "range": [80, 400],
+      "note": "皮质醇慢应激项 slowStressMm = clamp(cortisolGainMmPerRatio × (cortisol / 本项 − 1), 0, 100) 的无应激参考浓度；与既有 cortisol/180 参考对齐（Keenan 2004 24 h 游离皮质醇均值仅支撑参考量级，未给总皮质醇阈值或 mm 标定），不是人体测量阈值，design；须有限且在 [80, 400]，缺键/null 回退 180"
+    },
+    {
+      "id": "interoception.stress.cortisolGainMmPerRatio",
+      "unit": "mm/1",
+      "value": 50,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "皮质醇相对参考每高 1 比值单位的慢应激斜率；默认 50 与旧实现（100 × (cortisol/180 − 1) / 2）逐位等价，非人体拟合、无来源，design；须有限且在 [0, 100]，缺键/null 回退 50"
+    },
+    {
+      "id": "interoception.pain.inflammatoryMaxMm",
+      "unit": "mm",
+      "value": 40,
+      "status": "design",
+      "source": "SRC-WEGNER-2014",
+      "range": [0, 100],
+      "note": "pyrogenicDrive = 1 时炎症疼痛代理上限（inflammatoryPainMm = clamp(本项 × feverDrive.pyrogenicDrive, 0, 100)）；40 使孤立炎症停留 mild 档、低于既有 65 通知阈值；来源仅支撑炎症→痛觉过敏方向（Wegner 2014 / Benson 2012 / Hijma 2020，摘要级且异质/阴性），不是幅度拟合或临床痛评分，design；须有限且在 [0, 100]，缺键/null 回退 40"
+    },
+    {
+      "id": "interoception.pain.uterineCrampGain",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "range": [0, 2],
+      "note": "uterus.crampMm（0–100 mm 痛经代理）到 painMm 的 1:1 设计透传（crampPainMm = clamp(本项 × uterineCrampMm, 0, 100)），不是疼痛 VAS 标定或临床痛经测量，design；须有限且在 [0, 2]，缺键/null 回退 1"
+    },
+    {
+      "id": "interoception.pain.bowelDiscomfortGain",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "range": [0, 2],
+      "note": "colon.discomfortMm（乳糖发酵/腹冷不适代理，非疼痛测量）到 painMm 的 1:1 设计透传（bowelPainMm = clamp(本项 × colonDiscomfortMm, 0, 100)），非临床疼痛测量，design；须有限且在 [0, 2]，缺键/null 回退 1"
     }
   ]
 }

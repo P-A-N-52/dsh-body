@@ -252,7 +252,7 @@ test('muscle condition leaves all nine evidence-gated parameters unset', () => {
 test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
   const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
   const data = readParameters(url);
-  assert.equal(data.parameters.length, 70);
+  assert.equal(data.parameters.length, 75);
   const expected = {
     'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
     'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },

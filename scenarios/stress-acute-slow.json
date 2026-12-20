@@ -1,0 +1,39 @@
+{
+  "id": "stress-acute-slow",
+  "source": null,
+  "note": "工程回放（test-only）：默认参数（design）下 12 min 运动诱发交感/皮质醇与内感受应激分解（acuteStressMm / slowStressMm / stressMm）方向、快照关系、钳位与单写者检查；非人体数据，不构成独立验证或 validated。",
+  "startTime": "2026-12-20T08:00:00+00:00",
+  "timezone": "+00:00",
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "thermoregulation.coreTemperatureC": 37
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "stress-exercise",
+        "type": "exercise",
+        "intensity": 1,
+        "durationMin": 12
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 11, 12, 13, 15, 20, 30, 45, 59, 60, 90, 119, 120, 180, 240, 300],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "adrenal.cortisolNmolL",
+      "interoception.acuteStressMm",
+      "interoception.slowStressMm",
+      "interoception.stressMm",
+      "interoception.hedonicCalmMm",
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.sodiumPoolMmol",
+      "bodyFluid.potassiumPoolMmol",
+      "physicalActivity.remainingExerciseMin"
+    ]
+  }
+}

@@ -291,9 +291,12 @@ test('water-limited actual sweat is paid once even with zero evaporation capacit
 const feverDrive = (heartbeat, initialOffsetC = 1, resetOnStart = []) => ({
   'fever.mjs': `
     export const id = 'feverDrive';
-    export const initialState = { setpointOffsetC: ${initialOffsetC} };
+    export const initialState = { setpointOffsetC: ${initialOffsetC}, pyrogenicDrive: 0 };
     export const resetOnStart = ${JSON.stringify(resetOnStart)};
-    export const fields = { setpointOffsetC: { unit: '°C', mode: 'absolute' } };
+    export const fields = {
+      setpointOffsetC: { unit: '°C', mode: 'absolute' },
+      pyrogenicDrive: { unit: '1', mode: 'absolute' },
+    };
     export function heartbeat(io) { ${heartbeat} }
   `,
 });

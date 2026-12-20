@@ -37,6 +37,8 @@ export type InteroceptionState = {
   sexualArousalMm: number;
   dyspneaMm: number;
   stressMm: number;
+  acuteStressMm: number;
+  slowStressMm: number;
   sleepinessMm: number;
   dryMouthMm: number;
   libidoMm: number;
@@ -57,6 +59,7 @@ export type InteroceptionState = {
   uterineCrampMm: number;
   mammaryFullnessMm: number;
   hedonicCalmMm: number;
+  painMm: number;
   sensations?: Record<string, ExtensibleSensation>;
 };
 
@@ -159,6 +162,7 @@ export type EsophagusReading = {
 export type ColonReading = {
   stoolG?: number;
   bowelUrgencyMm?: number;
+  discomfortMm?: unknown;
 };
 
 export type GlucoseReading = {
@@ -326,6 +330,11 @@ export type InteroceptionParams = Readonly<{
   palpitationSympatheticThresholdMm: number;
   palpitationSympatheticGain: number;
   stressSympatheticWeight: number;
+  stressCortisolReferenceNmolL: number;
+  stressCortisolGainMmPerRatio: number;
+  painInflammatoryMaxMm: number;
+  painUterineCrampGain: number;
+  painBowelDiscomfortGain: number;
   sweatDampHalfTimeMin: number;
   sweatDampReferenceEvapRateMlMin: number;
   muscleFatigueHalfTimeMin: number;
@@ -467,6 +476,41 @@ export function loadInteroceptionParams(): InteroceptionParams {
     0,
     100,
   );
+  const stressCortisolReferenceNmolL = boundedParameterOrDefault(
+    'interoception.stress.cortisolReferenceNmolL',
+    parameters['interoception.stress.cortisolReferenceNmolL'],
+    180,
+    80,
+    400,
+  );
+  const stressCortisolGainMmPerRatio = boundedParameterOrDefault(
+    'interoception.stress.cortisolGainMmPerRatio',
+    parameters['interoception.stress.cortisolGainMmPerRatio'],
+    50,
+    0,
+    100,
+  );
+  const painInflammatoryMaxMm = boundedParameterOrDefault(
+    'interoception.pain.inflammatoryMaxMm',
+    parameters['interoception.pain.inflammatoryMaxMm'],
+    40,
+    0,
+    100,
+  );
+  const painUterineCrampGain = boundedParameterOrDefault(
+    'interoception.pain.uterineCrampGain',
+    parameters['interoception.pain.uterineCrampGain'],
+    1,
+    0,
+    2,
+  );
+  const painBowelDiscomfortGain = boundedParameterOrDefault(
+    'interoception.pain.bowelDiscomfortGain',
+    parameters['interoception.pain.bowelDiscomfortGain'],
+    1,
+    0,
+    2,
+  );
   if (fullnessIncretinGain > 0 && delayedSatietyGainMm > 0 && fullnessDelayedSatietyGain > 0) {
     throw new Error(
       'interoception.fullness.incretinGain, interoception.delayedSatiety.gainMm and '
@@ -570,6 +614,11 @@ export function loadInteroceptionParams(): InteroceptionParams {
       parameters,
       'interoception.stress.sympatheticWeight',
     ),
+    stressCortisolReferenceNmolL,
+    stressCortisolGainMmPerRatio,
+    painInflammatoryMaxMm,
+    painUterineCrampGain,
+    painBowelDiscomfortGain,
     sweatDampHalfTimeMin: requireParameter(parameters, 'interoception.sweatDamp.halfTimeMin'),
     sweatDampReferenceEvapRateMlMin: scaleByBodyWeight(
       requireParameter(parameters, 'interoception.sweatDamp.referenceEvapRateMlMin'),

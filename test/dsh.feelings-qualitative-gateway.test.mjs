@@ -473,3 +473,96 @@ test('real Gateway default phase-3 readouts stay neutral without new energy or s
   assert.deepEqual(app.state().pendingActionIds, []);
   assert.deepEqual(app.gateway.getState(), before, 'default body_state queries must not mutate state');
 });
+
+test('real Gateway body_state exposes seeded pain and stress decomposition phrases without digits, aliases, or notifications', async (t) => {
+  await t.test('pain focus, aliases, all summary, discomfort isolation, and steady fallback', async (st) => {
+    const app = await boot(st, {
+      seed: seedBody({ parts: { interoception: { painMm: 70 } } }),
+    });
+    const tools = createBodyTools(app.gateway);
+    const before = app.gateway.getState();
+
+    const pain = await tools.body_state.execute({ focus: 'pain' }, fakeExec());
+    assert.equal(pain.focus, 'pain');
+    assert.deepEqual(pain.feelings, [{
+      area: 'pain',
+      level: 'marked',
+      feeling: '身上酸胀发痛的感觉明显起来，让人有些分神。',
+    }]);
+    assert.equal(pain.summary, '身上酸胀发痛的感觉明显起来，让人有些分神。');
+    assertQualitative(pain, 'gateway pain marked');
+
+    for (const alias of ['ache', '疼痛', '痛', '酸痛']) {
+      const aliased = await tools.body_state.execute({ focus: alias }, fakeExec());
+      assert.equal(aliased.focus, alias);
+      assert.equal(aliased.feelings.length, 1);
+      assert.equal(aliased.feelings[0].area, 'pain');
+      assert.equal(aliased.feelings[0].level, 'marked');
+      assertQualitative(aliased, `gateway pain alias ${alias}`);
+    }
+
+    const all = await tools.body_state.execute({ focus: 'all' }, fakeExec());
+    assert.ok(all.feelings.some((item) => item.area === 'pain' && item.level === 'marked'));
+    assert.ok(all.summary.includes('身上酸胀发痛的感觉明显起来'));
+    assertQualitative(all, 'gateway all pain');
+
+    const discomfort = await tools.body_state.execute({ focus: 'discomfort' }, fakeExec());
+    assert.deepEqual(discomfort.feelings, [{
+      area: 'discomfort',
+      level: 'steady',
+      feeling: '身上舒坦，没有呛咳、闷堵或其他不适。',
+    }]);
+    assert.equal(JSON.stringify(discomfort).includes('酸胀发痛'), false, 'pain must not appear in discomfort focus');
+
+    assert.deepEqual(app.gateway.getNotifications(), []);
+    assert.deepEqual(app.state().pendingActionIds, []);
+    assert.deepEqual(app.gateway.getState(), before, 'pain queries must not mutate state');
+
+    const steadyApp = await boot(st, { seed: seedBody({ parts: {} }) });
+    const steadyTools = createBodyTools(steadyApp.gateway);
+    const steadyBefore = steadyApp.gateway.getState();
+    const steadyPain = await steadyTools.body_state.execute({ focus: 'pain' }, fakeExec());
+    assert.deepEqual(steadyPain.feelings, [{
+      area: 'pain',
+      level: 'steady',
+      feeling: '身上没有明显的疼痛或酸痛。',
+    }]);
+    assert.equal(steadyPain.summary, '身上没有明显的疼痛或酸痛。');
+    assertQualitative(steadyPain, 'gateway steady pain');
+    const steadyAll = await steadyTools.body_state.execute({ focus: 'all' }, fakeExec());
+    assert.equal(steadyAll.feelings.some((item) => item.area === 'pain'), false);
+    assert.equal(steadyAll.summary.includes('疼痛'), false);
+    assertQualitative(steadyAll, 'gateway steady all pain');
+    assert.deepEqual(steadyApp.gateway.getNotifications(), []);
+    assert.deepEqual(steadyApp.state().pendingActionIds, []);
+    assert.deepEqual(steadyApp.gateway.getState(), steadyBefore);
+  });
+
+  await t.test('acute-dominant, slow-dominant, and legacy stress wording', async (st) => {
+    const cases = [
+      [{ stressMm: 70, acuteStressMm: 70, slowStressMm: 0 }, 'marked', '心头骤然一紧，心慌明显，胸口跟着发闷。'],
+      [{ stressMm: 70, acuteStressMm: 0, slowStressMm: 70 }, 'marked', '心头持续绷着，松不下来，闷得有些发沉。'],
+      [{ stressMm: 70 }, 'marked', '心头紧绷发闷，带着明显的压迫感。'],
+    ];
+    for (const [interoception, level, feeling] of cases) {
+      const app = await boot(st, {
+        seed: seedBody({ parts: { interoception } }),
+      });
+      const tools = createBodyTools(app.gateway);
+      const before = app.gateway.getState();
+      const focus = await tools.body_state.execute({ focus: 'stress' }, fakeExec());
+      assert.equal(focus.focus, 'stress');
+      assert.deepEqual(focus.feelings, [{ area: 'stress', level, feeling }]);
+      assert.equal(focus.summary, feeling);
+      assertQualitative(focus, `gateway stress ${JSON.stringify(interoception)}`);
+
+      const all = await tools.body_state.execute({ focus: 'all' }, fakeExec());
+      assert.ok(all.feelings.some((item) => item.area === 'stress' && item.level === level && item.feeling === feeling));
+      assert.ok(all.summary.includes(feeling.replace(/。$/u, '')));
+      assertQualitative(all, `gateway all stress ${JSON.stringify(interoception)}`);
+      assert.deepEqual(app.gateway.getNotifications(), []);
+      assert.deepEqual(app.state().pendingActionIds, []);
+      assert.deepEqual(app.gateway.getState(), before, 'stress queries must not mutate state');
+    }
+  });
+});

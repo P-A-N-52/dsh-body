@@ -53,13 +53,26 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.equal(interoception.fields.warmthSeekingMm.unit, 'mm');
   assert.equal(interoception.fields.coolingSeekingMm.unit, 'mm');
   assert.equal(interoception.reads.scan, true);
-  assert.equal(interoception.reads.fields.length, 48);
+  assert.equal(interoception.reads.fields.length, 49);
+  assert.ok(interoception.reads.fields.some((entry) => entry.source === 'colon.discomfortMm'
+    && entry.unit === 'mm'
+    && entry.optionalPart === true
+    && entry.fallback === 0));
   assert.deepEqual(interoception.reads.fields.slice(-3), [
     { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
     { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },
     { source: 'energyBalance.leptinRelative', unit: '1', optionalPart: true, optionalField: true, fallback: null },
   ]);
-  assert.equal(interoception.reads.published.length, 3);
+  assert.equal(interoception.reads.published.length, 4);
+  assert.deepEqual(interoception.reads.published.at(-1), {
+    source: 'feverDrive.pyrogenicDrive',
+    unit: '1',
+    optionalPart: true,
+    fallback: 0,
+  });
+  assert.equal(interoception.initialState.acuteStressMm, 0);
+  assert.equal(interoception.initialState.slowStressMm, 0);
+  assert.equal(interoception.initialState.painMm, 0);
 });
 
 test('interoception submodules compute base channels, discomfort aggregation, and secondary channels consistently', (t) => {
@@ -104,9 +117,11 @@ test('interoception submodules compute base channels, discomfort aggregation, an
     discomfort,
     sexualArousalMm: base.sexualArousalMm,
     afterglowMm: base.afterglowMm,
+    uterineCrampMm: base.uterineCrampMm,
   });
   assert.ok(secondary.hypoglycemiaMm > 0);
   assert.equal(secondary.libidoMm, 0);
+  assert.equal(secondary.painMm, 40);
 
   const assembled = buildNextInteroceptionState(base, secondary, discomfort, extensible.sensations, 600);
   assert.ok(assembled.sensations['customPart.itch']);

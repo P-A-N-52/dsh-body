@@ -115,6 +115,8 @@ export function buildNextInteroceptionState(
     sexualArousalMm: base.sexualArousalMm,
     dyspneaMm: secondary.dyspneaMm,
     stressMm: secondary.stressMm,
+    acuteStressMm: secondary.acuteStressMm,
+    slowStressMm: secondary.slowStressMm,
     sleepinessMm: secondary.sleepinessMm,
     dryMouthMm: secondary.dryMouthMm,
     libidoMm: secondary.libidoMm,
@@ -135,6 +137,7 @@ export function buildNextInteroceptionState(
     uterineCrampMm: base.uterineCrampMm,
     mammaryFullnessMm: base.mammaryFullness,
     hedonicCalmMm: secondary.hedonicCalmMm,
+    painMm: secondary.painMm,
     ...(hasExtensibleSensations ? { sensations: extensibleSensations } : {}),
   };
 }

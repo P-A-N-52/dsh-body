@@ -13,7 +13,7 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | :---: | --- |
-| `focus` | `string` | 否 | 聚焦某类体感区域；省略或传 `"all"` 表示全局查看。常见取值：`all`、`hunger`、`thirst`、`urinary`、`bowel`、`respiration`、`circulation`、`temperature`、`clothing`、`shower`、`bed`、`ac`、`sleep`、`activity`、`fatigue`、`body`、`condition`、`metabolism`、`stress`、`discomfort`、`reproductive`。 |
+| `focus` | `string` | 否 | 聚焦某类体感区域；省略或传 `"all"` 表示全局查看。常见取值：`all`、`hunger`、`thirst`、`urinary`、`bowel`、`respiration`、`circulation`、`temperature`、`clothing`、`shower`、`bed`、`ac`、`sleep`、`activity`、`fatigue`、`body`、`condition`、`metabolism`、`stress`、`pain`、`discomfort`、`reproductive`。 |
 | `part` | `string` | 否 | `focus` 的别名（同时传时以 `part` 优先，建议只传 `focus`）。 |
 
 > `body`（别名 `weight`、`bodyweight`、`shape`、`build`、`bodycomposition`、`energyBalance`、`体型`、`体重`、`胖瘦`）与 `condition`（别名 `fitness`、`training`、`recovery`、`endurance`、`muscleCondition`）仅在显式指定 `focus`/`part` 时返回，不进入 `all` 全局摘要或每轮背景上下文。两者只按方向给出零数字定性描述（体型变化感、力量/耐力与恢复感），未启用、未知或未偏离基线时返回中性句，不输出任何数值、单位或指数。
@@ -23,6 +23,10 @@
 `thirst` 区在 `interoception.thirstProjectionAtSimulatedSeconds` 与已提交快照的仿真秒一致且 `interoception.volumeThirstMarked === true` 时，1/2/3 档口渴文案改用容量主导句（“身上隐约有点发干发紧，微微想喝点水。” / “身上隐隐发紧，喉咙发干，觉得有些缺水。” / “身上发紧发沉，嘴里和喉咙干得厉害，渴得难受。”），否则保留旧文；投影新鲜、焦点单一 `thirst`、没有明显/强档（无 band）且 `interoception.oralThirstReliefActive === true` 时使用“刚喝下去的水润了润嘴里和喉咙，渴意缓了些。”，`all` 全局与有 band 时仍按原逻辑，旧档或缺失标记保持旧句；这些只属已有口渴体感文案，不新增动作、通知或阈值。
 
 `metabolism` 区按 `interoception.energyToneMm` 越出 40–60 中性带追加零数字精力句（低向 `<= 40 mild`、`<= 30 marked`、`<= 15 strong`，高向 `>= 60 mild`、`>= 70 marked`、`>= 85 strong`；默认 `energyTone.baselineMm = 50`、`leptinGain = 0` 时居中不出现）；`temperature` 区在既有冷热感句外，按 `interoception.warmthSeekingMm` / `coolingSeekingMm` 越 `20/60 mm` 追加零数字添衣或寻凉动机句（`>= 20 mild`、`>= 60 marked`，默认中性状态为 0 不出现）。这些文案仅为主观体感与动机提示，不自动穿衣、调温、进食、执行动作或单独触发通知，也不改 `discomfort`/`sensations`；未改 `steadyMessageForArea`、`FOCUS_ONLY_AREAS`、焦点别名或默认文案。
+
+`stress` 区沿用 40/65/85 mm 三档；当 `interoception.acuteStressMm` 与 `slowStressMm` 均为有限数且差值 `> 0.5` 时按占优方切换快/慢零数字文案（快分量主导：“心头骤然一紧，微微有些心慌。” / “心头骤然一紧，心慌明显，胸口跟着发闷。” / “心头骤然一紧，心慌得厉害，整个人绷得发颤。”；慢分量主导：“心头持续绷着，一时有些松不下来。” / “心头持续绷着，松不下来，闷得有些发沉。” / “心头一直持续绷着，怎么也松不下来，压得人透不过气。”），缺失任一字段、差值 `<= 0.5` 或旧存档缺字段时回退旧句（“心头略微有些发紧，不算完全放松。” / “心头紧绷发闷，带着明显的压迫感。” / “心头焦躁紧绷得很，难以平静下来。”）。`hedonicCalmMm` 稳态逻辑、区域、档位、通知与 `discomfort` 均不变。
+
+`pain` 区（别名 `ache`、`疼痛`、`痛`、`酸痛`）按 `interoception.painMm` 读 0–100 mm 疼痛代理：`< 40` 无 band，`40–64.99` mild（“身上隐隐有些发酸发痛。”），`65–84.99` marked（“身上酸胀发痛的感觉明显起来，让人有些分神。”），`>= 85` strong（“身上疼得厉害，一阵阵发紧，很难忽视。”）；`all` 全局摘要仅在有 band 时包含疼痛句，显式 `focus: "pain"` 且无 band、旧存档缺字段或没有其他匹配时返回稳态句“身上没有明显的疼痛或酸痛。”。疼痛只由炎症发热发布值、子宫痉挛与结肠不适三源取最大值（不求和），不进入 `discomfort`、不触发通知或动作，也不自动处理疼痛；旧存档缺少新字段时按 0 且保留旧文案。
 
 ### 返回字段含义
 

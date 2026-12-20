@@ -2,9 +2,9 @@
 
 **功能标签：** 生殖（子宫内膜相对量、月经失水请求、痛经代理）。
 
-`uterus` 只有一个脚本 `uterus.ts`，把轮初卵巢激素相对量映射为内膜相对量，并按周期日产生月经失水请求与痛经代理。它没有动作、不调用 `transfer`、不发送通知，也不写其他部位。两个消费者：
+`uterus` 只有一个脚本 `uterus.ts`，把轮初卵巢激素相对量映射为内膜相对量，并按周期日产生月经失水请求与痛经代理。它没有动作、不调用 `transfer`、不发送通知，也不写其他部位。消费者：
 
-- [`interoception`](../brain/README.md) 的第五路 `discomfort` 读取 `crampMm`（软读；根清单没有子宫时按 0）；
+- [`interoception`](../brain/README.md) 的第五路 `discomfort` 读取 `crampMm`（软读；根清单没有子宫时按 0），M98 另经 `interoception.pain.uterineCrampGain`（默认 1，`design`）将其作为 `painMm` 三源之一（取最大值不求和，只供 `body_state` `pain` 焦点/all 摘要零数字文案，不进入 `discomfort` 或通知）；
 - [`bodyFluid`](../../human-compartments/body-water/README.md) 的女性变体读取 `bleedingRequestMl` 与可选的经液钠/钾浓度字段，把 `bodyFluid.waterVolumeMl` 转入 `bleedingMl` 并按实际经水量同轮扣经液电解质。
 
 **状态口径。** 当前实现：脚本与参数在 `organs/human-organs/uterus/`，只随独立女性清单 `body-modules.female.json` 加载；当前根清单为 43 部位、39 份唯一参数文件，女性清单为 46 部位、42 份，男性清单为 45 部位、41 份。`mensesDays = 4.0` 取 `SRC-BULL-2019`（`prior`），周期经量参考从 50 mL 调至 `30 mL`（对齐 `SRC-HALLBERG-1966` 总体中位数 30.0 mL，保留单口径水账 `design`），分泌期内膜平台参考 `SRC-BAKOS-1994`（`lutealEndometriumPlateau = 0.9`、`design`），高潮/催产素宫缩方向参考 `SRC-BLAICHER-1999`（`design`）。
@@ -77,6 +77,6 @@
 
 ## 4. 消费者、清单与证据
 
-- 经期失水仍经 `water.female.ts`（硬闭包 17 部位）结算入总水账；`crampMm`、`bleedingMl`、`contractionMm` 与 `pelvicCongestionMm` 均已接入定性无数字体感 `body_state`（后两项受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`；`crampMm` 仍经 `interoception` 第五路进入 `discomfort` 与 `brainNotify`）。`bleedingSodiumMmolPerL` / `bleedingPotassiumMmolPerL` 只供 `bodyFluid` 同轮结算经液电解质，不进入体感或通知。
+- 经期失水仍经 `water.female.ts`（硬闭包 17 部位）结算入总水账；`crampMm`、`bleedingMl`、`contractionMm` 与 `pelvicCongestionMm` 均已接入定性无数字体感 `body_state`（后两项受 `nsfwSexual` 门控，未配置时回退旧版 `nsfw`；`crampMm` 仍经 `interoception` 第五路进入 `discomfort` 与 `brainNotify`，M98 另经 `interoception.pain.uterineCrampGain = 1`（`design`）作 `painMm` 三源之一，只供 `body_state` `pain` 焦点/all 摘要零数字文案，不进入 `discomfort` 或通知、不自动行为）。`bleedingSodiumMmolPerL` / `bleedingPotassiumMmolPerL` 只供 `bodyFluid` 同轮结算经液电解质，不进入体感或通知。
 - 文献笔记：[`references/notes/hallberg-1966.md`](references/notes/hallberg-1966.md)、[`references/notes/bakos-1994.md`](references/notes/bakos-1994.md)、[`references/notes/blaicher-1999.md`](references/notes/blaicher-1999.md) 与 [`bull-2019.md`](../ovaries/references/notes/bull-2019.md)。
-- 经液钠钾浓度两项参数为 `unset`（`null`）且无直接人体证据，本切片不为它们新增来源；默认不扣电解质。仍未建模经血非纯水成分分室（仅 36% 为全血的代理说明）、经液其他溶质/细胞成分、妊娠/分娩、子宫内膜毫米厚度绝对值或独立宫内压 IUP 拟合，未做临床验证。
+- 经液钠钾浓度两项参数为 `unset`（`null`）且无直接人体证据，本切片不为它们新增来源；默认不扣电解质。仍未建模经血非纯水成分分室（仅 36% 为全血的代理说明）、经液其他溶质/细胞成分、妊娠/分娩、子宫内膜毫米厚度绝对值或独立宫内压 IUP 拟合，未做临床验证。M98 仅 1:1 设计透传 `crampMm` 至 `interoception.painMm`（取最大值不求和、默认 `uterineCrampGain = 1`），不新增子宫字段、参数、动作或通知，也不把它当作临床痛经评分、伤害感受测量或镇痛反应。

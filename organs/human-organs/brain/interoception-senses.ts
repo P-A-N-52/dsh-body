@@ -46,6 +46,8 @@ export type BaseChannels = {
 export type SecondaryChannels = {
   dyspneaMm: number;
   stressMm: number;
+  acuteStressMm: number;
+  slowStressMm: number;
   sleepinessMm: number;
   dryMouthMm: number;
   libidoMm: number;
@@ -64,6 +66,7 @@ export type SecondaryChannels = {
   muscleFatigueMm: number;
   muscleFatigueAcuteMm: number;
   hedonicCalmMm: number;
+  painMm: number;
 };
 
 function computeMuscleGlycogenDepletion(io: InteroceptionIO): number {
@@ -241,6 +244,7 @@ export function computeSecondaryChannels(
     discomfort: number;
     sexualArousalMm: number;
     afterglowMm: number;
+    uterineCrampMm?: number;
   },
 ): SecondaryChannels {
   const { dtMin, nsfwSexualEnabled, discomfort, sexualArousalMm, afterglowMm } = options;
@@ -248,15 +252,21 @@ export function computeSecondaryChannels(
   const oxygenDeficit = finiteOr(io.read('bloodOxygen')?.oxygenDeficit, 0);
   const dyspneaMm = clamp(100 * oxygenDeficit, 0, 100);
   const rawAdrenal = io.read('adrenal');
-  const cortisolRelative = isFiniteNumber(rawAdrenal?.cortisolNmolL)
-    ? Math.max(0, rawAdrenal.cortisolNmolL) / 180
+  const rawCortisolNmolL = rawAdrenal?.cortisolNmolL;
+  const cortisolSane = isFiniteNumber(rawCortisolNmolL) ? Math.max(0, rawCortisolNmolL) : 0;
+  const cortisolRelative = isFiniteNumber(rawCortisolNmolL)
+    ? Math.max(0, rawCortisolNmolL) / 180
     : 0;
   const rawSympatheticMm = (io as { read(id: string): Readonly<{ sympatheticMm?: unknown }> | undefined }).read('autonomic')?.sympatheticMm;
   const sympatheticMm = isFiniteNumber(rawSympatheticMm) ? clamp(rawSympatheticMm, 0, 100) : 0;
-  const rawStressMm = Math.max(
-    clamp((100 * (cortisolRelative - 1)) / 2, 0, 100),
-    clamp(sympatheticMm * params.stressSympatheticWeight, 0, 100),
+  const acuteStressMm = clamp(sympatheticMm * params.stressSympatheticWeight, 0, 100);
+  const slowStressMm = clamp(
+    params.stressCortisolGainMmPerRatio
+      * (cortisolSane / params.stressCortisolReferenceNmolL - 1),
+    0,
+    100,
   );
+  const rawStressMm = Math.max(acuteStressMm, slowStressMm);
   const reward = io.read('reward');
   const hasReward = isPlainRecord(reward);
   const wantingMm = hasReward ? clamp(finiteOr(reward.wantingMm, 0), 0, 100) : 0;
@@ -395,6 +405,8 @@ export function computeSecondaryChannels(
       0,
       100,
     );
+  const colonDiscomfortMm = clamp(finiteOr(colon?.discomfortMm, 0), 0, 100);
+  const uterineCrampMm = clamp(finiteOr(options.uterineCrampMm, 0), 0, 100);
   const thermoregulation = io.read('thermoregulation');
   const { baselineCoreC, coreBandRelative, normalCoreMinC, normalCoreMaxC } = io.getThermalProfile?.() ?? getThermalProfile();
   const thermoSetpointC = finiteOr(thermoregulation?.setpointC, params.thermoregulationSetpointC);
@@ -418,6 +430,15 @@ export function computeSecondaryChannels(
   }
   const feverOffsetC = appliedFeverOffsetC(io);
   const lutealOffsetC = appliedLutealOffsetC(io);
+  const pyrogenicDrive = clamp(
+    finiteOr(io.readPublished?.('feverDrive')?.pyrogenicDrive, 0),
+    0,
+    1,
+  );
+  const inflammatoryPainMm = clamp(params.painInflammatoryMaxMm * pyrogenicDrive, 0, 100);
+  const crampPainMm = clamp(params.painUterineCrampGain * uterineCrampMm, 0, 100);
+  const bowelPainMm = clamp(params.painBowelDiscomfortGain * colonDiscomfortMm, 0, 100);
+  const painMm = clamp(Math.max(inflammatoryPainMm, crampPainMm, bowelPainMm), 0, 100);
   const thermalOffsetC = feverOffsetC + lutealOffsetC;
   const heatMm = clamp(
     params.temperatureReadoutGainMmPerC * (coreTemperatureC - (heatThresholdC + thermalOffsetC)),
@@ -538,6 +559,8 @@ export function computeSecondaryChannels(
   return {
     dyspneaMm,
     stressMm,
+    acuteStressMm,
+    slowStressMm,
     sleepinessMm,
     dryMouthMm,
     libidoMm,
@@ -556,5 +579,6 @@ export function computeSecondaryChannels(
     muscleFatigueMm,
     muscleFatigueAcuteMm,
     hedonicCalmMm,
+    painMm,
   };
 }
