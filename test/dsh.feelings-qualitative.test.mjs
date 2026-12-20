@@ -278,6 +278,7 @@ test('body_state tool description lists body and condition without changing tool
   assert.deepEqual(Object.keys(tools), ['body_act', 'body_state', 'body_bind', 'body_intake']);
   assert.match(tools.body_state.description, /without raw numbers or measurements/);
   assert.match(tools.body_state.description, /body, condition/);
+  assert.match(tools.body_state.description, /metabolism, stress, pain, discomfort/);
   assert.match(tools.body_state.description, /stay out of the all summary/);
   assert.match(tools.body_state.description, /energy-tone phrases/);
   assert.match(tools.body_state.description, /warmth-seeking or cooling-seeking/);
@@ -535,4 +536,177 @@ test('thermal seeking phrases follow 20/60 thresholds for warmth and cooling wit
   assert.ok(both.summary.includes('脱掉些衣物'));
   assert.equal(both.feelings.every((item) => item.area === 'temperature'), true);
   assertNoDigitsOrUnits(both, 'all both seeking phrases');
+});
+
+test('pain focus reports zero-digit pain phrases at 40/65/85 thresholds with alias and steady fallback', () => {
+  const cases = [
+    [undefined, []],
+    [0, []],
+    [39.99, []],
+    [40, [['mild', '身上隐隐有些发酸发痛。']]],
+    [64.99, [['mild', '身上隐隐有些发酸发痛。']]],
+    [65, [['marked', '身上酸胀发痛的感觉明显起来，让人有些分神。']]],
+    [84.99, [['marked', '身上酸胀发痛的感觉明显起来，让人有些分神。']]],
+    [85, [['strong', '身上疼得厉害，一阵阵发紧，很难忽视。']]],
+    [100, [['strong', '身上疼得厉害，一阵阵发紧，很难忽视。']]],
+  ];
+  for (const [painMm, expected] of cases) {
+    const snapshot = {
+      simulatedSeconds: 60,
+      parts: { interoception: painMm === undefined ? {} : { painMm } },
+    };
+    const before = structuredClone(snapshot);
+    const evaluation = evaluateAllAreas(snapshot, NO_NSFW);
+    assert.deepEqual(
+      evaluation.feelings,
+      expected.map(([level, feeling]) => ({ area: 'pain', level, feeling })),
+      `pain ${String(painMm)}`,
+    );
+    assert.equal(evaluation.feelings.some((item) => item.area === 'discomfort'), false);
+    assert.deepEqual(evaluation.customSensations, []);
+    assertNoDigitsOrUnits(evaluation.feelings.map((item) => item.feeling).join(''), `pain ${String(painMm)}`);
+    assert.deepEqual(snapshot, before, 'pain evaluation must not mutate snapshot');
+  }
+
+  const steady = buildBodyFeelingsSummary({ parts: {} }, { focus: 'pain' });
+  assert.deepEqual(steady.feelings, [{
+    area: 'pain',
+    level: 'steady',
+    feeling: '身上没有明显的疼痛或酸痛。',
+  }]);
+  assert.equal(steady.summary, '身上没有明显的疼痛或酸痛。');
+  assert.equal(steadyMessageForArea('pain', NO_NSFW), '身上没有明显的疼痛或酸痛。');
+  assertNoDigitsOrUnits(steady, 'steady pain');
+
+  const mildSnapshot = { simulatedSeconds: 60, parts: { interoception: { painMm: 50 } } };
+  for (const alias of ['pain', 'ache', '疼痛', '痛', '酸痛']) {
+    const result = buildBodyFeelingsSummary(mildSnapshot, { focus: alias });
+    assert.equal(result.focus, alias);
+    assert.equal(result.feelings.length, 1);
+    assert.equal(result.feelings[0].area, 'pain');
+    assert.equal(result.feelings[0].level, 'mild');
+    assert.equal(result.feelings[0].feeling, '身上隐隐有些发酸发痛。');
+    assertNoDigitsOrUnits(result, `pain alias ${alias}`);
+  }
+
+  const allMild = buildBodyFeelingsSummary(mildSnapshot, { focus: 'all' });
+  assert.ok(allMild.summary.includes('身上隐隐有些发酸发痛'));
+  assert.ok(formatBodyFeelingsContext(mildSnapshot).includes('身上隐隐有些发酸发痛'));
+  const allBelow = buildBodyFeelingsSummary({ parts: { interoception: { painMm: 39.99 } } }, { focus: 'all' });
+  for (const phrase of ['发酸发痛', '酸胀发痛', '疼得厉害']) {
+    assert.equal(allBelow.summary.includes(phrase), false, `below threshold omits ${phrase}`);
+  }
+  assertNoDigitsOrUnits(allMild, 'all pain mild');
+
+  const noDiscomfort = buildBodyFeelingsSummary({ parts: { interoception: { painMm: 90 } } }, { focus: 'discomfort' });
+  assert.deepEqual(noDiscomfort.feelings, [{
+    area: 'discomfort',
+    level: 'steady',
+    feeling: '身上舒坦，没有呛咳、闷堵或其他不适。',
+  }]);
+  for (const phrase of ['发痛', '疼得厉害', '酸胀']) {
+    assert.equal(JSON.stringify(noDiscomfort).includes(phrase), false, 'pain must not alter discomfort focus');
+  }
+  const strongAll = buildBodyFeelingsSummary({ parts: { interoception: { painMm: 90 } } }, { focus: 'all' });
+  assert.equal(strongAll.feelings.some((item) => item.area === 'discomfort'), false);
+});
+
+test('stress wording selects acute or slow phrasing only when their difference exceeds 0.5 and keeps legacy fallback', () => {
+  const cases = [
+    [90, 90, 0, 'strong', '心头骤然一紧，心慌得厉害，整个人绷得发颤。'],
+    [90, 0, 90, 'strong', '心头一直持续绷着，怎么也松不下来，压得人透不过气。'],
+    [70, 70, 0, 'marked', '心头骤然一紧，心慌明显，胸口跟着发闷。'],
+    [70, 0, 70, 'marked', '心头持续绷着，松不下来，闷得有些发沉。'],
+    [50, 50, 0, 'mild', '心头骤然一紧，微微有些心慌。'],
+    [50, 0, 50, 'mild', '心头持续绷着，一时有些松不下来。'],
+    [90, 40, 40, 'strong', '心头焦躁紧绷得很，难以平静下来。'],
+    [90, 50.5, 50, 'strong', '心头焦躁紧绷得很，难以平静下来。'],
+    [70, 40, 40, 'marked', '心头紧绷发闷，带着明显的压迫感。'],
+    [50, 40, 40, 'mild', '心头略微有些发紧，不算完全放松。'],
+  ];
+  for (const [stressMm, acuteStressMm, slowStressMm, level, feeling] of cases) {
+    const snapshot = {
+      simulatedSeconds: 60,
+      parts: { interoception: { stressMm, acuteStressMm, slowStressMm } },
+    };
+    const before = structuredClone(snapshot);
+    const evaluation = evaluateAllAreas(snapshot, NO_NSFW);
+    assert.deepEqual(evaluation.feelings, [{ area: 'stress', level, feeling }], `stress ${stressMm}/${acuteStressMm}/${slowStressMm}`);
+    assert.equal(evaluation.feelings.some((item) => item.area === 'discomfort'), false);
+    assert.deepEqual(evaluation.customSensations, []);
+    assertNoDigitsOrUnits(feeling, `stress wording ${stressMm}/${acuteStressMm}/${slowStressMm}`);
+    assert.deepEqual(snapshot, before, 'stress evaluation must not mutate snapshot');
+  }
+
+  for (const partial of [
+    { stressMm: 90 },
+    { stressMm: 90, acuteStressMm: 90 },
+    { stressMm: 90, slowStressMm: 90 },
+    { stressMm: 70, acuteStressMm: 70 },
+    { stressMm: 50, slowStressMm: 50 },
+  ]) {
+    const evaluation = evaluateAllAreas({ simulatedSeconds: 60, parts: { interoception: partial } }, NO_NSFW);
+    assert.equal(evaluation.feelings.length, 1);
+    assert.equal(evaluation.feelings[0].area, 'stress');
+    const expected = partial.stressMm === 90
+      ? '心头焦躁紧绷得很，难以平静下来。'
+      : partial.stressMm === 70
+        ? '心头紧绷发闷，带着明显的压迫感。'
+        : '心头略微有些发紧，不算完全放松。';
+    assert.equal(evaluation.feelings[0].feeling, expected, `partial dominance ${JSON.stringify(partial)}`);
+  }
+
+  const calmMid = evaluateAllAreas({
+    simulatedSeconds: 60,
+    parts: { interoception: { stressMm: 0, hedonicCalmMm: 60, acuteStressMm: 0, slowStressMm: 0 } },
+  }, NO_NSFW);
+  assert.deepEqual(calmMid.feelings, [{
+    area: 'stress',
+    level: 'steady',
+    feeling: '神清气爽，心绪柔和放松。',
+  }]);
+  const calmHigh = evaluateAllAreas({
+    simulatedSeconds: 60,
+    parts: { interoception: { stressMm: 0, hedonicCalmMm: 80, acuteStressMm: 80, slowStressMm: 0 } },
+  }, NO_NSFW);
+  assert.deepEqual(calmHigh.feelings, [{
+    area: 'stress',
+    level: 'steady',
+    feeling: '浑身格外舒畅愉悦，紧绷感散得很快。',
+  }]);
+  assertNoDigitsOrUnits(calmHigh, 'hedonic calm unchanged');
+});
+
+test('old partial interoception snapshots without new stress or pain fields fall back to zero and legacy wording', () => {
+  const baseParts = { interoception: { hunger: 45, stressMm: 50, muscleFatigueMm: 50 } };
+  const missing = evaluateAllAreas({ simulatedSeconds: 60, parts: baseParts }, NO_NSFW);
+  const zeroed = evaluateAllAreas({
+    simulatedSeconds: 60,
+    parts: {
+      interoception: {
+        hunger: 45,
+        stressMm: 50,
+        muscleFatigueMm: 50,
+        acuteStressMm: 0,
+        slowStressMm: 0,
+        painMm: 0,
+      },
+    },
+  }, NO_NSFW);
+  assert.deepEqual(missing, zeroed);
+  assert.equal(missing.feelings.some((item) => item.area === 'pain'), false);
+  assert.equal(missing.feelings.find((item) => item.area === 'stress').feeling, '心头略微有些发紧，不算完全放松。');
+
+  const allMissing = buildBodyFeelingsSummary({
+    simulatedSeconds: 60,
+    parts: { interoception: { hunger: 45, stressMm: 50 } },
+  }, { focus: 'all' });
+  const allZeroed = buildBodyFeelingsSummary({
+    simulatedSeconds: 60,
+    parts: { interoception: { hunger: 45, stressMm: 50, acuteStressMm: 0, slowStressMm: 0, painMm: 0 } },
+  }, { focus: 'all' });
+  assert.deepEqual(allMissing, allZeroed);
+  assert.equal(allMissing.feelings.some((item) => item.area === 'pain'), false);
+  assert.equal(allMissing.feelings.find((item) => item.area === 'stress').feeling, '心头略微有些发紧，不算完全放松。');
+  assertNoDigitsOrUnits(allMissing, 'partial old snapshot');
 });

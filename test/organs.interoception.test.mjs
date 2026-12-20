@@ -29,6 +29,8 @@ const BASELINE = {
   sexualArousalMm: 0,
   dyspneaMm: 0,
   stressMm: 0,
+  acuteStressMm: 0,
+  slowStressMm: 0,
   sleepinessMm: 0,
   dryMouthMm: 0,
   libidoMm: 0,
@@ -49,6 +51,7 @@ const BASELINE = {
   uterineCrampMm: 0,
   mammaryFullnessMm: 0,
   hedonicCalmMm: 0,
+  painMm: 0,
 };
 const parametersUrl = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
 const parameterValues = loadParameters(parametersUrl);
@@ -135,6 +138,8 @@ test('interoception exports the organ module contract', () => {
     sexualArousalMm: { unit: 'mm', mode: 'absolute' },
     dyspneaMm: { unit: 'mm', mode: 'absolute' },
     stressMm: { unit: 'mm', mode: 'absolute' },
+    acuteStressMm: { unit: 'mm', mode: 'absolute' },
+    slowStressMm: { unit: 'mm', mode: 'absolute' },
     sleepinessMm: { unit: 'mm', mode: 'absolute' },
     dryMouthMm: { unit: 'mm', mode: 'absolute' },
     libidoMm: { unit: 'mm', mode: 'absolute' },
@@ -155,6 +160,7 @@ test('interoception exports the organ module contract', () => {
     uterineCrampMm: { unit: 'mm', mode: 'absolute' },
     mammaryFullnessMm: { unit: 'mm', mode: 'absolute' },
     hedonicCalmMm: { unit: 'mm', mode: 'absolute' },
+    painMm: { unit: 'mm', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     ...BASELINE,
@@ -338,7 +344,7 @@ test('each feeling at 85 mm yields 50 discomfort', () => {
 test('uterine cramps enter discomfort as the fifth channel and expose uterineCrampMm', () => {
   assert.deepEqual(
     round({ uterus: { crampMm: 85 } }),
-    { ...BASELINE, discomfort: 50, uterineCrampMm: 85 },
+    { ...BASELINE, discomfort: 50, uterineCrampMm: 85, painMm: 85 },
   );
   assert.equal(round({ uterus: { crampMm: 70 } }).discomfort, 0);
   assert.equal(round({ uterus: { crampMm: 100 } }).discomfort, 100);
@@ -481,6 +487,7 @@ test('sexual arousal leaves the legacy five channels point-identical', () => {
     urinaryUrgency: 50,
     discomfort: 50,
     uterineCrampMm: 85,
+    painMm: 85,
   });
   assert.deepEqual(
     { ...withSexual, sexualArousalMm: withoutSexual.sexualArousalMm },
@@ -891,7 +898,7 @@ test('stress and sleepiness are readouts: other readings and discomfort stay poi
   assertClose(withAxes.sleepinessMm, 100, 'sleepiness at the melatonin peak');
   assert.equal(withAxes.discomfort, baseline.discomfort);
   assert.deepEqual(
-    { ...withAxes, stressMm: 0, sleepinessMm: 0 },
+    { ...withAxes, stressMm: 0, acuteStressMm: 0, slowStressMm: 0, sleepinessMm: 0 },
     baseline,
   );
 });
@@ -2462,4 +2469,488 @@ test('phase-3 interoception parameters reject invalid values', async (t) => {
       `${paramId}=${String(value)} rejected`,
     );
   }
+});
+
+test('M98 default stress decomposition is bitwise equivalent to the legacy stress formula', (t) => {
+  t.after(() => setWorkerParameterConfig());
+  setWorkerParameterConfig({});
+
+  const clampLegacy = (value, min, max) => Math.min(max, Math.max(min, value));
+  const legacy = ({ cortisol, sympatheticMm, hedonicMm, afterglowMm }) => {
+    const cortisolFinite = typeof cortisol === 'number' && Number.isFinite(cortisol);
+    const cortisolRelative = cortisolFinite ? Math.max(0, cortisol) / 180 : 0;
+    const sympathetic = typeof sympatheticMm === 'number' && Number.isFinite(sympatheticMm)
+      ? clampLegacy(sympatheticMm, 0, 100)
+      : 0;
+    const acuteStressMm = clampLegacy(sympathetic * 0.9, 0, 100);
+    const slowStressMm = clampLegacy((100 * (cortisolRelative - 1)) / 2, 0, 100);
+    const rawStressMm = Math.max(slowStressMm, acuteStressMm);
+    const hedonic = typeof hedonicMm === 'number' && Number.isFinite(hedonicMm)
+      ? clampLegacy(hedonicMm, 0, 100)
+      : 0;
+    const afterglow = typeof afterglowMm === 'number' && Number.isFinite(afterglowMm)
+      ? clampLegacy(afterglowMm, 0, 100)
+      : 0;
+    const hedonicCalmMm = clampLegacy(
+      0.85 * Math.max(0, hedonic - 15) + 0.55 * afterglow - 0.5 * rawStressMm,
+      0,
+      100,
+    );
+    const stressMm = clampLegacy(rawStressMm - 0.2 * hedonicCalmMm, 0, 100);
+    return { acuteStressMm, slowStressMm, hedonicCalmMm, stressMm };
+  };
+
+  const cortisolValues = [
+    undefined,
+    null,
+    'high',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -10,
+    0,
+    90,
+    179.99,
+    180,
+    180.01,
+    360,
+    540,
+    720,
+    800,
+  ];
+  const sympatheticValues = [
+    undefined,
+    null,
+    'high',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -10,
+    0,
+    30,
+    50,
+    90,
+    120,
+  ];
+  for (const cortisol of cortisolValues) {
+    for (const sympatheticMm of sympatheticValues) {
+      const next = round({
+        adrenal: { cortisolNmolL: cortisol },
+        autonomic: { sympatheticMm },
+      });
+      const expected = legacy({ cortisol, sympatheticMm });
+      assert.equal(next.acuteStressMm, expected.acuteStressMm, `acute ${String(cortisol)}/${String(sympatheticMm)}`);
+      assert.equal(next.slowStressMm, expected.slowStressMm, `slow ${String(cortisol)}/${String(sympatheticMm)}`);
+      assert.equal(next.hedonicCalmMm, expected.hedonicCalmMm, `calm ${String(cortisol)}/${String(sympatheticMm)}`);
+      assert.equal(next.stressMm, expected.stressMm, `stress ${String(cortisol)}/${String(sympatheticMm)}`);
+    }
+  }
+
+  for (const hedonicMm of [undefined, 0, 15, 40, 100]) {
+    for (const afterglowMm of [undefined, 0, 20, 100]) {
+      const inputs = {
+        adrenal: { cortisolNmolL: 400 },
+        autonomic: { sympatheticMm: 60 },
+        reward: hedonicMm === undefined ? undefined : { hedonicMm },
+        sexualResponse: afterglowMm === undefined ? undefined : { afterglowMm },
+      };
+      const next = round(inputs);
+      const expected = legacy({ cortisol: 400, sympatheticMm: 60, hedonicMm, afterglowMm });
+      assert.equal(next.hedonicCalmMm, expected.hedonicCalmMm, `calm ${String(hedonicMm)}/${String(afterglowMm)}`);
+      assert.equal(next.stressMm, expected.stressMm, `stress ${String(hedonicMm)}/${String(afterglowMm)}`);
+    }
+  }
+});
+
+test('M98 acuteStressMm and slowStressMm follow sympathetic and cortisol inputs with clamps', () => {
+  assert.equal(round({ autonomic: { sympatheticMm: 0 } }).acuteStressMm, 0);
+  assert.equal(round({ autonomic: { sympatheticMm: 50 } }).acuteStressMm, 45);
+  assert.equal(round({ autonomic: { sympatheticMm: 90 } }).acuteStressMm, 81);
+  assert.equal(round({ autonomic: { sympatheticMm: 120 } }).acuteStressMm, 90);
+  assert.equal(round({ autonomic: { sympatheticMm: 1e9 } }).acuteStressMm, 90);
+  for (const autonomic of [undefined, null, {}, { sympatheticMm: undefined }, { sympatheticMm: -10 }, { sympatheticMm: Number.NaN }, { sympatheticMm: Number.POSITIVE_INFINITY }]) {
+    assert.equal(round({ autonomic }).acuteStressMm, 0, `sympathetic ${String(autonomic)}`);
+  }
+
+  const slowCases = [
+    [undefined, 0],
+    [null, 0],
+    [0, 0],
+    [90, 0],
+    [180, 0],
+    [360, 50],
+    [540, 100],
+    [720, 100],
+    [Number.NaN, 0],
+    [Number.POSITIVE_INFINITY, 0],
+    [-20, 0],
+  ];
+  for (const [cortisolNmolL, expected] of slowCases) {
+    const adrenal = cortisolNmolL === undefined || cortisolNmolL === null
+      ? { cortisolNmolL }
+      : { cortisolNmolL };
+    assert.equal(
+      round({ adrenal }).slowStressMm,
+      expected,
+      `cortisol ${String(cortisolNmolL)}`,
+    );
+  }
+  assert.equal(round({ adrenal: {} }).slowStressMm, 0);
+  assert.equal(round({ adrenal: undefined }).slowStressMm, 0);
+  assert.deepEqual(round({ adrenal: undefined }).slowStressMm, 0);
+});
+
+test('M98 stress and pain inputs stay readouts: other readings and discomfort stay point-identical', () => {
+  const baseline = round({ thirst: { thirst: 85 }, bladder: { volumeMl: 205 } });
+  const withStress = round({
+    thirst: { thirst: 85 },
+    bladder: { volumeMl: 205 },
+    adrenal: { cortisolNmolL: 540 },
+    autonomic: { sympatheticMm: 20 },
+  });
+  assert.equal(withStress.acuteStressMm, 18);
+  assert.equal(withStress.slowStressMm, 100);
+  assert.equal(withStress.stressMm, 100);
+  assert.deepEqual(
+    {
+      ...withStress,
+      acuteStressMm: 0,
+      slowStressMm: 0,
+      stressMm: 0,
+      hedonicCalmMm: 0,
+    },
+    baseline,
+  );
+  const withFeverPain = round({
+    thirst: { thirst: 85 },
+    bladder: { volumeMl: 205 },
+    published: { feverDrive: { pyrogenicDrive: 1 } },
+  });
+  assert.equal(withFeverPain.painMm, 40);
+  assert.deepEqual({ ...withFeverPain, painMm: 0 }, baseline);
+  const withCramp = round({
+    thirst: { thirst: 85 },
+    bladder: { volumeMl: 205 },
+    uterus: { crampMm: 45 },
+  });
+  assert.equal(withCramp.painMm, 45);
+  assert.equal(withCramp.uterineCrampMm, 45);
+  assert.equal(withCramp.discomfort, baseline.discomfort);
+  assert.deepEqual({ ...withCramp, painMm: 0, uterineCrampMm: 0 }, baseline);
+});
+
+test('M98 painMm combines inflammatory, uterine and bowel proxies by max with clamps', () => {
+  assert.deepEqual(fields.painMm, { unit: 'mm', mode: 'absolute' });
+  assert.equal(initialState.painMm, 0);
+  assert.equal(round().painMm, 0);
+
+  const pyrogenicCases = [
+    [0, 0],
+    [0.5, 20],
+    [1, 40],
+    [2, 40],
+    [-0.5, 0],
+    [Number.NaN, 0],
+    [Number.POSITIVE_INFINITY, 0],
+    [undefined, 0],
+    ['1', 0],
+  ];
+  for (const [pyrogenicDrive, expected] of pyrogenicCases) {
+    const next = round({
+      published: pyrogenicDrive === undefined ? undefined : { feverDrive: { pyrogenicDrive } },
+    });
+    assert.equal(next.painMm, expected, `pyrogenic ${String(pyrogenicDrive)}`);
+  }
+  assert.equal(round({ published: {} }).painMm, 0);
+  assert.equal(round({ published: { feverDrive: {} } }).painMm, 0);
+
+  const crampCases = [
+    [0, 0],
+    [45, 45],
+    [100, 100],
+    [-10, 0],
+    [140, 100],
+    [Number.NaN, 0],
+    [undefined, 0],
+  ];
+  for (const [crampMm, expected] of crampCases) {
+    assert.equal(round({ uterus: { crampMm } }).painMm, expected, `cramp ${String(crampMm)}`);
+  }
+  assert.equal(round({ uterus: {} }).painMm, 0);
+  assert.equal(round({ uterus: undefined }).painMm, 0);
+
+  const colonCases = [
+    [0, 0],
+    [30, 30],
+    [85, 85],
+    [120, 100],
+    [-5, 0],
+    [Number.NaN, 0],
+    [Number.POSITIVE_INFINITY, 0],
+    ['85', 0],
+  ];
+  for (const [discomfortMm, expected] of colonCases) {
+    assert.equal(round({ colon: { discomfortMm } }).painMm, expected, `colon ${String(discomfortMm)}`);
+  }
+  assert.equal(round({ colon: {} }).painMm, 0);
+  assert.equal(round({ colon: undefined }).painMm, 0);
+
+  assert.equal(
+    round({
+      uterus: { crampMm: 45 },
+      colon: { discomfortMm: 85 },
+      published: { feverDrive: { pyrogenicDrive: 1 } },
+    }).painMm,
+    85,
+    'max not sum for three sources',
+  );
+  assert.equal(
+    round({
+      uterus: { crampMm: 120 },
+      colon: { discomfortMm: 85 },
+      published: { feverDrive: { pyrogenicDrive: 1 } },
+    }).painMm,
+    100,
+    'clamps composite to 100',
+  );
+  assert.equal(
+    round({
+      uterus: { crampMm: 30 },
+      colon: { discomfortMm: 60 },
+      published: { feverDrive: { pyrogenicDrive: 1 } },
+    }).painMm,
+    60,
+    'inflammatory 40 loses to colon 60',
+  );
+  assert.equal(
+    round({
+      uterus: { crampMm: 30 },
+      colon: { discomfortMm: 20 },
+      published: { feverDrive: { pyrogenicDrive: 1 } },
+    }).painMm,
+    40,
+    'inflammatory 40 wins over cramp and colon',
+  );
+  assert.deepEqual(
+    round({
+      uterus: { crampMm: 45 },
+      colon: { discomfortMm: 30 },
+      published: { feverDrive: { pyrogenicDrive: 0.5 } },
+    }),
+    {
+      ...BASELINE,
+      painMm: 45,
+      uterineCrampMm: 45,
+      discomfort: 0,
+    },
+  );
+});
+
+test('M98 painMm reads feverDrive only through readPublished and never reads feverDrive directly', () => {
+  const reads = [];
+  const writes = [];
+  heartbeat({
+    read(partId) {
+      if (partId === undefined) return { simulatedSeconds: 60, parts: {} };
+      reads.push(partId);
+      if (partId === 'feverDrive') throw new Error('interoception must not read feverDrive directly');
+      return undefined;
+    },
+    readPublished(partId) {
+      if (partId === 'feverDrive') return { pyrogenicDrive: 1 };
+      return undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write(next) { writes.push(next); },
+  });
+  assert.equal(reads.includes('feverDrive'), false);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].painMm, 40);
+
+  const noPublished = [];
+  heartbeat({
+    read(partId) {
+      if (partId === undefined) return { simulatedSeconds: 60, parts: {} };
+      if (partId === 'feverDrive') throw new Error('interoception must not read feverDrive directly');
+      return partId === 'colon' ? { discomfortMm: 30 } : undefined;
+    },
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write(next) { noPublished.push(next); },
+  });
+  assert.equal(noPublished[0].painMm, 30, 'colon pain works without readPublished');
+
+  const missingPublished = round({ uterus: { crampMm: 10 } });
+  assert.equal(missingPublished.painMm, 10, 'missing readPublished keeps cramp pain');
+});
+
+test('M98 new stress and pain parameters override formulas, accept null fallbacks, and reject invalid values', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  const expectedParameterEntries = {
+    'interoception.stress.sympatheticWeight': {
+      unit: '1', value: 0.9, status: 'design', source: null, range: [0, 2],
+    },
+    'interoception.stress.cortisolReferenceNmolL': {
+      unit: 'nmol/L', value: 180, status: 'design', source: 'SRC-KEENAN-2004', range: [80, 400],
+    },
+    'interoception.stress.cortisolGainMmPerRatio': {
+      unit: 'mm/1', value: 50, status: 'design', source: null, range: [0, 100],
+    },
+    'interoception.pain.inflammatoryMaxMm': {
+      unit: 'mm', value: 40, status: 'design', source: 'SRC-WEGNER-2014', range: [0, 100],
+    },
+    'interoception.pain.uterineCrampGain': {
+      unit: '1', value: 1, status: 'design', source: null, range: [0, 2],
+    },
+    'interoception.pain.bowelDiscomfortGain': {
+      unit: '1', value: 1, status: 'design', source: null, range: [0, 2],
+    },
+  };
+  for (const [parameterId, spec] of Object.entries(expectedParameterEntries)) {
+    const entry = parameterFile.parameters.find((parameter) => parameter.id === parameterId);
+    assert.ok(entry, `${parameterId} declared`);
+    assert.equal(entry.value, spec.value, `${parameterId} value`);
+    assert.equal(entry.unit, spec.unit, `${parameterId} unit`);
+    assert.equal(entry.status, spec.status, `${parameterId} status`);
+    assert.equal(entry.source, spec.source, `${parameterId} source`);
+    assert.deepEqual(entry.range, spec.range, `${parameterId} range`);
+    assert.equal(parameterValues[parameterId], spec.value, `${parameterId} loads`);
+    assert.match(entry.note, /design/, `${parameterId} note marks design`);
+  }
+  assert.match(
+    parameterFile.parameters.find((parameter) => parameter.id === 'interoception.stress.sympatheticWeight').note,
+    /acuteStressMm/,
+  );
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.stress.sympatheticWeight': 0.5,
+      'interoception.stress.cortisolReferenceNmolL': 100,
+      'interoception.stress.cortisolGainMmPerRatio': 25,
+      'interoception.pain.inflammatoryMaxMm': 80,
+      'interoception.pain.uterineCrampGain': 0.5,
+      'interoception.pain.bowelDiscomfortGain': 2,
+    },
+  });
+  const tuned = await import('../organs/human-organs/brain/interoception.ts?m98-params-tuned');
+  const tunedRound = (inputs) => {
+    let written;
+    tuned.heartbeat({
+      read: (partId) => partId === undefined ? { simulatedSeconds: 0 } : ({
+        autonomic: inputs.autonomic,
+        adrenal: inputs.adrenal,
+        uterus: inputs.uterus,
+        colon: inputs.colon,
+      })[partId],
+      ...(inputs.readPublished === undefined ? {} : { readPublished: () => inputs.readPublished }),
+      actions: [],
+      dt: 60,
+      simulatedSeconds: 60,
+      write: (next) => { written = next; },
+    });
+    return written;
+  };
+  assert.equal(tunedRound({ autonomic: { sympatheticMm: 30 } }).acuteStressMm, 15);
+  assert.equal(tunedRound({ autonomic: { sympatheticMm: 250 } }).acuteStressMm, 50);
+  assert.equal(tunedRound({ autonomic: { sympatheticMm: -5 } }).acuteStressMm, 0);
+  assert.equal(tunedRound({ adrenal: { cortisolNmolL: 50 } }).slowStressMm, 0);
+  assert.equal(tunedRound({ adrenal: { cortisolNmolL: 150 } }).slowStressMm, 12.5);
+  assert.equal(tunedRound({ adrenal: { cortisolNmolL: 500 } }).slowStressMm, 100);
+  assert.equal(tunedRound({ adrenal: { cortisolNmolL: Number.NaN } }).slowStressMm, 0);
+  assert.equal(
+    tunedRound({ readPublished: { pyrogenicDrive: 0.5 } }).painMm,
+    40,
+    'pain inflammatory max override 80 × 0.5',
+  );
+  assert.equal(
+    tunedRound({ readPublished: { pyrogenicDrive: 2 } }).painMm,
+    80,
+    'pyrogenic clamps before max',
+  );
+  assert.equal(
+    tunedRound({ uterus: { crampMm: 45 } }).painMm,
+    22.5,
+    'uterine gain 0.5',
+  );
+  assert.equal(
+    tunedRound({ colon: { discomfortMm: 30 } }).painMm,
+    60,
+    'bowel gain 2',
+  );
+  assert.equal(
+    tunedRound({ colon: { discomfortMm: 80 } }).painMm,
+    100,
+    'bowel gain 2 clamps at 100',
+  );
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.stress.cortisolReferenceNmolL': null,
+      'interoception.stress.cortisolGainMmPerRatio': null,
+      'interoception.pain.inflammatoryMaxMm': null,
+      'interoception.pain.uterineCrampGain': null,
+      'interoception.pain.bowelDiscomfortGain': null,
+    },
+  });
+  const fallback = await import('../organs/human-organs/brain/interoception.ts?m98-params-null');
+  let fallbackWritten;
+  fallback.heartbeat({
+    read: (partId) => partId === undefined ? { simulatedSeconds: 0 } : ({
+      adrenal: { cortisolNmolL: 360 },
+      uterus: { crampMm: 45 },
+      colon: { discomfortMm: 30 },
+    })[partId],
+    readPublished: (partId) => (partId === 'feverDrive' ? { pyrogenicDrive: 1 } : undefined),
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { fallbackWritten = next; },
+  });
+  assert.equal(fallbackWritten.slowStressMm, 50, 'null reference/gain fall back to 180/50');
+  assert.equal(fallbackWritten.painMm, 45, 'null pain overrides fall back to 40/1/1 and max');
+
+  const invalidCases = [
+    ['interoception.stress.cortisolReferenceNmolL', 79, /finite number in \[80, 400\]/],
+    ['interoception.stress.cortisolReferenceNmolL', 401, /finite number in \[80, 400\]/],
+    ['interoception.stress.cortisolGainMmPerRatio', -0.1, /finite number in \[0, 100\]/],
+    ['interoception.stress.cortisolGainMmPerRatio', 100.1, /finite number in \[0, 100\]/],
+    ['interoception.pain.inflammatoryMaxMm', -0.1, /finite number in \[0, 100\]/],
+    ['interoception.pain.inflammatoryMaxMm', 100.1, /finite number in \[0, 100\]/],
+    ['interoception.pain.uterineCrampGain', -0.1, /finite number in \[0, 2\]/],
+    ['interoception.pain.uterineCrampGain', 2.01, /finite number in \[0, 2\]/],
+    ['interoception.pain.bowelDiscomfortGain', -0.1, /finite number in \[0, 2\]/],
+    ['interoception.pain.bowelDiscomfortGain', 2.01, /finite number in \[0, 2\]/],
+  ];
+  let index = 0;
+  for (const [parameterId, value, pattern] of invalidCases) {
+    setWorkerParameterConfig({ parameters: { [parameterId]: value } });
+    index += 1;
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?m98-bad-${index}`),
+      (error) => error.message.includes(parameterId) && pattern.test(error.message),
+      `${parameterId}=${String(value)} rejected with full id`,
+    );
+  }
+});
+
+test('M98 stress and pain readouts are JSON-safe and bounded in 0-100', () => {
+  const next = round({
+    adrenal: { cortisolNmolL: 1e9 },
+    autonomic: { sympatheticMm: 1e9 },
+    colon: { discomfortMm: 1e9 },
+    uterus: { crampMm: 1e9 },
+    published: { feverDrive: { pyrogenicDrive: 1e9 } },
+    reward: { hedonicMm: 1e9 },
+    sexualResponse: { afterglowMm: 1e9 },
+  });
+  for (const field of ['acuteStressMm', 'slowStressMm', 'painMm', 'stressMm', 'hedonicCalmMm']) {
+    assert.ok(Number.isFinite(next[field]), `${field} finite`);
+    assert.ok(next[field] >= 0 && next[field] <= 100, `${field} within 0-100: ${next[field]}`);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(next)), next);
+  assert.equal(JSON.stringify(next).includes('undefined'), false);
 });

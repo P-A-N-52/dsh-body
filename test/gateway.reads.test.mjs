@@ -359,6 +359,9 @@ test('an optional source may be absent while a mounted source is still validated
   await absentGateway.ready;
   assert.deepEqual(await absentGateway.tick(), { ran: true, failed: false });
   assert.ok(Number.isFinite(absentGateway.getState().parts.interoception.dyspneaMm));
+  assert.equal(absentGateway.getState().parts.interoception.painMm, 0);
+  assert.equal(absentGateway.getState().parts.interoception.acuteStressMm, 0);
+  assert.equal(absentGateway.getState().parts.interoception.slowStressMm, 0);
   const absentSchema = absentGateway.getSchema();
   assert.deepEqual(absentSchema.reads.config, [
     { consumer: 'interoception', name: 'thermalProfile', validation: 'shape-only' },
@@ -376,7 +379,7 @@ test('an optional source may be absent while a mounted source is still validated
     absentSchema.reads.declared
       .filter((entry) => entry.timing === 'last-published')
       .map((entry) => entry.source),
-    ['sexualDesire.cueDesireMm', 'thermoregulation.feverSetpointOffsetC', 'thermoregulation.lutealSetpointOffsetC'],
+    ['sexualDesire.cueDesireMm', 'thermoregulation.feverSetpointOffsetC', 'thermoregulation.lutealSetpointOffsetC', 'feverDrive.pyrogenicDrive'],
   );
 
   writeFileSync(join(app.dir, 'blood-oxygen-wrong.mjs'), noopStub({
@@ -429,6 +432,74 @@ test('an optional source may be absent while a mounted source is still validated
     part: 'interoception',
     field: 'bloodOxygen.oxygenDeficit',
   });
+});
+
+test('interoception rejects mounted colon.discomfortMm or feverDrive.pyrogenicDrive sources with missing fields or wrong units', async (t) => {
+  const app = fixture(t);
+  const intero = scriptPath(app.dir, interoceptionPath);
+
+  writeFileSync(join(app.dir, 'colon-missing-discomfort.mjs'), noopStub({
+    id: 'colon',
+    initialState: { stoolG: 0, bowelUrgencyMm: 0 },
+    fields: {
+      stoolG: { unit: 'g', mode: 'absolute' },
+      bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
+    },
+  }));
+  const colonMissingCreation = writeCreation(app.dir, 'colon-missing-discomfort', [
+    './colon-missing-discomfort.mjs',
+    intero,
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: colonMissingCreation,
+    statePath: join(app.dir, 'colon-missing-state.json'),
+  }), { part: 'colon', field: 'discomfortMm' });
+
+  writeFileSync(join(app.dir, 'colon-wrong-discomfort.mjs'), noopStub({
+    id: 'colon',
+    initialState: { stoolG: 0, bowelUrgencyMm: 0, discomfortMm: 0 },
+    fields: {
+      stoolG: { unit: 'g', mode: 'absolute' },
+      bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
+      discomfortMm: { unit: '1', mode: 'absolute' },
+    },
+  }));
+  const colonWrongCreation = writeCreation(app.dir, 'colon-wrong-discomfort', [
+    './colon-wrong-discomfort.mjs',
+    intero,
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: colonWrongCreation,
+    statePath: join(app.dir, 'colon-wrong-state.json'),
+  }), { part: 'colon', field: 'discomfortMm' });
+
+  writeFileSync(join(app.dir, 'fever-missing-drive.mjs'), noopStub({
+    id: 'feverDrive',
+    initialState: { setpointOffsetC: 0 },
+    fields: { setpointOffsetC: { unit: '°C', mode: 'absolute' } },
+  }));
+  const feverMissingCreation = writeCreation(app.dir, 'fever-missing-drive', [
+    './fever-missing-drive.mjs',
+    intero,
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: feverMissingCreation,
+    statePath: join(app.dir, 'fever-missing-state.json'),
+  }), { part: 'feverDrive', field: 'pyrogenicDrive' });
+
+  writeFileSync(join(app.dir, 'fever-wrong-drive.mjs'), noopStub({
+    id: 'feverDrive',
+    initialState: { pyrogenicDrive: 0 },
+    fields: { pyrogenicDrive: { unit: 'mm', mode: 'absolute' } },
+  }));
+  const feverWrongCreation = writeCreation(app.dir, 'fever-wrong-drive', [
+    './fever-wrong-drive.mjs',
+    intero,
+  ]);
+  await rejectReadContract(createBody({
+    creationPath: feverWrongCreation,
+    statePath: join(app.dir, 'fever-wrong-state.json'),
+  }), { part: 'feverDrive', field: 'pyrogenicDrive' });
 });
 
 test('interoception validates optional muscleCondition reads and falls back when the part is absent', async (t) => {
@@ -1211,6 +1282,12 @@ test('interoception declares configuration, function, scan and last-published re
       optionalPart: true,
       fallback: 0,
     },
+    {
+      source: 'feverDrive.pyrogenicDrive',
+      unit: '1',
+      optionalPart: true,
+      fallback: 0,
+    },
   ]);
 });
 
@@ -1251,6 +1328,14 @@ test('interoception reads every declared published source with the real io', () 
             },
           };
         }
+        if (partId === 'feverDrive') {
+          return {
+            get pyrogenicDrive() {
+              publishedReads.push('feverDrive.pyrogenicDrive');
+              return 0.5;
+            },
+          };
+        }
         return undefined;
       },
       getThermalProfile: () => ({
@@ -1271,8 +1356,8 @@ test('interoception reads every declared published source with the real io', () 
     interoception.reads.published.map((entry) => entry.source),
   );
   assert.deepEqual(
-    { dyspneaMm: scanned.written.dyspneaMm, discomfort: scanned.written.discomfort },
-    { dyspneaMm: 20, discomfort: 100 },
+    { dyspneaMm: scanned.written.dyspneaMm, discomfort: scanned.written.discomfort, painMm: scanned.written.painMm },
+    { dyspneaMm: 20, discomfort: 100, painMm: 20 },
   );
   const withoutCue = round(undefined, { bloodOxygen: { oxygenDeficit: 0.2 } });
   const withCue = round(10, { bloodOxygen: { oxygenDeficit: 0.2 } });

@@ -95,6 +95,29 @@
  *   `delayedSatiety.fullnessGain > 0`，模块加载期抛错防同源暴露双计。
  * - 各通道映射公式、增益、阈值、衰减半时、七路 `discomfort` 聚合与 `nsfw` 门控均为工程假设，
  *   不代表临床量表或个体正常值。详见 `organs/human-organs/brain/README.md` 与 `interoception.parameters.json`。
+ * - **应激分级与疼痛最小通道（M98，design）**：`stressMm` 拆出快分量
+ *   `acuteStressMm = clamp(stressSympatheticWeight × autonomic.sympatheticMm, 0, 100)`（默认 0.9）与
+ *   慢分量 `slowStressMm = clamp(stressCortisolGainMmPerRatio × (max(0, adrenal.cortisolNmolL) /
+ *   stressCortisolReferenceNmolL − 1), 0, 100)`（默认 50 / 180），再取 `rawStressMm = max(acute, slow)`
+ *   进入原 `hedonicCalmMm` / `stressMm` 公式；默认参数与旧式逐位一致。慢分量参考与消除动力学方向来自
+ *   `SRC-KEENAN-2004` / keenan-2004（`organs/human-organs/adrenal/references/notes/keenan-2004.md`，
+ *   摘要 Results/Conclusions；仅支撑消除半时与参考量级，不支撑 mm 标定或阈值），快/慢可解耦与不以单
+ *   皮质醇推慢性负荷的方向来自 `SRC-SOMERS-1993` / somers-1993（`brain/references/notes/somers-1993.md`）、
+ *   `SRC-WEISSMAN-2021` / weissman-2021 与 `SRC-DOAN-2021` / doan-2021（`adrenal/references/notes/`，
+ *   摘要 Results；不能推权重、增益或 mm 幅度），`stressSympatheticWeight` / `cortisolGainMmPerRatio`
+ *   默认值均为 `design` 工程假设。`painMm = clamp(max(inflammatoryPainMm, crampPainMm, bowelPainMm), 0, 100)`：
+ *   `inflammatoryPainMm = clamp(painInflammatoryMaxMm × pyrogenicDrive, 0, 100)`，其中 `pyrogenicDrive`
+ *   只经 `io.readPublished('feverDrive')?.pyrogenicDrive` 读取上一成功提交值（禁止 `io.read('feverDrive')`，
+ *   未发布/重启首轮按 0）；`crampPainMm = clamp(painUterineCrampGain × uterus.crampMm, 0, 100)`；
+ *   `bowelPainMm = clamp(painBowelDiscomfortGain × colon.discomfortMm, 0, 100)`，`colon.discomfortMm`
+ *   为新增可选轮初软读（倾向乳糖发酵/腹冷不适代理，非疼痛测量）。三项取 `max` 而非求和避免多源重复计数；
+ *   默认上限 40 mm 使孤立炎症停在 `body_state` mild 档、低于既有通知阈值。炎症→痛觉过敏方向仅来自
+ *   `SRC-WEGNER-2014` / wegner-2014、`SRC-BENSON-2012` / benson-2012、`SRC-HIJMA-2020` / hijma-2020
+ *   （`organs/human-organs/immune/references/notes/`，摘要 Results/Conclusions；异质且含阴性结果，仅方向、
+ *   非幅度拟合或临床痛评分）；子宫痛经代理见 `SRC-BULL-2019`，结肠不适代理见 `SRC-FORD-1996` / `SRC-ZUO-2006`。
+ *   两通道均为 `interoception` 单写者派生代理，仅传 `body_state` 定性文案，不接 `autonomic` / `reward` /
+ *   `wake-evaluation` / `notify`，不新增动作、通知、transfer 或自动行为，不建疼痛定位/传入机制或临床量表；
+ *   瘙痒、干眼与晕动的未建模边界见 `README.md`。
  * - 实现按职责拆分到 `interoception-params.ts`（参数加载）、`interoception-senses.ts`（各感觉通道计算）
  *   与 `interoception-summary.ts`（扩展感受扫描、不适聚合与状态组装）。
  * - 训练适应门控（M90，默认关闭）：`muscleFatigue.enduranceRelief`（`[0, 2]`）与
@@ -146,6 +169,8 @@ export const initialState: InteroceptionState = {
   sexualArousalMm: 0,
   dyspneaMm: 0,
   stressMm: 0,
+  acuteStressMm: 0,
+  slowStressMm: 0,
   sleepinessMm: 0,
   dryMouthMm: 0,
   libidoMm: 0,
@@ -166,6 +191,7 @@ export const initialState: InteroceptionState = {
   uterineCrampMm: 0,
   mammaryFullnessMm: 0,
   hedonicCalmMm: 0,
+  painMm: 0,
 };
 
 export const fields = {
@@ -187,6 +213,8 @@ export const fields = {
   sexualArousalMm: { unit: 'mm', mode: 'absolute' },
   dyspneaMm: { unit: 'mm', mode: 'absolute' },
   stressMm: { unit: 'mm', mode: 'absolute' },
+  acuteStressMm: { unit: 'mm', mode: 'absolute' },
+  slowStressMm: { unit: 'mm', mode: 'absolute' },
   sleepinessMm: { unit: 'mm', mode: 'absolute' },
   dryMouthMm: { unit: 'mm', mode: 'absolute' },
   libidoMm: { unit: 'mm', mode: 'absolute' },
@@ -207,14 +235,17 @@ export const fields = {
   uterineCrampMm: { unit: 'mm', mode: 'absolute' },
   mammaryFullnessMm: { unit: 'mm', mode: 'absolute' },
   hedonicCalmMm: { unit: 'mm', mode: 'absolute' },
+  painMm: { unit: 'mm', mode: 'absolute' },
 };
 
 // 读取契约（试点）：只声明跨部位读取。轮初字段、上次发布、长期配置、io 函数依赖与
 // 全快照扫描分开列出，避免把时效混在一起。上次发布实际包含 sexualDesire.cueDesireMm、
 // thermoregulation.feverSetpointOffsetC（发热设定点偏移，°C）与
-// thermoregulation.lutealSetpointOffsetC（黄体期设定点偏移，°C）；冷热感对两项各加一次。所有来源都是可选部位；
-// 部位缺席时沿用脚本内的软读默认值，已加载但字段缺失或单位不符拒绝装配。可选包
-// （NSFW 的 sexualResponse / sexualDesire）未安装时这些来源按缺席处理。
+// thermoregulation.lutealSetpointOffsetC（黄体期设定点偏移，°C）；另含
+// feverDrive.pyrogenicDrive（归一化致热驱动，1，仅经 readPublished，用于 painMm，禁止直读 feverDrive）；
+// 冷热感对两项偏移各加一次。所有来源都是可选部位；部位缺席时沿用脚本内的软读默认值，
+// 已加载但字段缺失或单位不符拒绝装配。可选包（NSFW 的 sexualResponse / sexualDesire）未安装时
+// 这些来源按缺席处理。
 export const reads = {
   fields: [
     { source: 'stomachSensory.mechanical', unit: '1', optionalPart: true, fallback: 0 },
@@ -253,6 +284,7 @@ export const reads = {
     { source: 'glucose.concentrationMgDl', unit: 'mg/dL', optionalPart: true, fallback: null },
     { source: 'colon.bowelUrgencyMm', unit: 'mm', optionalPart: true, fallback: null },
     { source: 'colon.stoolG', unit: 'g', optionalPart: true, fallback: 0 },
+    { source: 'colon.discomfortMm', unit: 'mm', optionalPart: true, fallback: 0 },
     { source: 'thermoregulation.coreTemperatureC', unit: '°C', optionalPart: true, fallback: null },
     { source: 'thermoregulation.setpointC', unit: '°C', optionalPart: true, fallback: null },
     { source: 'bloodCalcium.mgDl', unit: 'mg/dL', optionalPart: true, fallback: null },
@@ -270,6 +302,7 @@ export const reads = {
     { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },
     { source: 'thermoregulation.feverSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
     { source: 'thermoregulation.lutealSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
+    { source: 'feverDrive.pyrogenicDrive', unit: '1', optionalPart: true, fallback: 0 },
   ],
   config: ['thermalProfile', 'nsfwSexual', 'nsfwLactation', 'parameterOverride'],
   functions: ['getThermalProfile'],
@@ -296,6 +329,7 @@ export function heartbeat(io: InteroceptionIO): void {
     discomfort,
     sexualArousalMm: base.sexualArousalMm,
     afterglowMm: base.afterglowMm,
+    uterineCrampMm: base.uterineCrampMm,
   });
 
   io.write(buildNextInteroceptionState(

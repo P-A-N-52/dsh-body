@@ -181,4 +181,5 @@ transfer bodyFluid → skin: U_sweat
 - `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）。汗液电解质只以 `sweatSodiumMmolPerL` / `sweatPotassiumMmolPerL` 浓度读数乘以实际汗量由 `bodyFluid` 同轮扣减，不建汗腺离子通道、真实汗液电解质动力学、热习服或个体浓度差异；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区或疾病。
 - 不声称真实 DSH 会话验收或临床验证；离线算例不能外推为人体出汗测量或临床结论。
 - **未建模边界（自触查询）：** 皮肤没有独立触觉/纹理/粗糙/摩擦/压力/软硬/厚度/敏感度/局部体脂模型；`body_act(self_touch)` 仅复用既有 `thermoregulation.regionalThermal` 12 区冷热代理、`clothing.skinSurface` 七区水量 / `clothing.shower` / `interoception.sweatDampMm` 全局汗湿代理，不代表皮肤受体生理、实测阈值或临床评分，也不由 `profile.bodyFatPercent` 或体成分换算局部触感。头/面/颈/手/足没有皮肤水量或淋浴分区水账，这些区的水湿返回未知；无皮脂/皮肤油腻账（衣物 `soil` 不等于皮肤油脂）；无触摸动作、身体事件或通知，无软硬度与局部体脂映射。
+- **瘙痒、干眼与晕动未建模（M98 边界）：** 皮肤没有瘙痒/荨麻疹/风团/抓挠/致痒介质或痒觉传入字段、参数、动作或消费者；也没有干眼/泪膜/眨眼/眼表/角膜神经或晕动/前庭/视觉-前庭/运动曲线模型（均无字段、参数、动作、通知或 `body_state` 焦点消费者）。这些边界不由 `sweat` 或汗液电解质代理替代。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §4–§8；活动侧见 [`physicalActivity`](../skeletal-muscle/README.md)；肺侧见 [`lungs`](../lungs/README.md)；共享来源登记簿见 [`source-index.csv`](../references/source-index.csv)（本切片未新增来源行）。

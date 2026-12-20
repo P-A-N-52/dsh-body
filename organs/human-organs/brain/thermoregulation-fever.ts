@@ -1,6 +1,7 @@
 export type PublishedThermalInput = {
   readPublished?(id: 'feverDrive' | 'thermoregulation'): Readonly<{
     setpointOffsetC?: unknown;
+    pyrogenicDrive?: unknown;
     feverSetpointOffsetC?: unknown;
     lutealSetpointOffsetC?: unknown;
   }> | undefined;
