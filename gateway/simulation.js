@@ -27,6 +27,16 @@ function withDefaults(defaults, saved, label = 'body part') {
   return result;
 }
 
+// 绑定入参归一化由 runtime 与 simulation 共用：null/undefined 表示不带预期会话，
+// 其余情况必须是非空字符串，按修剪后的值比较。
+export function normalizeExpectedSessionId(expectedSessionId) {
+  if (expectedSessionId === null || expectedSessionId === undefined) return null;
+  if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
+    throw new TypeError('expectedSessionId must be a nonempty string');
+  }
+  return expectedSessionId.trim();
+}
+
 export function createBodySimulation({
   store,
   actions,
@@ -804,13 +814,7 @@ export function createBodySimulation({
       throw new TypeError('sessionId must be a nonempty string');
     }
     const normalized = sessionId.trim();
-    let expected = null;
-    if (expectedSessionId !== null && expectedSessionId !== undefined) {
-      if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
-        throw new TypeError('expectedSessionId must be a nonempty string');
-      }
-      expected = expectedSessionId.trim();
-    }
+    const expected = normalizeExpectedSessionId(expectedSessionId);
     const initial = store.current;
     if (!initial) throw new Error('Body Gateway is not ready');
     if (initial.boundSessionId === normalized) {
@@ -857,13 +861,7 @@ export function createBodySimulation({
   }
 
   async function unbind(expectedSessionId = null) {
-    let expected = null;
-    if (expectedSessionId !== null && expectedSessionId !== undefined) {
-      if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
-        throw new TypeError('expectedSessionId must be a nonempty string');
-      }
-      expected = expectedSessionId.trim();
-    }
+    const expected = normalizeExpectedSessionId(expectedSessionId);
     if (!store.current) throw new Error('Body Gateway is not ready');
     if (!store.current.boundSessionId) return store.current;
 

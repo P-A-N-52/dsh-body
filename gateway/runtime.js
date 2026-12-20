@@ -15,7 +15,7 @@ import { buildDependencyGraph } from './graph.js';
 import { projectReads } from './reads.js';
 import { computeSessionView } from './session-view.js';
 import { createSexualCueMatcher, recordSexualCue } from './sexual-cues.js';
-import { createBodySimulation } from './simulation.js';
+import { createBodySimulation, normalizeExpectedSessionId } from './simulation.js';
 import { acquireStateOwner, canonicalStatePath, registerStateOwnerGateway } from './state-owner.js';
 
 const defaultHeartbeatIntervalMs = 60_000;
@@ -459,16 +459,8 @@ export function startBodyRuntime({
     if (writeFrozen) throw createWriteFrozenError();
   }
 
-  async function bindSession(sessionId) {
-    requireReady();
-    if (stopping) throw new Error('Body Gateway is stopping');
-    requireWritable();
-    if (typeof sessionId !== 'string' || !sessionId.trim()) {
-      throw new TypeError('sessionId must be a nonempty string');
-    }
-    const normalized = sessionId.trim();
-    const bind = () => simulation.bind(normalized);
-    const updated = coordinateBind ? await coordinateBind(normalized, bind) : await bind();
+  // 绑定三入口的成功返回结构相同；拒绝与会话已变更由 simulation 抛错，不在这里构造。
+  function bindingResult(updated) {
     return {
       ok: true,
       active: updated.active,
@@ -480,20 +472,25 @@ export function startBodyRuntime({
     };
   }
 
+  async function bindSession(sessionId) {
+    requireReady();
+    if (stopping) throw new Error('Body Gateway is stopping');
+    requireWritable();
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new TypeError('sessionId must be a nonempty string');
+    }
+    const normalized = sessionId.trim();
+    const bind = () => simulation.bind(normalized);
+    const updated = coordinateBind ? await coordinateBind(normalized, bind) : await bind();
+    return bindingResult(updated);
+  }
+
   async function unbindSession(expectedSessionId = null) {
     requireReady();
     if (stopping) throw new Error('Body Gateway is stopping');
     requireWritable();
     const updated = await simulation.unbind(expectedSessionId);
-    return {
-      ok: true,
-      active: updated.active,
-      dormant: simulation.isDormant(updated),
-      boundSessionId: updated.boundSessionId ?? null,
-      nsfw: activeNsfw(updated),
-      nsfwSexual: activeNsfwSexual(updated),
-      nsfwLactation: activeNsfwLactation(updated),
-    };
+    return bindingResult(updated);
   }
 
   async function handoverSession(sessionId, options = {}) {
@@ -507,25 +504,11 @@ export function startBodyRuntime({
       throw new TypeError('options must be an object');
     }
     const { expectedSessionId = null } = options;
-    let expected = null;
-    if (expectedSessionId !== null && expectedSessionId !== undefined) {
-      if (typeof expectedSessionId !== 'string' || !expectedSessionId.trim()) {
-        throw new TypeError('expectedSessionId must be a nonempty string');
-      }
-      expected = expectedSessionId.trim();
-    }
+    const expected = normalizeExpectedSessionId(expectedSessionId);
     const normalized = sessionId.trim();
     const handover = () => simulation.handover(normalized, { expectedSessionId: expected });
     const updated = coordinateBind ? await coordinateBind(normalized, handover) : await handover();
-    return {
-      ok: true,
-      active: updated.active,
-      dormant: simulation.isDormant(updated),
-      boundSessionId: updated.boundSessionId ?? null,
-      nsfw: activeNsfw(updated),
-      nsfwSexual: activeNsfwSexual(updated),
-      nsfwLactation: activeNsfwLactation(updated),
-    };
+    return bindingResult(updated);
   }
 
   function requireReady() {
