@@ -240,7 +240,7 @@ test('muscle condition leaves all nine evidence-gated parameters unset', () => {
 test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
   const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
   const data = readParameters(url);
-  assert.equal(data.parameters.length, 54);
+  assert.equal(data.parameters.length, 61);
   const expected = {
     'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
     'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },
@@ -266,6 +266,24 @@ test('interoception leaves its two muscle-fatigue adaptation parameters unset', 
     assert.equal(entry.source, null, `${id} must not claim a source`);
     assert.equal(entry.unit, unit, `${id} unit`);
   }
+  const delayedSatiety = {
+    'interoception.delayedSatiety.gainMm': { unit: 'mm', value: 0, range: [0, 100] },
+    'interoception.delayedSatiety.referenceExposureKcalPerMin': { unit: 'kcal/min', value: 8, range: [0.1, 50] },
+    'interoception.delayedSatiety.attackHalfTimeMin': { unit: 'min', value: 30, range: [1, 240] },
+    'interoception.delayedSatiety.releaseHalfTimeMin': { unit: 'min', value: 90, range: [1, 240] },
+    'interoception.delayedSatiety.fullnessGain': { unit: 'mm/mm', value: 0, range: [0, 2] },
+    'interoception.mealTermination.onsetMm': { unit: 'mm', value: 30, range: [0, 100] },
+    'interoception.mealTermination.gain': { unit: 'mm/mm', value: 1, range: [0, 10] },
+  };
+  for (const [id, { unit, value, range }] of Object.entries(delayedSatiety)) {
+    const entry = data.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.value, value, `${id} default`);
+    assert.equal(entry.status, 'design', `${id} status`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+    assert.equal(entry.unit, unit, `${id} unit`);
+    assert.deepEqual(entry.range, range, `${id} range`);
+  }
   const values = loadParameters(url);
   assert.equal(values['interoception.muscleFatigue.enduranceRelief'], null);
   assert.equal(values['interoception.muscleFatigue.recoveryDebtProlongation'], null);
@@ -274,6 +292,9 @@ test('interoception leaves its two muscle-fatigue adaptation parameters unset', 
   assert.equal(values['interoception.muscleFatigue.depletionWeight'], 0.5);
   assert.equal(values['interoception.hunger.leptinSuppressionGain'], 0);
   assert.equal(values['interoception.fullness.leptinGain'], 0);
+  for (const [id, { value }] of Object.entries(delayedSatiety)) {
+    assert.equal(values[id], value, `${id} loaded default`);
+  }
 });
 
 test('breast composition has no default volume or fibroglandular percentage', () => {
@@ -585,6 +606,8 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
       'reward.cravingPeakIntensityMm': 78,
       'reward.cravingFavoriteWeight': 4,
       'reward.cravingFamiliarWeight': 2.5,
+      'reward.leptinMealSatietyGainMm': 0,
+      'reward.leptinMealHedonicSuppressionGainMm': 0,
     },
     'organs/human-organs/thyroid/thyroid.parameters.json': {
       'thyroid.thyroxineHalfTimeMin': 1440,

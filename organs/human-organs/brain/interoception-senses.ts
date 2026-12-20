@@ -25,6 +25,8 @@ import {
 export type BaseChannels = {
   hunger: number;
   fullness: number;
+  delayedSatietyMm: number;
+  mealTerminationDriveMm: number;
   thirst: number;
   oralThirstReliefFraction: number;
   urinaryUrgency: number;
@@ -92,6 +94,28 @@ export function computeBaseChannels(
     : 0;
   const hungerLeptinTerm = params.hungerLeptinSuppressionGain * leptinDelta;
   const fullnessLeptinTerm = params.fullnessLeptinGain * leptinDelta;
+  const prevDelayedSatietyMm = clampMm(finiteOr(prevInteroception?.delayedSatietyMm, 0));
+  const delayedSatietyTargetMm = clamp(
+    params.delayedSatietyGainMm * (nutrient / params.delayedSatietyReferenceExposureKcalPerMin),
+    0,
+    100,
+  );
+  const delayedSatietyHalfTimeMin = delayedSatietyTargetMm > prevDelayedSatietyMm
+    ? params.delayedSatietyAttackHalfTimeMin
+    : params.delayedSatietyReleaseHalfTimeMin;
+  const delayedSatietyMm = clampMm(
+    dtMin <= 0
+      ? prevDelayedSatietyMm
+      : delayedSatietyTargetMm
+        + (prevDelayedSatietyMm - delayedSatietyTargetMm)
+          * Math.pow(0.5, dtMin / delayedSatietyHalfTimeMin),
+  );
+  const mealTerminationDriveMm = clamp(
+    Math.max(0, delayedSatietyMm - params.mealTerminationOnsetMm) * params.mealTerminationGain,
+    0,
+    100,
+  );
+  const fullnessDelayedSatietyTerm = params.fullnessDelayedSatietyGain * delayedSatietyMm;
   const hunger = clampOrFallback(
     params.hungerBaseline
       + params.hungerGhrelinGain * (ghrelin - 1)
@@ -108,7 +132,8 @@ export function computeBaseChannels(
       + params.fullnessNutrientGain * nutrient
       + params.fullnessIncretinGain * nutrient
         / (nutrient + params.fullnessIncretinHalfSaturationKcalPerMin)
-      + (fullnessLeptinTerm === 0 ? 0 : fullnessLeptinTerm),
+      + (fullnessLeptinTerm === 0 ? 0 : fullnessLeptinTerm)
+      + (fullnessDelayedSatietyTerm === 0 ? 0 : fullnessDelayedSatietyTerm),
     params.fullnessBaseline,
   );
   const slowThirstMm = clampMm(finiteOr(io.read('hypothalamusThirst')?.thirst, params.thirstFallbackMm));
@@ -151,6 +176,8 @@ export function computeBaseChannels(
   return {
     hunger,
     fullness,
+    delayedSatietyMm,
+    mealTerminationDriveMm,
     thirst,
     oralThirstReliefFraction,
     urinaryUrgency,

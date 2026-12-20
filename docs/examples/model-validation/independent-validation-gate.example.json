@@ -19,7 +19,7 @@
     "resultsSeenRows": 267,
     "eligibleBlindingRows": 0,
     "parameterStatusCounts": {
-      "design": 609,
+      "design": 618,
       "policy": 33,
       "prior": 20,
       "fitted_dev": 1,
@@ -32,7 +32,7 @@
     "benchmarkIndexPath": "benchmarks/index.json",
     "benchmarkIndexSha256": "639f6cc31d5b4e8bb05607c815c5df10e2ead2fe0d7e719f796555304ff1b4d5",
     "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-    "parameterSetSha256": "03f3e9d2e3352fdc00798c7f0ebd9fd5833435de4cb0ba4b08ab4b576e00fbb6"
+    "parameterSetSha256": "cd1fbd72ea87dbae8621054d626db80e9302f3f9afd43458d49ddfae0a4c63c6"
   },
   "evaluation": null,
   "decision": null,

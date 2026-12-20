@@ -73,8 +73,18 @@
  *   默认 0 关闭时与旧公式逐位一致）。方向候选仅摘要级（`SRC-CONSIDINE-1996`、
  *   `SRC-MAFFEI-1995`、`SRC-FAROOQI-2002`、`SRC-ROSENBAUM-2008`、`SRC-FAROOQI-2007` 等，
  *   已登记为 candidate/exploratory），无人体 mm/1 剂量-响应证据；不得称 validated。
- *   不新增状态字段；不实现第二阶段（延迟饱腹、餐终止驱动、餐食奖赏增益）或第三阶段
- *   （适应性产热、energyTone、冷热寻求）字段；不写回 energyBalance/reward 或自动进食。
+ *   不实现第三阶段（适应性产热、energyTone、冷热寻求）字段；不写回 energyBalance/reward 或自动进食。
+ * - 延迟饱腹与餐终止驱动（M76/M95 二期，design，默认关闭）：轮初读
+ *   `duodenum.nutrientExposure`（kcal/min，缺失/非法按 0），目标
+ *   `target = clamp(delayedSatiety.gainMm × (D / referenceExposureKcalPerMin), 0, 100)`，
+ *   按上一轮自身 `delayedSatietyMm` 一阶趋近（target > prev 用 attackHalfTimeMin，否则
+ *   releaseHalfTimeMin；`dtMin <= 0` 保持）；`mealTerminationDriveMm = clamp(max(0,
+ *   delayedSatietyMm − mealTermination.onsetMm) × mealTermination.gain, 0, 100)`；
+ *   `delayedSatiety.fullnessGain` 可选把 `delayedSatietyMm` 线性加进 `fullness`。七项参数
+ *   均 `design`、`source: null`，默认 `gainMm = 0`、`fullnessGain = 0` 关闭（旧轨迹逐位不变），
+ *   输出受 `[0, 100]` 钳位。不读/写 `smallIntestine.incretinRelative`、激素池或胃排空；
+ *   若 `fullness.incretinGain > 0` 且 `delayedSatiety.gainMm > 0` 且
+ *   `delayedSatiety.fullnessGain > 0`，模块加载期抛错防同源暴露双计。
  * - 各通道映射公式、增益、阈值、衰减半时、七路 `discomfort` 聚合与 `nsfw` 门控均为工程假设，
  *   不代表临床量表或个体正常值。详见 `organs/human-organs/brain/README.md` 与 `interoception.parameters.json`。
  * - 实现按职责拆分到 `interoception-params.ts`（参数加载）、`interoception-senses.ts`（各感觉通道计算）
@@ -112,6 +122,8 @@ const params = loadInteroceptionParams();
 export const initialState: InteroceptionState = {
   hunger: params.hungerBaseline,
   fullness: params.fullnessBaseline,
+  delayedSatietyMm: 0,
+  mealTerminationDriveMm: 0,
   thirst: params.thirstFallbackMm,
   oralThirstReliefFraction: null,
   thirstProjectionAtSimulatedSeconds: null,
@@ -143,6 +155,8 @@ export const initialState: InteroceptionState = {
 export const fields = {
   hunger: { unit: 'mm', mode: 'absolute' },
   fullness: { unit: 'mm', mode: 'absolute' },
+  delayedSatietyMm: { unit: 'mm', mode: 'absolute' },
+  mealTerminationDriveMm: { unit: 'mm', mode: 'absolute' },
   thirst: { unit: 'mm', mode: 'absolute' },
   oralThirstReliefFraction: { unit: '1', mode: 'absolute' },
   thirstProjectionAtSimulatedSeconds: { unit: 's', mode: 'absolute' },

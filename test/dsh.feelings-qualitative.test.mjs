@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { evaluateAllAreas } from '../lib/tools/feelings-evaluate.js';
+import { evaluateAllAreas, steadyMessageForArea } from '../lib/tools/feelings-evaluate.js';
 import {
   buildBodyFeelingsSummary,
   formatBodyFeelingsContext,
@@ -282,4 +282,64 @@ test('body_state tool description lists body and condition without changing tool
   assert.deepEqual(Object.keys(tools.body_state.parameters.properties), ['part', 'focus']);
   assert.equal(tools.body_state.parameters.additionalProperties, false);
   assert.deepEqual(tools.body_state.output.schema.required, ['status', 'focus', 'feelings', 'summary']);
+});
+
+test('hunger area reports delayed meal-termination fullness qualitatively without digits or automatic behavior', () => {
+  const evaluate = (mealTerminationDriveMm) => evaluateAllAreas({
+    simulatedSeconds: 600,
+    parts: { interoception: { hunger: 45, mealTerminationDriveMm } },
+  }, NO_NSFW);
+  const baseline = evaluate(undefined);
+  assert.equal(baseline.feelings.length, 1);
+  assert.ok(baseline.feelings[0].area === 'hunger' && baseline.feelings[0].level === 'mild');
+  assert.equal(baseline.feelings[0].feeling, '胃里微微空荡，隐约有点想吃东西。');
+  assert.deepEqual(baseline.customSensations, []);
+
+  for (const suppressed of [undefined, 0, 20]) {
+    const result = evaluate(suppressed);
+    assert.deepEqual(result.feelings, baseline.feelings, `drive ${String(suppressed)} keeps baseline hunger`);
+  }
+
+  const mild = evaluate(20.5);
+  assert.equal(mild.feelings.length, 2);
+  assert.ok(mild.feelings.every((item) => item.area === 'hunger'));
+  assert.deepEqual(mild.feelings.find((item) => item.level === 'mild' && item.feeling.includes('筷子慢下来')), {
+    area: 'hunger',
+    level: 'mild',
+    feeling: '吃着吃着渐渐有些够了，筷子慢下来，心里觉得差不多可以收一收。',
+  });
+  assert.equal(mild.feelings.some((item) => item.feeling.includes('停筷')), false);
+  assert.equal(mild.feelings.some((item) => item.area === 'discomfort'), false);
+  assert.deepEqual(mild.customSensations, []);
+  assertNoDigitsOrUnits(mild, 'meal termination mild');
+
+  const sixty = evaluate(60);
+  assert.equal(sixty.feelings.length, 2);
+  assert.equal(sixty.feelings.some((item) => item.feeling.includes('停筷')), false);
+  assert.ok(sixty.feelings.some((item) => item.feeling.includes('吃着吃着渐渐有些够了')));
+
+  const marked = evaluate(60.5);
+  assert.equal(marked.feelings.length, 2);
+  const markedItem = marked.feelings.find((item) => item.feeling.includes('停筷'));
+  assert.deepEqual(markedItem, {
+    area: 'hunger',
+    level: 'marked',
+    feeling: '已经明显吃够了，再往嘴里送有点勉强，只想着就此停筷。',
+  });
+  assert.ok(marked.feelings.every((item) => item.area === 'hunger'));
+  assert.deepEqual(marked.customSensations, []);
+  assert.equal(marked.feelings.some((item) => item.area === 'discomfort'), false);
+  assertNoDigitsOrUnits(marked, 'meal termination marked');
+
+  assert.equal(steadyMessageForArea('hunger', NO_NSFW), '胃里舒坦安稳，不饿也不撑。');
+
+  const focused = buildBodyFeelingsSummary(
+    { parts: { interoception: { hunger: 45, mealTerminationDriveMm: 61 } } },
+    { focus: 'hunger' },
+  );
+  assert.equal(focused.focus, 'hunger');
+  assert.ok(focused.feelings.every((item) => item.area === 'hunger'));
+  assert.ok(focused.feelings.some((item) => item.feeling.includes('明显吃够了') && item.feeling.includes('停筷')));
+  assert.ok(focused.summary.includes('停筷'));
+  assertNoDigitsOrUnits(focused, 'focus hunger meal termination');
 });

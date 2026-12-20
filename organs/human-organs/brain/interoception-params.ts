@@ -21,6 +21,8 @@ export type ExtensibleSensation = {
 export type InteroceptionState = {
   hunger: number;
   fullness: number;
+  delayedSatietyMm: number;
+  mealTerminationDriveMm: number;
   thirst: number;
   oralThirstReliefFraction: number | null;
   thirstProjectionAtSimulatedSeconds: number | null;
@@ -278,6 +280,13 @@ export type InteroceptionParams = Readonly<{
   fullnessIncretinHalfSaturationKcalPerMin: number;
   hungerLeptinSuppressionGain: number;
   fullnessLeptinGain: number;
+  delayedSatietyGainMm: number;
+  delayedSatietyReferenceExposureKcalPerMin: number;
+  delayedSatietyAttackHalfTimeMin: number;
+  delayedSatietyReleaseHalfTimeMin: number;
+  fullnessDelayedSatietyGain: number;
+  mealTerminationOnsetMm: number;
+  mealTerminationGain: number;
   thirstFallbackMm: number;
   oralReliefHalfTimeMin: number;
   oralReliefHalfDoseMl: number;
@@ -340,6 +349,18 @@ export function loadInteroceptionParams(): InteroceptionParams {
     return value;
   }
 
+  function requireFiniteInRange(
+    parameterId: string,
+    value: unknown,
+    min: number,
+    max: number,
+  ): number {
+    if (!isFiniteNumber(value) || value < min || value > max) {
+      throw new Error(`Parameter ${parameterId} must be a finite number in [${min}, ${max}]`);
+    }
+    return value;
+  }
+
   function optionalBoundedParameter(
     parameterId: string,
     value: unknown,
@@ -351,6 +372,32 @@ export function loadInteroceptionParams(): InteroceptionParams {
       throw new Error(`Parameter ${parameterId} must be null or a finite number in [${min}, ${max}]`);
     }
     return value;
+  }
+
+  const fullnessIncretinGain = requireParameter(parameters, 'interoception.fullness.incretinGain');
+  const delayedSatietyGainMm = requireNonNegativeParameter('interoception.delayedSatiety.gainMm');
+  const delayedSatietyReferenceExposureKcalPerMin = requirePositiveParameter('interoception.delayedSatiety.referenceExposureKcalPerMin');
+  const delayedSatietyAttackHalfTimeMin = requirePositiveParameter('interoception.delayedSatiety.attackHalfTimeMin');
+  const delayedSatietyReleaseHalfTimeMin = requirePositiveParameter('interoception.delayedSatiety.releaseHalfTimeMin');
+  const fullnessDelayedSatietyGain = requireFiniteInRange(
+    'interoception.delayedSatiety.fullnessGain',
+    requireParameter(parameters, 'interoception.delayedSatiety.fullnessGain'),
+    0,
+    2,
+  );
+  const mealTerminationOnsetMm = requireFiniteInRange(
+    'interoception.mealTermination.onsetMm',
+    requireParameter(parameters, 'interoception.mealTermination.onsetMm'),
+    0,
+    100,
+  );
+  const mealTerminationGain = requireNonNegativeParameter('interoception.mealTermination.gain');
+  if (fullnessIncretinGain > 0 && delayedSatietyGainMm > 0 && fullnessDelayedSatietyGain > 0) {
+    throw new Error(
+      'interoception.fullness.incretinGain, interoception.delayedSatiety.gainMm and '
+      + 'interoception.delayedSatiety.fullnessGain cannot all be positive '
+      + '(direct incretin exposure term and delayed satiety fullness term would double-count)',
+    );
   }
 
   return Object.freeze({
@@ -366,10 +413,17 @@ export function loadInteroceptionParams(): InteroceptionParams {
     ),
     hungerNutrientGain: requireParameter(parameters, 'interoception.hunger.nutrientGain'),
     fullnessNutrientGain: requireParameter(parameters, 'interoception.fullness.nutrientGain'),
-    fullnessIncretinGain: requireParameter(parameters, 'interoception.fullness.incretinGain'),
+    fullnessIncretinGain,
     fullnessIncretinHalfSaturationKcalPerMin: requirePositiveParameter('interoception.fullness.incretinHalfSaturationKcalPerMin'),
     hungerLeptinSuppressionGain: requireNonNegativeParameter('interoception.hunger.leptinSuppressionGain'),
     fullnessLeptinGain: requireNonNegativeParameter('interoception.fullness.leptinGain'),
+    delayedSatietyGainMm,
+    delayedSatietyReferenceExposureKcalPerMin,
+    delayedSatietyAttackHalfTimeMin,
+    delayedSatietyReleaseHalfTimeMin,
+    fullnessDelayedSatietyGain,
+    mealTerminationOnsetMm,
+    mealTerminationGain,
     thirstFallbackMm: requireParameter(parameters, 'interoception.thirst.fallbackMm'),
     oralReliefHalfTimeMin: requirePositiveParameter('interoception.thirst.oralReliefHalfTimeMin'),
     oralReliefHalfDoseMl: requirePositiveParameter('interoception.thirst.oralReliefHalfDoseMl'),

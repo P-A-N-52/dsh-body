@@ -52,9 +52,9 @@
     }
   ],
   "baseline": {
-    "replayKey": "f621f87bab5ab56963016ea2699185bc194c19742aaac8cbdd6eddb756386065",
+    "replayKey": "25605fd7a92e6760f64efa3967c4a2ad8b32669e522dfe08037f78ec510e7438",
     "controls": {
-      "initialStateSha256": "f8b9c7de06be8d509eb677bc902fe4e7b64061e4995ba036966cdf80ca14987e",
+      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -63,11 +63,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "342e8aaf9122d1462753bb464cf44c6efb061d2c3eb0ee8cf6f92d2d5216caf8"
+      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
     },
     "versions": {
       "parameters": {
-        "setSha256": "32264e3de8703e7c40c9d596878c337438df8bdc0d6443edeb1d75e9adb7e02e",
+        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -127,7 +127,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "4c56b4d42f2d73ab35b18dc95bdd580440aba986f8c46e3a2b170e6d9089c26a"
+            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -139,7 +139,7 @@
           },
           {
             "path": "organs/human-organs/brain/reward.parameters.json",
-            "sha256": "bbd7397fb5857deaa0b055e252802dfc683e939deb037cf95248c4fdb7f49307"
+            "sha256": "4cfd164b057d7b05c12c6d8134a87938d7faae1682562ed5328e1585bfd8be48"
           },
           {
             "path": "organs/human-organs/brain/sleep.parameters.json",
@@ -263,7 +263,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "b2cb32b76f7f78d6aa06f204da8023410a9a277cd37998587776dd5d388ed0c8"
+        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -372,9 +372,9 @@
     ]
   },
   "candidate": {
-    "replayKey": "637a117ece7624efcb05b488909980265b2a5c824323ddf7bc1f26ffe1d01963",
+    "replayKey": "79c1ac8b40cee985248a0f62584e5a2024832edc2bf5af559bd8c0ec26dc3924",
     "controls": {
-      "initialStateSha256": "f8b9c7de06be8d509eb677bc902fe4e7b64061e4995ba036966cdf80ca14987e",
+      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -383,11 +383,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "342e8aaf9122d1462753bb464cf44c6efb061d2c3eb0ee8cf6f92d2d5216caf8"
+      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
     },
     "versions": {
       "parameters": {
-        "setSha256": "32264e3de8703e7c40c9d596878c337438df8bdc0d6443edeb1d75e9adb7e02e",
+        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -447,7 +447,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "4c56b4d42f2d73ab35b18dc95bdd580440aba986f8c46e3a2b170e6d9089c26a"
+            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -459,7 +459,7 @@
           },
           {
             "path": "organs/human-organs/brain/reward.parameters.json",
-            "sha256": "bbd7397fb5857deaa0b055e252802dfc683e939deb037cf95248c4fdb7f49307"
+            "sha256": "4cfd164b057d7b05c12c6d8134a87938d7faae1682562ed5328e1585bfd8be48"
           },
           {
             "path": "organs/human-organs/brain/sleep.parameters.json",
@@ -586,7 +586,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "b2cb32b76f7f78d6aa06f204da8023410a9a277cd37998587776dd5d388ed0c8"
+        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

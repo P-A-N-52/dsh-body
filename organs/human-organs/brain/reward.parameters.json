@@ -235,6 +235,24 @@
       "range": [1, 20],
       "source": null,
       "note": "近期进食过（recordedNutrition.presetId）的熟悉单品在渴望选择中的相对权重；policy"
+    },
+    {
+      "id": "reward.leptinMealSatietyGainMm",
+      "unit": "mm/1",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M95 二期可选轮初瘦素代理调制：mealSatiety 目标的有效增益为 max(0, mealSatietyGainMm + 本项 × (L − 1))，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按中性 ΔL = 0）。须有限且 >= 0；默认 0 关闭时旧目标逐位不变；高 L 增大餐食饱足增益、低 L 反向。方向仅摘要级候选（SRC-FAROOQI-2007、SRC-ROSENBAUM-2008 等），无人体 mm/1 剂量-响应证据，纯工程开关，不是 validated"
+    },
+    {
+      "id": "reward.leptinMealHedonicSuppressionGainMm",
+      "unit": "mm/1",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M95 二期可选轮初瘦素代理调制：mealHedonic 目标的有效增益为 max(0, mealHedonicGainMm − 本项 × (L − 1))，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按中性 ΔL = 0）。须有限且 >= 0；默认 0 关闭时旧目标逐位不变；高 L 降低餐食愉悦增益、低 L 反向；不新增直接 leptin→wanting 项、不改 mealDrive 或胃饥饿素/胰岛素。方向仅摘要级候选，无人体 mm/1 证据，纯工程开关，不是 validated"
     }
   ]
 }

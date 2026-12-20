@@ -350,3 +350,53 @@ test('real Gateway body/condition qualitative output follows committed energy an
     assert.deepEqual(app.gateway.getNotifications(), []);
   });
 });
+
+test('real Gateway body_state hunger focus exposes qualitative meal-termination fullness without notifications or actions', async (t) => {
+  const app = await boot(t, {
+    seed: seedBody({
+      parts: {
+        interoception: { hunger: 45, mealTerminationDriveMm: 61 },
+      },
+    }),
+  });
+  const tools = createBodyTools(app.gateway);
+  const before = app.gateway.getState();
+  assert.equal(before.parts.interoception.mealTerminationDriveMm, 61);
+
+  const result = await tools.body_state.execute({ focus: 'hunger' }, fakeExec());
+  assert.equal(result.focus, 'hunger');
+  assert.ok(result.feelings.every((item) => item.area === 'hunger'));
+  const marked = result.feelings.find((item) => item.feeling.includes('停筷'));
+  assert.ok(marked, 'marked meal-termination phrase is shown');
+  assert.equal(marked.level, 'marked');
+  assert.ok(marked.feeling.includes('明显吃够了'));
+  assert.ok(result.summary.includes('明显吃够了'));
+  assert.ok(result.summary.includes('停筷'));
+  assertQualitative(result, 'gateway hunger meal termination');
+  assert.deepEqual(app.gateway.getNotifications(), []);
+  assert.deepEqual(app.state().pendingActionIds, []);
+  assert.deepEqual(app.gateway.getState(), before, 'body_state must not change body state');
+
+  assert.deepEqual(await app.tick(), { ran: true, failed: false });
+  assert.deepEqual(app.gateway.getNotifications(), []);
+  assert.deepEqual(app.state().pendingActionIds, []);
+});
+
+test('real Gateway body_state hunger focus omits meal-termination phrases without a drive', async (t) => {
+  const app = await boot(t, {
+    seed: seedBody({
+      parts: { interoception: { hunger: 45 } },
+    }),
+  });
+  const tools = createBodyTools(app.gateway);
+  const result = await tools.body_state.execute({ focus: 'hunger' }, fakeExec());
+  assert.equal(result.focus, 'hunger');
+  assert.ok(result.feelings.every((item) => item.area === 'hunger'));
+  for (const phrase of ['吃够', '停筷', '筷子']) {
+    assert.equal(JSON.stringify(result).includes(phrase), false, `baseline hunger must omit ${phrase}`);
+  }
+  assertQualitative(result, 'gateway hunger baseline');
+  assert.deepEqual(await app.tick(), { ran: true, failed: false });
+  assert.deepEqual(app.gateway.getNotifications(), []);
+  assert.deepEqual(app.state().pendingActionIds, []);
+});
