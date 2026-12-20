@@ -48,7 +48,9 @@ echo "run-e2e: 临时目录 $WORK"
 
 # 白名单负载：adapters（两个适配器全部源码/测试/verify）+ 实际 import 闭包。
 # 闭包来源：gateway/checkpoint.js ← snapshot-read.js；multibody.js ← locate.js；
-# ui/core/catalog.js ← commands.js/app.js；json-safe.js 与 lib/* 为 checkpoint 链传递依赖。
+# ui/core/catalog.js ← commands.js/app.js；json-safe.js 与 lib/* 为 checkpoint 链传递依赖；
+# gateway/build-info.js、gateway/migration.js 经 checkpoint 引入，gateway/state-owner.js 经 multibody 引入；
+# lib/food-presets.json 由 lib/food-catalog.js 在模块加载期读盘。
 # 不含 organs/、ui/standalone、openclaw、docs、test（根）、.git、任何真实存档或凭据。
 PAYLOAD_PATHS=(
   package.json
@@ -59,10 +61,17 @@ PAYLOAD_PATHS=(
   gateway/actions.js
   gateway/config.js
   gateway/sexual-cues.js
+  gateway/build-info.js
+  gateway/migration.js
+  gateway/state-owner.js
   lib/parameters.js
   lib/body-files.js
   lib/thermal-profile.js
   lib/fluid-injection.js
+  lib/food-catalog.js
+  lib/intake.js
+  lib/module-features.js
+  lib/food-presets.json
   adapters
 )
 
