@@ -64,6 +64,168 @@
       "range": [1, 30],
       "source": "SRC-PAGEWILSON-2007",
       "note": "高 PRL 对卵巢周期抑制的慢时间常数（天尺度，确保短期高 PRL 不立刻抑制周期，吻合 Page-Wilson 2007）；design"
+    },
+    {
+      "id": "ovaries.hpgClosedLoopGainScale",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "HPG 闭环总门控与反馈缩放：null/unset（默认）走既有 Stricker 查表 legacy 轨迹；显式有限数 [0,1] 启用参数门控 ODE（1 为标称、0 为诊断开环）；工程占位，不称 validated"
+    },
+    {
+      "id": "ovaries.hpgGnrhMinimum",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [0.05, 1],
+      "source": null,
+      "note": "GnRH 脉冲频率相对下限（G 的 clamp 下界）；仅方向参考 Filicori 1986 摘要，无人体定量标定；design"
+    },
+    {
+      "id": "ovaries.hpgP4GnrhSuppressionGain",
+      "unit": "1",
+      "value": 0.7,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "黄体期孕酮对 GnRH 脉冲频率代理的抑制增益；仅方向参考 Filicori 1986 摘要，无增益数值；design"
+    },
+    {
+      "id": "ovaries.hpgProlactinGnrhSuppressionGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "慢性高 PRL/哺乳 cycleSuppression 对 GnRH 频率代理的抑制增益；仅方向参考 Hoskova 2022 摘要，无定量；design"
+    },
+    {
+      "id": "ovaries.hpgFollicleGrowthHalfTimeDays",
+      "unit": "d",
+      "value": 8,
+      "status": "design",
+      "range": [0.5, 30],
+      "source": null,
+      "note": "卵泡活动相对量向 FSH 驱动目标增长的一阶半时；工程占位，无人体时间常数证据；design"
+    },
+    {
+      "id": "ovaries.hpgFollicleRegressionHalfTimeDays",
+      "unit": "d",
+      "value": 2,
+      "status": "design",
+      "range": [0.1, 15],
+      "source": null,
+      "note": "排卵后/黄体期卵泡活动回落与重置的一阶半时；工程占位，无人体测量；design"
+    },
+    {
+      "id": "ovaries.hpgFollicleFshGain",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "FSH 相对基线对卵泡活动目标（clamp [0,1]）的增益；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgE2PositiveThresholdPmolL",
+      "unit": "pmol/L",
+      "value": 600,
+      "status": "design",
+      "range": [200, 1200],
+      "source": null,
+      "note": "E2 正反馈起坡与排卵触发阈值；仅方向参考 Adams 1994 / Filicori 1986 摘要（正反馈在垂体敏感性），阈值是工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgE2PositiveReferencePmolL",
+      "unit": "pmol/L",
+      "value": 900,
+      "status": "design",
+      "range": [400, 1500],
+      "source": null,
+      "note": "E2 正反馈归一化上限（须严格大于 hpgE2PositiveThresholdPmolL，装载期校验）；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgE2SensitivityGain",
+      "unit": "1",
+      "value": 1,
+      "status": "design",
+      "range": [0, 2],
+      "source": null,
+      "note": "E2 正反馈到垂体敏感性目标（x²）的增益；方向参考 Adams 1994 摘要（垂体对 GnRH 响应放大而非频率加快），幅度无人体拟合；design"
+    },
+    {
+      "id": "ovaries.hpgSensitivityHalfTimeDays",
+      "unit": "d",
+      "value": 0.5,
+      "status": "design",
+      "range": [0.05, 10],
+      "source": null,
+      "note": "垂体敏感性一阶追随目标半时；工程占位，无亚日时间常数人体证据；design"
+    },
+    {
+      "id": "ovaries.hpgSurgeSensitivityThreshold",
+      "unit": "1",
+      "value": 0.35,
+      "status": "design",
+      "range": [0.05, 1],
+      "source": null,
+      "note": "垂体敏感性达到此阈值且 E2 过阈值时触发排卵/LH 峰；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgLutealRiseHalfTimeDays",
+      "unit": "d",
+      "value": 1,
+      "status": "design",
+      "range": [0.1, 5],
+      "source": null,
+      "note": "黄体活性向目标 1 上升的一阶半时；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgLutealSupportDays",
+      "unit": "d",
+      "value": 6,
+      "status": "design",
+      "range": [1, 15],
+      "source": null,
+      "note": "排卵后黄体活性目标保持 1 的支持天数，此后回落；工程占位，非 Bull 黄体期；design"
+    },
+    {
+      "id": "ovaries.hpgLutealFallHalfTimeDays",
+      "unit": "d",
+      "value": 2,
+      "status": "design",
+      "range": [0.5, 15],
+      "source": null,
+      "note": "支持窗后黄体活性回落的一阶半时；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgLutealEndThreshold",
+      "unit": "1",
+      "value": 0.08,
+      "status": "design",
+      "range": [0.01, 0.3],
+      "source": null,
+      "note": "黄体活性回落至 ≤此阈值（且已过支持窗）触发月经重置与新周期；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgE2LutealGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "黄体活性对 E2 输出的贡献份额（e2Frac = F + gain × L）；工程占位；design"
+    },
+    {
+      "id": "ovaries.hpgFshE2SuppressionGain",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "E2/卵泡活动对 FSH 负反馈的抑制形状系数；方向参考常规 HPG 负反馈，数值为工程占位；design"
     }
   ]
 }

@@ -9,6 +9,11 @@
  * - SRC-PAGEWILSON-2007 & SRC-HOSKOVA-2022: `highProlactinDays` 累计高 PRL 暴露，满 7 d 前
  *   不改变周期；慢性高 PRL 与已建立哺乳通过 `cycleSuppression` 慢时间常数（半衰期 5 d）
  *   压低激素高峰并延缓周期推进。
+ * - SRC-FILICORI-1986 & SRC-ADAMS-1994（`references/notes/`，摘要级方向）：黄体期 P4 减慢
+ *   LH 脉冲频率/幅度；排卵前 LH 峰主要来自 E2 正反馈放大垂体对 GnRH 的敏感性而非加快
+ *   GnRH 频率。可选 HPG 闭环 ODE 仅在 `ovaries.hpgClosedLoopGainScale` 显式设为 [0,1]
+ *   时启用，默认 null/unset 走下方原有 Stricker 查表 legacy 轨迹；全部新增动力学参数为
+ *   `design` / `source: null` 工程占位，不是人体拟合或 `validated`。
  */
 import {
   getNsfwLactationSetting,
@@ -32,6 +37,10 @@ type OvariesState = {
   fshIuL: number;
   cycleSuppression: number;
   highProlactinDays: number;
+  follicularActivityRelative: number | null;
+  lutealActivityRelative: number | null;
+  pituitarySensitivityRelative: number | null;
+  lutealAgeDays: number | null;
 };
 
 type SavedOvariesState = Partial<OvariesState>;
@@ -57,6 +66,160 @@ const hyperprolactinemiaThresholdNgMl = requireParameter(
 );
 const suppressionOnsetDays = requireParameter(parameters, 'ovaries.suppressionOnsetDays');
 const suppressionHalfTimeDays = requireParameter(parameters, 'ovaries.suppressionHalfTimeDays');
+
+function optionalHpgParameter(
+  parameterId: string,
+  raw: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < min || raw > max) {
+    throw new Error(`Parameter ${parameterId} must be a finite number in [${min}, ${max}]`);
+  }
+  return raw;
+}
+
+function optionalHpgGate(parameterId: string, raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 1) {
+    throw new Error(
+      `Parameter ${parameterId} must be null or a finite number in [0, 1]; got ${String(raw)}`,
+    );
+  }
+  return raw;
+}
+
+// 新参数按可选读取：旧 v3 冻结参数文件缺这些键时按门控关闭或脚本内 design 默认回退。
+const hpgClosedLoopGainScale = optionalHpgGate(
+  'ovaries.hpgClosedLoopGainScale',
+  parameters['ovaries.hpgClosedLoopGainScale'],
+);
+const hpgGnrhMinimum = optionalHpgParameter(
+  'ovaries.hpgGnrhMinimum',
+  parameters['ovaries.hpgGnrhMinimum'],
+  0.2,
+  0.05,
+  1,
+);
+const hpgP4GnrhSuppressionGain = optionalHpgParameter(
+  'ovaries.hpgP4GnrhSuppressionGain',
+  parameters['ovaries.hpgP4GnrhSuppressionGain'],
+  0.7,
+  0,
+  1,
+);
+const hpgProlactinGnrhSuppressionGain = optionalHpgParameter(
+  'ovaries.hpgProlactinGnrhSuppressionGain',
+  parameters['ovaries.hpgProlactinGnrhSuppressionGain'],
+  0.5,
+  0,
+  1,
+);
+const hpgFollicleGrowthHalfTimeDays = optionalHpgParameter(
+  'ovaries.hpgFollicleGrowthHalfTimeDays',
+  parameters['ovaries.hpgFollicleGrowthHalfTimeDays'],
+  8,
+  0.5,
+  30,
+);
+const hpgFollicleRegressionHalfTimeDays = optionalHpgParameter(
+  'ovaries.hpgFollicleRegressionHalfTimeDays',
+  parameters['ovaries.hpgFollicleRegressionHalfTimeDays'],
+  2,
+  0.1,
+  15,
+);
+const hpgFollicleFshGain = optionalHpgParameter(
+  'ovaries.hpgFollicleFshGain',
+  parameters['ovaries.hpgFollicleFshGain'],
+  1,
+  0,
+  3,
+);
+const hpgE2PositiveThresholdPmolL = optionalHpgParameter(
+  'ovaries.hpgE2PositiveThresholdPmolL',
+  parameters['ovaries.hpgE2PositiveThresholdPmolL'],
+  600,
+  200,
+  1200,
+);
+const hpgE2PositiveReferencePmolL = optionalHpgParameter(
+  'ovaries.hpgE2PositiveReferencePmolL',
+  parameters['ovaries.hpgE2PositiveReferencePmolL'],
+  900,
+  400,
+  1500,
+);
+const hpgE2SensitivityGain = optionalHpgParameter(
+  'ovaries.hpgE2SensitivityGain',
+  parameters['ovaries.hpgE2SensitivityGain'],
+  1,
+  0,
+  2,
+);
+const hpgSensitivityHalfTimeDays = optionalHpgParameter(
+  'ovaries.hpgSensitivityHalfTimeDays',
+  parameters['ovaries.hpgSensitivityHalfTimeDays'],
+  0.5,
+  0.05,
+  10,
+);
+const hpgSurgeSensitivityThreshold = optionalHpgParameter(
+  'ovaries.hpgSurgeSensitivityThreshold',
+  parameters['ovaries.hpgSurgeSensitivityThreshold'],
+  0.35,
+  0.05,
+  1,
+);
+const hpgLutealRiseHalfTimeDays = optionalHpgParameter(
+  'ovaries.hpgLutealRiseHalfTimeDays',
+  parameters['ovaries.hpgLutealRiseHalfTimeDays'],
+  1,
+  0.1,
+  5,
+);
+const hpgLutealSupportDays = optionalHpgParameter(
+  'ovaries.hpgLutealSupportDays',
+  parameters['ovaries.hpgLutealSupportDays'],
+  6,
+  1,
+  15,
+);
+const hpgLutealFallHalfTimeDays = optionalHpgParameter(
+  'ovaries.hpgLutealFallHalfTimeDays',
+  parameters['ovaries.hpgLutealFallHalfTimeDays'],
+  2,
+  0.5,
+  15,
+);
+const hpgLutealEndThreshold = optionalHpgParameter(
+  'ovaries.hpgLutealEndThreshold',
+  parameters['ovaries.hpgLutealEndThreshold'],
+  0.08,
+  0.01,
+  0.3,
+);
+const hpgE2LutealGain = optionalHpgParameter(
+  'ovaries.hpgE2LutealGain',
+  parameters['ovaries.hpgE2LutealGain'],
+  0.5,
+  0,
+  1,
+);
+const hpgFshE2SuppressionGain = optionalHpgParameter(
+  'ovaries.hpgFshE2SuppressionGain',
+  parameters['ovaries.hpgFshE2SuppressionGain'],
+  0.2,
+  0,
+  1,
+);
+if (!(hpgE2PositiveReferencePmolL > hpgE2PositiveThresholdPmolL)) {
+  throw new Error(
+    'Parameter ovaries.hpgE2PositiveReferencePmolL must be greater than ovaries.hpgE2PositiveThresholdPmolL',
+  );
+}
 
 // SRC-STRICKER-2006: dayOffset = -15..+14 每日中位数；末尾 +15 连续衔接回 -15。
 const STRICKER_POINTS = [
@@ -100,6 +263,16 @@ const SUPPRESSED_BASAL = {
   fsh: 5.5,
 };
 
+const E2_BASE = SUPPRESSED_BASAL.e2;
+const P4_BASE = SUPPRESSED_BASAL.p4;
+const LH_BASE = SUPPRESSED_BASAL.lh;
+const FSH_BASE = SUPPRESSED_BASAL.fsh;
+const E2_MAX = Math.max(...STRICKER_POINTS.map((point) => point.e2));
+const P4_MAX = Math.max(...STRICKER_POINTS.map((point) => point.p4));
+const LH_MAX = Math.max(...STRICKER_POINTS.map((point) => point.lh));
+const FSH_MAX = Math.max(...STRICKER_POINTS.map((point) => point.fsh));
+const HPG_MAX_SUBSTEP_DAYS = 1 / 1440;
+
 const ovulatoryLengthDays = 1;
 const dayAfterOvulation = follicularLengthDays + ovulatoryLengthDays;
 
@@ -111,6 +284,19 @@ function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+function finiteStateNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function nextFirstOrder(
+  state: number,
+  target: number,
+  dtDays: number,
+  halfTimeDays: number,
+): number {
+  return target + (state - target) * 2 ** (-dtDays / halfTimeDays);
+}
+
 function wrapCycleDay(cycleDay: number): number {
   const mod = cycleDay % cycleLengthDays;
   return mod < 0 ? mod + cycleLengthDays : mod;
@@ -120,6 +306,10 @@ function phaseAt(cycleDay: number): Phase {
   if (cycleDay < follicularLengthDays) return 'follicular';
   if (cycleDay < dayAfterOvulation) return 'ovulatory';
   return 'luteal';
+}
+
+function isPhase(value: unknown): value is Phase {
+  return value === 'follicular' || value === 'ovulatory' || value === 'luteal';
 }
 
 function sampleStricker(cycleDay: number): { lh: number; fsh: number; e2: number; p4: number } {
@@ -189,6 +379,10 @@ export const initialState: OvariesState = {
   fshIuL: initialHormones.fshIuL,
   cycleSuppression: initialSuppression,
   highProlactinDays: 0,
+  follicularActivityRelative: null,
+  lutealActivityRelative: null,
+  pituitarySensitivityRelative: null,
+  lutealAgeDays: null,
 };
 
 export const fields = {
@@ -201,17 +395,92 @@ export const fields = {
   fshIuL: { unit: 'IU/L', mode: 'absolute' },
   cycleSuppression: { unit: '1', mode: 'absolute' },
   highProlactinDays: { unit: 'd', mode: 'absolute' },
+  follicularActivityRelative: { unit: '1', mode: 'absolute' },
+  lutealActivityRelative: { unit: '1', mode: 'absolute' },
+  pituitarySensitivityRelative: { unit: '1', mode: 'absolute' },
+  lutealAgeDays: { unit: 'd', mode: 'absolute' },
 };
 
 export function heartbeat(io: IO): void {
+  if (hpgClosedLoopGainScale === null) {
+    const prev = io.read(id);
+    const prevDay = clamp(finiteOr(prev?.cycleDay, initialState.cycleDay), 0, cycleLengthDays);
+    const prevSuppression = clamp(
+      finiteOr(prev?.cycleSuppression, initialState.cycleSuppression),
+      0,
+      0.95,
+    );
+    const prevHighProlactinDays = Math.max(0, finiteOr(prev?.highProlactinDays, 0));
+    const dtDays = Math.max(0, finiteOr(io.dt, 0) / 60 / 1440);
+
+    const prolactinNgMl = Math.max(0, finiteOr(io.read('pituitary')?.prolactinNgMl, 8));
+    const mammary = io.read('mammaryGlands');
+    const nsfwEnabled = getNsfwLactationSetting() !== false;
+    const mammaryLactating = nsfwEnabled && mammary?.lactating === true;
+    const stimulationMin = Math.max(0, finiteOr(mammary?.stimulationMin, 0));
+
+    const highProlactin = prolactinNgMl >= hyperprolactinemiaThresholdNgMl;
+    const highProlactinDays = dtDays <= 0
+      ? prevHighProlactinDays
+      : (highProlactin ? prevHighProlactinDays + dtDays : 0);
+    const postOnsetDays = highProlactin
+      ? Math.min(dtDays, Math.max(0, highProlactinDays - suppressionOnsetDays))
+      : 0;
+    const preOnsetDays = dtDays - postOnsetDays;
+    const prlExcess = postOnsetDays > 0
+      ? Math.max(0, (prolactinNgMl - hyperprolactinemiaThresholdNgMl) / 65)
+      : 0;
+    const lactationDrive = mammaryLactating ? (stimulationMin > 0 ? 0.85 : 0.65) : 0;
+    const preOnsetTarget = clamp(lactationDrive, 0, 0.95);
+    const postOnsetTarget = clamp(Math.max(prlExcess, lactationDrive), 0, 0.95);
+    const preSegment = stepSuppressionSegment(prevSuppression, preOnsetTarget, preOnsetDays);
+    const postSegment = stepSuppressionSegment(preSegment.end, postOnsetTarget, postOnsetDays);
+    const cycleSuppression = postSegment.end;
+
+    const effectiveCycleAdvanceDays = Math.max(
+      0,
+      dtDays - 0.85 * (preSegment.suppressionIntegral + postSegment.suppressionIntegral),
+    );
+    const cycleDay = wrapCycleDay(prevDay + effectiveCycleAdvanceDays);
+    const hormones = computeHormones(cycleDay, cycleSuppression);
+
+    io.write({
+      cycleDay,
+      cycleLengthDays,
+      phase: phaseAt(cycleDay),
+      estradiolPmolL: hormones.estradiolPmolL,
+      progesteroneNmolL: hormones.progesteroneNmolL,
+      lhIuL: hormones.lhIuL,
+      fshIuL: hormones.fshIuL,
+      cycleSuppression,
+      highProlactinDays,
+      follicularActivityRelative: null,
+      lutealActivityRelative: null,
+      pituitarySensitivityRelative: null,
+      lutealAgeDays: null,
+    });
+    return;
+  }
+
+  stepHpgClosedLoop(io, hpgClosedLoopGainScale);
+}
+
+function stepHpgClosedLoop(io: IO, scale: number): void {
   const prev = io.read(id);
-  const prevDay = clamp(finiteOr(prev?.cycleDay, initialState.cycleDay), 0, cycleLengthDays);
+  const prevDay = Math.max(0, finiteOr(prev?.cycleDay, initialState.cycleDay));
   const prevSuppression = clamp(
     finiteOr(prev?.cycleSuppression, initialState.cycleSuppression),
     0,
     0.95,
   );
   const prevHighProlactinDays = Math.max(0, finiteOr(prev?.highProlactinDays, 0));
+  const prevPhase = isPhase(prev?.phase)
+    ? prev.phase
+    : phaseAt(wrapCycleDay(prevDay));
+  const prevE2 = finiteOr(prev?.estradiolPmolL, initialState.estradiolPmolL);
+  const prevP4 = finiteOr(prev?.progesteroneNmolL, initialState.progesteroneNmolL);
+  const prevLh = finiteOr(prev?.lhIuL, initialState.lhIuL);
+  const prevFsh = finiteOr(prev?.fshIuL, initialState.fshIuL);
   const dtDays = Math.max(0, finiteOr(io.dt, 0) / 60 / 1440);
 
   const prolactinNgMl = Math.max(0, finiteOr(io.read('pituitary')?.prolactinNgMl, 8));
@@ -219,41 +488,183 @@ export function heartbeat(io: IO): void {
   const nsfwEnabled = getNsfwLactationSetting() !== false;
   const mammaryLactating = nsfwEnabled && mammary?.lactating === true;
   const stimulationMin = Math.max(0, finiteOr(mammary?.stimulationMin, 0));
-
   const highProlactin = prolactinNgMl >= hyperprolactinemiaThresholdNgMl;
-  const highProlactinDays = dtDays <= 0
-    ? prevHighProlactinDays
-    : (highProlactin ? prevHighProlactinDays + dtDays : 0);
-  const postOnsetDays = highProlactin
-    ? Math.min(dtDays, Math.max(0, highProlactinDays - suppressionOnsetDays))
-    : 0;
-  const preOnsetDays = dtDays - postOnsetDays;
-  const prlExcess = postOnsetDays > 0
-    ? Math.max(0, (prolactinNgMl - hyperprolactinemiaThresholdNgMl) / 65)
-    : 0;
   const lactationDrive = mammaryLactating ? (stimulationMin > 0 ? 0.85 : 0.65) : 0;
   const preOnsetTarget = clamp(lactationDrive, 0, 0.95);
-  const postOnsetTarget = clamp(Math.max(prlExcess, lactationDrive), 0, 0.95);
-  const preSegment = stepSuppressionSegment(prevSuppression, preOnsetTarget, preOnsetDays);
-  const postSegment = stepSuppressionSegment(preSegment.end, postOnsetTarget, postOnsetDays);
-  const cycleSuppression = postSegment.end;
 
-  const effectiveCycleAdvanceDays = Math.max(
-    0,
-    dtDays - 0.85 * (preSegment.suppressionIntegral + postSegment.suppressionIntegral),
-  );
-  const cycleDay = wrapCycleDay(prevDay + effectiveCycleAdvanceDays);
-  const hormones = computeHormones(cycleDay, cycleSuppression);
+  // 首次启用或旧档缺新字段时，从已提交的旧字段水化一次。
+  const rawF = finiteStateNumber(prev?.follicularActivityRelative);
+  const rawL = finiteStateNumber(prev?.lutealActivityRelative);
+  const rawS = finiteStateNumber(prev?.pituitarySensitivityRelative);
+  const rawAge = prev?.lutealAgeDays;
+  let F = rawF === null
+    ? clamp((prevE2 - E2_BASE) / (E2_MAX - E2_BASE), 0, 1)
+    : clamp(rawF, 0, 1);
+  let L = rawL === null
+    ? clamp((prevP4 - P4_BASE) / (P4_MAX - P4_BASE), 0, 1)
+    : clamp(rawL, 0, 1);
+  let S = rawS === null ? 0 : clamp(rawS, 0, 1);
+  let A = typeof rawAge === 'number' && Number.isFinite(rawAge) && rawAge >= 0
+    ? rawAge
+    : (prevPhase === 'luteal'
+      ? Math.max(0, prevDay - (follicularLengthDays + ovulatoryLengthDays))
+      : 0);
+
+  if (!(dtDays > 0)) {
+    io.write({
+      cycleDay: prevDay,
+      cycleLengthDays,
+      phase: prevPhase,
+      estradiolPmolL: Math.max(0, prevE2),
+      progesteroneNmolL: Math.max(0, prevP4),
+      lhIuL: Math.max(0, prevLh),
+      fshIuL: Math.max(0, prevFsh),
+      cycleSuppression: prevSuppression,
+      highProlactinDays: prevHighProlactinDays,
+      follicularActivityRelative: F,
+      lutealActivityRelative: L,
+      pituitarySensitivityRelative: S,
+      lutealAgeDays: A,
+    });
+    return;
+  }
+
+  let cycleDay = prevDay;
+  let cycleSuppression = prevSuppression;
+  let highProlactinDays = prevHighProlactinDays;
+  let phase = prevPhase;
+  let e2 = Math.max(0, prevE2);
+  let p4 = Math.max(0, prevP4);
+  let lh = Math.max(0, prevLh);
+  let fsh = Math.max(0, prevFsh);
+
+  const substeps = Math.max(1, Math.ceil(dtDays / HPG_MAX_SUBSTEP_DAYS));
+  const substepDays = dtDays / substeps;
+
+  for (let step = 0; step < substeps; step += 1) {
+    const highProlactinDaysNext = highProlactin
+      ? highProlactinDays + substepDays
+      : 0;
+    const postOnsetDays = highProlactin
+      ? Math.min(substepDays, Math.max(0, highProlactinDaysNext - suppressionOnsetDays))
+      : 0;
+    const preOnsetDays = substepDays - postOnsetDays;
+    const prlExcess = postOnsetDays > 0
+      ? Math.max(0, (prolactinNgMl - hyperprolactinemiaThresholdNgMl) / 65)
+      : 0;
+    const postOnsetTarget = clamp(Math.max(prlExcess, lactationDrive), 0, 0.95);
+    const preSegment = stepSuppressionSegment(cycleSuppression, preOnsetTarget, preOnsetDays);
+    const postSegment = stepSuppressionSegment(preSegment.end, postOnsetTarget, postOnsetDays);
+    const nextSuppression = clamp(postSegment.end, 0, 0.95);
+
+    const x = clamp(
+      (e2 - hpgE2PositiveThresholdPmolL)
+        / (hpgE2PositiveReferencePmolL - hpgE2PositiveThresholdPmolL),
+      0,
+      1,
+    );
+    const p4Frac = clamp((p4 - P4_BASE) / (P4_MAX - P4_BASE), 0, 1);
+    const G = clamp(
+      1 - scale * (
+        hpgP4GnrhSuppressionGain * p4Frac
+        + hpgProlactinGnrhSuppressionGain * nextSuppression
+      ),
+      hpgGnrhMinimum,
+      1,
+    );
+    const S_target = clamp(scale * hpgE2SensitivityGain * x * x, 0, 1);
+    const ovulates = phase === 'follicular'
+      && S >= hpgSurgeSensitivityThreshold
+      && e2 >= hpgE2PositiveThresholdPmolL;
+    const F_target = phase === 'follicular' && !ovulates
+      ? clamp((fsh / FSH_BASE) * hpgFollicleFshGain, 0, 1)
+      : 0;
+    const L_target = (ovulates || phase === 'ovulatory'
+      || (phase === 'luteal' && A < hpgLutealSupportDays)) ? 1 : 0;
+    const S_nextRaw = clamp(
+      nextFirstOrder(S, S_target, substepDays, hpgSensitivityHalfTimeDays),
+      0,
+      1,
+    );
+    const F_nextRaw = clamp(
+      nextFirstOrder(
+        F,
+        F_target,
+        substepDays,
+        F_target >= F ? hpgFollicleGrowthHalfTimeDays : hpgFollicleRegressionHalfTimeDays,
+      ),
+      0,
+      1,
+    );
+    const L_nextRaw = clamp(
+      nextFirstOrder(
+        L,
+        L_target,
+        substepDays,
+        L_target >= L ? hpgLutealRiseHalfTimeDays : hpgLutealFallHalfTimeDays,
+      ),
+      0,
+      1,
+    );
+    const menses = phase === 'luteal'
+      && A >= hpgLutealSupportDays
+      && L_nextRaw <= hpgLutealEndThreshold;
+    const A_next = menses || (phase === 'follicular' && !ovulates) || ovulates
+      ? 0
+      : A + substepDays;
+    let phaseNext: Phase;
+    if (menses) phaseNext = 'follicular';
+    else if (ovulates) phaseNext = 'ovulatory';
+    else if (phase === 'follicular') phaseNext = 'follicular';
+    else if (phase === 'ovulatory') {
+      phaseNext = A_next >= ovulatoryLengthDays ? 'luteal' : 'ovulatory';
+    } else phaseNext = 'luteal';
+
+    const cycleDayNext = menses ? 0 : cycleDay + substepDays;
+    const FNext = menses ? 0 : F_nextRaw;
+    const LNext = menses ? 0 : L_nextRaw;
+    const SNext = menses ? 0 : S_nextRaw;
+    const ANext = menses ? 0 : A_next;
+
+    const e2Frac = clamp(FNext + hpgE2LutealGain * LNext, 0, 1);
+    const rawE2 = E2_BASE + (E2_MAX - E2_BASE) * e2Frac;
+    const rawP4 = P4_BASE + (P4_MAX - P4_BASE) * clamp(LNext, 0, 1);
+    const rawLH = clamp((LH_BASE + (LH_MAX - LH_BASE) * SNext) * G, 0, LH_MAX);
+    const rawFSH = clamp(
+      FSH_BASE * G * (1 + hpgFshE2SuppressionGain * (1 - e2Frac))
+        + (FSH_MAX - FSH_BASE) * SNext * G,
+      0,
+      FSH_MAX,
+    );
+    const sMix = clamp(nextSuppression, 0, 0.95);
+    e2 = SUPPRESSED_BASAL.e2 + (rawE2 - SUPPRESSED_BASAL.e2) * (1 - sMix);
+    p4 = SUPPRESSED_BASAL.p4 + (rawP4 - SUPPRESSED_BASAL.p4) * (1 - sMix);
+    lh = SUPPRESSED_BASAL.lh + (rawLH - SUPPRESSED_BASAL.lh) * (1 - sMix);
+    fsh = SUPPRESSED_BASAL.fsh + (rawFSH - SUPPRESSED_BASAL.fsh) * (1 - sMix);
+
+    F = FNext;
+    L = LNext;
+    S = SNext;
+    A = ANext;
+    phase = phaseNext;
+    cycleDay = cycleDayNext;
+    cycleSuppression = nextSuppression;
+    highProlactinDays = highProlactinDaysNext;
+  }
 
   io.write({
     cycleDay,
     cycleLengthDays,
-    phase: phaseAt(cycleDay),
-    estradiolPmolL: hormones.estradiolPmolL,
-    progesteroneNmolL: hormones.progesteroneNmolL,
-    lhIuL: hormones.lhIuL,
-    fshIuL: hormones.fshIuL,
+    phase,
+    estradiolPmolL: e2,
+    progesteroneNmolL: p4,
+    lhIuL: lh,
+    fshIuL: fsh,
     cycleSuppression,
     highProlactinDays,
+    follicularActivityRelative: F,
+    lutealActivityRelative: L,
+    pituitarySensitivityRelative: S,
+    lutealAgeDays: A,
   });
 }

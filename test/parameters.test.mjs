@@ -825,6 +825,40 @@ test('ovaries carries the Bull cycle priors and hyperprolactinemia design entrie
   assert.equal(ovariesById['ovaries.suppressionHalfTimeDays'].status, 'design');
   assert.equal(ovariesById['ovaries.suppressionHalfTimeDays'].source, 'SRC-PAGEWILSON-2007');
 
+  assert.equal(ovaries.parameters.length, 25);
+  const hpgExpected = {
+    'ovaries.hpgClosedLoopGainScale': [null, '1', 'unset', [0, 1]],
+    'ovaries.hpgGnrhMinimum': [0.2, '1', 'design', [0.05, 1]],
+    'ovaries.hpgP4GnrhSuppressionGain': [0.7, '1', 'design', [0, 1]],
+    'ovaries.hpgProlactinGnrhSuppressionGain': [0.5, '1', 'design', [0, 1]],
+    'ovaries.hpgFollicleGrowthHalfTimeDays': [8, 'd', 'design', [0.5, 30]],
+    'ovaries.hpgFollicleRegressionHalfTimeDays': [2, 'd', 'design', [0.1, 15]],
+    'ovaries.hpgFollicleFshGain': [1, '1', 'design', [0, 3]],
+    'ovaries.hpgE2PositiveThresholdPmolL': [600, 'pmol/L', 'design', [200, 1200]],
+    'ovaries.hpgE2PositiveReferencePmolL': [900, 'pmol/L', 'design', [400, 1500]],
+    'ovaries.hpgE2SensitivityGain': [1, '1', 'design', [0, 2]],
+    'ovaries.hpgSensitivityHalfTimeDays': [0.5, 'd', 'design', [0.05, 10]],
+    'ovaries.hpgSurgeSensitivityThreshold': [0.35, '1', 'design', [0.05, 1]],
+    'ovaries.hpgLutealRiseHalfTimeDays': [1, 'd', 'design', [0.1, 5]],
+    'ovaries.hpgLutealSupportDays': [6, 'd', 'design', [1, 15]],
+    'ovaries.hpgLutealFallHalfTimeDays': [2, 'd', 'design', [0.5, 15]],
+    'ovaries.hpgLutealEndThreshold': [0.08, '1', 'design', [0.01, 0.3]],
+    'ovaries.hpgE2LutealGain': [0.5, '1', 'design', [0, 1]],
+    'ovaries.hpgFshE2SuppressionGain': [0.2, '1', 'design', [0, 1]],
+  };
+  assert.deepEqual(
+    Object.keys(ovariesById).filter((parameterId) => parameterId.startsWith('ovaries.hpg')),
+    Object.keys(hpgExpected),
+  );
+  for (const [parameterId, [value, unit, status, range]] of Object.entries(hpgExpected)) {
+    const parameter = ovariesById[parameterId];
+    assert.equal(parameter.value, value, `${parameterId}: value`);
+    assert.equal(parameter.unit, unit, `${parameterId}: unit`);
+    assert.equal(parameter.status, status, `${parameterId}: status`);
+    assert.equal(parameter.source, null, `${parameterId}: source`);
+    assert.deepEqual(parameter.range, range, `${parameterId}: range`);
+  }
+
   const uterus = readParameters(new URL(
     '../organs/human-organs/uterus/uterus.parameters.json',
     import.meta.url,

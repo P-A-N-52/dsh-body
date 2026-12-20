@@ -71,6 +71,10 @@ test('ovaries exports the absolute hormone cycle contract without actions or tra
     fshIuL: { unit: 'IU/L', mode: 'absolute' },
     cycleSuppression: { unit: '1', mode: 'absolute' },
     highProlactinDays: { unit: 'd', mode: 'absolute' },
+    follicularActivityRelative: { unit: '1', mode: 'absolute' },
+    lutealActivityRelative: { unit: '1', mode: 'absolute' },
+    pituitarySensitivityRelative: { unit: '1', mode: 'absolute' },
+    lutealAgeDays: { unit: 'd', mode: 'absolute' },
   });
   assert.deepEqual(Object.keys(initialState), [
     'cycleDay',
@@ -82,12 +86,20 @@ test('ovaries exports the absolute hormone cycle contract without actions or tra
     'fshIuL',
     'cycleSuppression',
     'highProlactinDays',
+    'follicularActivityRelative',
+    'lutealActivityRelative',
+    'pituitarySensitivityRelative',
+    'lutealAgeDays',
   ]);
   assert.equal(initialState.cycleDay, 5);
   assert.equal(initialState.cycleLengthDays, cycleLengthDays);
   assert.equal(initialState.phase, 'follicular');
   assert.equal(initialState.cycleSuppression, 0);
   assert.equal(initialState.highProlactinDays, 0);
+  assert.equal(initialState.follicularActivityRelative, null);
+  assert.equal(initialState.lutealActivityRelative, null);
+  assert.equal(initialState.pituitarySensitivityRelative, null);
+  assert.equal(initialState.lutealAgeDays, null);
 
   const { written, writes, transfers } = round({ state: initialState, dt: 0 });
   assert.equal(writes.length, 1);
@@ -110,6 +122,24 @@ test('the menstrual cycle parameters separate Bull cycle lengths from suppressio
     ['ovaries.hyperprolactinemiaThresholdNgMl', 35, 'ng/mL', 'design', 'SRC-HOSKOVA-2022'],
     ['ovaries.suppressionOnsetDays', 7, 'd', 'design', 'SRC-PAGEWILSON-2007'],
     ['ovaries.suppressionHalfTimeDays', 5, 'd', 'design', 'SRC-PAGEWILSON-2007'],
+    ['ovaries.hpgClosedLoopGainScale', null, '1', 'unset', null],
+    ['ovaries.hpgGnrhMinimum', 0.2, '1', 'design', null],
+    ['ovaries.hpgP4GnrhSuppressionGain', 0.7, '1', 'design', null],
+    ['ovaries.hpgProlactinGnrhSuppressionGain', 0.5, '1', 'design', null],
+    ['ovaries.hpgFollicleGrowthHalfTimeDays', 8, 'd', 'design', null],
+    ['ovaries.hpgFollicleRegressionHalfTimeDays', 2, 'd', 'design', null],
+    ['ovaries.hpgFollicleFshGain', 1, '1', 'design', null],
+    ['ovaries.hpgE2PositiveThresholdPmolL', 600, 'pmol/L', 'design', null],
+    ['ovaries.hpgE2PositiveReferencePmolL', 900, 'pmol/L', 'design', null],
+    ['ovaries.hpgE2SensitivityGain', 1, '1', 'design', null],
+    ['ovaries.hpgSensitivityHalfTimeDays', 0.5, 'd', 'design', null],
+    ['ovaries.hpgSurgeSensitivityThreshold', 0.35, '1', 'design', null],
+    ['ovaries.hpgLutealRiseHalfTimeDays', 1, 'd', 'design', null],
+    ['ovaries.hpgLutealSupportDays', 6, 'd', 'design', null],
+    ['ovaries.hpgLutealFallHalfTimeDays', 2, 'd', 'design', null],
+    ['ovaries.hpgLutealEndThreshold', 0.08, '1', 'design', null],
+    ['ovaries.hpgE2LutealGain', 0.5, '1', 'design', null],
+    ['ovaries.hpgFshE2SuppressionGain', 0.2, '1', 'design', null],
   ];
   assert.deepEqual(Object.keys(byId), expected.map(([parameterId]) => parameterId));
   for (const [parameterId, value, unit, status, source] of expected) {
