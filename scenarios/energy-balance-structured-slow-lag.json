@@ -1,0 +1,82 @@
+{
+  "id": "energy-balance-structured-slow-lag",
+  "source": null,
+  "note": "工程回放（test-only 结构化 resting + 慢组织 8 参数覆盖，不是人体默认或 validated）：参数 30/5/100 与 kcal/kg、份额、速率均为测试覆盖；观察盈余分配、net/unallocated 守恒、库存非负、慢组织第 N 轮变化只在第 N+1 轮 resting 生效（一轮滞后）与累计跨轮延续。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.restingKcalPerKgFfmPerDay": 30,
+    "energyBalance.restingKcalPerKgFatMassPerDay": 5,
+    "energyBalance.restingInterceptKcalPerDay": 100,
+    "energyBalance.kcalPerKgFatMass": 9000,
+    "energyBalance.kcalPerKgLeanMass": 1800,
+    "energyBalance.fatShareOfSurplus": 0.7,
+    "energyBalance.fatShareOfDeficit": 0.8,
+    "energyBalance.maxFatGainKgPerDay": 1000,
+    "energyBalance.maxFatLossKgPerDay": 1000,
+    "energyBalance.maxLeanGainKgPerDay": 1000,
+    "energyBalance.maxLeanLossKgPerDay": 1000
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "slow-meal",
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 500,
+        "carbohydrateG": 75,
+        "mealKind": "mixed",
+        "durationMin": 10
+      },
+      {
+        "atMin": 0,
+        "id": "slow-exercise",
+        "type": "exercise",
+        "intensity": 0.5,
+        "durationMin": 30
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      10,
+      15,
+      20,
+      30,
+      45,
+      60,
+      90,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.cumulativeEnergyBalanceKcal",
+      "energyBalance.unallocatedEnergyKcal",
+      "energyBalance.slowFatMassKg",
+      "energyBalance.slowLeanMassKg",
+      "energyBalance.slowBodyMassKg",
+      "energyBalance.slowMassChangeKg"
+    ]
+  }
+}

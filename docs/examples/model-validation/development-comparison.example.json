@@ -52,9 +52,9 @@
     }
   ],
   "baseline": {
-    "replayKey": "6ec966b1af1d6773b156d26f46f39759acf16c088f8721cc7113dc991fea0674",
+    "replayKey": "74d4d5857c310f2eb192c6e19f6edd898162dbe87d4d3d553cf4b645e2d2dcb7",
     "controls": {
-      "initialStateSha256": "23ddb6b5b4a71e54dc618cf4184a5d1b28ad81651e9061429770ca9009c23214",
+      "initialStateSha256": "dd4d4c62c3b03e75ec9031d9ba1e957225e8f635ce6df309dd4d5d803019ba3f",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -63,11 +63,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "e0d3b9c110d3cc670ca5da58795bf9c2bef4e53869d094b0e30fe800fffd5b37"
+      "controlSha256": "192a09810188f44436757aa1f932b0bd307649fff3d6a94ab6683b3f5cb7444f"
     },
     "versions": {
       "parameters": {
-        "setSha256": "94eb69f7520d48f9bf07e72277f99045f3c67c2be9cf2993577140f74df1c3a7",
+        "setSha256": "1b0e312b6b1e0652a677913fadfec9ddf766d09b686795e8b8c583d4141535c1",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -95,7 +95,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "9ea5b61e967dda06f8a24256cfdb30de33108e0c7fafc53549a8d96f9a48e4ba"
+            "sha256": "ec612b03e05e558fa0f4a1f24b3e4788aac9009c3a1b7066e5405fc715d6a364"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -263,7 +263,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "5c4dacc3040a850ec552688c15ec8a5373afe6a53eab1c4539b72f469d90510e"
+        "runtimeSha256": "3ca716cbe5a05c67cc66bc558b6bd5122eb54cad9cbefea8658e217486c51006"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -372,9 +372,9 @@
     ]
   },
   "candidate": {
-    "replayKey": "73dc51ed447624f6785d434d06db5a25be9d4fe736e76a8014bf1cc07e486d3d",
+    "replayKey": "0420d20d511036fbbe49ea1042b0762e90d7ffe58990e9d083c2b3400d71def8",
     "controls": {
-      "initialStateSha256": "23ddb6b5b4a71e54dc618cf4184a5d1b28ad81651e9061429770ca9009c23214",
+      "initialStateSha256": "dd4d4c62c3b03e75ec9031d9ba1e957225e8f635ce6df309dd4d5d803019ba3f",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -383,11 +383,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "e0d3b9c110d3cc670ca5da58795bf9c2bef4e53869d094b0e30fe800fffd5b37"
+      "controlSha256": "192a09810188f44436757aa1f932b0bd307649fff3d6a94ab6683b3f5cb7444f"
     },
     "versions": {
       "parameters": {
-        "setSha256": "94eb69f7520d48f9bf07e72277f99045f3c67c2be9cf2993577140f74df1c3a7",
+        "setSha256": "1b0e312b6b1e0652a677913fadfec9ddf766d09b686795e8b8c583d4141535c1",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -415,7 +415,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "9ea5b61e967dda06f8a24256cfdb30de33108e0c7fafc53549a8d96f9a48e4ba"
+            "sha256": "ec612b03e05e558fa0f4a1f24b3e4788aac9009c3a1b7066e5405fc715d6a364"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -586,7 +586,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "5c4dacc3040a850ec552688c15ec8a5373afe6a53eab1c4539b72f469d90510e"
+        "runtimeSha256": "3ca716cbe5a05c67cc66bc558b6bd5122eb54cad9cbefea8658e217486c51006"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

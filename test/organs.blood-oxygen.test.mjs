@@ -22,6 +22,10 @@ const BASELINE = {
   oxygenSupplyMlMin: 250,
   spo2Percent: 97,
   oxygenDeficit: 0,
+  basalOxygenDemandMlMin: 250,
+  activityOxygenDemandMlMin: 0,
+  digestionOxygenDemandMlMin: 0,
+  basalOxygenModifier: 1,
 };
 
 function assertClose(actual, expected, label, tolerance = 1e-9) {
@@ -31,7 +35,7 @@ function assertClose(actual, expected, label, tolerance = 1e-9) {
   );
 }
 
-function round({ activity, duodenum, lungsVentilation, thyroid, blood } = {}) {
+function round({ activity, duodenum, lungsVentilation, thyroid, blood, sleep } = {}) {
   const writes = [];
   heartbeat({
     read: (partId) => {
@@ -40,6 +44,7 @@ function round({ activity, duodenum, lungsVentilation, thyroid, blood } = {}) {
       if (partId === 'lungsVentilation') return lungsVentilation;
       if (partId === 'thyroid') return thyroid;
       if (partId === 'blood') return blood;
+      if (partId === 'sleep') return sleep;
       return undefined;
     },
     actions: [],
@@ -51,7 +56,7 @@ function round({ activity, duodenum, lungsVentilation, thyroid, blood } = {}) {
 }
 
 function expectUpstreamError(
-  { activity, duodenum, lungsVentilation, thyroid, blood },
+  { activity, duodenum, lungsVentilation, thyroid, blood, sleep },
   label,
 ) {
   const writes = [];
@@ -63,6 +68,7 @@ function expectUpstreamError(
         if (partId === 'lungsVentilation') return lungsVentilation;
         if (partId === 'thyroid') return thyroid;
         if (partId === 'blood') return blood;
+        if (partId === 'sleep') return sleep;
         return undefined;
       },
       actions: [],
@@ -84,6 +90,10 @@ test('bloodOxygen exports the compartment contract at the resting baseline', () 
     oxygenSupplyMlMin: { unit: 'mL/min', mode: 'absolute' },
     spo2Percent: { unit: '%', mode: 'absolute' },
     oxygenDeficit: { unit: '1', mode: 'absolute' },
+    basalOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+    activityOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+    digestionOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+    basalOxygenModifier: { unit: '1', mode: 'absolute' },
   });
   assert.deepEqual(initialState, BASELINE);
 });
@@ -243,6 +253,10 @@ test('capacity at or above demand keeps SpO2 at baseline and caps supply at dema
     oxygenSupplyMlMin: 1250,
     spo2Percent: 97,
     oxygenDeficit: 0,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 1000,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
 
   const exact = round({
@@ -258,7 +272,12 @@ test('capacity below demand produces a proportional deficit and SpO2 drop', () =
     oxygenSupplyMlMin: 125,
     spo2Percent: 48.5,
     oxygenDeficit: 0.5,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 0,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
+  assert.equal(half.basalOxygenDemandMlMin, half.oxygenConsumptionMlMin);
 
   const cappedAtActivityStart = round({
     activity: { remainingExerciseMin: 10, intensity: 1 },
@@ -269,6 +288,10 @@ test('capacity below demand produces a proportional deficit and SpO2 drop', () =
     oxygenSupplyMlMin: 900,
     spo2Percent: 69.84,
     oxygenDeficit: 0.28,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 1000,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
 
   const activeHalf = round({
@@ -299,6 +322,10 @@ test('a lagged low delivery readout does not desaturate at activity start', () =
     oxygenSupplyMlMin: 1250,
     spo2Percent: 97,
     oxygenDeficit: 0,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 1000,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
 
   const withVentilation = round({
@@ -319,6 +346,10 @@ test('maximum oxygen delivery caps supply as a third limit', () => {
     oxygenSupplyMlMin: 125,
     spo2Percent: 48.5,
     oxygenDeficit: 0.5,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 0,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
 
   const starved = round({ blood: { maxOxygenDeliveryMlPerMin: 0 } }).written;

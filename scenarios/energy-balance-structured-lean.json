@@ -1,0 +1,75 @@
+{
+  "id": "energy-balance-structured-lean",
+  "source": null,
+  "note": "工程回放（test-only 结构化 resting 参数覆盖，不是人体默认或 validated）：profile 75 kg、体脂 20%（FM 15 kg、FFM 60 kg）；参数 30/5/100 kcal/(kg·d) 仅用于演示，3 个参数仓库默认仍 unset/null；同餐同运动观察 resting/activity/digestion 守恒、legacy 总支出被替换而非叠加、thermoregulation 不联动。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.restingKcalPerKgFfmPerDay": 30,
+    "energyBalance.restingKcalPerKgFatMassPerDay": 5,
+    "energyBalance.restingInterceptKcalPerDay": 100
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "lean-meal",
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 500,
+        "carbohydrateG": 75,
+        "mealKind": "mixed",
+        "durationMin": 10
+      },
+      {
+        "atMin": 0,
+        "id": "lean-exercise",
+        "type": "exercise",
+        "intensity": 0.5,
+        "durationMin": 30
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      10,
+      15,
+      20,
+      30,
+      45,
+      60,
+      90,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.cumulativeEnergyBalanceKcal",
+      "energyBalance.unallocatedEnergyKcal",
+      "energyBalance.slowFatMassKg",
+      "energyBalance.slowLeanMassKg",
+      "energyBalance.slowMassChangeKg",
+      "thermoregulation.coreTemperatureC",
+      "thermoregulation.setpointC"
+    ]
+  }
+}

@@ -267,6 +267,10 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
     oxygenSupplyMlMin: 250,
     spo2Percent: 97,
     oxygenDeficit: 0,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 0,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
   assert.deepEqual(first.parts.lungsVentilation, {
     tidalVolumeMl: 500,

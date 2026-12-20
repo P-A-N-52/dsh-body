@@ -527,6 +527,10 @@ export function heartbeat(io) { io.write({ ...io.read('legacy') }); }
     'bloodOxygen.oxygenSupplyMlMin',
     'bloodOxygen.spo2Percent',
     'bloodOxygen.oxygenDeficit',
+    'bloodOxygen.basalOxygenDemandMlMin',
+    'bloodOxygen.activityOxygenDemandMlMin',
+    'bloodOxygen.digestionOxygenDemandMlMin',
+    'bloodOxygen.basalOxygenModifier',
     'legacy.value',
   ]);
   assert.doesNotThrow(() => JSON.stringify(schema));
@@ -661,6 +665,10 @@ test('the real blood oxygen script reads the declared fields in declaration orde
       + parameters['bloodOxygen.activityGainMlMin'] * 0.5,
     spo2Percent: parameters['bloodOxygen.baselineSpo2Percent'],
     oxygenDeficit: 0,
+    basalOxygenDemandMlMin: parameters['bloodOxygen.basalMlMin'],
+    activityOxygenDemandMlMin: parameters['bloodOxygen.activityGainMlMin'] * 0.5,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   }]);
 });
 

@@ -1,0 +1,75 @@
+{
+  "id": "energy-balance-structured-obese",
+  "source": null,
+  "note": "工程回放（test-only 结构化 resting 参数覆盖，不是人体默认或 validated）：与 energy-balance-structured-lean 同体重 75 kg、同动作，但 profile 体脂 30%（FM 22.5 kg、FFM 52.5 kg）；同一 30/5/100 参数下 FFM 更低的配对用于验证 resting 与支出方向差异、分量守恒与 bloodOxygen/thermoregulation 轨迹不因 energyBalance 模式改变。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 30,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.restingKcalPerKgFfmPerDay": 30,
+    "energyBalance.restingKcalPerKgFatMassPerDay": 5,
+    "energyBalance.restingInterceptKcalPerDay": 100
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "lean-meal",
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 500,
+        "carbohydrateG": 75,
+        "mealKind": "mixed",
+        "durationMin": 10
+      },
+      {
+        "atMin": 0,
+        "id": "lean-exercise",
+        "type": "exercise",
+        "intensity": 0.5,
+        "durationMin": 30
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      10,
+      15,
+      20,
+      30,
+      45,
+      60,
+      90,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.cumulativeEnergyBalanceKcal",
+      "energyBalance.unallocatedEnergyKcal",
+      "energyBalance.slowFatMassKg",
+      "energyBalance.slowLeanMassKg",
+      "energyBalance.slowMassChangeKg",
+      "thermoregulation.coreTemperatureC",
+      "thermoregulation.setpointC"
+    ]
+  }
+}
