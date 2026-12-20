@@ -414,12 +414,32 @@ test('Calibration 5: 05:00 nocturnal 50 kg rest keeps deadband sweat at 0 and eu
   );
   assert.equal(restState.feelings.some((f) => f.area === 'thirst'), false);
 
+  const weightScale = 50 / 75;
+  const sodiumPoolMmol = 1400 * weightScale;
+  const potassiumPoolMmol = 3000 * weightScale;
+  const ecfOsmoles = 1.9 * sodiumPoolMmol + 190 * weightScale;
+  const icfOsmoles = 1.9 * potassiumPoolMmol;
+  const totalOsmoles = ecfOsmoles + icfOsmoles;
+  const waterVolumeMl = 19000;
+  const ecfWaterMl = waterVolumeMl * ecfOsmoles / totalOsmoles;
+  const icfWaterMl = waterVolumeMl * icfOsmoles / totalOsmoles;
   const dehydrated = await startCalibratedBody(t, {
     manifestPath: MANIFEST_ROOT,
     wallTimeMs: Date.UTC(2026, 0, 1, 5, 0, 0),
     profile: { weightKg: 50, heightCm: 160, timezoneOffsetMin: 0 },
     parts: {
-      bodyFluid: { waterVolumeMl: 19000, waterDeficit: 1 },
+      bodyFluid: {
+        waterVolumeMl,
+        waterDeficit: 1,
+        sodiumPoolMmol,
+        potassiumPoolMmol,
+        ecfWaterMl,
+        icfWaterMl,
+        plasmaSodiumMmolL: sodiumPoolMmol / (ecfWaterMl / 1000),
+        plasmaPotassiumMmolL: 4 * (20000 * weightScale / icfWaterMl),
+        plasmaOsmolalityMOsmKg: totalOsmoles / (waterVolumeMl / 1000),
+        plasmaVolumeMl: ecfWaterMl / 4,
+      },
     },
   });
   await dehydrated.tickRounds(1);

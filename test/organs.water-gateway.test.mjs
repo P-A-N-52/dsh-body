@@ -236,10 +236,40 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
     disposedGlucoseG: 0,
     excessMassG: 0,
   });
-  assert.deepEqual(loaded.bodyFluid, { waterVolumeMl: 30000, waterDeficit: 0 });
+  assert.deepEqual(loaded.bodyFluid, {
+    waterVolumeMl: 30000,
+    waterDeficit: 0,
+    sodiumPoolMmol: 1400,
+    potassiumPoolMmol: 3000,
+    ecfWaterMl: 10000,
+    icfWaterMl: 20000,
+    plasmaSodiumMmolL: 140,
+    plasmaPotassiumMmolL: 4,
+    plasmaOsmolalityMOsmKg: 285,
+    plasmaVolumeMl: 2500,
+    sodiumIntakeMmol: 0,
+    estimatedSodiumIntakeMmol: 0,
+    unaccountedSodiumIntakeCount: 0,
+    potassiumIntakeMmol: 0,
+    urineSodiumMmol: 0,
+    urinePotassiumMmol: 0,
+    sweatSodiumMmol: 0,
+    sweatPotassiumMmol: 0,
+    bleedingSodiumMmol: 0,
+    bleedingPotassiumMmol: 0,
+    milkSodiumMmol: 0,
+    milkPotassiumMmol: 0,
+  });
   assert.deepEqual(loaded.hypothalamusAdh, { relativeConcentration: 1 });
   assert.deepEqual(loaded.hypothalamusThirst, { thirst: 0 });
-  assert.deepEqual(loaded.kidney, { urineProductionRequestMl: 0 });
+  assert.deepEqual(loaded.kidney, {
+    urineProductionRequestMl: 0,
+    reninRelative: 1,
+    angiotensinIIRelative: 1,
+    urineOsmolalityRequestMOsmKg: 0,
+    urineSodiumRequestMmol: 0,
+    urinePotassiumRequestMmol: 0,
+  });
   assert.deepEqual(loaded.kidneyGlucose, { excretionRequestG: 0, excretedGlucoseG: 0 });
   assert.deepEqual(loaded.pancreasEndocrine, { insulinPmolL: 60, glucagonRelative: 1 });
   assert.deepEqual(loaded.liver, {
@@ -282,7 +312,7 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
   } else {
     assert.equal(Object.hasOwn(loaded, 'sexualResponse'), false);
   }
-  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(loaded.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
 
   await gateway.tick();
@@ -318,7 +348,7 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
   assert.equal(after.bladder.volumeMl, 0);
   assert.equal(after.bodyFluid.waterVolumeMl, 30000);
   assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
-  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
 });
 
 test('240 mL drink over 120 rounds conserves water and moves every signal', async (t) => {

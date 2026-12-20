@@ -52,7 +52,22 @@ async function startBody(t) {
       wallTimeMs: 0,
       simulatedSeconds: 0,
       parts: {
-        bodyFluid: { waterVolumeMl: initialBodyWaterMl, waterDeficit: initialWaterDeficit },
+        bodyFluid: (() => {
+          const ecfWaterMl = initialBodyWaterMl * 2850 / 8550;
+          const icfWaterMl = initialBodyWaterMl * 5700 / 8550;
+          return {
+            waterVolumeMl: initialBodyWaterMl,
+            waterDeficit: initialWaterDeficit,
+            sodiumPoolMmol: 1400,
+            potassiumPoolMmol: 3000,
+            ecfWaterMl,
+            icfWaterMl,
+            plasmaSodiumMmolL: 1400 / (ecfWaterMl / 1000),
+            plasmaPotassiumMmolL: 4 * (20000 / icfWaterMl),
+            plasmaOsmolalityMOsmKg: 8550 / (initialBodyWaterMl / 1000),
+            plasmaVolumeMl: ecfWaterMl / 4,
+          };
+        })(),
         brainNotify: { lastSessionId: sessionId },
       },
     })),

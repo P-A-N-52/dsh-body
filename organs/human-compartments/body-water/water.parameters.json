@@ -19,6 +19,132 @@
       "range": [50, 5000],
       "source": null,
       "note": "把偏离参考量的水量换算成 -1…1 亏缺代理的尺度；不是血浆渗透压、口渴阈值或尿意阈值。range 是工程调参范围"
+    },
+    {
+      "id": "bodyFluid.referenceEcfWaterMl",
+      "unit": "mL",
+      "value": 10000,
+      "status": "design",
+      "range": [6000, 16000],
+      "source": null,
+      "note": "工程细胞外液参考水（75 kg 体重基准，按体重缩放）；与 ICF 参考水、钠钾参考池共同定义初始分室读数，不是实测 ECF、Edelman 方程或体重比例"
+    },
+    {
+      "id": "bodyFluid.referenceIcfWaterMl",
+      "unit": "mL",
+      "value": 20000,
+      "status": "design",
+      "range": [12000, 32000],
+      "source": null,
+      "note": "工程细胞内液参考水（75 kg 体重基准，按体重缩放）；与 ECF 参考水共同定义初始分室读数，不是实测 ICF"
+    },
+    {
+      "id": "bodyFluid.referencePlasmaSodiumMmolL",
+      "unit": "mmol/L",
+      "value": 140,
+      "status": "design",
+      "range": [130, 150],
+      "source": null,
+      "note": "血浆钠参考浓度（工程初值与安全回退读数，不按体重缩放）；不是实测人群均值或临床阈值"
+    },
+    {
+      "id": "bodyFluid.referencePlasmaPotassiumMmolL",
+      "unit": "mmol/L",
+      "value": 4.0,
+      "status": "design",
+      "range": [3.5, 5.0],
+      "source": null,
+      "note": "血浆钾参考浓度（工程初值、归一化参考点与安全回退读数，不按体重缩放）；不是实测人群均值或临床阈值"
+    },
+    {
+      "id": "bodyFluid.referencePlasmaOsmolalityMOsmKg",
+      "unit": "mOsm/kg",
+      "value": 285,
+      "status": "design",
+      "range": [275, 295],
+      "source": null,
+      "note": "血浆渗透压参考读数（工程初值与零水量/零溶质安全回退，不按体重缩放）；不是实测渗透压或口渴阈值"
+    },
+    {
+      "id": "bodyFluid.referenceSodiumPoolMmol",
+      "unit": "mmol",
+      "value": 1400,
+      "status": "design",
+      "range": [900, 2000],
+      "source": null,
+      "note": "可交换渗透活性钠池参考量（75 kg 体重基准，按体重缩放）；远小于含骨/非渗透性钠的总钠池，不是实测总钠或 Edelman 物理参数"
+    },
+    {
+      "id": "bodyFluid.referencePotassiumPoolMmol",
+      "unit": "mmol",
+      "value": 3000,
+      "status": "design",
+      "range": [2000, 4200],
+      "source": null,
+      "note": "交换性钾池参考量（75 kg 体重基准，按体重缩放）；工程分室代理，不是实测总钾绝对值"
+    },
+    {
+      "id": "bodyFluid.ecfOsmolesPerSodiumMmol",
+      "unit": "1",
+      "value": 1.9,
+      "status": "design",
+      "range": [1.5, 2.2],
+      "source": null,
+      "note": "ECF 有效渗透量对钠池的工程换算系数（含伴随阴离子等）；不是 Edelman 物理常数，不按体重缩放"
+    },
+    {
+      "id": "bodyFluid.nonSodiumEcfOsmolesMmol",
+      "unit": "mmol",
+      "value": 190,
+      "status": "design",
+      "range": [100, 300],
+      "source": null,
+      "note": "ECF 非钠渗透量参考池（75 kg 体重基准，按体重缩放）；工程代理，不是实测葡萄糖/尿素等溶质绝对量"
+    },
+    {
+      "id": "bodyFluid.icfOsmolesPerPotassiumMmol",
+      "unit": "1",
+      "value": 1.9,
+      "status": "design",
+      "range": [1.5, 2.2],
+      "source": null,
+      "note": "ICF 渗透量对钾池的工程换算系数；不是 Edelman 物理常数，不按体重缩放"
+    },
+    {
+      "id": "bodyFluid.potassiumApparentVolumeCoefficient",
+      "unit": "1",
+      "value": 37.0,
+      "status": "design",
+      "range": [20, 60],
+      "source": null,
+      "note": "血浆钾读数公式的表观分布容积系数（apparentVolume = 系数 × ICF 水 L）；归一化到参考点后在比值中抵消，不是实测分布容积或 Edelman 参数"
+    },
+    {
+      "id": "bodyFluid.plasmaFractionOfEcf",
+      "unit": "1",
+      "value": 0.25,
+      "status": "design",
+      "range": [0.15, 0.35],
+      "source": null,
+      "note": "血浆容量占 ECF 水的工程比例（75 kg 基准下参考 ECF 10 L → 参考血浆容量 2.5 L）；不是实测血浆分数或 Starling 模型"
+    },
+    {
+      "id": "bodyFluid.sodiumMgPerMmol",
+      "unit": "mg/mmol",
+      "value": 22.99,
+      "status": "design",
+      "range": [22, 24],
+      "source": null,
+      "note": "食物钠 mg 摄入换算 mmol 的化学计量常数（钠摩尔质量）；只用于把 recordedNutrition.fields.sodiumMg 换算成钠池入账，不按体重缩放"
+    },
+    {
+      "id": "bodyFluid.potassiumMaintenanceIntakeMmolPerDay",
+      "unit": "mmol/day",
+      "value": 67.5,
+      "status": "design",
+      "range": [20, 120],
+      "source": null,
+      "note": "固定钾维持摄入量（75 kg 体重基准，按体重缩放）；工程假设，不随餐耦合，不是实测摄入或 Dreier 基线尿钾的处方"
     }
   ]
 }

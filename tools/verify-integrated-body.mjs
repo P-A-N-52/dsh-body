@@ -561,7 +561,22 @@ export async function driveLipidScenario({ manifestPath, workDir, clock, label, 
     manifestPath,
     statePath,
     clock,
-    seed: { parts: { bodyFluid: { waterVolumeMl: 29400 } } },
+    seed: {
+      parts: {
+        bodyFluid: {
+          waterVolumeMl: 29400,
+          waterDeficit: 1,
+          sodiumPoolMmol: 1400,
+          potassiumPoolMmol: 3000,
+          ecfWaterMl: 9800,
+          icfWaterMl: 19600,
+          plasmaSodiumMmolL: 1400 / 9.8,
+          plasmaPotassiumMmolL: 4 * 20000 / 19600,
+          plasmaOsmolalityMOsmKg: 8550 / 29.4,
+          plasmaVolumeMl: 2450,
+        },
+      },
+    },
   });
   const gateways = [gateway];
   const plan = scenarioActionPlan();

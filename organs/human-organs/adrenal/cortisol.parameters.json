@@ -7,7 +7,10 @@
       "unit": "nmol/L",
       "value": 180,
       "status": "design",
-      "range": [80, 400],
+      "range": [
+        80,
+        400
+      ],
       "source": "SRC-KEENAN-2004",
       "note": "静息参考总皮质醇浓度（约 6% 游离对应 ~10.8–11.5 nmol/L，对齐 Keenan 2004 24 h 游离均值 11.5 nmol/L 量级）；design"
     },
@@ -16,7 +19,10 @@
       "unit": "pg/mL",
       "value": 12,
       "status": "design",
-      "range": [2, 40],
+      "range": [
+        2,
+        40
+      ],
       "source": "SRC-HORROCKS-1990",
       "note": "与 pituitary.acthBasalPgMl 对齐的 ACTH 参考浓度；design"
     },
@@ -25,7 +31,10 @@
       "unit": "pg/mL",
       "value": 26,
       "status": "prior",
-      "range": [5, 100],
+      "range": [
+        5,
+        100
+      ],
       "source": "SRC-KEENAN-2004",
       "note": "Keenan 2004（n=32 健康成人去卷积 ACTH→皮质醇 EC50 = 26 ± 2.4 ng/L [= pg/mL] SE）"
     },
@@ -34,7 +43,10 @@
       "unit": "nmol/(L·min)",
       "value": 10,
       "status": "prior",
-      "range": [1, 30],
+      "range": [
+        1,
+        30
+      ],
       "source": "SRC-KEENAN-2004",
       "note": "Keenan 2004（n=32 健康成人 ACTH→皮质醇最大分泌效能 10 ± 1.8 nmol/(L·min) SE）"
     },
@@ -43,7 +55,10 @@
       "unit": "1",
       "value": 1.85,
       "status": "design",
-      "range": [0.5, 4],
+      "range": [
+        0.5,
+        4
+      ],
       "source": null,
       "note": "ACTH–皮质醇 Sigmoid Hill 陡度代理（Keenan 2004 报告 slope units 未直接作 Hill n 移植）；design"
     },
@@ -52,9 +67,84 @@
       "unit": "min",
       "value": 49,
       "status": "prior",
-      "range": [10, 180],
+      "range": [
+        10,
+        180
+      ],
       "source": "SRC-KEENAN-2004",
       "note": "Keenan 2004（n=32 健康成人 24 h 拟合总皮质醇消除半衰期 49 ± 2.4 min SE；未单分 1.8/4.1 min 游离池）"
+    },
+    {
+      "id": "adrenal.aldosteroneAngiotensinIIGain",
+      "unit": "1",
+      "value": 0.8,
+      "status": "design",
+      "range": [
+        0,
+        3
+      ],
+      "source": null,
+      "note": "血管紧张素 II 相对水平偏离 1 对醛固酮相对水平目标的线性增益；Rogacz 1987/Tsilosani 2022/Dreier 2020-2021 只支撑方向，本值不是拟合斜率"
+    },
+    {
+      "id": "adrenal.aldosteronePotassiumGain",
+      "unit": "1/(mmol/L)",
+      "value": 0.5,
+      "status": "design",
+      "range": [
+        0,
+        2
+      ],
+      "source": null,
+      "note": "血浆钾每偏离参考 1 mmol/L 对醛固酮相对水平目标的线性增益；方向性工程假设，不是人体剂量曲线"
+    },
+    {
+      "id": "adrenal.aldosteroneTimeConstantMin",
+      "unit": "min",
+      "value": 30,
+      "status": "design",
+      "range": [
+        5,
+        120
+      ],
+      "source": null,
+      "note": "醛固酮相对水平的一阶滞后时间常数；工程假设，不是实测分泌/清除动力学"
+    },
+    {
+      "id": "adrenal.aldosteroneMin",
+      "unit": "1",
+      "value": 0.1,
+      "status": "design",
+      "range": [
+        0.01,
+        1
+      ],
+      "source": null,
+      "note": "醛固酮相对水平目标下钳；工程有界代理"
+    },
+    {
+      "id": "adrenal.aldosteroneMax",
+      "unit": "1",
+      "value": 5,
+      "status": "design",
+      "range": [
+        1,
+        10
+      ],
+      "source": null,
+      "note": "醛固酮相对水平目标上钳；工程有界代理"
+    },
+    {
+      "id": "adrenal.referencePlasmaPotassiumMmolL",
+      "unit": "mmol/L",
+      "value": 4.0,
+      "status": "design",
+      "range": [
+        3.5,
+        5.0
+      ],
+      "source": null,
+      "note": "醛固酮对血钾偏离的参考浓度（工程假设）；优先读取 bodyFluid 有效参考；不按体重缩放"
     }
   ]
 }

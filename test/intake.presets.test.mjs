@@ -348,12 +348,22 @@ test('real Gateway gives identical state for black-coffee drink swap vs separate
   assert.equal(presetRes.ok, true);
   assert.equal(presetRes.statusCode, 202);
 
+  const [presetEat, presetDrink] = resolveCatalogIntake({
+    presetId: 'breakfast_regular_milk',
+    drinkId: 'black_coffee_240ml',
+  }).actions;
   const eatRes = await toolsDirect.body_act.execute(
-    { type: 'eat', volumeMl: 180, energyKcal: 218, carbohydrateG: 24.6, fatG: 7.3, mealKind: 'solid', durationMin: 10 },
+    {
+      type: 'eat', volumeMl: 180, energyKcal: 218, carbohydrateG: 24.6, fatG: 7.3, mealKind: 'solid', durationMin: 10,
+      recordedNutrition: presetEat.recordedNutrition,
+    },
     fakeExec({ sessionId: 'sess-d', callId: 'direct-eat' }),
   );
   const drinkRes = await toolsDirect.body_act.execute(
-    { type: 'drink', volumeMl: 240, energyKcal: 2, carbohydrateG: 0, fatG: 0, durationMin: 5 },
+    {
+      type: 'drink', volumeMl: 240, energyKcal: 2, carbohydrateG: 0, fatG: 0, durationMin: 5,
+      recordedNutrition: presetDrink.recordedNutrition,
+    },
     fakeExec({ sessionId: 'sess-d', callId: 'direct-drink' }),
   );
   assert.equal(eatRes.statusCode, 202);

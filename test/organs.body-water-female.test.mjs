@@ -227,8 +227,31 @@ function round(module, {
 
 test('the female body fluid variant keeps the base contract and appends the uterus and mammary outlets', () => {
   assert.equal(femaleWater.id, 'bodyFluid');
-  assert.deepEqual(femaleWater.actionTypes, []);
-  assert.deepEqual(femaleWater.initialState, { waterVolumeMl: 30000, waterDeficit: 0 });
+  assert.deepEqual(femaleWater.actionTypes, ['eat', 'drink']);
+  assert.deepEqual(femaleWater.initialState, {
+  waterVolumeMl: 30000,
+  waterDeficit: 0,
+  sodiumPoolMmol: 1400,
+  potassiumPoolMmol: 3000,
+  ecfWaterMl: 10000,
+  icfWaterMl: 20000,
+  plasmaSodiumMmolL: 140,
+  plasmaPotassiumMmolL: 4,
+  plasmaOsmolalityMOsmKg: 285,
+  plasmaVolumeMl: 2500,
+  sodiumIntakeMmol: 0,
+  estimatedSodiumIntakeMmol: 0,
+  unaccountedSodiumIntakeCount: 0,
+  potassiumIntakeMmol: 0,
+  urineSodiumMmol: 0,
+  urinePotassiumMmol: 0,
+  sweatSodiumMmol: 0,
+  sweatPotassiumMmol: 0,
+  bleedingSodiumMmol: 0,
+  bleedingPotassiumMmol: 0,
+  milkSodiumMmol: 0,
+  milkPotassiumMmol: 0,
+});
   assert.deepEqual(femaleWater.fields, {
     waterVolumeMl: {
       unit: 'mL',
@@ -243,10 +266,30 @@ test('the female body fluid variant keeps the base contract and appends the uter
       ],
     },
     waterDeficit: { unit: '1', mode: 'absolute' },
+    sodiumPoolMmol: { unit: 'mmol', mode: 'absolute' },
+    potassiumPoolMmol: { unit: 'mmol', mode: 'absolute' },
+    ecfWaterMl: { unit: 'mL', mode: 'absolute' },
+    icfWaterMl: { unit: 'mL', mode: 'absolute' },
+    plasmaSodiumMmolL: { unit: 'mmol/L', mode: 'absolute' },
+    plasmaPotassiumMmolL: { unit: 'mmol/L', mode: 'absolute' },
+    plasmaOsmolalityMOsmKg: { unit: 'mOsm/kg', mode: 'absolute' },
+    plasmaVolumeMl: { unit: 'mL', mode: 'absolute' },
+    sodiumIntakeMmol: { unit: 'mmol', mode: 'absolute' },
+    estimatedSodiumIntakeMmol: { unit: 'mmol', mode: 'absolute' },
+    unaccountedSodiumIntakeCount: { unit: '1', mode: 'absolute' },
+    potassiumIntakeMmol: { unit: 'mmol', mode: 'absolute' },
+    urineSodiumMmol: { unit: 'mmol', mode: 'absolute' },
+    urinePotassiumMmol: { unit: 'mmol', mode: 'absolute' },
+    sweatSodiumMmol: { unit: 'mmol', mode: 'absolute' },
+    sweatPotassiumMmol: { unit: 'mmol', mode: 'absolute' },
+    bleedingSodiumMmol: { unit: 'mmol', mode: 'absolute' },
+    bleedingPotassiumMmol: { unit: 'mmol', mode: 'absolute' },
+    milkSodiumMmol: { unit: 'mmol', mode: 'absolute' },
+    milkPotassiumMmol: { unit: 'mmol', mode: 'absolute' },
   });
 
   assert.equal(baseWater.id, 'bodyFluid');
-  assert.deepEqual(baseWater.actionTypes, []);
+  assert.deepEqual(baseWater.actionTypes, ['eat', 'drink']);
   assert.deepEqual(baseWater.fields.waterVolumeMl.transferOut, [
     'bladder.volumeMl',
     'lungs.respiratoryWaterLossMl',
@@ -270,7 +313,9 @@ test('the uterus and mammary outlets are paid after kidney, lung and sweat from 
     },
   });
 
-  assert.deepEqual(written, { waterVolumeMl: 100, waterDeficit: 1 });
+  assert.equal(written.waterVolumeMl, 100);
+  assert.equal(written.waterDeficit, 1);
+  assert.deepEqual(Object.keys(written).sort(), Object.keys(baseWater.initialState).sort());
   assert.deepEqual(transfers, [
     ['bodyFluid', 'waterVolumeMl', 'bladder', 'volumeMl', 40],
     ['bodyFluid', 'waterVolumeMl', 'lungs', 'respiratoryWaterLossMl', 30],

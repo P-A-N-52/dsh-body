@@ -8,13 +8,17 @@ import {
   initialState,
 } from '../organs/human-organs/kidney/urine-production.ts';
 
-function runHeartbeat({ adh, blood, dt = 60 }) {
+function runHeartbeat({ adh, blood, bodyFluid, heart, adrenal, kidneyState, dt = 60 }) {
   const transfers = [];
   let written;
   heartbeat({
     read: (partId) => {
       if (partId === 'hypothalamusAdh') return adh;
       if (partId === 'blood') return blood;
+      if (partId === 'bodyFluid') return bodyFluid;
+      if (partId === 'heart') return heart;
+      if (partId === 'adrenal') return adrenal;
+      if (partId === 'kidney') return kidneyState;
       return undefined;
     },
     actions: [],
@@ -26,13 +30,40 @@ function runHeartbeat({ adh, blood, dt = 60 }) {
   return { written, transfers };
 }
 
+const baselineRequest = {
+  reninRelative: 1,
+  angiotensinIIRelative: 1,
+  urineOsmolalityRequestMOsmKg: 600,
+  urineSodiumRequestMmol: 20 / 1440,
+  urinePotassiumRequestMmol: 67.5 / 1440,
+};
+
+function assertBaselineExtras(written) {
+  assert.ok(Math.abs(written.reninRelative - baselineRequest.reninRelative) < 1e-12);
+  assert.ok(Math.abs(written.angiotensinIIRelative - baselineRequest.angiotensinIIRelative) < 1e-12);
+  assert.ok(Math.abs(written.urineSodiumRequestMmol - baselineRequest.urineSodiumRequestMmol) < 1e-12);
+  assert.ok(Math.abs(written.urinePotassiumRequestMmol - baselineRequest.urinePotassiumRequestMmol) < 1e-12);
+}
+
 test('kidney exports the request-only module contract', () => {
   assert.equal(id, 'kidney');
   assert.deepEqual(actionTypes, []);
   assert.deepEqual(fields, {
     urineProductionRequestMl: { unit: 'mL', mode: 'absolute' },
+    reninRelative: { unit: '1', mode: 'absolute' },
+    angiotensinIIRelative: { unit: '1', mode: 'absolute' },
+    urineOsmolalityRequestMOsmKg: { unit: 'mOsm/kg', mode: 'absolute' },
+    urineSodiumRequestMmol: { unit: 'mmol', mode: 'absolute' },
+    urinePotassiumRequestMmol: { unit: 'mmol', mode: 'absolute' },
   });
-  assert.deepEqual(initialState, { urineProductionRequestMl: 0 });
+  assert.deepEqual(initialState, {
+    urineProductionRequestMl: 0,
+    reninRelative: 1,
+    angiotensinIIRelative: 1,
+    urineOsmolalityRequestMOsmKg: 0,
+    urineSodiumRequestMmol: 0,
+    urinePotassiumRequestMmol: 0,
+  });
 });
 
 test('ADH 0.5, 1 and 2 produce 1.5, 1 and 0.25 mL requests over 60 s', () => {
@@ -43,7 +74,11 @@ test('ADH 0.5, 1 and 2 produce 1.5, 1 and 0.25 mL requests over 60 s', () => {
   ];
   for (const [relativeConcentration, expected] of cases) {
     const { written } = runHeartbeat({ adh: { relativeConcentration } });
-    assert.deepEqual(written, { urineProductionRequestMl: expected });
+    assert.equal(written.urineProductionRequestMl, expected);
+    assertBaselineExtras(written);
+    assert.ok(
+      Math.abs(written.urineOsmolalityRequestMOsmKg - (600 + 600 * (relativeConcentration - 1))) < 1e-12,
+    );
   }
 });
 
@@ -69,9 +104,16 @@ test('the high-ADH rate clamps at minRelativeRate and never goes negative', () =
   assert.equal(written.urineProductionRequestMl, 0.25);
 });
 
-test('the kidney writes only its own request and never transfers water', () => {
+test('the kidney writes only its own state and never transfers water', () => {
   const { written, transfers } = runHeartbeat({ adh: { relativeConcentration: 1 } });
-  assert.deepEqual(Object.keys(written), ['urineProductionRequestMl']);
+  assert.deepEqual(Object.keys(written), [
+    'urineProductionRequestMl',
+    'reninRelative',
+    'angiotensinIIRelative',
+    'urineOsmolalityRequestMOsmKg',
+    'urineSodiumRequestMmol',
+    'urinePotassiumRequestMmol',
+  ]);
   assert.deepEqual(transfers, []);
 });
 
@@ -202,4 +244,121 @@ test('nephrogenic DI kidney keeps the kidney contract and ignores ADH entirely',
   }
   assert.equal(runVariant(nephrogenic.heartbeat, { adh: undefined, dt: 30, reads: false }).written.urineProductionRequestMl, 2);
   assert.ok(4 * 1440 > 3000, 'four mL/min is a DI-like daily output above 3 L/day');
+});
+
+test('urine osmolality request tracks ADH and clamps to 50..1200 mOsm/kg', () => {
+  assert.equal(runHeartbeat({ adh: { relativeConcentration: 0 } }).written.urineOsmolalityRequestMOsmKg, 50);
+  assert.equal(runHeartbeat({ adh: { relativeConcentration: 1 } }).written.urineOsmolalityRequestMOsmKg, 600);
+  assert.equal(runHeartbeat({ adh: { relativeConcentration: 2 } }).written.urineOsmolalityRequestMOsmKg, 1200);
+  assert.equal(runHeartbeat({ adh: { relativeConcentration: 3 } }).written.urineOsmolalityRequestMOsmKg, 1200);
+  assert.equal(runHeartbeat({ adh: { relativeConcentration: 0.05 } }).written.urineOsmolalityRequestMOsmKg, 50);
+});
+
+test('low ECF volume, high plasma sodium and high ANP activate the RAAS/ANP direction lanes', () => {
+  const baseline = runHeartbeat({}).written;
+  const lowVolume = runHeartbeat({
+    bodyFluid: { ecfWaterMl: 9000, plasmaSodiumMmolL: 140 },
+  }).written;
+  assert.ok(lowVolume.reninRelative > 1, String(lowVolume.reninRelative));
+  assert.ok(lowVolume.angiotensinIIRelative > 1, String(lowVolume.angiotensinIIRelative));
+  assert.ok(lowVolume.urineSodiumRequestMmol < baseline.urineSodiumRequestMmol);
+
+  const highVolume = runHeartbeat({
+    bodyFluid: { ecfWaterMl: 11000, plasmaSodiumMmolL: 140 },
+  }).written;
+  assert.ok(highVolume.reninRelative < 1, String(highVolume.reninRelative));
+  assert.ok(highVolume.angiotensinIIRelative < 1, String(highVolume.angiotensinIIRelative));
+  assert.ok(highVolume.urineSodiumRequestMmol > baseline.urineSodiumRequestMmol);
+
+  const highSodium = runHeartbeat({
+    bodyFluid: { ecfWaterMl: 10000, plasmaSodiumMmolL: 147 },
+  }).written;
+  assert.ok(highSodium.reninRelative < 1, String(highSodium.reninRelative));
+  assert.ok(highSodium.urineSodiumRequestMmol > baseline.urineSodiumRequestMmol);
+
+  const highAnp = runHeartbeat({ heart: { anpRelative: 2 } }).written;
+  assert.ok(highAnp.reninRelative < baseline.reninRelative, String(highAnp.reninRelative));
+  assert.ok(highAnp.urineSodiumRequestMmol > baseline.urineSodiumRequestMmol);
+});
+
+test('aldosterone retends sodium and promotes potassium excretion', () => {
+  const baseline = runHeartbeat({}).written;
+  const highAldo = runHeartbeat({ adrenal: { aldosteroneRelative: 2 } }).written;
+  assert.ok(highAldo.urineSodiumRequestMmol < baseline.urineSodiumRequestMmol);
+  assert.ok(highAldo.urinePotassiumRequestMmol > baseline.urinePotassiumRequestMmol);
+  assert.equal(highAldo.urinePotassiumRequestMmol, baseline.urinePotassiumRequestMmol * 1.5);
+
+  const lowAldo = runHeartbeat({ adrenal: { aldosteroneRelative: 0.5 } }).written;
+  assert.ok(lowAldo.urineSodiumRequestMmol > baseline.urineSodiumRequestMmol);
+  assert.ok(lowAldo.urinePotassiumRequestMmol < baseline.urinePotassiumRequestMmol);
+});
+
+test('GFR factor scales sodium and potassium requests while preserving their factor ratios', () => {
+  const normal = runHeartbeat({ blood: { gfrMlMin: 100 } }).written;
+  const half = runHeartbeat({ blood: { gfrMlMin: 50 } }).written;
+  assert.ok(Math.abs(half.urineSodiumRequestMmol - normal.urineSodiumRequestMmol * 0.5) < 1e-15);
+  assert.ok(Math.abs(half.urinePotassiumRequestMmol - normal.urinePotassiumRequestMmol * 0.5) < 1e-15);
+  assert.ok(Math.abs(half.urineProductionRequestMl - normal.urineProductionRequestMl * 0.5) < 1e-15);
+});
+
+test('renin and angiotensin II lag toward targets with their time constants and preserve previous state', () => {
+  const oneMinute = runHeartbeat({
+    bodyFluid: { ecfWaterMl: 9000, plasmaSodiumMmolL: 140 },
+    kidneyState: { reninRelative: 1, angiotensinIIRelative: 1 },
+    dt: 60,
+  }).written;
+  assert.ok(oneMinute.reninRelative > 1 && oneMinute.reninRelative < 1.02);
+  assert.ok(oneMinute.angiotensinIIRelative > 1);
+  const sustained = runHeartbeat({
+    bodyFluid: { ecfWaterMl: 9000, plasmaSodiumMmolL: 140 },
+    kidneyState: { reninRelative: 3, angiotensinIIRelative: 3 },
+    dt: 0,
+  }).written;
+  assert.equal(sustained.reninRelative, 3);
+  assert.equal(sustained.angiotensinIIRelative, 3);
+  assert.equal(sustained.urineProductionRequestMl, 0);
+  assert.equal(sustained.urineSodiumRequestMmol, 0);
+  assert.equal(sustained.urinePotassiumRequestMmol, 0);
+  assert.notEqual(sustained.urineOsmolalityRequestMOsmKg, 0);
+});
+
+test('missing optional upstream parts fall back to baseline but present invalid fields fail without writing', () => {
+  const fallback = runHeartbeat({ adh: { relativeConcentration: 1 } }).written;
+  assertBaselineExtras(fallback);
+  assert.equal(fallback.urineOsmolalityRequestMOsmKg, 600);
+
+  const invalidInputs = [
+    { label: 'bodyFluid ecf negative', bodyFluid: { ecfWaterMl: -1, plasmaSodiumMmolL: 140 } },
+    { label: 'bodyFluid ecf NaN', bodyFluid: { ecfWaterMl: Number.NaN, plasmaSodiumMmolL: 140 } },
+    { label: 'bodyFluid sodium string', bodyFluid: { ecfWaterMl: 10000, plasmaSodiumMmolL: '140' } },
+    { label: 'bodyFluid null', bodyFluid: null },
+    { label: 'heart anp negative', heart: { anpRelative: -0.1 } },
+    { label: 'heart anp NaN', heart: { anpRelative: Number.NaN } },
+    { label: 'adrenal aldo negative', adrenal: { aldosteroneRelative: -1 } },
+    { label: 'adrenal aldo non-numeric', adrenal: { aldosteroneRelative: '1' } },
+    { label: 'own renin invalid', kidneyState: { reninRelative: Number.NaN } },
+  ];
+  for (const invalid of invalidInputs) {
+    const writes = [];
+    assert.throws(
+      () => heartbeat({
+        read: (partId) => {
+          if (partId === 'hypothalamusAdh') return { relativeConcentration: 1 };
+          if (partId === 'blood') return { gfrMlMin: 100 };
+          if (partId === 'bodyFluid') return invalid.bodyFluid;
+          if (partId === 'heart') return invalid.heart;
+          if (partId === 'adrenal') return invalid.adrenal;
+          if (partId === 'kidney') return invalid.kidneyState;
+          return undefined;
+        },
+        actions: [],
+        dt: 60,
+        simulatedSeconds: 60,
+        write: (next) => { writes.push(next); },
+      }),
+      Error,
+      invalid.label,
+    );
+    assert.equal(writes.length, 0, `${invalid.label}: the round must not write`);
+  }
 });

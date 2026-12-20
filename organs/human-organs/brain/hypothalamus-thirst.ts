@@ -19,6 +19,17 @@
  *   缺 `waterVolumeMl` 时按 `waterDeficit × fluidDeficitScaleMl` 回退）经体重缩放的等效渗透容积
  *   `osmoticPoolReferenceMl` 折算为等效 `Posm = Posm0 × V_osm / max(1000, V_osm − lossMl)`。
  *   此代理不建模等渗失水、高渗盐摄入，也不会用口咽缓解修正慢驱动。
+ *
+ * 新模型双驱动（design，不是实测口渴问卷剂量反应）：当 `bodyFluid` 提供
+ * `plasmaOsmolalityMOsmKg` 字段时，不再用纯水亏失等效渗透公式，改用
+ *   thirst = clamp(baselineMm
+ *     + osmolalitySlopeMmPerMOsmKg · max(0, plasmaOsmolalityMOsmKg - osmolalityThresholdMOsmKg)
+ *     + volumeGainMmPerRelative · max(0, (1 - plasmaVolumeMl / referencePlasmaVolumeMl) - volumeThresholdFraction),
+ *     0, 100)
+ * 并保留 Hughes 2018 的阈值 285.23 与斜率 5.4 两项既有 prior 参数；容量项按阈值后在下降时驱动
+ * （报告 §3 D3 字面式笔误已按 tower 裁决更正为 max(0, (1 - PV/参考PV) - 阈值)）。`plasmaOsmolalityMOsmKg`
+ * 存在但非数值/非有限/为负，或 `plasmaVolumeMl` 缺失/非法时抛错使本轮不写。旧清单/旧 stub
+ * 没有 `plasmaOsmolalityMOsmKg` 时完全保留旧的纯水等效渗透分支。
  */
 import {
   getNumericParameterOverride,
@@ -37,12 +48,22 @@ type ThirstState = {
 type BodyFluidReading = {
   waterDeficit?: number;
   waterVolumeMl?: number;
+  plasmaOsmolalityMOsmKg?: unknown;
+  plasmaVolumeMl?: unknown;
 };
 
 type IO = {
   read(id: 'bodyFluid'): Readonly<BodyFluidReading> | undefined;
   write(next: ThirstState): void;
 };
+
+function finiteParameter(id: string, raw: unknown, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
+  }
+  return value;
+}
 
 const parameters = loadParameters(new URL('./hypothalamus-thirst.parameters.json', import.meta.url));
 const baselineMm = requireParameter(parameters, 'hypothalamusThirst.baselineMm');
@@ -61,6 +82,26 @@ const osmolalitySlopeMmPerMOsmKg = requireParameter(
 const osmoticPoolReferenceMl = scaleByBodyWeight(
   requireParameter(parameters, 'hypothalamusThirst.osmoticPoolReferenceMl'),
   'hypothalamusThirst.osmoticPoolReferenceMl',
+);
+
+const volumeThresholdFraction = finiteParameter(
+  'hypothalamusThirst.volumeThresholdFraction',
+  parameters['hypothalamusThirst.volumeThresholdFraction'],
+  0.08,
+);
+const volumeGainMmPerRelative = finiteParameter(
+  'hypothalamusThirst.volumeGainMmPerRelative',
+  parameters['hypothalamusThirst.volumeGainMmPerRelative'],
+  300,
+);
+const referencePlasmaVolumeRaw = finiteParameter(
+  'hypothalamusThirst.referencePlasmaVolumeMl',
+  parameters['hypothalamusThirst.referencePlasmaVolumeMl'],
+  2500,
+);
+const referencePlasmaVolumeMl = scaleByBodyWeight(
+  referencePlasmaVolumeRaw,
+  'hypothalamusThirst.referencePlasmaVolumeMl',
 );
 
 const BODY_FLUID_REFERENCE_VOLUME_ML = 30000;
@@ -90,6 +131,35 @@ function clamp(value: number, min: number, max: number): number {
 
 export function heartbeat(io: IO): void {
   const bodyFluid = io.read('bodyFluid');
+  if (bodyFluid !== undefined && bodyFluid !== null && bodyFluid.plasmaOsmolalityMOsmKg !== undefined) {
+    const rawOsmolality = bodyFluid.plasmaOsmolalityMOsmKg;
+    if (typeof rawOsmolality !== 'number' || !Number.isFinite(rawOsmolality) || rawOsmolality < 0) {
+      throw new Error(
+        'hypothalamusThirst: bodyFluid.plasmaOsmolalityMOsmKg must be a finite non-negative number',
+      );
+    }
+    const rawPlasmaVolume = bodyFluid.plasmaVolumeMl;
+    if (typeof rawPlasmaVolume !== 'number' || !Number.isFinite(rawPlasmaVolume) || rawPlasmaVolume < 0) {
+      throw new Error(
+        'hypothalamusThirst: bodyFluid.plasmaVolumeMl must be a finite non-negative number',
+      );
+    }
+    const osmExcess = Math.max(0, rawOsmolality - osmolalityThresholdMOsmKg);
+    const volumeDeficit = referencePlasmaVolumeMl > 0
+      ? 1 - rawPlasmaVolume / referencePlasmaVolumeMl
+      : 0;
+    const volumeExcess = Math.max(0, volumeDeficit - volumeThresholdFraction);
+    io.write({
+      thirst: clamp(
+        baselineMm
+          + osmolalitySlopeMmPerMOsmKg * osmExcess
+          + volumeGainMmPerRelative * volumeExcess,
+        MIN_MM,
+        MAX_MM,
+      ),
+    });
+    return;
+  }
   const rawVolume = bodyFluid?.waterVolumeMl;
   const waterLossMl = typeof rawVolume === 'number' && Number.isFinite(rawVolume)
     ? referenceFluidVolumeMl - rawVolume

@@ -66,9 +66,9 @@
       "pctChange": -28.71
     },
     "glucoseIAuc0to360MgMinDl": {
-      "incretinOff": 6333.5,
-      "incretinOn": 4601.28,
-      "delta": -1732.22,
+      "incretinOff": 6333.48,
+      "incretinOn": 4601.27,
+      "delta": -1732.21,
       "pctChange": -27.35
     },
     "glucoseTotalAuc0to180MgMinDl": {
@@ -78,9 +78,9 @@
       "pctChange": -5.51
     },
     "glucoseTotalAuc0to360MgMinDl": {
-      "incretinOff": 38733.5,
-      "incretinOn": 37001.28,
-      "delta": -1732.22,
+      "incretinOff": 38733.48,
+      "incretinOn": 37001.27,
+      "delta": -1732.21,
       "pctChange": -4.47
     },
     "insulinPeakPmolL": {
@@ -102,9 +102,9 @@
       "pctChange": 150.82
     },
     "insulinIAuc0to360PmolMinL": {
-      "incretinOff": 7739.18,
-      "incretinOn": 18033.97,
-      "delta": 10294.79,
+      "incretinOff": 7739.15,
+      "incretinOn": 18033.89,
+      "delta": 10294.74,
       "pctChange": 133.02
     },
     "insulinTotalAuc0to180PmolMinL": {
@@ -114,9 +114,9 @@
       "pctChange": 43.79
     },
     "insulinTotalAuc0to360PmolMinL": {
-      "incretinOff": 29339.18,
-      "incretinOn": 39633.97,
-      "delta": 10294.79,
+      "incretinOff": 29339.15,
+      "incretinOn": 39633.89,
+      "delta": 10294.74,
       "pctChange": 35.09
     },
     "liverOutput0to180G": {
@@ -138,8 +138,8 @@
       "pctChange": 9.16
     },
     "muscleCumulativeUptakeG": {
-      "incretinOff": 27.5022,
-      "incretinOn": 28.7206,
+      "incretinOff": 27.5021,
+      "incretinOn": 28.7205,
       "delta": 1.2184,
       "pctChange": 4.43
     }
@@ -158,7 +158,7 @@
         "incretin": {
           "peakRelative": 2.3872,
           "peakMin": 91,
-          "endRelative": 1.6236,
+          "endRelative": 1.6237,
           "iAuc0to180Min": 199.06,
           "iAuc0to360Min": 351.75
         },
@@ -169,9 +169,9 @@
           "twoHourMgDl": 115.7,
           "endMgDl": 99.45,
           "iAuc0to180MgMinDl": 3849.47,
-          "iAuc0to360MgMinDl": 6333.5,
+          "iAuc0to360MgMinDl": 6333.48,
           "totalAuc0to180MgMinDl": 20049.47,
-          "totalAuc0to360MgMinDl": 38733.5
+          "totalAuc0to360MgMinDl": 38733.48
         },
         "insulin": {
           "peakPmolL": 94.48,
@@ -180,9 +180,9 @@
           "twoHourPmolL": 93.51,
           "endPmolL": 72.62,
           "iAuc0to180PmolMinL": 4419.11,
-          "iAuc0to360PmolMinL": 7739.18,
+          "iAuc0to360PmolMinL": 7739.15,
           "totalAuc0to180PmolMinL": 15219.11,
-          "totalAuc0to360PmolMinL": 29339.18
+          "totalAuc0to360PmolMinL": 29339.15
         },
         "liver": {
           "cumulativeOutputG": 26.266,
@@ -194,23 +194,23 @@
           "storage0to180G": 7.2284,
           "peakStorageRateGPerMin": 0.053677,
           "peakStorageMin": 86,
-          "endGlycogenG": 65.7483,
-          "netGlycogenDeltaG": -14.2517
+          "endGlycogenG": 65.7482,
+          "netGlycogenDeltaG": -14.2518
         },
         "muscle": {
-          "cumulativeUptakeG": 27.5022,
+          "cumulativeUptakeG": 27.5021,
           "uptake0to180G": 16.9296,
           "peakUptakeRateGPerMin": 0.129544,
           "peakUptakeMin": 88,
-          "endGlycogenTotalG": 327.4257,
-          "netGlycogenGainG": 27.4257
+          "endGlycogenTotalG": 327.4256,
+          "netGlycogenGainG": 27.4256
         },
         "otherGlucoseFlux": {
           "cumulativeRenalGngG": 5.5809,
           "cumulativeRenalExcretedG": 0,
           "cumulativeResidualDisposedG": 53.4649,
-          "maxPoolResidualG": 5.551115123125783e-15,
-          "maxWholeBodyResidualG": 3.979039320256561e-13
+          "maxPoolResidualG": 5.828670879282072e-15,
+          "maxWholeBodyResidualG": 2.984279490192421e-13
         }
       },
       "timeSeries": [
@@ -266,7 +266,7 @@
           "glucoseMassG": 13.9139,
           "excessMassG": 1.119,
           "incretinRelative": 1.4789,
-          "insulinPmolL": 62.8196,
+          "insulinPmolL": 62.8195,
           "glucagonRelative": 0.9542,
           "liverOutputGPerMin": 0.088975,
           "liverStorageRequestGPerMin": 0.012921,
@@ -341,7 +341,7 @@
           "liverStorageRequestGPerMin": 0.049344,
           "liverStorageGPerMin": 0.048929,
           "liverGlycogenG": 76.4895,
-          "muscleUptakeRequestGPerMin": 0.115223,
+          "muscleUptakeRequestGPerMin": 0.115222,
           "muscleUptakeGPerMin": 0.11397,
           "muscleGlycogenTotalG": 302.8696,
           "renalExcretedG": 0,
@@ -492,70 +492,70 @@
         },
         {
           "simMin": 240,
-          "glucoseMgDl": 104.9225,
-          "glucoseMassG": 14.7857,
-          "excessMassG": 2.1041,
+          "glucoseMgDl": 104.922,
+          "glucoseMassG": 14.7856,
+          "excessMassG": 2.104,
           "incretinRelative": 1.9108,
-          "insulinPmolL": 80.0576,
+          "insulinPmolL": 80.0573,
           "glucagonRelative": 0.6798,
-          "liverOutputGPerMin": 0.073983,
-          "liverStorageRequestGPerMin": 0.028837,
-          "liverStorageGPerMin": 0.02896,
+          "liverOutputGPerMin": 0.073984,
+          "liverStorageRequestGPerMin": 0.028836,
+          "liverStorageGPerMin": 0.028959,
           "liverGlycogenG": 72.2525,
-          "muscleUptakeRequestGPerMin": 0.063812,
-          "muscleUptakeGPerMin": 0.064124,
+          "muscleUptakeRequestGPerMin": 0.06381,
+          "muscleUptakeGPerMin": 0.064122,
           "muscleGlycogenTotalG": 321.3542,
           "renalExcretedG": 0,
-          "disposedGlucoseG": 0.144167,
+          "disposedGlucoseG": 0.144166,
           "cumLiverOutputG": 16.9592,
           "cumLiverStorageG": 9.2407,
-          "cumMuscleUptakeG": 21.4828,
+          "cumMuscleUptakeG": 21.4827,
           "cumRenalGngG": 3.5262,
           "cumDisposedG": 36.7211
         },
         {
           "simMin": 300,
-          "glucoseMgDl": 102.0523,
+          "glucoseMgDl": 102.0522,
           "glucoseMassG": 14.3832,
           "excessMassG": 1.6994,
           "incretinRelative": 1.7631,
-          "insulinPmolL": 75.9188,
+          "insulinPmolL": 75.9184,
           "glucagonRelative": 0.7455,
           "liverOutputGPerMin": 0.077564,
           "liverStorageRequestGPerMin": 0.023137,
           "liverStorageGPerMin": 0.023222,
-          "liverGlycogenG": 69.256,
-          "muscleUptakeRequestGPerMin": 0.049749,
-          "muscleUptakeGPerMin": 0.049952,
-          "muscleGlycogenTotalG": 324.7676,
+          "liverGlycogenG": 69.2559,
+          "muscleUptakeRequestGPerMin": 0.049748,
+          "muscleUptakeGPerMin": 0.049951,
+          "muscleGlycogenTotalG": 324.7674,
           "renalExcretedG": 0,
           "disposedGlucoseG": 0.139519,
           "cumLiverOutputG": 21.5136,
           "cumLiverStorageG": 10.7927,
-          "cumMuscleUptakeG": 24.8677,
+          "cumMuscleUptakeG": 24.8676,
           "cumRenalGngG": 4.521,
-          "cumDisposedG": 45.2225
+          "cumDisposedG": 45.2224
         },
         {
           "simMin": 360,
-          "glucoseMgDl": 99.452,
-          "glucoseMassG": 14.0167,
-          "excessMassG": 1.3327,
-          "incretinRelative": 1.6236,
-          "insulinPmolL": 72.6208,
-          "glucagonRelative": 0.7981,
-          "liverOutputGPerMin": 0.080825,
-          "liverStorageRequestGPerMin": 0.018119,
-          "liverStorageGPerMin": 0.018202,
-          "liverGlycogenG": 65.7483,
-          "muscleUptakeRequestGPerMin": 0.037997,
-          "muscleUptakeGPerMin": 0.038187,
-          "muscleGlycogenTotalG": 327.4257,
+          "glucoseMgDl": 99.4526,
+          "glucoseMassG": 14.0168,
+          "excessMassG": 1.3328,
+          "incretinRelative": 1.6237,
+          "insulinPmolL": 72.6213,
+          "glucagonRelative": 0.798,
+          "liverOutputGPerMin": 0.080824,
+          "liverStorageRequestGPerMin": 0.01812,
+          "liverStorageGPerMin": 0.018203,
+          "liverGlycogenG": 65.7482,
+          "muscleUptakeRequestGPerMin": 0.037999,
+          "muscleUptakeGPerMin": 0.038189,
+          "muscleGlycogenTotalG": 327.4256,
           "renalExcretedG": 0,
-          "disposedGlucoseG": 0.135308,
+          "disposedGlucoseG": 0.135309,
           "cumLiverOutputG": 26.266,
           "cumLiverStorageG": 12.0324,
-          "cumMuscleUptakeG": 27.5022,
+          "cumMuscleUptakeG": 27.5021,
           "cumRenalGngG": 5.5809,
           "cumDisposedG": 53.4649
         }
@@ -585,20 +585,20 @@
           "twoHourMgDl": 106.49,
           "endMgDl": 97.71,
           "iAuc0to180MgMinDl": 2744.21,
-          "iAuc0to360MgMinDl": 4601.28,
+          "iAuc0to360MgMinDl": 4601.27,
           "totalAuc0to180MgMinDl": 18944.21,
-          "totalAuc0to360MgMinDl": 37001.28
+          "totalAuc0to360MgMinDl": 37001.27
         },
         "insulin": {
           "peakPmolL": 148.93,
           "peakMin": 86,
           "peakFoldBasal": 2.482,
           "twoHourPmolL": 142.17,
-          "endPmolL": 83.7,
+          "endPmolL": 83.71,
           "iAuc0to180PmolMinL": 11084.04,
-          "iAuc0to360PmolMinL": 18033.97,
+          "iAuc0to360PmolMinL": 18033.89,
           "totalAuc0to180PmolMinL": 21884.04,
-          "totalAuc0to360PmolMinL": 39633.97
+          "totalAuc0to360PmolMinL": 39633.89
         },
         "liver": {
           "cumulativeOutputG": 23.0582,
@@ -606,7 +606,7 @@
           "nadirOutputGPerMin": 0.049753,
           "nadirOutputMin": 84,
           "maxOutputSuppressionPct": 48.17,
-          "cumulativeStorageG": 11.2271,
+          "cumulativeStorageG": 11.227,
           "storage0to180G": 6.9638,
           "peakStorageRateGPerMin": 0.053806,
           "peakStorageMin": 67,
@@ -614,19 +614,19 @@
           "netGlycogenDeltaG": -11.8475
         },
         "muscle": {
-          "cumulativeUptakeG": 28.7206,
+          "cumulativeUptakeG": 28.7205,
           "uptake0to180G": 18.4803,
           "peakUptakeRateGPerMin": 0.148103,
           "peakUptakeMin": 71,
-          "endGlycogenTotalG": 328.6477,
-          "netGlycogenGainG": 28.6477
+          "endGlycogenTotalG": 328.6476,
+          "netGlycogenGainG": 28.6476
         },
         "otherGlucoseFlux": {
           "cumulativeRenalGngG": 6.1361,
           "cumulativeRenalExcretedG": 0,
           "cumulativeResidualDisposedG": 50.6581,
-          "maxPoolResidualG": 3.497202527569243e-15,
-          "maxWholeBodyResidualG": 5.684341886080801e-13
+          "maxPoolResidualG": 4.052314039881821e-15,
+          "maxWholeBodyResidualG": 3.979039320256561e-13
         }
       },
       "timeSeries": [
@@ -732,10 +732,10 @@
           "glucagonRelative": 0.7128,
           "liverOutputGPerMin": 0.060243,
           "liverStorageRequestGPerMin": 0.045082,
-          "liverStorageGPerMin": 0.044121,
+          "liverStorageGPerMin": 0.04412,
           "liverGlycogenG": 77.0551,
           "muscleUptakeRequestGPerMin": 0.113594,
-          "muscleUptakeGPerMin": 0.110329,
+          "muscleUptakeGPerMin": 0.110328,
           "muscleGlycogenTotalG": 301.5729,
           "renalExcretedG": 0,
           "disposedGlucoseG": 0.15311,
@@ -825,7 +825,7 @@
           "liverOutputGPerMin": 0.050553,
           "liverStorageRequestGPerMin": 0.04823,
           "liverStorageGPerMin": 0.048412,
-          "liverGlycogenG": 77.0349,
+          "liverGlycogenG": 77.0348,
           "muscleUptakeRequestGPerMin": 0.132982,
           "muscleUptakeGPerMin": 0.133555,
           "muscleGlycogenTotalG": 309.9247,
@@ -894,7 +894,7 @@
           "liverOutputGPerMin": 0.058301,
           "liverStorageRequestGPerMin": 0.034127,
           "liverStorageGPerMin": 0.0343,
-          "liverGlycogenG": 76.0783,
+          "liverGlycogenG": 76.0782,
           "muscleUptakeRequestGPerMin": 0.088103,
           "muscleUptakeGPerMin": 0.088641,
           "muscleGlycogenTotalG": 318.3024,
@@ -908,22 +908,22 @@
         },
         {
           "simMin": 240,
-          "glucoseMgDl": 100.98,
+          "glucoseMgDl": 100.9796,
           "glucoseMassG": 14.2342,
-          "excessMassG": 1.5482,
-          "incretinRelative": 1.907,
-          "insulinPmolL": 102.4763,
+          "excessMassG": 1.5481,
+          "incretinRelative": 1.9069,
+          "insulinPmolL": 102.4752,
           "glucagonRelative": 0.7695,
           "liverOutputGPerMin": 0.065597,
-          "liverStorageRequestGPerMin": 0.025432,
-          "liverStorageGPerMin": 0.025531,
+          "liverStorageRequestGPerMin": 0.025431,
+          "liverStorageGPerMin": 0.02553,
           "liverGlycogenG": 74.1337,
-          "muscleUptakeRequestGPerMin": 0.061648,
-          "muscleUptakeGPerMin": 0.061946,
+          "muscleUptakeRequestGPerMin": 0.061645,
+          "muscleUptakeGPerMin": 0.061943,
           "muscleGlycogenTotalG": 322.7942,
           "renalExcretedG": 0,
           "disposedGlucoseG": 0.137782,
-          "cumLiverOutputG": 14.5753,
+          "cumLiverOutputG": 14.5754,
           "cumLiverStorageG": 8.7346,
           "cumMuscleUptakeG": 22.9184,
           "cumRenalGngG": 3.9426,
@@ -935,43 +935,43 @@
           "glucoseMassG": 14.016,
           "excessMassG": 1.3299,
           "incretinRelative": 1.7611,
-          "insulinPmolL": 92.0515,
+          "insulinPmolL": 92.0506,
           "glucagonRelative": 0.8034,
-          "liverOutputGPerMin": 0.070655,
+          "liverOutputGPerMin": 0.070656,
           "liverStorageRequestGPerMin": 0.020712,
           "liverStorageGPerMin": 0.020787,
-          "liverGlycogenG": 71.4221,
-          "muscleUptakeRequestGPerMin": 0.048032,
+          "liverGlycogenG": 71.4219,
+          "muscleUptakeRequestGPerMin": 0.048031,
           "muscleUptakeGPerMin": 0.048237,
-          "muscleGlycogenTotalG": 326.097,
+          "muscleGlycogenTotalG": 326.0968,
           "renalExcretedG": 0,
           "disposedGlucoseG": 0.135275,
           "cumLiverOutputG": 18.6731,
           "cumLiverStorageG": 10.1159,
-          "cumMuscleUptakeG": 26.1937,
-          "cumRenalGngG": 5.0167,
-          "cumDisposedG": 42.6254
+          "cumMuscleUptakeG": 26.1935,
+          "cumRenalGngG": 5.0168,
+          "cumDisposedG": 42.6253
         },
         {
           "simMin": 360,
-          "glucoseMgDl": 97.7124,
+          "glucoseMgDl": 97.7128,
           "glucoseMassG": 13.7733,
-          "excessMassG": 1.0874,
+          "excessMassG": 1.0875,
           "incretinRelative": 1.6225,
-          "insulinPmolL": 83.7043,
+          "insulinPmolL": 83.7057,
           "glucagonRelative": 0.837,
-          "liverOutputGPerMin": 0.075499,
-          "liverStorageRequestGPerMin": 0.016263,
-          "liverStorageGPerMin": 0.016336,
+          "liverOutputGPerMin": 0.075498,
+          "liverStorageRequestGPerMin": 0.016264,
+          "liverStorageGPerMin": 0.016337,
           "liverGlycogenG": 68.1525,
-          "muscleUptakeRequestGPerMin": 0.03616,
-          "muscleUptakeGPerMin": 0.036349,
-          "muscleGlycogenTotalG": 328.6477,
+          "muscleUptakeRequestGPerMin": 0.036162,
+          "muscleUptakeGPerMin": 0.036352,
+          "muscleGlycogenTotalG": 328.6476,
           "renalExcretedG": 0,
-          "disposedGlucoseG": 0.13249,
+          "disposedGlucoseG": 0.132491,
           "cumLiverOutputG": 23.0582,
-          "cumLiverStorageG": 11.2271,
-          "cumMuscleUptakeG": 28.7206,
+          "cumLiverStorageG": 11.227,
+          "cumMuscleUptakeG": 28.7205,
           "cumRenalGngG": 6.1361,
           "cumDisposedG": 50.6581
         }

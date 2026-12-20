@@ -371,6 +371,11 @@ test('heart, blood and thermoregulation parameters keep expected design defaults
       'heart.remSleepDriveBase': [0.94, '1'],
       'heart.minSleepHeartRatePerMin': [42, '1/min'],
       'heart.strokeVolumeGain': [0.2, '1'],
+      'heart.anpPlasmaVolumeGain': [0.5, '1'],
+      'heart.anpTimeConstantMin': [1440, 'min'],
+      'heart.anpMin': [0.2, '1'],
+      'heart.anpMax': [3, '1'],
+      'heart.anpReferencePlasmaVolumeMl': [2500, 'mL'],
     },
     'organs/human-compartments/blood/blood.parameters.json': {
       'blood.referenceBloodVolumeMl': [5000, 'mL'],
@@ -383,6 +388,7 @@ test('heart, blood and thermoregulation parameters keep expected design defaults
       'blood.referenceMaxCardiacOutputMlMin': [16380, 'mL/min'],
       'blood.gfrCircadianAmplitudeRelative': [0.165, '1'],
       'blood.gfrCircadianPeakHour': [3.0, 'h'],
+      'blood.referencePlasmaVolumeMl': [2500, 'mL'],
     },
     'organs/human-organs/brain/thermoregulation.parameters.json': {
       'thermoregulation.setpointC': [37, '°C'],
@@ -544,6 +550,12 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
       'adrenal.maxSecretionNmolLPerMin': 10,
       'adrenal.hillExponent': 1.85,
       'adrenal.eliminationHalfTimeMin': 49,
+      'adrenal.aldosteroneAngiotensinIIGain': 0.8,
+      'adrenal.aldosteronePotassiumGain': 0.5,
+      'adrenal.aldosteroneTimeConstantMin': 30,
+      'adrenal.aldosteroneMin': 0.1,
+      'adrenal.aldosteroneMax': 5,
+      'adrenal.referencePlasmaPotassiumMmolL': 4,
     },
     'organs/human-organs/pineal/melatonin.parameters.json': {
       'pineal.melatoninBaseRelative': 1,
@@ -739,9 +751,14 @@ test('skin sweat parameters keep the design defaults and units', () => {
     'skin.heatGain',
     'skin.interthresholdOffsetC',
     'skin.nocturnalDeadbandOffsetC',
+    'skin.sweat.aldosteroneSodiumSensitivity',
     'skin.sweat.ambientGainPerC',
     'skin.sweat.maxRateMlPerMin',
+    'skin.sweat.potassiumMmolPerL',
     'skin.sweat.referenceRateMlPerMin',
+    'skin.sweat.referenceSodiumMmolPerL',
+    'skin.sweat.sodiumMaxMmolPerL',
+    'skin.sweat.sodiumMinMmolPerL',
   ]);
   assert.equal(byId['skin.heatGain'].value, 5);
   assert.equal(byId['skin.heatGain'].unit, 'mL/(min·°C)');
@@ -755,6 +772,16 @@ test('skin sweat parameters keep the design defaults and units', () => {
   assert.equal(byId['skin.sweat.ambientGainPerC'].unit, '1/°C');
   assert.equal(byId['skin.sweat.maxRateMlPerMin'].value, 15);
   assert.equal(byId['skin.sweat.maxRateMlPerMin'].unit, 'mL/min');
+  assert.equal(byId['skin.sweat.referenceSodiumMmolPerL'].value, 44);
+  assert.equal(byId['skin.sweat.referenceSodiumMmolPerL'].unit, 'mmol/L');
+  assert.equal(byId['skin.sweat.potassiumMmolPerL'].value, 5);
+  assert.equal(byId['skin.sweat.potassiumMmolPerL'].unit, 'mmol/L');
+  assert.equal(byId['skin.sweat.sodiumMinMmolPerL'].value, 10);
+  assert.equal(byId['skin.sweat.sodiumMinMmolPerL'].unit, 'mmol/L');
+  assert.equal(byId['skin.sweat.sodiumMaxMmolPerL'].value, 90);
+  assert.equal(byId['skin.sweat.sodiumMaxMmolPerL'].unit, 'mmol/L');
+  assert.equal(byId['skin.sweat.aldosteroneSodiumSensitivity'].value, 0.2);
+  assert.equal(byId['skin.sweat.aldosteroneSodiumSensitivity'].unit, '1');
   for (const parameter of data.parameters) {
     assert.equal(parameter.status, 'design', `${parameter.id}: status`);
     assert.equal(parameter.source, null, `${parameter.id}: source`);
@@ -1007,6 +1034,8 @@ test('muscleGlucose, kidneyGluconeogenesis, mammaryGlands, smallIntestine, colon
     'mammaryGlands.engorgementPamrPenaltyPer100Ml': 0.14,
     'mammaryGlands.letdownOxytocinThresholdPgMl': 5,
     'mammaryGlands.fullnessHalfTimeMin': 15,
+    'mammaryGlands.milkSodiumMmolPerL': 4.83,
+    'mammaryGlands.milkPotassiumMmolPerL': 13.86,
   });
   const mammaryRaw = readParameters(new URL(
     '../organs/human-organs/mammary-glands/milk.parameters.json',

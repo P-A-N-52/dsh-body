@@ -15,6 +15,12 @@
  *    `pituitary.oxytocinPgMl >= 5 pg/mL` 按单次 `PAMR`（伴过胀惩罚）从 `storedMilkMl` 向外排出
  *    `ejectedMilkMl`；动作先进入 `pendingEjections`，达到阈值后按提交顺序各结算一次，
  *    后续刺激延续不重复排空，且绝不重复向 `bodyFluid` 扣水。
+ *
+ * 乳汁钠钾浓度读数（`design`，不是实测个体乳汁成分）：`milkSodiumMmolPerL`（默认 4.83）与
+ * `milkPotassiumMmolPerL`（默认 13.86）来自 MILQ 2025 1–6 月合并中位数 111 / 542 mg/L 的
+ * mmol/L 换算背景（111/22.99≈4.83；542/39.10≈13.86），只在合成乳汁经 `milkMl` 水转移进入乳腺时
+ * 由 `bodyFluid` 同轮扣一次；排乳 `ejectedMilkMl` 不重复扣。旧冻结参数缺键时取默认，非法值在
+ * import 时失败。不建乳汁其他矿物质、婴儿需求或泌乳期矿物质变化曲线。
  */
 import {
   getNsfwLactationSetting,
@@ -46,6 +52,8 @@ type MammaryGlandsState = {
   lactoseRequestG: number;
   lactoseG: number;
   fullnessMm: number;
+  milkSodiumMmolPerL: number;
+  milkPotassiumMmolPerL: number;
 };
 
 type SavedMammaryGlandsState = Partial<{
@@ -108,6 +116,25 @@ const letdownOxytocinThresholdPgMl = requireParameter(
 );
 const fullnessHalfTimeMin = requireParameter(parameters, 'mammaryGlands.fullnessHalfTimeMin');
 
+function concentrationParameter(id: string, raw: unknown, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`Parameter ${id} must be a finite non-negative number; got ${String(value)}`);
+  }
+  return value;
+}
+
+const milkSodiumMmolPerL = concentrationParameter(
+  'mammaryGlands.milkSodiumMmolPerL',
+  parameters['mammaryGlands.milkSodiumMmolPerL'],
+  4.83,
+);
+const milkPotassiumMmolPerL = concentrationParameter(
+  'mammaryGlands.milkPotassiumMmolPerL',
+  parameters['mammaryGlands.milkPotassiumMmolPerL'],
+  13.86,
+);
+
 const FALLBACK_PROLACTIN_NG_ML = 25;
 const FALLBACK_OXYTOCIN_PG_ML = 10;
 const DEFAULT_SESSION_MIN = 12;
@@ -128,6 +155,8 @@ export const initialState: MammaryGlandsState = {
   lactoseRequestG: 0,
   lactoseG: 0,
   fullnessMm: presetLactating ? 28 : 0,
+  milkSodiumMmolPerL,
+  milkPotassiumMmolPerL,
 };
 
 export const fields = {
@@ -151,6 +180,8 @@ export const fields = {
     transferIn: ['glucose.glucoseMassG'],
   },
   fullnessMm: { unit: 'mm', mode: 'absolute' },
+  milkSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+  milkPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
 };
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -208,6 +239,8 @@ export function heartbeat(io: IO): void {
       lactoseRequestG: 0,
       lactoseG: 0,
       fullnessMm: clamp(prevFullnessMm * decayFullness, 0, 100),
+      milkSodiumMmolPerL,
+      milkPotassiumMmolPerL,
     });
     return;
   }
@@ -348,5 +381,7 @@ export function heartbeat(io: IO): void {
     lactoseRequestG,
     lactoseG: 0,
     fullnessMm,
+    milkSodiumMmolPerL,
+    milkPotassiumMmolPerL,
   });
 }

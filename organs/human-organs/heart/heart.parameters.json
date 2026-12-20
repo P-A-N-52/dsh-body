@@ -7,7 +7,10 @@
       "unit": "1/min",
       "value": 70,
       "status": "design",
-      "range": [40, 100],
+      "range": [
+        40,
+        100
+      ],
       "source": null,
       "note": "静息心率工程占位；来自模型内设计基线，不是实测心率、个体基线或运动生理测量。drive 的下限也用它。未来由具备证据的心率模型替换。range 只是工程调参范围"
     },
@@ -16,7 +19,10 @@
       "unit": "1/min",
       "value": 180,
       "status": "design",
-      "range": [120, 220],
+      "range": [
+        120,
+        220
+      ],
       "source": null,
       "note": "模型内心率上限，用于钳制 70 × drive；不是实测最大心率、年龄预测最大心率或运动试验结果，也不由 220−年龄 推出。range 只是工程调参范围"
     },
@@ -25,7 +31,10 @@
       "unit": "mL",
       "value": 70,
       "status": "design",
-      "range": [40, 120],
+      "range": [
+        40,
+        120
+      ],
       "source": null,
       "note": "静息每搏量工程占位；初始心输出 70 × 70 = 4900 mL/min。不是超声、热稀释或运动血流动力学测量，也不区分性别、体型或训练状态。range 只是工程调参范围"
     },
@@ -34,7 +43,10 @@
       "unit": "1",
       "value": 1.5,
       "status": "design",
-      "range": [0, 5],
+      "range": [
+        0,
+        5
+      ],
       "source": null,
       "note": "轮初 remainingExerciseMin > 0 时 activity intensity 对 drive 的增益：intensity=1 使 drive +1.5。模型内相对强度，不是 MET、%VO2max 或心率储备的剂量反应。range 只是工程调参范围"
     },
@@ -43,7 +55,10 @@
       "unit": "1",
       "value": 0.5,
       "status": "design",
-      "range": [0, 2],
+      "range": [
+        0,
+        2
+      ],
       "source": null,
       "note": "历史兼容保留参数；现心率自主交感增益已改用 heart.sympatheticDriveGain × autonomic.sympatheticMm（0–100 mm），不再直接乘 cortisolRelative"
     },
@@ -52,7 +67,10 @@
       "unit": "1/mm",
       "value": 0.012,
       "status": "design",
-      "range": [0, 0.05],
+      "range": [
+        0,
+        0.05
+      ],
       "source": null,
       "note": "autonomic.sympatheticMm 每单位对 heart drive 的增益（例如惊醒 85 mm 时 drive +1.02，心率 141.4 bpm）；design"
     },
@@ -61,7 +79,10 @@
       "unit": "mm",
       "value": 85,
       "status": "design",
-      "range": [30, 100],
+      "range": [
+        30,
+        100
+      ],
       "source": null,
       "note": "睡眠中发生危机或惊醒动作同轮的瞬时交感下限映射，消除心脏相对自主神经的 1 轮延迟；design"
     },
@@ -70,7 +91,10 @@
       "unit": "1",
       "value": 0.86,
       "status": "design",
-      "range": [0.5, 1.1],
+      "range": [
+        0.5,
+        1.1
+      ],
       "source": "SRC-SOMERS-1993",
       "note": "浅睡期静息心率基础乘数（70 × 0.86 = 60.2 bpm）；方向参考 Somers 1993 NREM 低于清醒；design"
     },
@@ -79,7 +103,10 @@
       "unit": "1",
       "value": 0.78,
       "status": "design",
-      "range": [0.5, 1],
+      "range": [
+        0.5,
+        1
+      ],
       "source": "SRC-SOMERS-1993",
       "note": "深睡期静息心率基础乘数（70 × 0.78 = 54.6 bpm）；方向参考 Somers 1993 Stage 4 低于浅睡与清醒；design"
     },
@@ -88,7 +115,10 @@
       "unit": "1",
       "value": 0.94,
       "status": "design",
-      "range": [0.6, 1.2],
+      "range": [
+        0.6,
+        1.2
+      ],
       "source": "SRC-SOMERS-1993",
       "note": "REM 睡眠期心率基础乘数（70 × 0.94 = 65.8 bpm）；方向参考 Somers 1993 REM 接近清醒水平且高于深睡；design"
     },
@@ -97,7 +127,10 @@
       "unit": "1/min",
       "value": 42,
       "status": "design",
-      "range": [30, 70],
+      "range": [
+        30,
+        70
+      ],
       "source": null,
       "note": "睡眠状态下心率允许下降的工程下限；design"
     },
@@ -106,9 +139,72 @@
       "unit": "1",
       "value": 0.2,
       "status": "design",
-      "range": [0, 1],
+      "range": [
+        0,
+        1
+      ],
       "source": null,
       "note": "drive 偏离 1 时对每搏输出量的收缩力增益；design"
+    },
+    {
+      "id": "heart.anpPlasmaVolumeGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [
+        0,
+        3
+      ],
+      "source": null,
+      "note": "血浆容量相对参考比例每偏离 1 对 ANP 相对水平目标的线性增益（主代理批准 0.5）；Sagnella/Andersen 只支撑容量扩张时 ANP 方向，本值不是拟合"
+    },
+    {
+      "id": "heart.anpTimeConstantMin",
+      "unit": "min",
+      "value": 1440,
+      "status": "design",
+      "range": [
+        10,
+        10000
+      ],
+      "source": null,
+      "note": "ANP 相对水平的一阶滞后时间常数（默认 1440 min = 1 天，急性等渗负荷近不变、多日高钠渐升）；工程假设，不是实测半衰期"
+    },
+    {
+      "id": "heart.anpMin",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [
+        0.01,
+        1
+      ],
+      "source": null,
+      "note": "ANP 相对水平目标下钳；工程有界代理"
+    },
+    {
+      "id": "heart.anpMax",
+      "unit": "1",
+      "value": 3,
+      "status": "design",
+      "range": [
+        1,
+        10
+      ],
+      "source": null,
+      "note": "ANP 相对水平目标上钳；工程有界代理"
+    },
+    {
+      "id": "heart.anpReferencePlasmaVolumeMl",
+      "unit": "mL",
+      "value": 2500,
+      "status": "design",
+      "range": [
+        1500,
+        4000
+      ],
+      "source": null,
+      "note": "ANP 血浆容量参考（75 kg 基准，按体重缩放）；与 bodyFluid 参考 ECF 的 25% 一致，不是实测血浆容量"
     }
   ]
 }

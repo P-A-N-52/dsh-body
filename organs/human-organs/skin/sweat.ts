@@ -13,6 +13,15 @@
  * 注意：Wenger 1976（`SRC-WENGER-1976`）记载的是夜间出汗与血管舒张阈值随调定点整体
  * **下移**（-0.57/-0.63 °C），不是阈间带加宽，不支持本脚本的死区偏置取值；两项死区
  * 偏置均为无登记来源的工程占位。
+ *
+ * 汗液钠钾浓度读数（全部 `design`，不是实测个体汗液成分）：
+ * - `sweatSodiumMmolPerL = clamp(referenceSodiumMmolPerL
+ *   × (1 - aldosteroneSodiumSensitivity × (adrenal.aldosteroneRelative - 1)), sodiumMinMmolPerL, sodiumMaxMmolPerL)`；
+ *   `sweatPotassiumMmolPerL = potassiumMmolPerL`（固定设计值，范围 2–8 mmol/L 中点）。
+ * - `adrenal` 未加载或 `aldosteroneRelative` 缺失时按 1；已加载且字段存在但非数值、非有限或为负时
+ *   抛错使本轮不写。Kaptein 2016（汗钠 44±17 mEq/L）、Baker-Wolfe 2020（汗钠 10–90、汗钾 2–8 mmol/L）、
+ *   Kirby 1986 / Allsopp 1998 / Braconnier 2020（醛固酮升高与汗钠降低方向）只支撑中央锚点、范围与
+ *   方向，不支撑本增益或个体值。旧上游缺失浓度字段时 `bodyFluid` 按 0 扣电解质（纯水汗）。
  */
 import { getThermalProfile, loadParameters, requireParameter, scaleByBodyWeight } from '../../../lib/parameters.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
@@ -28,6 +37,8 @@ export const actionTypes: string[] = [];
 type SkinState = {
   sweatRequestMl: number;
   sweatVolumeMl: number;
+  sweatSodiumMmolPerL: number;
+  sweatPotassiumMmolPerL: number;
 };
 
 type ActivityReading = {
@@ -40,18 +51,8 @@ type ThermoregulationReading = {
   setpointC?: unknown;
 };
 
-export const initialState: SkinState = {
-  sweatRequestMl: 0,
-  sweatVolumeMl: 0,
-};
-
-export const fields = {
-  sweatRequestMl: { unit: 'mL', mode: 'absolute' },
-  sweatVolumeMl: {
-    unit: 'mL',
-    mode: 'absolute',
-    transferIn: ['bodyFluid.waterVolumeMl'],
-  },
+type AdrenalReading = {
+  aldosteroneRelative?: unknown;
 };
 
 type IO = PublishedThermalInput & {
@@ -60,6 +61,7 @@ type IO = PublishedThermalInput & {
   read(partId: 'physicalActivity'): Readonly<ActivityReading> | undefined;
   read(partId: 'thermoregulation'): Readonly<ThermoregulationReading> | null | undefined;
   read(partId: 'climate'): Readonly<Partial<typeof defaultClimate>> | undefined;
+  read(partId: 'adrenal'): Readonly<AdrenalReading> | undefined;
   readonly dt: number;
   write(next: SkinState): void;
 };
@@ -80,6 +82,62 @@ const heatGain = scaleByBodyWeight(
 );
 const interthresholdOffsetC = requireParameter(parameters, 'skin.interthresholdOffsetC');
 const nocturnalDeadbandOffsetC = requireParameter(parameters, 'skin.nocturnalDeadbandOffsetC');
+
+const referenceSweatSodiumMmolPerL = finiteParameter(
+  'skin.sweat.referenceSodiumMmolPerL',
+  parameters['skin.sweat.referenceSodiumMmolPerL'],
+  44,
+);
+const sweatPotassiumMmolPerL = finiteParameter(
+  'skin.sweat.potassiumMmolPerL',
+  parameters['skin.sweat.potassiumMmolPerL'],
+  5,
+);
+const sweatSodiumMinMmolPerL = finiteParameter(
+  'skin.sweat.sodiumMinMmolPerL',
+  parameters['skin.sweat.sodiumMinMmolPerL'],
+  10,
+);
+const sweatSodiumMaxMmolPerL = finiteParameter(
+  'skin.sweat.sodiumMaxMmolPerL',
+  parameters['skin.sweat.sodiumMaxMmolPerL'],
+  90,
+);
+const aldosteroneSodiumSensitivity = finiteParameter(
+  'skin.sweat.aldosteroneSodiumSensitivity',
+  parameters['skin.sweat.aldosteroneSodiumSensitivity'],
+  0.2,
+);
+
+export const initialState: SkinState = {
+  sweatRequestMl: 0,
+  sweatVolumeMl: 0,
+  sweatSodiumMmolPerL: referenceSweatSodiumMmolPerL,
+  sweatPotassiumMmolPerL,
+};
+
+export const fields = {
+  sweatRequestMl: { unit: 'mL', mode: 'absolute' },
+  sweatVolumeMl: {
+    unit: 'mL',
+    mode: 'absolute',
+    transferIn: ['bodyFluid.waterVolumeMl'],
+  },
+  sweatSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+  sweatPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+};
+
+function finiteParameter(id: string, raw: unknown, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
+  }
+  return value;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
 
 const referenceTemperatureC = 25;
 const thermoregulationSetpointC = 37;
@@ -163,6 +221,19 @@ function readThermoregulation(io: IO, baselineCoreC: number): { coreTemperatureC
   return { coreTemperatureC, setpointC };
 }
 
+function readAldosteroneRelative(part: unknown): number {
+  if (part === undefined) return 1;
+  if (typeof part !== 'object' || part === null || Array.isArray(part)) {
+    throw new Error('skin: adrenal must be an object');
+  }
+  const value = (part as Record<string, unknown>).aldosteroneRelative;
+  if (value === undefined) return 1;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error('skin: adrenal.aldosteroneRelative must be a finite non-negative number');
+  }
+  return value;
+}
+
 export function heartbeat(io: IO): void {
   const activity = readActivity(io);
   const { baselineCoreC, coreBandRelative } = io.getThermalProfile?.() ?? getThermalProfile();
@@ -181,5 +252,17 @@ export function heartbeat(io: IO): void {
     lutealSetpointOffsetC: appliedLutealOffsetC(io),
   });
 
-  io.write({ sweatRequestMl: requestMl, sweatVolumeMl: 0 });
+  const aldosteroneRelative = readAldosteroneRelative(io.read('adrenal'));
+  const sweatSodiumMmolPerL = clamp(
+    referenceSweatSodiumMmolPerL * (1 - aldosteroneSodiumSensitivity * (aldosteroneRelative - 1)),
+    sweatSodiumMinMmolPerL,
+    sweatSodiumMaxMmolPerL,
+  );
+
+  io.write({
+    sweatRequestMl: requestMl,
+    sweatVolumeMl: 0,
+    sweatSodiumMmolPerL,
+    sweatPotassiumMmolPerL,
+  });
 }

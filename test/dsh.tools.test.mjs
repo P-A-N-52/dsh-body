@@ -525,6 +525,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     strokeVolumeMl: 70,
     cardiacOutputMlMin: 4900,
     maxCardiacOutputMlMin: 16380,
+    anpRelative: 1,
   });
   assert.deepEqual(all.parts.blood, {
     bloodVolumeMl: 5000,
@@ -545,7 +546,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     ) < 1e-12,
     'basal heat production balances resting heat loss near 37 °C in the first model round',
   );
-  assert.deepEqual(all.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(all.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(all.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.deepEqual(all.parts.bloodOxygen, {
     oxygenConsumptionMlMin: 250,

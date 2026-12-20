@@ -42,12 +42,14 @@ function pituitaryAt(acthPgMl) {
   return { tshRelative: 1, acthPgMl, prolactinNgMl: 8, oxytocinPgMl: 2 };
 }
 
-function round({ state, pituitary, dt = 60, actions = [] } = {}) {
+function round({ state, pituitary, kidney, bodyFluid, dt = 60, actions = [] } = {}) {
   const writes = [];
   heartbeat({
     read: (partId) => {
       if (partId === 'adrenal') return state;
       if (partId === 'pituitary') return pituitary;
+      if (partId === 'kidney') return kidney;
+      if (partId === 'bodyFluid') return bodyFluid;
       return undefined;
     },
     actions,
@@ -71,8 +73,9 @@ test('adrenal exports the cortisol signal contract without actions', () => {
   assert.deepEqual(actionTypes, []);
   assert.deepEqual(fields, {
     cortisolNmolL: { unit: 'nmol/L', mode: 'absolute' },
+    aldosteroneRelative: { unit: '1', mode: 'absolute' },
   });
-  assert.deepEqual(initialState, { cortisolNmolL: 180 });
+  assert.deepEqual(initialState, { cortisolNmolL: 180, aldosteroneRelative: 1 });
 
   const withoutActions = round({
     state: initialState,
@@ -87,7 +90,7 @@ test('adrenal exports the cortisol signal contract without actions', () => {
     ],
   });
   assert.deepEqual(withActions.written, withoutActions.written);
-  assert.deepEqual(Object.keys(withActions.written), ['cortisolNmolL']);
+  assert.deepEqual(Object.keys(withActions.written), ['cortisolNmolL', 'aldosteroneRelative']);
 });
 
 test('the adrenal parameters keep Keenan Hill kinetics priors and reference design constants', () => {
@@ -100,11 +103,17 @@ test('the adrenal parameters keep Keenan Hill kinetics priors and reference desi
   );
   assert.deepEqual(Object.keys(byId).sort(), [
     'adrenal.acthEc50PgMl',
+    'adrenal.aldosteroneAngiotensinIIGain',
+    'adrenal.aldosteroneMax',
+    'adrenal.aldosteroneMin',
+    'adrenal.aldosteronePotassiumGain',
+    'adrenal.aldosteroneTimeConstantMin',
     'adrenal.eliminationHalfTimeMin',
     'adrenal.hillExponent',
     'adrenal.maxSecretionNmolLPerMin',
     'adrenal.referenceActhPgMl',
     'adrenal.referenceCortisolNmolL',
+    'adrenal.referencePlasmaPotassiumMmolL',
   ]);
   assert.equal(byId['adrenal.acthEc50PgMl'].status, 'prior');
   assert.equal(byId['adrenal.acthEc50PgMl'].source, 'SRC-KEENAN-2004');
@@ -122,6 +131,12 @@ test('the adrenal parameters keep Keenan Hill kinetics priors and reference desi
     'adrenal.maxSecretionNmolLPerMin': 10,
     'adrenal.hillExponent': 1.85,
     'adrenal.eliminationHalfTimeMin': 49,
+    'adrenal.aldosteroneAngiotensinIIGain': 0.8,
+    'adrenal.aldosteronePotassiumGain': 0.5,
+    'adrenal.aldosteroneTimeConstantMin': 30,
+    'adrenal.aldosteroneMin': 0.1,
+    'adrenal.aldosteroneMax': 5,
+    'adrenal.referencePlasmaPotassiumMmolL': 4.0,
   });
 });
 
@@ -275,4 +290,97 @@ test('adrenal clamps extreme ACTH secretion to [0, 800] nmol/L', () => {
     dt: 60000,
   }).written;
   assert.ok(clampedHigh.cortisolNmolL > 650 && clampedHigh.cortisolNmolL <= 800);
+});
+
+test('aldosterone baseline and missing upstreams stay at 1; targets follow AngII and plasma potassium', () => {
+  const baseline = round({ state: { cortisolNmolL: 180 } }).written;
+  assert.equal(baseline.aldosteroneRelative, 1);
+
+  const highAngII = round({
+    state: { cortisolNmolL: 180, aldosteroneRelative: 1 },
+    kidney: { angiotensinIIRelative: 2 },
+  }).written;
+  assert.ok(highAngII.aldosteroneRelative > 1);
+  const expectedFactor = 1 - Math.exp(-1 / 30);
+  assertClose(highAngII.aldosteroneRelative, 1 + expectedFactor * (1.8 - 1), 'angII target lag');
+
+  const highPotassium = round({
+    state: { cortisolNmolL: 180, aldosteroneRelative: 1 },
+    bodyFluid: { plasmaPotassiumMmolL: 5 },
+  }).written;
+  assertClose(
+    highPotassium.aldosteroneRelative,
+    1 + expectedFactor * (1.5 - 1),
+    'potassium target lag',
+  );
+
+  const combined = round({
+    state: { cortisolNmolL: 180, aldosteroneRelative: 1 },
+    kidney: { angiotensinIIRelative: 0 },
+    bodyFluid: { plasmaPotassiumMmolL: 1 },
+    dt: 3600 * 30,
+  }).written;
+  assertClose(combined.aldosteroneRelative, 0.1, 'lower clamp');
+
+  const high = round({
+    state: { cortisolNmolL: 180, aldosteroneRelative: 1 },
+    kidney: { angiotensinIIRelative: 10 },
+    bodyFluid: { plasmaPotassiumMmolL: 5 },
+    dt: 3600 * 30,
+  }).written;
+  assertClose(high.aldosteroneRelative, 5, 'upper clamp');
+});
+
+test('aldosterone cannot change in a zero-length round and old state without the field starts at 1', () => {
+  const zero = round({
+    state: { cortisolNmolL: 180, aldosteroneRelative: 2 },
+    kidney: { angiotensinIIRelative: 5 },
+    dt: 0,
+  }).written;
+  assert.equal(zero.aldosteroneRelative, 2);
+
+  const legacyState = round({
+    state: { cortisolNmolL: 180 },
+    kidney: { angiotensinIIRelative: 2 },
+    dt: 3600,
+  }).written;
+  assertClose(
+    legacyState.aldosteroneRelative,
+    1 + (1 - Math.exp(-60 / 30)) * (1.8 - 1),
+    'legacy state starts at 1',
+  );
+});
+
+test('invalid aldosterone upstream fields fail the round without writing', () => {
+  const invalid = [
+    { label: 'kidney negative', kidney: { angiotensinIIRelative: -1 }, bodyFluid: undefined },
+    { label: 'kidney NaN', kidney: { angiotensinIIRelative: Number.NaN }, bodyFluid: undefined },
+    { label: 'kidney null', kidney: null, bodyFluid: undefined },
+    { label: 'bodyFluid negative', kidney: undefined, bodyFluid: { plasmaPotassiumMmolL: -4 } },
+    { label: 'bodyFluid string', kidney: undefined, bodyFluid: { plasmaPotassiumMmolL: '4' } },
+    { label: 'bodyFluid array', kidney: undefined, bodyFluid: [] },
+  ];
+  for (const entry of invalid) {
+    const writes = [];
+    assert.throws(
+      () => {
+        heartbeat({
+          read: (partId) => {
+            if (partId === 'adrenal') return { cortisolNmolL: 180 };
+            if (partId === 'pituitary') return pituitaryAt(12);
+            if (partId === 'kidney') return entry.kidney;
+            if (partId === 'bodyFluid') return entry.bodyFluid;
+            return undefined;
+          },
+          actions: [],
+          dt: 60,
+          simulatedSeconds: 60,
+          write: (next) => { writes.push(next); },
+        });
+      },
+      Error,
+      entry.label,
+    );
+    assert.equal(writes.length, 0, `${entry.label}: the round must not write`);
+  }
 });

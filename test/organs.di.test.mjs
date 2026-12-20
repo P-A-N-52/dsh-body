@@ -71,16 +71,16 @@ const partIds = [
 ];
 
 const normalGolden = [
-  [60, 1, 1, 30000, 0, 0, 0],
-  [120, 1, 1, 29999, 0, 0, 1],
-  [180, 1, 1, 29998, 0.002, 0.05134311143679043, 2],
-  [240, 1.0001919112069608, 0.9999666666666666, 29997, 0.004, 0.1026896459763293, 3],
-  [300, 1.0005574708549203, 0.999741434920453, 29996.000033333334, 0.006, 0.15403960396025695, 3.9999666666666664],
-  [360, 1.0010801541098788, 0.9993425848921651, 29995.000291898414, 0.007999933333332591, 0.2053912738949066, 4.999708101587119],
-  [420, 1.0017450022866667, 0.9987866576872466, 29994.000949313522, 0.009999416203172587, 0.256734800161928, 5.9990506864792845],
-  [480, 1.0025384433797615, 0.9980886315933493, 29993.002162655834, 0.011998101372955716, 0.3080612634191539, 6.997837344166531],
-  [540, 1.003448163611435, 0.9972620958723727, 29992.00407402424, 0.013995674688332656, 0.3593625915871826, 7.995925975759881],
-  [600, 1.0044629908699707, 0.9963193794666958, 29991.006811928368, 0.015991851951519493, 0.4106314798558174, 8.993188071632254],
+  [60, 1.009992071106224, 1, 30000, 0, 0, 0],
+  [120, 1.0190332709268115, 0.990007928893776, 29999, 0, 0, 1],
+  [180, 1.0272564639156996, 0.9809667290731885, 29998.009992071107, 0.002, 0, 1.990007928893776],
+  [240, 1.034820172647504, 0.9727334034446813, 29997.029025342035, 0.0039800158577854745, 0, 2.9709746579669645],
+  [300, 1.0417858083736076, 0.9651316434859751, 29996.056291938592, 0.005941949315929378, 0, 3.9437080614116455],
+  [360, 1.0482090659616758, 0.9581288201684695, 29995.091160295106, 0.00788741612281592, 0, 4.908839704897621],
+  [420, 1.0541404507052943, 0.9516691378366187, 29994.133031474936, 0.00981767940978898, 0, 5.86696852506609],
+  [480, 1.059625748768096, 0.9457020053118013, 29993.181362337098, 0.011733937050128589, 0, 6.818637662902709],
+  [540, 1.0647064702462006, 0.9401815640936977, 29992.235660331786, 0.013637275325803784, 0, 7.76433966821451],
+  [600, 1.0694202485412052, 0.9350662400510105, 29991.295478767694, 0.015528679336428469, 0, 8.704521232308208],
 ];
 
 function fakeExec({ sessionId = 'di-session', callId = 'call-1' } = {}) {
@@ -197,6 +197,11 @@ test('the normal ADH and kidney keep their calibrated design defaults', () => {
     'hypothalamusAdh.relativeMaximum': 3,
     'hypothalamusAdh.circadianAmplitudeRelative': 0.5,
     'hypothalamusAdh.circadianPeakHour': 3.0,
+    'hypothalamusAdh.osmoticThresholdMOsmKg': 284.3,
+    'hypothalamusAdh.osmoticSlopeRelativePerMOsmKg': 0.15,
+    'hypothalamusAdh.plasmaVolumeThresholdFraction': 0.08,
+    'hypothalamusAdh.volumePlasmaGainRelative': 2.0,
+    'hypothalamusAdh.referencePlasmaVolumeMl': 2500,
   });
   const { parameters: definitions } = JSON.parse(readFileSync(adhUrl, 'utf8'));
   const expectedSources = {
@@ -210,10 +215,36 @@ test('the normal ADH and kidney keep their calibrated design defaults', () => {
   }
   const kidney = loadParameters(new URL('../organs/human-organs/kidney/urine-production.parameters.json', import.meta.url));
   assert.deepEqual(kidney, {
-    'kidney.urine.baselineRateMlPerMin': 1,
-    'kidney.urine.adhGain': 1,
-    'kidney.urine.minRelativeRate': 0.25,
-    'kidney.urine.maxRelativeRate': 2,
+    "kidney.urine.baselineRateMlPerMin": 1,
+    "kidney.urine.adhGain": 1,
+    "kidney.urine.minRelativeRate": 0.25,
+    "kidney.urine.maxRelativeRate": 2,
+    "kidney.renin.volumeGain": 1.0,
+    "kidney.renin.sodiumGain": 0.5,
+    "kidney.renin.anpGain": 0.5,
+    "kidney.renin.timeConstantMin": 60,
+    "kidney.renin.min": 0.2,
+    "kidney.renin.max": 5,
+    "kidney.angiotensinII.reninGain": 0.8,
+    "kidney.angiotensinII.timeConstantMin": 10,
+    "kidney.angiotensinII.min": 0.2,
+    "kidney.angiotensinII.max": 5,
+    "kidney.urineOsm.referenceMOsmKg": 600,
+    "kidney.urineOsm.adhGainMOsmKg": 600,
+    "kidney.urineOsm.minMOsmKg": 50,
+    "kidney.urineOsm.maxMOsmKg": 1200,
+    "kidney.urineSodium.referenceExcretionMmolPerDay": 20,
+    "kidney.urineSodium.plasmaSodiumGainPerMmolL": 0.2,
+    "kidney.urineSodium.ecfVolumeGain": 20,
+    "kidney.urineSodium.angiotensinIIRetentionGain": 0.5,
+    "kidney.urineSodium.aldosteroneRetentionGain": 0.5,
+    "kidney.urineSodium.anpNatriuresisGain": 0.2,
+    "kidney.urineSodium.minFactor": 0,
+    "kidney.urineSodium.maxFactor": 10,
+    "kidney.urinePotassium.referenceExcretionMmolPerDay": 67.5,
+    "kidney.urinePotassium.aldosteroneKaliuresisGain": 0.5,
+    "kidney.urinePotassium.minFactor": 0,
+    "kidney.urinePotassium.maxFactor": 5,
   });
 });
 
@@ -271,8 +302,8 @@ test('a central DI manifest zeroes ADH and produces four mL per minute of urine'
     swaps: { [normalAdhPath]: centralAdhPath, [normalKidneyPath]: centralKidneyPath },
   });
   assert.deepEqual(gateway.getCapabilities(), {
-    drink: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance'],
-    eat: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance'],
+    drink: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'bodyFluid', 'energyBalance'],
+    eat: ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'bodyFluid', 'energyBalance'],
     defecate: ['colon'],
     urinate: ['bladder'],
     sleep: ['sleep'],
@@ -288,7 +319,7 @@ test('a central DI manifest zeroes ADH and produces four mL per minute of urine'
   assert.equal(gateway.submitAction({ id: 'di-sex-403', type: 'sex', intensity: 1, durationMin: 5 }).statusCode, 403);
   assert.equal(gateway.submitAction({ id: 'di-orgasm-403', type: 'orgasm' }).statusCode, 403);
 
-  for (let round = 1; round <= 5; round++) {
+  for (let round = 1; round <= 10; round++) {
     await gateway.tick();
     const parts = gateway.getState().parts;
     assert.equal(parts.hypothalamusAdh.relativeConcentration, 0);

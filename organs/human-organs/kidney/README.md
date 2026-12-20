@@ -2,7 +2,7 @@
 
 **功能标签：** 泌尿（水排泄、肾糖质量排泄代理、肾糖异生产糖代理）。
 
-肾脏目录包含三个相互独立的部位：`kidney` 只写产尿请求，`kidneyGlucose` 只持有肾糖请求与实际质量通量，`kidneyGluconeogenesis` 只写肾糖异生产糖并转入血糖。`kidney` 目前有一个正常脚本和两个可选的尿崩样（DI-like）变体入口：根据下丘脑 ADH 的相对水平计算下一轮产尿请求，或在 DI 样情景中固定请求。它们都不持有水、不调用 `transfer`，也不写体液或膀胱；真正的排尿转移由 `bodyFluid` 的所有者结算。`kidneyGlucose` 不产生尿水，也不改变 `kidney`、`bodyFluid` 或 `bladder`；它的质量由 `glucose` 结算，见 §6。`kidneyGluconeogenesis` 不建底物池或糖原，只按速率上限产糖，见 §7。
+肾脏目录包含三个相互独立的部位：`kidney` 只写产尿请求与 RAAS/尿渗/尿钠钾请求代理，`kidneyGlucose` 只持有肾糖请求与实际质量通量，`kidneyGluconeogenesis` 只写肾糖异生产糖并转入血糖。`kidney` 目前有一个正常脚本和两个可选的尿崩样（DI-like）变体入口：正常脚本按下丘脑 ADH 相对水平与循环/体液/肾上腺/心脏上游计算下一轮产尿、尿渗、尿钠、尿钾请求，以及 `reninRelative` / `angiotensinIIRelative` 慢变量；两个 DI 样情景入口只保留旧的产尿请求单字段契约。它们都不持有水、不调用 `transfer`，也不写体液或膀胱；真正的排尿与尿电解质转移由 `bodyFluid` 的所有者结算。`kidneyGlucose` 不产生尿水，也不改变 `kidney`、`bodyFluid` 或 `bladder`；它的质量由 `glucose` 结算，见 §6。`kidneyGluconeogenesis` 不建底物池或糖原，只按速率上限产糖，见 §7。
 
 实现状态：正常脚本、参数与定向测试已在 `organs/human-organs/kidney/`，并已加入根清单（当前根清单 43 个部位、39 份唯一参数文件，女性清单 46 个部位、42 份，男性清单 45 个部位、41 份；另有 3 份 DI 变体与 1 份缺区域变体不随根清单加载）。DI 样变体只在独立清单/独立存档中显式加载，根清单与正常参数不含变体。单独加载正常脚本时不需要 `transfer` 配对，但没有 `hypothalamusAdh` 时请求会回落到基线。M19 真实 DSH 会话已补验正常与两组 DI 清单（2026-11-22，33/33 verdicts）：sim 300 正常请求 0.9998 mL、中枢 ADH 0 请求 4 mL、肾性 ADH 1.0022 但请求固定 4 mL，通知 0；证据在 `/tmp/dsh-body/m19-real-dsh.syuWHR/`（仓库外未入库）。M19 只覆盖 2–5 轮短会话；4 mL/min 仍是 `design` 代理，不是诊断或治疗依据。肾糖排泄是独立部位，契约见 §6；`glucose-excretion.ts`、参数、模块契约测试和根清单注册均已落地，`glucose` 侧的请求—结算已接入；同一切片还加入 `liver` 的肝糖储存/释放，肾糖异生切片再加入 `kidneyGluconeogenesis`，含 `glucose` 的硬 transfer 闭包因此为根与男性 15 部位、女性 17 部位。肾糖链与肾糖异生链尚未做真实 DSH 会话或临床验证。
 
@@ -85,6 +85,32 @@
 | `kidney.urine.adhGain` | `1` | `1` | `design` | 无 | — |
 | `kidney.urine.minRelativeRate` | `0.25` | `1` | `design` | 无 | — |
 | `kidney.urine.maxRelativeRate` | `2` | `1` | `design` | 无 | — |
+| `kidney.renin.volumeGain` | `1` | `1` | `design` | 无 | — |
+| `kidney.renin.sodiumGain` | `0.5` | `1` | `design` | 无 | — |
+| `kidney.renin.anpGain` | `0.5` | `1` | `design` | 无 | — |
+| `kidney.renin.timeConstantMin` | `60` | `min` | `design` | 无 | — |
+| `kidney.renin.min` | `0.2` | `1` | `design` | 无 | — |
+| `kidney.renin.max` | `5` | `1` | `design` | 无 | — |
+| `kidney.angiotensinII.reninGain` | `0.8` | `1` | `design` | 无 | — |
+| `kidney.angiotensinII.timeConstantMin` | `10` | `min` | `design` | 无 | — |
+| `kidney.angiotensinII.min` | `0.2` | `1` | `design` | 无 | — |
+| `kidney.angiotensinII.max` | `5` | `1` | `design` | 无 | — |
+| `kidney.urineOsm.referenceMOsmKg` | `600` | `mOsm/kg` | `design` | 无 | — |
+| `kidney.urineOsm.adhGainMOsmKg` | `600` | `mOsm/kg` | `design` | 无 | — |
+| `kidney.urineOsm.minMOsmKg` | `50` | `mOsm/kg` | `design` | 无 | — |
+| `kidney.urineOsm.maxMOsmKg` | `1200` | `mOsm/kg` | `design` | 无 | — |
+| `kidney.urineSodium.referenceExcretionMmolPerDay` | `20` | `mmol/day` | `design` | 无 | — |
+| `kidney.urineSodium.plasmaSodiumGainPerMmolL` | `0.2` | `1/(mmol/L)` | `design` | 无 | — |
+| `kidney.urineSodium.ecfVolumeGain` | `20` | `1` | `design` | 无 | — |
+| `kidney.urineSodium.angiotensinIIRetentionGain` | `0.5` | `1` | `design` | 无 | — |
+| `kidney.urineSodium.aldosteroneRetentionGain` | `0.5` | `1` | `design` | 无 | — |
+| `kidney.urineSodium.anpNatriuresisGain` | `0.2` | `1` | `design` | 无 | — |
+| `kidney.urineSodium.minFactor` | `0` | `1` | `design` | 无 | — |
+| `kidney.urineSodium.maxFactor` | `10` | `1` | `design` | 无 | — |
+| `kidney.urinePotassium.referenceExcretionMmolPerDay` | `67.5` | `mmol/day` | `design` | 无 | — |
+| `kidney.urinePotassium.aldosteroneKaliuresisGain` | `0.5` | `1` | `design` | 无 | — |
+| `kidney.urinePotassium.minFactor` | `0` | `1` | `design` | 无 | — |
+| `kidney.urinePotassium.maxFactor` | `5` | `1` | `design` | 无 | — |
 
 </details>
 
@@ -101,32 +127,53 @@
 
 </details>
 
+<details>
+<summary>water.parameters.json（共享）</summary>
+
+参数文件：[`water.parameters.json`](../../human-compartments/body-water/water.parameters.json)。入口及清单：[`urine-production.ts`](urine-production.ts)（[默认](../../../body-modules.json) / [女性](../../../body-modules.female.json) / [男性](../../../body-modules.male.json) / [可选清单 human-lipid](../../presets/human-lipid/body-modules.json)）。读取脚本：[`urine-production.ts`](urine-production.ts)。
+
+普通与女性的入口使用同一 core 和同一份参数；女性清单追加月经与乳汁水出口。
+
+直接读取覆盖的脚本不加载此参数文件；未覆盖时用其代码内的基线或缺省路径。下表基础默认仍来自原参数 JSON。
+
+| 完整参数 ID | 基础默认 | 单位 | status | 体重缩放 | 使用条件或限制 |
+| --- | ---: | --- | --- | --- | --- |
+| `bodyFluid.referenceEcfWaterMl` | `10000` | `mL` | `design` | `weightKg / 75` | 含直接覆盖读取。 |
+| `bodyFluid.referencePlasmaSodiumMmolL` | `140` | `mmol/L` | `design` | 无 | 含直接覆盖读取。 |
+
+</details>
+
 <!-- organ-parameters:end -->
 
 ## 1. 脚本与部位
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `urine-production.ts`（正常） | `kidney` | `urineProductionRequestMl` | `hypothalamusAdh.relativeConcentration`；轮初 `blood.gfrMlMin`（可选）；`io.dt` | `urine-production.parameters.json` |
-| `urine-production-di-central.ts`（中枢 DI 样，可选） | `kidney` | 同上 | `hypothalamusAdh.relativeConcentration`；`io.dt`（**不读** `blood.gfrMlMin`，不乘 GFR 因子） | `urine-production-di-central.parameters.json` |
-| `urine-production-di-nephrogenic.ts`（肾性 DI 样，可选） | `kidney` | 同上 | 只读 `io.dt`；**不读** `hypothalamusAdh` | `urine-production-di-nephrogenic.parameters.json` |
+| `urine-production.ts`（正常） | `kidney` | `urineProductionRequestMl`、`reninRelative`、`angiotensinIIRelative`、`urineOsmolalityRequestMOsmKg`、`urineSodiumRequestMmol`、`urinePotassiumRequestMmol` | 轮初 `hypothalamusAdh.relativeConcentration`；轮初 `bodyFluid.ecfWaterMl`、`bodyFluid.plasmaSodiumMmolL`、`heart.anpRelative`、`adrenal.aldosteroneRelative`（均可选）；轮初 `blood.gfrMlMin`（可选）；`io.dt` | `urine-production.parameters.json` |
+| `urine-production-di-central.ts`（中枢 DI 样，可选） | `kidney` | 仅 `urineProductionRequestMl`（旧单字段契约） | `hypothalamusAdh.relativeConcentration`；`io.dt`（**不读** `blood.gfrMlMin`，不乘 GFR 因子，不写 RAAS/尿渗/尿钠钾请求） | `urine-production-di-central.parameters.json` |
+| `urine-production-di-nephrogenic.ts`（肾性 DI 样，可选） | `kidney` | 仅 `urineProductionRequestMl`（旧单字段契约） | 只读 `io.dt`；**不读** `hypothalamusAdh`、`blood` 或 `bodyFluid`/`heart`/`adrenal` | `urine-production-di-nephrogenic.parameters.json` |
 | `glucose-excretion.ts`（独立部位） | `kidneyGlucose` | `excretionRequestG`、`excretedGlucoseG` | 轮初 `glucose.concentrationMgDl` 与同一读数的 `glucose.concentrationBasis`；`io.dt` | `glucose-excretion.parameters.json` |
 | `gluconeogenesis.ts`（独立部位） | `kidneyGluconeogenesis` | `glucoseOutputG` | 轮初 `glucose.concentrationMgDl`、`pancreasEndocrine.glucagonRelative`；`io.dt` | `gluconeogenesis.parameters.json` |
 
-方程在 `urine-production-core.ts`：正常入口与中枢变体共用 ADH 驱动公式；肾性变体用同一个核心的固定速率函数。变体与正常入口导出相同的 `id` / `fields` / `actionTypes`，同一清单只能出现一个 `kidney` 水入口脚本；替换是文件选择，不是运行中开关。参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是证据默认值，不做运行中热切换。
+方程在 `urine-production-core.ts`：正常入口与中枢变体共用 ADH 驱动公式；肾性变体用同一个核心的固定速率函数。正常入口导出 6 个字段（含 RAAS/尿渗/尿钠钾请求代理）；两个 DI 变体导出相同的 `id` 与 `actionTypes: []`，但 `fields` 只保留旧的 `urineProductionRequestMl` 单字段契约。同一清单只能出现一个 `kidney` 水入口脚本；替换是文件选择，不是运行中开关。参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是证据默认值，不做运行中热切换。
 
 `glucose-excretion.ts` 是独立部位，不是 `kidney` 水入口的又一个变体，也不与三个水入口争同一个 `id`；正常水入口与它可以同时加载。肾糖链的字段、方程、时序和清单约束见 §6。
 
 
 ## 2. 字段与单位
 
-本表只列 `kidney` 产尿请求字段；`kidneyGlucose` 的两个 g 字段见 §6.1。
+本表只列 `kidney` 产尿请求字段（正常入口 6 个；两个 DI 样变体只导出旧的 `urineProductionRequestMl` 单字段契约）；`kidneyGlucose` 的两个 g 字段见 §6.1。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `urineProductionRequestMl` | `mL` | **下一轮**的产尿请求量（状态，每轮重算）；不是瞬时 mL/min、GFR、尿流率或已排尿量 |
+| `reninRelative` | `1` | 肾素相对水平慢变量（初值 1），不是实测血浆肾素活性/浓度；每轮由 `bodyFluid.ecfWaterMl`、`plasmaSodiumMmolL` 和 `heart.anpRelative` 目标一阶滞后 |
+| `angiotensinIIRelative` | `1` | 血管紧张素 II 相对水平慢变量（初值 1），跟随 `nextRenin` 目标一阶滞后；不是实测 pg/mL 或 pmol/L |
+| `urineOsmolalityRequestMOsmKg` | `mOsm/kg` | **下一轮**尿渗透压请求代理（初值 0，第一轮后更新），仅随 ADH 相对水平变化；不是实测尿渗、自由水清除率或临床浓缩/稀释诊断 |
+| `urineSodiumRequestMmol` | `mmol` | **下一轮**尿钠请求量（初值 0，按 `dt` 从日基线折算）；只表示请求，实际损失由 `bodyFluid` 按实付水量比例与可用池截断后写入自身 `urineSodiumMmol` |
+| `urinePotassiumRequestMmol` | `mmol` | **下一轮**尿钾请求量（初值 0）；同上，实际损失写在 `bodyFluid.urinePotassiumMmol` |
 
-初值为 0，第一轮后才有基线请求。唯一的消费者是 `bodyFluid`；它把请求钳到轮初可用水量后转给膀胱。时间原点：请求在轮末写入，表示下一轮，不是过去一轮的排尿量或瞬时速率。
+初值为 0（肾素/血管紧张素 II 相对水平为 1），第一轮后才有基线请求。消费者是 `bodyFluid`（读取产尿、尿钠、尿钾请求）与 `adrenal`（读取 `angiotensinIIRelative` 作为醛固酮目标）；心与下丘脑不读本部位新字段。`bodyFluid` 把水量请求钳到轮初可用水量后转给膀胱；尿钠钾请求按实际支付水量比例折算并受可用钠钾池截断。时间原点：所有请求在轮末写入，表示下一轮，不是过去一轮的排尿量或瞬时速率；`reninRelative`、`angiotensinIIRelative` 是状态，其余 4 个是每轮重算的下一轮请求。
 
 ## 3. 方程与参数
 
@@ -146,9 +193,37 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 | `kidney.urine.minRelativeRate` | 0.25 | `1` | `design` | — |
 | `kidney.urine.maxRelativeRate` | 2 | `1` | `design` | — |
 
-全部是工程假设。60 s 一轮时，ADH 相对水平 0.5 / 1 / 2 分别给出 1.5 / 1 / 0.25 mL 请求。缺失或非有限 ADH 输入按 1（基线）处理，避免未加载下丘脑时把缺失当成最大水利尿。
+全部是工程假设。60 s 一轮时，ADH 相对水平 0.5 / 1 / 2 分别给出 1.5 / 1 / 0.25 mL 请求。缺失或非有限 ADH 输入按 1（基线）处理，避免未加载下丘脑时把缺失当成最大水利尿。这个线性关系只固定“ADH 相对水平高则尿请求低”的方向；它不是 Ota 或 Andersen 的拟合方程，也没有使用原文的 AVP 浓度、尿段总量或输注剂量。
 
-这个线性关系只固定“ADH 相对水平高则尿请求低”的方向；它不是 Ota 或 Andersen 的拟合方程，也没有使用原文的 AVP 浓度、尿段总量或输注剂量。
+### 3.1 RAAS / ANP / 尿渗 / 尿钠钾请求代理（正常入口新增 26 项参数，全部 `design`）
+
+设轮初 `ecfWaterMl`、`plasmaSodiumMmolL`、`anpRelative`（来自 `heart`，缺省 1）、`aldosteroneRelative`（来自 `adrenal`，缺省 1）、`A = max(0, hypothalamusAdh.relativeConcentration)`（缺失/非有限/default 1，负值按 0）与 `gfrFactor = G / 100`（`blood.gfrMlMin`，未加载按 100）：
+
+```text
+ecfRatio = ecfWaterMl / referenceEcfWaterMl          // referenceEcfWaterMl 优先读本身体覆盖，否则 10000 × 体重/75
+naDeviation = (plasmaSodiumMmolL − referencePlasmaSodiumMmolL) / referencePlasmaSodiumMmolL  // 参考默认 140
+reninTarget = clamp(1 − volumeGain × (ecfRatio − 1) − sodiumGain × naDeviation − anpGain × (anpRelative − 1),
+                    reninMin, reninMax)
+nextRenin = prevRenin + (1 − exp(−dtMin / reninTimeConstantMin)) × (reninTarget − prevRenin)
+angIITarget = clamp(1 + reninGain × (nextRenin − 1), angIIMin, angIIMax)
+nextAngII = prevAngII + (1 − exp(−dtMin / angIITimeConstantMin)) × (angIITarget − prevAngII)
+urineOsmolalityRequestMOsmKg = clamp(referenceMOsmKg + adhGainMOsmKg × (A − 1), minMOsmKg, maxMOsmKg)
+plasmaSodiumFactor = 1 + plasmaSodiumGainPerMmolL × (plasmaSodiumMmolL − referencePlasmaSodiumMmolL)
+ecfFactor = 1 + ecfVolumeGain × (ecfRatio − 1)
+angIIFactor = 1 − angiotensinIIRetentionGain × (nextAngII − 1)
+aldosteroneFactor = 1 − aldosteroneRetentionGain × (aldosteroneRelative − 1)
+anpFactor = 1 + anpNatriuresisGain × (anpRelative − 1)
+naFactor = clamp(plasmaSodiumFactor × ecfFactor × angIIFactor × aldosteroneFactor × anpFactor,
+                 urineSodiumMinFactor, urineSodiumMaxFactor)
+kFactor = clamp(1 + aldosteroneKaliuresisGain × (aldosteroneRelative − 1), urinePotassiumMinFactor, urinePotassiumMaxFactor)
+urineSodiumRequestMmol = referenceExcretionMmolPerDay × dtMin / 1440 × naFactor × gfrFactor
+urinePotassiumRequestMmol = referenceExcretionMmolPerDay × dtMin / 1440 × kFactor × gfrFactor
+```
+
+- 默认 75 kg 下参考 ECF 为 10000 mL、参考血钠 140 mmol/L；`bodyFluid` 的个体覆盖优先于默认值。`bodyFluid` 未加载或其字段缺失时 `ecfRatio = 1`、`naDeviation = 0`；`heart` 未加载或 `anpRelative` 缺失按 1；`adrenal` 未加载或 `aldosteroneRelative` 缺失按 1。已加载且字段存在但非数值、非有限或为负时抛错使本轮不写。
+- 新字段初值：`reninRelative = 1`、`angiotensinIIRelative = 1`，其余 3 个请求初值 0，第一轮按轮初值更新；旧档缺这三个字段时由模块 `initialState` 补基线。
+- 26 项参数默认值见文首生成的参数表（`kidney.renin.*` 6 项、`kidney.angiotensinII.*` 4 项、`kidney.urineOsm.*` 4 项、`kidney.urineSodium.*` 8 项、`kidney.urinePotassium.*` 4 项），全部 `design`、`source: null`。正常入口 `urine-production.parameters.json` 由 4 项扩到 30 项；两个 DI 样变体参数文件不变，仍只写旧 `urineProductionRequestMl` 字段。
+- 方向语义：高 ECF 容量、高血钠、高 AngII 或高醛固酮降低肾素/增加尿钠保留；高 ANP 抑制肾素并促尿钠；高 ADH 提高尿渗请求；醛固酮升高促尿钾。它们是工程代理，不是 RAAS 酶浓度、激素 pg/mL/pmol/L、真实尿渗、肾小管分段或临床分级。
 
 ## 3a. DI 样代理变体（可选，默认不加载）
 
@@ -161,7 +236,7 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 
 中枢情景必须同时换 ADH 与肾入口：只换 ADH 时正常肾在 A=0 只到 2 倍基线（2 mL/min ≈ 2.88 L/day），够不到综述的成人多尿 >3 L/day 量级。中枢肾变体的参数为 `baselineRateMlPerMin = 1`、`adhGain = 3`、`minRelativeRate = 0.25`、`maxRelativeRate = 4`，A=0 时为 4 倍基线；它不读 `blood.gfrMlMin`，所以不继承睡眠门控 GFR 昼夜腿（请求固定按自身 ADH 公式算）。肾性变体只有一个参数 `urineRateMlPerMin = 4`，同样不读 ADH 或 GFR。它们都在自己的参数文件里，全部 `design`、`source: null`；正常参数文件未改。
 
-选择方式是复制 `body-modules.json` 并把对应脚本路径替换为变体，**同时使用独立 `statePath`**。`initialState` 只补缺失部位，不支持在同一份正常存档上来回切换清单，也没有热切换、预设目录或 `condition` 字段。变体导出相同的 `id` / `fields` / `actionTypes: []`，同一清单不能同时加载正常入口与变体。
+选择方式是复制 `body-modules.json` 并把对应脚本路径替换为变体，**同时使用独立 `statePath`**。`initialState` 只补缺失部位，不支持在同一份正常存档上来回切换清单，也没有热切换、预设目录或 `condition` 字段。变体导出相同的 `id` 与 `actionTypes: []`，`fields` 只保留旧 `urineProductionRequestMl` 单字段契约（不含正常入口新增的 RAAS/尿渗/尿钠钾字段），同一清单不能同时加载正常入口与变体。
 
 4 mL/min（5.76 L/day）只借三篇综述的成人多尿 >3 L/day 量级；它不是任何一篇的实测均值、拟合值或诊断阈值。Mutter 的最大抗利尿约 0.5 mL/min（700–800 mL/day）只用于量级对照。完整设计见 [`docs/superpowers/specs/2026-11-22-di-insipidus-proxy-design.md`](../../../docs/superpowers/specs/2026-11-22-di-insipidus-proxy-design.md)。
 
@@ -169,10 +244,10 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 
 以下边界只针对 `kidney` 水请求；`kidneyGlucose` 的字段、transfer 与时序见 §6。
 
-- 每个入口在自己的清单里是 `kidney` 的唯一写者；正常脚本读 `hypothalamusAdh`、可选轮初 `blood.gfrMlMin` 与 `io.dt`，中枢变体只读 `hypothalamusAdh` 与 `io.dt`（不读 `blood`），肾性变体只读 `io.dt`。
-- 不调用 `transfer`，不写 `bodyFluid`、`bladder` 或任何其他部位；不读 `sleep` 或时钟。
-- 与 `bodyFluid` 有一轮偏移：本轮写出的请求下一轮才被 `bodyFluid` 读取。
-- `blood.gfrMlMin` 是一个 `design` 滤过代理，其睡眠门控昼夜乘子也在 `blood` 内计算；本脚本不建肾血流量、肾小管分段、重吸收分数、尿渗透压或自由水清除率，也不把 GFR 当菊粉/肌酐清除率或临床分期。
+- 每个入口在自己的清单里是 `kidney` 的唯一写者；正常脚本读 `hypothalamusAdh`、轮初 `bodyFluid`（ECF 水与血浆钠）、`heart.anpRelative`、`adrenal.aldosteroneRelative`、轮初 `blood.gfrMlMin` 与 `io.dt`；中枢变体读 `hypothalamusAdh` 与 `io.dt`（不读 `blood`），肾性变体只读 `io.dt`。
+- 不调用 `transfer`，不写 `bodyFluid`、`bladder` 或任何其他部位；不读 `sleep` 或时钟；实际尿量、尿钠与尿钾损失由 `bodyFluid` 在自身结算中扣减并写入其损失字段。
+- 与 `bodyFluid` 有一轮偏移：本轮写出的请求下一轮才被 `bodyFluid` 读取；`adrenal` 下一轮才读本轮新写的 `angiotensinIIRelative`。
+- `blood.gfrMlMin` 是一个 `design` 滤过代理，其睡眠门控昼夜乘子也在 `blood` 内计算；本脚本不建肾血流量、肾小管分段、重吸收分数、自由水清除率或真实尿渗测量；`urineOsmolalityRequestMOsmKg` 只是随 ADH 相对水平变化的请求代理，也不把 GFR 当菊粉/肌酐清除率或临床分期。
 
 ## 5. 证据入口
 
@@ -181,6 +256,7 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 - 正常水链的逐篇笔记：[`references/notes/ota-1994.md`](references/notes/ota-1994.md)、[`references/notes/andersen-1990.md`](references/notes/andersen-1990.md)
 - DI 样代理的综述笔记：[`references/notes/flynn-2025.md`](references/notes/flynn-2025.md)、[`references/notes/hui-2024.md`](references/notes/hui-2024.md)、[`references/notes/mutter-2021.md`](references/notes/mutter-2021.md)
 - 昼夜/睡眠调制相关笔记：[`references/notes/koopman-1989.md`](references/notes/koopman-1989.md)（GFR 昼夜量级，混合睡眠协议）、[`references/notes/kamperis-2010.md`](references/notes/kamperis-2010.md)（睡眠剥夺夜尿量与 AVP 分离方向）、[`references/notes/nadal-1996.md`](references/notes/nadal-1996.md)（倒班峰相边界）、[`references/notes/claybaugh-2000.md`](references/notes/claybaugh-2000.md)（晚间等水负荷排出较少方向）；设计见 [`docs/2026-12-10-adh-circadian-modeling.md`](../../../docs/2026-12-10-adh-circadian-modeling.md)
+- 钠钾/RAAS/尿渗方向笔记（2026-12-20 新登记，均只支撑方向或阈值背景，不支撑模型增益/时程）：[`references/notes/graudal-2020.md`](references/notes/graudal-2020.md)（`SRC-GRAUDAL-2020`，低/高钠饮食对血压/PRA/醛固酮的 Cochrane 荟萃）、[`references/notes/bie-2018.md`](references/notes/bie-2018.md)（`SRC-BIE-2018`，钠平衡机制综述）、[`references/notes/dewardener-2004.md`](references/notes/dewardener-2004.md)（`SRC-DEWARDENER-2004`，细胞外容量与钠排泄机制综述）、[`references/notes/sagnella-1990.md`](references/notes/sagnella-1990.md) 与 [`references/notes/sagnella-1993.md`](references/notes/sagnella-1993.md)（`SRC-SAGNELLA-1990` / `SRC-SAGNELLA-1993`，饮食钠阶梯与低/高钠比较）、[`references/notes/andersen-1998.md`](references/notes/andersen-1998.md)（`SRC-ANDERSEN-1998`）、[`references/notes/birukov-2016.md`](references/notes/birukov-2016.md)（`SRC-BIRUKOV-2016`，超长期盐平衡研究）、[`references/notes/bech-2017.md`](references/notes/bech-2017.md)（`SRC-BECH-2017`，健康与肾功能受损成人）、[`references/notes/rakova-2017.md`](references/notes/rakova-2017.md)（`SRC-RAKOVA-2017`）、[`references/notes/kitada-2017.md`](references/notes/kitada-2017.md)（`SRC-KITADA-2017`）、[`references/notes/rasmussen-2003.md`](references/notes/rasmussen-2003.md)（`SRC-RASMUSSEN-2003`，低钠背景等渗盐水负荷中急性利钠主因 AngII 撤退，非 MAP/GFR/ANP）与 [`../brain/references/notes/spinelli-1987.md`](../brain/references/notes/spinelli-1987.md)（`SRC-SPINELLI-1987`，口服盐负荷与 AVP）。这些笔记的获取状态与边界以登记簿为准；全部上游证据只作方向背景，`urine-production.parameters.json` 新增 26 项参数仍全部为 `design`、`source: null`。
 - 设计：[`docs/superpowers/specs/2026-11-22-water-balance-design.md`](../../../docs/superpowers/specs/2026-11-22-water-balance-design.md) §3.3；DI 样代理设计见上文链接
 - 肾糖的证据、单位换算与验证边界见 §6.8；同一 `SRC-DALLAMAN-2007` 笔记的肾糖内容不改变上述水链来源的适用范围。
 
@@ -390,8 +466,8 @@ transfer kidneyGluconeogenesis.glucoseOutputG → glucose.glucoseMassG: glucoseO
 ## 8. 当前限制
 
 - **不是 GFR 或清除率模型**：没有滤过、分泌、重吸收或肾小管分段。
-- **不是尿浓缩模型**：不建尿渗透压、电解质或自由水清除率；`urineProductionRequestMl` 只是体积请求。
-- **只有血容量—GFR 薄链路**：`blood.gfrMlMin` 按血容量代理缩放产尿，并含 `blood` 内的睡眠门控 GFR 昼夜代理；本脚本不建血压、RAAS、心房利钠肽、交感神经或压力感受器反馈；`bloodVolumeMl` 在 `bodyFluid` 加载时随轮初 `waterVolumeMl` 耦合（未加载时保留自身状态）。
-- **肾脏自身参数无昼夜节律与个体化**：基线速率、增益与上下钳都是证据默认值，不是某具身体的最终值；正常入口经 `blood.gfrMlMin` 继承睡眠门控的 GFR 昼夜代理，中枢 DI 样变体不读 GFR，不继承该腿。不建年龄/性别/时型分层（G5）、体位（G6）、RAAS/ANP/钠/渗透性利尿/尿渗/自由水清除（G7）或睡眠分期依赖。
+- **不是临床尿浓缩或真实 RAAS 激素模型**：不建肾小管分段、重吸收分数、自由水清除率、尿渗实测值或真实肾素/AngII/醛固酮/ANP 浓度；`urineOsmolalityRequestMOsmKg` 只是随 ADH 相对水平变化的请求代理，`reninRelative` / `angiotensinIIRelative` 是慢变量相对水平，`urineSodiumRequestMmol` / `urinePotassiumRequestMmol` 只是待 `bodyFluid` 结算的请求量，不是实测尿钠钾排泄或临床分级。
+- **循环耦合是工程代理**：`blood.gfrMlMin` 按血容量/血浆容量代理缩放产尿与尿钠钾请求，并含 `blood` 内的睡眠门控 GFR 昼夜代理；本脚本通过 `bodyFluid` 的 ECF 水与血钠代理、`heart.anpRelative` 与 `adrenal.aldosteroneRelative` 构成相对水平反馈，不建血压、交感神经、压力感受器、肾血流自身调节或精确的球管平衡。`blood` 的 `bloodVolumeMl` 在 `bodyFluid` 加载时优先随轮初 `plasmaVolumeMl` 耦合（旧回退 `waterVolumeMl`；未加载时保留自身状态）。
+- **肾脏自身参数无昼夜节律与个体化**：基线速率、增益与上下钳都是证据默认值，不是某具身体的最终值；正常入口经 `blood.gfrMlMin` 继承睡眠门控的 GFR 昼夜代理，中枢 DI 样变体不读 GFR，不继承该腿。不建年龄/性别/时型分层（G5）、体位（G6）、真实 RAAS/ANP/钠与渗透溶质排泄/尿渗/自由水清除机制模型（G7，仅本切片列出的相对水平代理与请求）或睡眠分期依赖。
 - **没有临床诊断或疾病状态字段**：不建甲减、慢性肾病、部分性 DI、渴感缺失或病因分类。DI 样代理只是独立清单/存档里的可选多尿演示，默认身体不加载；4 mL/min 是 `design` 代理，不是诊断或治疗依据。
 - **肾糖不是尿糖或渗透性利尿模型**：`kidneyGlucose` 只记 g 质量汇，不产生尿量、尿糖浓度或尿渗透压；`kidney` 水请求与它互不影响，不能把肾糖换算成额外尿水。

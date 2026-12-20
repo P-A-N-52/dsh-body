@@ -2,9 +2,9 @@
 
 **功能标签：** 循环（血液隔室薄切片，不是解剖器官）。
 
-`blood/` 目前只有一个部位 `blood`，脚本为 [`blood.ts`](blood.ts)，没有动作、通知或 `transfer`，也不写其他部位。它从轮初 `heart.cardiacOutputMlMin`、`bloodOxygen.spo2Percent`、可选 `sleep.sleeping` 与 `io.wallTimeMs` 写出心输出读数、氧输送读数、循环最大氧输送能力、血压代理与肾滤过代理；`bloodVolumeMl` 在 `bodyFluid` 存在时按 `clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl / referenceBodyWaterMl, 2500, 6000)` 耦合（`referenceBodyWaterMl` 默认 30000，个体覆盖 `bodyFluid.referenceVolumeMl` 时跟随该覆盖值），未加载 `bodyFluid` 时原样带出轮初自身状态。消费者是 `bloodOxygen`（能力上限）、`heart`（读 `bloodVolumeMl` 算前负荷因子 `preloadFactor`）、`kidney` 与 `bloodCalcium`（共享同一个 `gfrMlMin`：产尿请求 × gfr/100、钙排泄 × gfrMlMin）、`hypothalamusAdh`（血容量驱动）、`interoception`（软读 `systolicMmHg` 协同心率合成 `palpitationMm`，进入纯定性 `body_state` 与 `brainNotify`；`systolicMmHg < 78` 时触发高危紧急 `wake`），以及 `GET /state` / `gateway.getState()` 的七个数值读数。本切片不建血管分区、微循环、血细胞/血红蛋白、CO2/酸碱、出血/输血动力学或血压分级诊断。
+`blood/` 目前只有一个部位 `blood`，脚本为 [`blood.ts`](blood.ts)，没有动作、通知或 `transfer`，也不写其他部位。它从轮初 `heart.cardiacOutputMlMin`、`bloodOxygen.spo2Percent`、可选 `sleep.sleeping` 与 `io.wallTimeMs` 写出心输出读数、氧输送读数、循环最大氧输送能力、血压代理与肾滤过代理；`bloodVolumeMl` 在 `bodyFluid` 存在时优先按 `clamp(referenceBloodVolumeMl × bodyFluid.plasmaVolumeMl / referencePlasmaVolumeMl, 2500, 6000)` 耦合（`referencePlasmaVolumeMl = blood.referencePlasmaVolumeMl`，默认 2500 mL 按体重缩放）；旧清单/旧 stub 的 `bodyFluid` 缺 `plasmaVolumeMl` 时回退旧公式 `clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl / referenceBodyWaterMl, 2500, 6000)`（`referenceBodyWaterMl` 默认 30000，个体覆盖 `bodyFluid.referenceVolumeMl` 时跟随该覆盖值），未加载 `bodyFluid` 时原样带出轮初自身状态。消费者是 `bloodOxygen`（能力上限）、`heart`（读 `bloodVolumeMl` 算前负荷因子 `preloadFactor`；ANP 另读 `bodyFluid.plasmaVolumeMl`）、`kidney`（产尿请求、尿钠与尿钾请求 × gfr/100）与 `bloodCalcium`（共享同一个 `gfrMlMin`：钙排泄 × gfrMlMin）、`hypothalamusAdh`（旧回退血容量驱动；新双驱动读 `bodyFluid.plasmaVolumeMl`）、`interoception`（软读 `systolicMmHg` 协同心率合成 `palpitationMm`，进入纯定性 `body_state` 与 `brainNotify`；`systolicMmHg < 78` 时触发高危紧急 `wake`），以及 `GET /state` / `gateway.getState()` 的七个数值读数。本切片不建血管分区、微循环、血细胞/血红蛋白、CO2/酸碱、出血/输血动力学或血压分级诊断。
 
-实现状态：脚本、参数 [`blood.parameters.json`](blood.parameters.json) 与模块测试 [`test/organs.blood.test.mjs`](../../../test/organs.blood.test.mjs) 已落地；当前根清单为 43 部位、39 份唯一参数文件，女性清单 46 部位、42 份，男性清单 45 部位、41 份。硬闭包为根与男性 15 部位、女性 17 部位，本切片不新增 `transfer`。真实 Gateway 集成测试见 [`test/organs.circulation-gateway.test.mjs`](../../../test/organs.circulation-gateway.test.mjs)。十项参数中既有八项是 `design`、`source: null`，新增的两项 GFR 睡眠门控昼夜参数是 `design`（`blood.gfrCircadianAmplitudeRelative` 引用 `SRC-KOOPMAN-1989`，`blood.gfrCircadianPeakHour` source null），未做实测血容量/血压/心输出/氧输送/GFR、独立人体数据、真实 DSH 会话或临床验证。
+实现状态：脚本、参数 [`blood.parameters.json`](blood.parameters.json) 与模块测试 [`test/organs.blood.test.mjs`](../../../test/organs.blood.test.mjs) 已落地；当前根清单为 43 部位、39 份唯一参数文件，女性清单 46 部位、42 份，男性清单 45 部位、41 份。硬闭包为根与男性 15 部位、女性 17 部位，本切片不新增 `transfer`。真实 Gateway 集成测试见 [`test/organs.circulation-gateway.test.mjs`](../../../test/organs.circulation-gateway.test.mjs)。十一个参数中有九项是 `design`、`source: null`（既有八项与新增的 `blood.referencePlasmaVolumeMl`），两项 GFR 睡眠门控昼夜参数是 `design`（`blood.gfrCircadianAmplitudeRelative` 引用 `SRC-KOOPMAN-1989`，`blood.gfrCircadianPeakHour` source null），未做实测血容量/血压/心输出/氧输送/GFR、独立人体数据、真实 DSH 会话或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值
@@ -35,6 +35,7 @@
 | `blood.referenceMaxCardiacOutputMlMin` | `16380` | `mL/min` | `design` | `weightKg / 75` | 播种供氧上限；正常优先使用 `heart.maxCardiacOutputMlMin`。仅心脏未加载或该字段缺失时回退，字段存在但非法则报错；不设定心脏输出。 |
 | `blood.gfrCircadianAmplitudeRelative` | `0.165` | `1` | `design` | 无 | 仅 `sleep.sleeping` 为真的睡眠分支作用于 `gfrMlMin`；null 或 0 关闭；导入要求 null 或 `[0, 1]` 有限数；默认 0.165 是 `SRC-KOOPMAN-1989` 的设计代理，非 `validated`。 |
 | `blood.gfrCircadianPeakHour` | `3` | `h` | `design` | 无 | 睡眠期 GFR 乘子的本地钟表峰相 `[0, 24)`；null 关闭；与 AVP 峰相对齐是 design 选择。 |
+| `blood.referencePlasmaVolumeMl` | `2500` | `mL` | `design` | `weightKg / 75` | — |
 
 ### water.parameters.json（共享）
 
@@ -54,12 +55,12 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| [`blood.ts`](blood.ts) | `blood` | `bloodVolumeMl`、`cardiacOutputMlMin`、`systolicMmHg`、`diastolicMmHg`、`oxygenDeliveryMlMin`、`maxOxygenDeliveryMlPerMin`、`gfrMlMin` | 自己的轮初 `bloodVolumeMl`（未加载 `bodyFluid` 时）；轮初 `bodyFluid.waterVolumeMl`（可选）；轮初 `heart.cardiacOutputMlMin` 与可选 `heart.maxCardiacOutputMlMin`；轮初 `bloodOxygen.spo2Percent`；轮初 `sleep.sleeping`（可选，仅 GFR 睡眠门控）；`io.wallTimeMs`（可选时钟，仅 GFR 睡眠门控）；同目录参数 | [`blood.parameters.json`](blood.parameters.json) |
+| [`blood.ts`](blood.ts) | `blood` | `bloodVolumeMl`、`cardiacOutputMlMin`、`systolicMmHg`、`diastolicMmHg`、`oxygenDeliveryMlMin`、`maxOxygenDeliveryMlPerMin`、`gfrMlMin` | 自己的轮初 `bloodVolumeMl`（未加载 `bodyFluid` 时）；轮初 `bodyFluid.plasmaVolumeMl`（优先，可选）；轮初 `bodyFluid.waterVolumeMl`（旧回退）；轮初 `heart.cardiacOutputMlMin` 与可选 `heart.maxCardiacOutputMlMin`；轮初 `bloodOxygen.spo2Percent`；轮初 `sleep.sleeping`（可选，仅 GFR 睡眠门控）；`io.wallTimeMs`（可选时钟，仅 GFR 睡眠门控）；同目录参数 | [`blood.parameters.json`](blood.parameters.json) |
 
 - `actionTypes = []`；不读动作，不调用 `transfer` / `notify`，不使用 `io.dt`。
-- 只读轮初快照：`heart` 本轮写出的新心输出最早下一轮才进入 `blood`；`bloodOxygen` 本轮写出的新 SpO2 也最早下一轮才进入 `blood`；`bodyFluid` 本轮写出的新水量也最早下一轮才改变 `bloodVolumeMl`；本轮 `sleep` / `wake_up` 动作写入的 `sleeping` 也最早下一轮才改变 GFR 因子。
+- 只读轮初快照：`heart` 本轮写出的新心输出最早下一轮才进入 `blood`；`bloodOxygen` 本轮写出的新 SpO2 也最早下一轮才进入 `blood`；`bodyFluid` 本轮写出的新血浆容量/水量也最早下一轮才改变 `bloodVolumeMl`；本轮 `sleep` / `wake_up` 动作写入的 `sleeping` 也最早下一轮才改变 GFR 因子。
 - `heart` 未加载时心输出按参考值 `4900 mL/min` 回退；`bloodOxygen` 未加载时 SpO2 按 97% 回退。已加载但字段缺失、非数值、非有限或为负时抛错，本轮不写状态。
-- `bodyFluid` 存在时 `bloodVolumeMl` 随 `bodyFluid.waterVolumeMl / referenceBodyWaterMl` 比例缩放并钳到 `[2500, 6000] mL`（`referenceBodyWaterMl` 默认 30000，覆盖 `bodyFluid.referenceVolumeMl` 时跟随）；`bodyFluid` 未加载时原样带出轮初自身状态，旧档缺字段或非法时回退到参考血容量 5000 mL。
+- `bodyFluid` 存在时 `bloodVolumeMl` 优先随 `bodyFluid.plasmaVolumeMl / referencePlasmaVolumeMl` 比例缩放并钳到按体重缩放的 `[2500, 6000] mL`（`plasmaVolumeMl` 提供但非数值、非有限或为负时抛错）；旧清单/旧 stub 的 `bodyFluid` 缺 `plasmaVolumeMl` 时回退 `bodyFluid.waterVolumeMl / referenceBodyWaterMl`（`referenceBodyWaterMl` 默认 30000，并随个体覆盖 `bodyFluid.referenceVolumeMl` 跟随；`waterVolumeMl` 缺失、非数值、非有限或为负时抛错）。`bodyFluid` 未加载时原样带出轮初自身状态，旧档缺字段或非法时回退到参考血容量 5000 mL。
 - `sleep` 未加载按清醒处理（因子 1）；已加载但非对象、或 `sleeping` 已定义却非 boolean 时抛错使本轮失败且不写状态（照 `bloodOxygen` 约定）；`sleeping` 缺失按 `false` 兼容旧档。`io.wallTimeMs` 缺失、非有限或振幅/峰相关闭时 GFR 昼夜因子恒为 1，不调用 `resolveCircadianHour(undefined)`。
 - `blood` 不再读取 `heart.parameters.json`：改为直接读取轮初 `heart.maxCardiacOutputMlMin`（由 `heart` 自己按同目录参数计算并发出）；当 `heart` 未加载或未输出该字段（如孤立单元测试或旧/简化 `heart` mock）时，回退到本地参数 `blood.referenceMaxCardiacOutputMlMin`（默认 `16380 mL/min`，按体重缩放）。替换 `heart` 时只需保留 `cardiacOutputMlMin`（可选提供 `maxCardiacOutputMlMin`）。
 
@@ -69,7 +70,7 @@
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
-| `bloodVolumeMl` | `mL` | 血容量；本切片只带出轮初值，不是血浆容量、示踪稀释实测或失血模型 |
+| `bloodVolumeMl` | `mL` | 血容量代理；`bodyFluid` 加载时随轮初 `plasmaVolumeMl`（缺失时旧回退 `waterVolumeMl`）比例缩放，不是血浆容量、示踪稀释实测或失血模型 |
 | `cardiacOutputMlMin` | `mL/min` | 轮初 `heart.cardiacOutputMlMin` 的读数；不是本隔室重算的心输出 |
 | `systolicMmHg` | `mmHg` | 收缩压代理；由心输出比值幂函数缩放，不是袖带或动脉压测量 |
 | `diastolicMmHg` | `mmHg` | 舒张压代理；同上，不是临床低血压/高血压界值 |
@@ -81,11 +82,13 @@
 
 ## 3. 方程与参数
 
-设轮初心输出 `CO`、SpO2 `S`、轮初体液水 `W_fluid`（`bodyFluid` 存在时）或轮初自身血容量 `V_prev`、轮初睡眠 `sleeping = (sleep.sleeping === true)`（未加载或字段缺失按 `false`）、本地钟点 `localHour = resolveCircadianHour(io.wallTimeMs)`（`lib/circadian.js`，与 `hypothalamus-adh.ts` 同源）：
+设轮初心输出 `CO`、SpO2 `S`、轮初血浆容量 `PV`（`bodyFluid` 提供 `plasmaVolumeMl` 时优先）与旧回退体液水 `W_fluid`（`bodyFluid` 存在时）或轮初自身血容量 `V_prev`、轮初睡眠 `sleeping = (sleep.sleeping === true)`（未加载或字段缺失按 `false`）、本地钟点 `localHour = resolveCircadianHour(io.wallTimeMs)`（`lib/circadian.js`，与 `hypothalamus-adh.ts` 同源）：
 
 ```text
 bloodVolumeMl = bodyFluid 存在
-  ? clamp(referenceBloodVolumeMl × W_fluid / referenceBodyWaterMl, 2500, 6000)
+  ? (plasmaVolumeMl 存在
+      ? clamp(referenceBloodVolumeMl × PV / referencePlasmaVolumeMl, 2500, 6000)
+      : clamp(referenceBloodVolumeMl × W_fluid / referenceBodyWaterMl, 2500, 6000))
   : V_prev
 arterialContent = S × oxygenContentPerPercentMlPerL
 oxygenDeliveryMlMin = CO × arterialContent / 1000
@@ -100,7 +103,7 @@ maxCardiacOutput = heart?.maxCardiacOutputMlMin ?? blood.referenceMaxCardiacOutp
 maxOxygenDeliveryMlPerMin = maxCardiacOutput × arterialContent / 1000
 ```
 
-- 脚本内 `referenceCardiacOutputMlMin = 4900`、`referenceBodyWaterMl = 30000`（按体重缩放；个体覆盖 `bodyFluid.referenceVolumeMl` 时血容量耦合的分母跟随该覆盖值）、`bloodVolumeRange = [2500, 6000]`（按体重缩放）与血压/血容量钳位都是 `design` 常量；自主交感增益为乘性形式 `× (1 + gain × sympatheticMm)`，来自 `blood.sympatheticSystolicGain = 0.002 /mm` 与 `blood.sympatheticDiastolicGain = 0.001 /mm`（`design`）。
+- 脚本内 `referenceCardiacOutputMlMin = 4900`、`referencePlasmaVolumeMl`（参数 `blood.referencePlasmaVolumeMl = 2500 mL`，按体重缩放）、`referenceBodyWaterMl = 30000`（按体重缩放；个体覆盖 `bodyFluid.referenceVolumeMl` 时血容量旧回退分母跟随该覆盖值）、`bloodVolumeRange = [2500, 6000]`（按体重缩放）与血压/血容量钳位都是 `design` 常量；自主交感增益为乘性形式 `× (1 + gain × sympatheticMm)`，来自 `blood.sympatheticSystolicGain = 0.002 /mm` 与 `blood.sympatheticDiastolicGain = 0.001 /mm`（`design`）。
 - `referenceCardiacOutputMlMin = 4900` 与 `heart` 静息态 `70 × 70 = 4900` 精确对齐，因此静息稳态血压精确为 `120 / 80 mmHg`（无论 `heart` 是否加载）。
 - 血容量只在 0.5–1.2 倍参考值内线性缩放 GFR；低于 2500 mL 或高于 6000 mL 后血容量因子不再变化，睡眠门控昼夜因子仍乘在其上。
 - 睡眠门控 GFR 昼夜腿：只有轮初 `sleeping === true` 时才乘 `1 − a_GFR × cos(2π(localHour − φ_GFR)/24)`；清醒分支恒为 1，与接入前逐点一致。默认 `a_GFR = 0.165`、`φ_GFR = 3.0 h`（本地钟表小时，00:00 原点）：睡眠中本地 03:00 因子 `1 − 0.165 = 0.835`，15:00 因子 `1 + 0.165 = 1.165`，23:00 / 07:00 因子 `1 − 0.0825 = 0.9175`。睡眠中本地 15:00 的 1.165 是设计余弦的谷相，不是“睡眠抑制目标”。振幅为 null 或 0、峰相为 null、`io.wallTimeMs` 缺失/非有限时因子恒为 1（不会把缺失时钟当 0 ms 假相位）。时区沿用 `profile.timezoneOffsetMin`，未配置时与其他时钟脚本一样取宿主本地时区。本腿没有 10 min 滞后；`sleeping` 取轮初快照。`a_GFR` 导入校验限制 null 或 `[0, 1]` 有限数（保证睡眠谷相因子非负），峰相限制 null 或 `[0, 24)` 有限数。
@@ -122,36 +125,41 @@ maxOxygenDeliveryMlPerMin = maxCardiacOutput × arterialContent / 1000
 | `blood.gfrCircadianPeakHour` | 3.0 | `h` | `design` | `source: null`；本地钟表时间 `[0, 24)` 的余弦峰相；与 AVP 峰相默认 03:00 对齐是 design 选择，`SRC-KOOPMAN-1989` 只报告尿量与 GFR 同相、未报告钟点；null 关闭；倒班/时型可用覆盖换相 |
 
 参数文件中的 `range` 只是工程调参范围；十个参数全部 `design`，其中八项 `source: null`、两项 GFR 昼夜参数按上表登记来源，均不能称拟合、实测或 `validated`。
+| `blood.referencePlasmaVolumeMl` | 2500 | `mL` | `design` | `source: null`；血容量优先耦合的分母（按体重缩放），只用于 `bodyFluid.plasmaVolumeMl` 比例代理，不是实测血浆容量；缺 `plasmaVolumeMl` 时旧回退不使用它 |
+
+参数文件中的 `range` 只是工程调参范围；九个参数全部 `design`、`source: null`，不能称拟合、实测或 `validated`。
+
+参数文件中的 `range` 只是工程调参范围；十一个参数全部 `design`，其中九项 `source: null`、两项 GFR 昼夜参数按上表登记来源，均不能称拟合、实测或 `validated`。
 
 ## 4. 消费者与链路
 
 ```text
-bodyFluid.waterVolumeMl ──┐
-heart.cardiacOutputMlMin ─┼─► blood ◄── sleep.sleeping（仅 GFR 睡眠门控）、io.wallTimeMs（仅 GFR 钟点）
-bloodOxygen.spo2Percent ──┘    │
-                               ├─► bloodOxygen.maxOxygenDeliveryMlPerMin（组织供氧能力上限）
-                               ├─► heart.bloodVolumeMl（前负荷因子 preloadFactor）
-                               ├─► kidney.gfrMlMin（产尿请求 × gfr/100）
-                               ├─► bloodCalcium.gfrMlMin（钙排泄 × gfrMlMin）
-                               ├─► hypothalamusAdh.bloodVolumeMl（目标 + volumeGain × (1 − V/5000)）
-                               ├─► interoception.palpitationMm（结合心率合成心悸/低血压体感，进 body_state 与 brainNotify）
-                               └─► GET /state / gateway.getState() 的七个数值读数
+bodyFluid.plasmaVolumeMl（旧回退 waterVolumeMl）──┐
+heart.cardiacOutputMlMin ─────────────────────────┼─► blood ◄── sleep.sleeping（仅 GFR 睡眠门控）、io.wallTimeMs（仅 GFR 钟点）
+bloodOxygen.spo2Percent ──────────────────────────┘    │
+                                                       ├─► bloodOxygen.maxOxygenDeliveryMlPerMin（组织供氧能力上限）
+                                                       ├─► heart.bloodVolumeMl（前负荷因子 preloadFactor）；heart 另读 bodyFluid.plasmaVolumeMl 算 anpRelative
+                                                       ├─► kidney.gfrMlMin（产尿/尿钠/尿钾请求 × gfr/100）
+                                                       ├─► bloodCalcium.gfrMlMin（钙排泄 × gfrMlMin）
+                                                       ├─► hypothalamusAdh.bloodVolumeMl（仅旧回退路径：目标 + volumeGain × (1 − V/5000)）
+                                                       ├─► interoception.palpitationMm（结合心率合成心悸/低血压体感，进 body_state 与 brainNotify）
+                                                       └─► GET /state / gateway.getState() 的七个数值读数
 ```
 
 - `bloodOxygen` 的组织供氧上限取 `min(肺泡通气能力, blood.maxOxygenDeliveryMlPerMin)`；两者都未加载时按需氧全额供给。
-- `heart` 读轮初 `bloodVolumeMl` 算 `preloadFactor = clamp(V / 5000, 0.5, 1.15)` 缩放每搏量。
-- `kidney` 把原产尿请求乘以 `blood.gfrMlMin / 100`；`blood` 未加载时因子为 1。低血容量经 GFR 降低尿量；睡眠门控昼夜乘子只写在 `blood.gfrMlMin` 内，`kidney` 正常入口自动继承，中枢 DI 样肾变体不读 GFR。`bloodCalcium` 同样读 `blood.gfrMlMin` 计算钙排泄，与 `kidney` 共享同一个 GFR 读数。
+- `heart` 读轮初 `bloodVolumeMl` 算 `preloadFactor = clamp(V / 5000, 0.5, 1.15)` 缩放每搏量；`heart` 的新 ANP 相对水平改读 `bodyFluid.plasmaVolumeMl`（缺省按参考容量），不经 `blood`。
+- `kidney` 把产尿请求、尿钠请求与尿钾请求乘以 `blood.gfrMlMin / 100`；`blood` 未加载时因子为 1。低血容量经 GFR 降低尿量与尿钠钾请求；睡眠门控昼夜乘子只写在 `blood.gfrMlMin` 内，`kidney` 正常入口自动继承，中枢 DI 样肾变体不读 GFR。`bloodCalcium` 同样读 `blood.gfrMlMin` 计算钙排泄，与 `kidney` 共享同一个 GFR 读数。
 - `sleep.sleeping` 是轮初布尔门控，只用于 GFR 昼夜因子；不读 `sleepStage`。睡眠动作对 GFR 的影响有一轮延迟（本轮动作写入的新 `sleeping` 下一轮才被 `blood` 读到）。
-- `hypothalamusAdh` 在水量亏缺目标上追加 `0.5 × (1 − bloodVolumeMl / 5000)` 及自身的 ADH 昼夜项；低血容量抬高 ADH。`blood` 未加载时血容量项为 0。ADH 腿与 `blood` 的 GFR 睡眠门控是两个独立腿。
-- `blood` 不写 `bodyFluid` 也不经 `transfer` 搬水：`bodyFluid` 只提供轮初 `waterVolumeMl` 作为血管—体液比例耦合信号。
+- `hypothalamusAdh` 只在旧回退路径（无 `bodyFluid.plasmaOsmolalityMOsmKg`）把水量亏缺目标加上 `0.5 × (1 − bloodVolumeMl / 5000)`；新双驱动改用 `bodyFluid.plasmaOsmolalityMOsmKg` 与 `bodyFluid.plasmaVolumeMl`，不再读 `blood`。ADH 自身另有默认启用的昼夜项，与 `blood` 的 GFR 睡眠门控是两个独立腿；`blood` 未加载时旧回退血容量项为 0。
+- `blood` 不写 `bodyFluid` 也不经 `transfer` 搬水：`bodyFluid` 只提供轮初 `plasmaVolumeMl`（旧回退 `waterVolumeMl`）作为血管—体液比例耦合信号；`blood` 自己也不建 RAAS/ANP 激素状态，相关相对水平由 `kidney` / `adrenal` / `heart` 计算。
 
 ## 5. 旧档、重启与异常
 
 - **旧档缺 `blood`：** 启动时补完整七字段初值，不反推历史血容量、血压、氧输送或 GFR；已有 `heart`、`bloodOxygen`、`kidney` 与 `hypothalamusAdh` 状态不重置。
 - **旧档只有部分字段：** 缺失字段由 `initialState` 补；未加载 `bodyFluid` 且 `bloodVolumeMl` 非法时回退参考值，其余字段每轮重算。
-- **重启：** 加载 `bodyFluid` 时 `bloodVolumeMl` 下一轮随轮初 `waterVolumeMl` 重算；未加载 `bodyFluid` 时保留存档 `bloodVolumeMl`。其余六个字段下一轮按轮初 `heart` / `bloodOxygen` 与参数重算。重启后第一轮可能先读到旧的心输出或 SpO2 快照，属于正常的轮初读取。
+- **重启：** 加载 `bodyFluid` 时 `bloodVolumeMl` 下一轮随轮初 `plasmaVolumeMl`（缺该字段时旧回退 `waterVolumeMl`）重算；未加载 `bodyFluid` 时保留存档 `bloodVolumeMl`。其余六个字段下一轮按轮初 `heart` / `bloodOxygen` 与参数重算。重启后第一轮可能先读到旧的心输出或 SpO2 快照，属于正常的轮初读取。
 - **缺 `heart` / `bloodOxygen` / `bodyFluid`：** 分别按 `4900 mL/min`（及 `maxCardiacOutputMlMin` 按 `blood.referenceMaxCardiacOutputMlMin`）、97% 与“保留轮初 `bloodVolumeMl`”回退；完整根清单同时加载三者，不依赖回退。
-- **已加载但异常：** `heart.cardiacOutputMlMin`、`bloodOxygen.spo2Percent` 或 `bodyFluid.waterVolumeMl` 缺失、非数值、非有限或为负时抛错，本轮不写；合法的 0 心输出、0% SpO2 与 0 体液水是有效状态（体液水为 0 时血容量钳到下限 2500 mL），不是缺失。`sleep` 已加载但非对象或 `sleeping` 已定义却非 boolean 同样抛错本轮不写；`sleep` 未加载按清醒、`sleeping` 缺失按 `false`。
+- **已加载但异常：** `heart.cardiacOutputMlMin`、`bloodOxygen.spo2Percent` 或 `bodyFluid.plasmaVolumeMl`（缺该字段时旧回退 `bodyFluid.waterVolumeMl`）缺失、非数值、非有限或为负时抛错，本轮不写；合法的 0 心输出、0% SpO2 与 0 血浆容量/体液水是有效状态（血浆容量或水体水为 0 时血容量钳到下限 2500 mL），不是缺失。`sleep` 已加载但非对象或 `sleeping` 已定义却非 boolean 同样抛错本轮不写；`sleep` 未加载按清醒、`sleeping` 缺失按 `false`。
 - **旧档与默认启用：** v3 冻结参数档（`bodyDefinition.parameterFiles`）保留创建时冻结值，缺两键或显式为 `null` 时 GFR 昼夜腿关闭、行为不变；若冻结文件显式含非零振幅/峰相则按冻结值启用。schemaVersion 2 旧档没有冻结参数文件，启动时采用当前参数默认值，因此会启用默认 `a_GFR = 0.165`、`φ = 3.0 h` 的睡眠门控腿（清醒分支不变）。显式覆盖任一参数为 `null` 或振幅 `0` 即关闭对应腿；非法覆盖（振幅不在 `[0, 1]` 有限数、峰相不在 `[0, 24)` 有限数）在模块导入/就绪前拒绝且不改存档。`io.wallTimeMs` 缺失或非有限时因子恒为 1。
 
 ## 6. 未建模与未验证
@@ -160,13 +168,13 @@ bloodOxygen.spo2Percent ──┘    │
 
 - 血管分区、动脉/静脉/毛细血管、微循环、局部血流分布与组织灌注。
 - 血细胞、血红蛋白浓度、氧合曲线、PaO2/PaCO2、CO2/酸碱、溶解氧与氧债。
-- 失血、输血、输液、毛细血管滤过/重吸收与真正的水账质量转移；`bloodVolumeMl` 只是随 `bodyFluid.waterVolumeMl` 比例缩放的耦合代理，不向 `bodyFluid` 扣水或加质量。
-- 血压调节反射、压力感受器、RAAS、心房利钠肽、交感/副交感与运动性高血压。
+- 失血、输血、输液、毛细血管滤过/重吸收与真正的水账质量转移；`bloodVolumeMl` 只是随 `bodyFluid.plasmaVolumeMl`（旧回退 `waterVolumeMl`）比例缩放的耦合代理，不向 `bodyFluid` 扣水或加质量。
+- 血压调节反射、压力感受器、交感/副交感与运动性高血压；RAAS/ANP/醛固酮仅由下游 `kidney`、`adrenal`、`heart` 以相对水平设计代理存在，`blood` 自身不建这些激素、血管收缩动力学或反馈环。
 - 血压分级诊断、低血压/高血压、休克、心衰、肾病与临床 GFR 分期。
 - 年龄、性别、体型、训练状态与个体差异；5000 / 4900 / 120 / 80 / 100 / 2 都是工程占位。
 - GFR 昼夜腿的人群与时型边界：年龄/性别/时型分层（G5：老年节律减弱/缺失、年轻女性 AVP 节律减弱、倒班相移只登记为边界与参数可覆盖，不自动调整）；体位（G6：卧床是 Koopman/George 协议混杂，模型无体位状态）；RAAS/ANP/钠与渗透溶质排泄/肾小管分段/尿浓缩/自由水清除（G7）；纯时钟残余与睡眠门控比例的拆分（目前只有混合振幅且全归睡眠门控）；睡眠分期（`sleepStage` 不进 GFR，只读布尔 `sleeping`）；夜间尿量/尿流率固定比例（无证据，不设目标）。
 
-**未验证：** 八项既有参数与脚本内常量是 `design`、`source: null`；两项 GFR 昼夜参数是 `design`，其中振幅引用 `SRC-KOOPMAN-1989` 的摘要 mean(SD) 并作 `33%/2` 的 design 推导（原文相对振幅定义未写、协议保留睡眠），峰相是与 AVP 对齐的 `design` 选择、`source: null`。5000、4900、16380、120、80、100、2、0.5/0.3 次幂与钳位范围都不是实测值或拟合值，GFR 昼夜参数也非 `validated`。模块与真实 Gateway 离线测试只核对公式、回退、异常、旧档与 JSON-safe，不等于独立人体数据、临床验证或真实 DSH 会话验收。不能把本隔室的血压、氧输送或 GFR 外推为人体测量、血气结论、肾功能或疾病判断。特别地，`maxOxygenDeliveryMlPerMin` 随 SpO2 缩放的反馈与睡眠门控 GFR 代理都是工程近似，未被生理数据验证；睡眠剥夺夜尿量增多的完整机制（利钠、RAAS、血压 dipping）只有 GFR 代理一条通路，效应量预计被低估。本切片未做真实 DSH 会话或当前全清单性能实测。
+**未验证：** 十一个参数全部是 `design`：其中九项 `source: null`，两项 GFR 昼夜参数按参数表登记来源（振幅引用 `SRC-KOOPMAN-1989` 的摘要 mean(SD) 并作 `33%/2` 的 design 推导，原文相对振幅定义未写、协议保留睡眠；峰相是与 AVP 对齐的 `design` 选择、`source: null`）；脚本内常量均为 `design`，没有实测或拟合的人体锚点，GFR 昼夜参数也非 `validated`。5000、2500、4900、16380、120、80、100、2、0.5/0.3 次幂与钳位范围都不是实测值或拟合值。模块与真实 Gateway 离线测试只核对公式、回退、异常、旧档与 JSON-safe，不等于独立人体数据、临床验证或真实 DSH 会话验收。不能把本隔室的血压、氧输送或 GFR 外推为人体测量、血气结论、肾功能或疾病判断。特别地，`maxOxygenDeliveryMlPerMin` 随 SpO2 缩放的反馈与睡眠门控 GFR 代理都是工程近似，未被生理数据验证；睡眠剥夺夜尿量增多的完整机制（利钠、RAAS、血压 dipping）只有 GFR 代理一条通路，效应量预计被低估。本切片未做真实 DSH 会话或当前全清单性能实测。
 
 ## 7. 证据入口
 

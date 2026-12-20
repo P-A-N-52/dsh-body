@@ -55,10 +55,25 @@ function fixture(t, { startAt = defaultStartAt } = {}) {
   }
   function seed(name, parameters, timezoneOffsetMin = 0, options = {}) {
     const p = join(dir, name + '.json');
+    const ecfWaterMl = volumeMl * 2850 / 8550;
+    const icfWaterMl = volumeMl * 5700 / 8550;
     const initial = checkpoint({
       wallTimeMs: options.wallTimeMs ?? clock,
       profile: { timezoneOffsetMin },
-      parts: options.parts ?? { bodyFluid: { waterVolumeMl: volumeMl, waterDeficit: 0.4 } },
+      parts: options.parts ?? {
+        bodyFluid: {
+          waterVolumeMl: volumeMl,
+          waterDeficit: 0.4,
+          sodiumPoolMmol: 1400,
+          potassiumPoolMmol: 3000,
+          ecfWaterMl,
+          icfWaterMl,
+          plasmaSodiumMmolL: 1400 / (ecfWaterMl / 1000),
+          plasmaPotassiumMmolL: 4 * (20000 / icfWaterMl),
+          plasmaOsmolalityMOsmKg: 8550 / (volumeMl / 1000),
+          plasmaVolumeMl: ecfWaterMl / 4,
+        },
+      },
     });
     if (parameters !== undefined) initial.parameters = parameters;
     writeFileSync(p, JSON.stringify(initial));
@@ -103,6 +118,11 @@ test('the ADH circadian parameters are calibrated design defaults with registere
     'hypothalamusAdh.relativeMaximum': 3,
     'hypothalamusAdh.circadianAmplitudeRelative': 0.5,
     'hypothalamusAdh.circadianPeakHour': 3.0,
+    'hypothalamusAdh.osmoticThresholdMOsmKg': 284.3,
+    'hypothalamusAdh.osmoticSlopeRelativePerMOsmKg': 0.15,
+    'hypothalamusAdh.plasmaVolumeThresholdFraction': 0.08,
+    'hypothalamusAdh.volumePlasmaGainRelative': 2.0,
+    'hypothalamusAdh.referencePlasmaVolumeMl': 2500,
   };
   assert.deepEqual(Object.fromEntries(data.parameters.map((p) => [p.id, p.value])), expected);
   assert.equal(byId.get(amplitude).unit, '1');
@@ -183,11 +203,12 @@ test('the default calibrated phase changes the ADH target, while missing, null o
   const [base, ...others] = await f.tick(...bodies);
   const hour = 2 + 1 / 60;
   const offset = 0.5 * Math.cos((2 * Math.PI * (hour - 3)) / 24);
-  const expected = 1 + approach * (0.4 + offset);
+  const osmTerm = 0.15 * (8550 / (volumeMl / 1000) - 284.3);
+  const expected = 1 + approach * (osmTerm + offset);
   assert.ok(Math.abs(base.hypothalamusAdh.relativeConcentration - expected) < 1e-12);
-  const legacy = 1 + approach * 0.4;
+  const withoutOffset = 1 + approach * osmTerm;
   for (const p of others) {
-    assert.ok(Math.abs(p.hypothalamusAdh.relativeConcentration - legacy) < 1e-12);
+    assert.ok(Math.abs(p.hypothalamusAdh.relativeConcentration - withoutOffset) < 1e-12);
   }
 });
 
@@ -305,7 +326,7 @@ test('an isolated schema-v2 archive without frozen parameter files adopts the ca
   });
   const g = await f.boot(path);
   const [parts] = await f.tick(g);
-  const expectedAdh = 1 + approach * 0.5;
+  const expectedAdh = 1 + approach * (0.15 * (285 - 284.3) + 0.5);
   assert.ok(Math.abs(parts.hypothalamusAdh.relativeConcentration - expectedAdh) < 1e-12);
   const expectedGfr = 100 * (1 - 0.165);
   assert.ok(Math.abs(parts.blood.gfrMlMin - expectedGfr) < 1e-9);

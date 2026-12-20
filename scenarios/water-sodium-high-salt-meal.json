@@ -1,0 +1,113 @@
+{
+  "id": "water-sodium-high-salt-meal",
+  "source": null,
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "type": "eat",
+        "volumeMl": 300,
+        "energyKcal": 500,
+        "carbohydrateG": 50,
+        "fatG": 15,
+        "mealKind": "mixed",
+        "durationMin": 10,
+        "recordedNutrition": {
+          "schemaVersion": 1,
+          "source": "direct",
+          "fields": {
+            "portionG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "foodVolumeMl": {
+              "value": null,
+              "status": "unknown",
+              "unit": "mL"
+            },
+            "waterMl": {
+              "value": null,
+              "status": "unknown",
+              "unit": "mL"
+            },
+            "energyKcal": {
+              "value": null,
+              "status": "unknown",
+              "unit": "kcal"
+            },
+            "carbohydrateG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "proteinG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "fatG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "fiberG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "sodiumMg": {
+              "value": 3000,
+              "status": "known",
+              "unit": "mg"
+            },
+            "lactoseG": {
+              "value": null,
+              "status": "unknown",
+              "unit": "g"
+            },
+            "caffeineMg": {
+              "value": null,
+              "status": "unknown",
+              "unit": "mg"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      10,
+      30,
+      60,
+      120
+    ],
+    "signals": [
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.sodiumIntakeMmol",
+      "bodyFluid.estimatedSodiumIntakeMmol",
+      "bodyFluid.unaccountedSodiumIntakeCount",
+      "bodyFluid.sodiumPoolMmol",
+      "bodyFluid.potassiumPoolMmol",
+      "bodyFluid.plasmaSodiumMmolL",
+      "bodyFluid.plasmaPotassiumMmolL",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "bodyFluid.plasmaVolumeMl",
+      "bodyFluid.ecfWaterMl",
+      "hypothalamusAdh.relativeConcentration",
+      "hypothalamusThirst.thirst",
+      "kidney.reninRelative",
+      "kidney.angiotensinIIRelative",
+      "kidney.urineSodiumRequestMmol",
+      "kidney.urinePotassiumRequestMmol",
+      "kidney.urineOsmolalityRequestMOsmKg",
+      "adrenal.aldosteroneRelative",
+      "heart.anpRelative",
+      "blood.systolicMmHg"
+    ]
+  },
+  "note": "示意高盐餐（design）：300 mL、500 kcal 混合餐，recordedNutrition.fields.sodiumMg=3000 mg（known），10 min 进食只计一次；用于与水钠/H2O 模型的方向性回放，不是临床食盐负荷或论文拟合。"
+}
