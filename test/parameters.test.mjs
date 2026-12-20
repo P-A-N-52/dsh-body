@@ -378,6 +378,8 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
       'blood.sympatheticSystolicGain': [0.002, '1/mm'],
       'blood.sympatheticDiastolicGain': [0.001, '1/mm'],
       'blood.referenceMaxCardiacOutputMlMin': [16380, 'mL/min'],
+      'blood.gfrCircadianAmplitudeRelative': [0.165, '1'],
+      'blood.gfrCircadianPeakHour': [3.0, 'h'],
     },
     'organs/human-organs/brain/thermoregulation.parameters.json': {
       'thermoregulation.setpointC': [37, '°C'],
@@ -453,6 +455,8 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
         assert.ok(parameter.source === null || parameter.source === 'SRC-SOMERS-1993', `${parameterId}: source`);
       } else if (parameterId === 'thermoregulation.vasodilationGain') {
         assert.equal(parameter.source, 'SRC-KRAUCHI-1994', `${parameterId}: source`);
+      } else if (parameterId === 'blood.gfrCircadianAmplitudeRelative') {
+        assert.equal(parameter.source, 'SRC-KOOPMAN-1989', `${parameterId}: source`);
       } else {
         assert.equal(parameter.source, null, `${parameterId}: source`);
       }

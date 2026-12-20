@@ -25,7 +25,17 @@ function silence(t) {
 
 function writeState(dir, parts = {}) {
   const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify(checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts })));
+  const initial = checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 0,
+    parts,
+    profile: { timezoneOffsetMin: 0 },
+  });
+  initial.parameters = {
+    'hypothalamusAdh.circadianAmplitudeRelative': 0,
+    'blood.gfrCircadianAmplitudeRelative': 0,
+  };
+  writeFileSync(statePath, JSON.stringify(initial));
   return statePath;
 }
 

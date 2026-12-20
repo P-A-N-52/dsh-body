@@ -19,7 +19,7 @@ function launchFatigue(t, { parts, statePath, parameters, expectReadyReject = fa
   return launch(t, {
     modules: fatigueModules,
     seed: parts === undefined && parameters === undefined ? null : {
-      ...checkpoint({ wallTimeMs: 0, parts }),
+      ...checkpoint({ wallTimeMs: 0, parts, profile: { timezoneOffsetMin: 0 } }),
       ...(parameters === undefined ? {} : { parameters }),
     },
     statePath,
@@ -53,13 +53,13 @@ export function heartbeat() {}
   const parts = { muscleHead: { glycogenG: 13.5 } };
   const legacy = await launch(t, {
     modules,
-    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueMm: 45 } } }),
+    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueMm: 45 } }, profile: { timezoneOffsetMin: 0 } }),
     gatewayOptions: { now: () => 0 },
   });
   const control = await launch(t, {
     // A stored acute burden takes precedence even when the old readout differs.
     modules,
-    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueAcuteMm: 40, muscleFatigueMm: 100 } } }),
+    seed: checkpoint({ wallTimeMs: 0, parts: { ...parts, interoception: { muscleFatigueAcuteMm: 40, muscleFatigueMm: 100 } }, profile: { timezoneOffsetMin: 0 } }),
     gatewayOptions: { now: () => 0 },
   });
   const halfway = (await advance(legacy, 10)).interoception;
@@ -100,7 +100,7 @@ const dehydrated = {
 
 function launchThirst(t, { statePath = null, parts = dehydrated, manifest = manifestPath } = {}) {
   return launch(t, {
-    seed: statePath === null ? checkpoint({ wallTimeMs: 0, parts }) : null,
+    seed: statePath === null ? checkpoint({ wallTimeMs: 0, parts, profile: { timezoneOffsetMin: 0 } }) : null,
     statePath,
     gatewayOptions: { manifestPath: manifest, now: () => 0 },
   });

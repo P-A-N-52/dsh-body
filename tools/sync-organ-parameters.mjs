@@ -32,6 +32,10 @@ const reserved = {
 };
 const rowNotes = {
   'blood.referenceMaxCardiacOutputMlMin': '播种供氧上限；正常优先使用 `heart.maxCardiacOutputMlMin`。仅心脏未加载或该字段缺失时回退，字段存在但非法则报错；不设定心脏输出。',
+  'blood.gfrCircadianAmplitudeRelative': '仅 `sleep.sleeping` 为真的睡眠分支作用于 `gfrMlMin`；null 或 0 关闭；导入要求 null 或 `[0, 1]` 有限数；默认 0.165 是 `SRC-KOOPMAN-1989` 的设计代理，非 `validated`。',
+  'blood.gfrCircadianPeakHour': '睡眠期 GFR 乘子的本地钟表峰相 `[0, 24)`；null 关闭；与 AVP 峰相对齐是 design 选择。',
+  'hypothalamusAdh.circadianAmplitudeRelative': '默认 `design` 参考振幅 0.5（由 copeptin 文献推导，非 AVP 直接测量）；null 或 0 关闭；须非负有限；与峰相配对才生效。',
+  'hypothalamusAdh.circadianPeakHour': '本地钟表小时 `[0, 24)` 的余弦峰相；null 关闭；默认 3.0 h 是文献窗口中心的 design 代理，不是内源相位。',
   'calcium.referenceMgDl': '血钙种子，只用于新建或 `mgDl` 缺失/非有限的回退；不覆盖已有有效值，不是运行设定点。',
   'calcium.boneStoreInitialG': '骨钙库种子，只用于新建或 `boneStoreG` 缺失/非有限的回退；不覆盖已有有效量。',
   'calcium.referencePthPgMl': '有有效 `parathyroid.pthPgMl` 时作比例分母；未加载甲状旁腺时用相对基线 1，此键不参与该回退。',

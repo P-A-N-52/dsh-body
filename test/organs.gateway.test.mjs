@@ -180,7 +180,11 @@ test('the root manifest loads all forty-eight body parts', async (t) => {
   assert.equal(first.parts.interoception.coldMm, 0);
   assert.equal(first.parts.bodyFluid.waterVolumeMl, 30000);
   assert.equal(first.parts.bodyFluid.waterDeficit, 0);
-  assert.equal(first.parts.hypothalamusAdh.relativeConcentration, 1);
+  const firstAdhApproach = 1 - Math.exp(-0.1);
+  const firstAdhOffset = 0.5 * Math.cos((2 * Math.PI * (1 / 60 - 3)) / 24);
+  assert.ok(
+    Math.abs(first.parts.hypothalamusAdh.relativeConcentration - (1 + firstAdhApproach * firstAdhOffset)) < 1e-12,
+  );
   assert.equal(first.parts.hypothalamusThirst.thirst, 0);
   assert.equal(first.parts.kidney.urineProductionRequestMl, 1);
   assert.deepEqual(first.parts.kidneyGlucose, { excretionRequestG: 0, excretedGlucoseG: 0 });

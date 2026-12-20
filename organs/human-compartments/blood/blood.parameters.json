@@ -73,6 +73,24 @@
       "range": [1000, 50000],
       "source": null,
       "note": "未加载 heart 或缺少 heart.maxCardiacOutputMlMin 时的最大心输出回退基线（按体重缩放）；design"
+    },
+    {
+      "id": "blood.gfrCircadianAmplitudeRelative",
+      "unit": "1",
+      "value": 0.165,
+      "status": "design",
+      "range": [0, 0.5],
+      "source": "SRC-KOOPMAN-1989",
+      "note": "睡眠期 GFR 昼夜余弦的相对振幅（无量纲）；中心 0.165、设计不确定区间 [0.1, 0.35]。由 SRC-KOOPMAN-1989 摘要 Results 的 GFR 白天峰 122(SD 22) vs 夜间谷 86(SD 12) mL/min、相对振幅 33%(SD 15)（mean(SD)，n=11，菊粉清除率，卧床+每 3 h 等量进食+保留睡眠）取 33%/2=0.165；原文相对振幅定义未写、protocol 保留睡眠，睡眠归属是 design 裁决（方向 SRC-KAMPERIS-2010）；仅 sleeping 分支生效，null 或 0 关闭；导入校验要求 null 或 [0, 1] 内有限数（配合因子语义保证谷相非负）；不是 validated。"
+    },
+    {
+      "id": "blood.gfrCircadianPeakHour",
+      "unit": "h",
+      "value": 3.0,
+      "status": "design",
+      "range": [0, 24],
+      "source": null,
+      "note": "本地钟表时间 [0, 24) 内睡眠期 GFR 昼夜乘子的余弦峰相（小时）。与 AVP 峰相默认 03:00 对齐是 design 选择；SRC-KOOPMAN-1989 只报告尿量与 GFR 同相、未报告钟点；SRC-KAMPERIS-2010 的年轻队列睡眠剥夺夜肌酐清除率升高支持睡眠门控方向；年龄/性别/时型边界见 G5。null 为关闭。"
     }
   ]
 }

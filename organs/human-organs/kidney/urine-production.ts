@@ -10,10 +10,11 @@
  * 或膀胱。
  *
  * 循环耦合：请求乘以 `blood.gfrMlMin / 100`，其中 100 mL/min 是 `blood.baselineGfrMlMin`
- * 的 `design` 基线。`blood` 未加载时因子为 1，与接入前行为一致；已加载但 `gfrMlMin` 缺失、
- * 非有限或为负时抛错使本轮失败，不写状态。低血容量经 `blood` 的 GFR 代理降低尿请求，
- * 本脚本不自己算血容量或 GFR，也不建肾血流量、肾小管分段、重吸收分数、尿渗透压或自由水
- * 清除率。
+ * 的 `design` 基线。`blood.gfrMlMin` 现在含睡眠门控的 GFR 昼夜代理（由 `blood` 单写者计算），
+ * 正常入口自动继承；本脚本不读 `sleep`、不读 `io.wallTimeMs`，也不另加昼夜或睡眠乘数。
+ * `blood` 未加载时因子为 1，与接入前行为一致；已加载但 `gfrMlMin` 缺失、非有限或为负时
+ * 抛错使本轮失败，不写状态。本脚本不自己算血容量或 GFR，也不建肾血流量、肾小管分段、
+ * 重吸收分数、尿渗透压或自由水清除率。
  */
 import {
   getNumericParameterOverride,

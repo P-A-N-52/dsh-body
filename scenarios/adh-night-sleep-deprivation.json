@@ -1,0 +1,22 @@
+{
+  "id": "adh-night-sleep-deprivation",
+  "note": "ADH/AVP 与睡眠门控 GFR 睡眠剥夺对照场景：23:00 起保持清醒（无 sleep 动作），观察 (0..480) min；与 adh-night-sleep 同起点同初值，用于核对 SRC-KAMPERIS-2010 的夜间尿量增多方向；不是人体验证。",
+  "startTime": "2026-12-01T23:00:00+08:00",
+  "timezone": "+08:00",
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 60, 120, 180, 240, 300, 360, 420, 480],
+    "signals": [
+      "hypothalamusAdh.relativeConcentration",
+      "blood.gfrMlMin",
+      "kidney.urineProductionRequestMl",
+      "bodyFluid.waterVolumeMl",
+      "bladder.volumeMl",
+      "interoception.urinaryUrgency",
+      "sleep.sleeping",
+      "sleep.wakeEvent"
+    ]
+  }
+}
