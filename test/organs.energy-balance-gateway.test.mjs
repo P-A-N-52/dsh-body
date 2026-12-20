@@ -109,6 +109,7 @@ test('default root Gateway records intake and expenditure without inventing slow
     slowLeanMassKg: 60,
     slowBodyMassKg: 75,
     slowMassChangeKg: 0,
+    leptinRelative: null,
     fatOxidationKcal: null,
     fatOxidationShare: null,
     substrateUnassignedKcal: 0,
@@ -146,6 +147,7 @@ test('default root Gateway records intake and expenditure without inventing slow
   assert.equal(energy1.slowLeanMassKg, 60);
   assert.equal(energy1.slowBodyMassKg, 75);
   assert.equal(energy1.slowMassChangeKg, 0);
+  assert.equal(energy1.leptinRelative, null, 'unconfigured leptin proxy is null');
   assert.equal(energy1.restingEnergyKcal, null);
   assert.equal(energy1.activityEnergyKcal, null);
   assert.equal(energy1.digestionEnergyKcal, null);
@@ -173,6 +175,7 @@ test('default root Gateway records intake and expenditure without inventing slow
   assert.equal(energy2.slowFatMassKg, 15);
   assert.equal(energy2.slowLeanMassKg, 60);
   assert.equal(energy2.slowMassChangeKg, 0);
+  assert.equal(energy2.leptinRelative, null, 'unconfigured leptin proxy stays null');
   assert.equal(energy2.restingEnergyKcal, null);
   assert.equal(energy2.activityEnergyKcal, null);
   assert.equal(energy2.digestionEnergyKcal, null);
@@ -214,6 +217,7 @@ test('legacy archive backfills energyBalance, durations count once, and restart 
   assert.equal(start.parts.energyBalance.slowLeanMassKg, 60);
   assert.equal(start.parts.energyBalance.slowBodyMassKg, 75);
   assert.equal(start.parts.energyBalance.slowMassChangeKg, 0);
+  assert.equal(start.parts.energyBalance.leptinRelative, null);
   assert.equal(start.parts.bodyFluid.waterVolumeMl, 28750);
   assert.equal(start.parts.glucose.glucoseMassG, 12);
   assert.equal(start.parts.glucose.concentrationMgDl, 85);
@@ -547,6 +551,12 @@ const RESTING_PARAMS = {
   'energyBalance.restingInterceptKcalPerDay': 100,
 };
 
+const LEPTIN_PARAMS = {
+  'energyBalance.leptinReferenceFatKg': 16,
+  'energyBalance.leptinAdiposityGain': 0.75,
+  'energyBalance.leptinMaxRelative': 2.5,
+};
+
 function structuredResting(fatMassKg, leanMassKg, modifier = 1) {
   return (30 * leanMassKg + 5 * fatMassKg + 100) * (1 / 1440) * modifier;
 }
@@ -789,6 +799,7 @@ test('old archive energyBalance part missing new fields backfills nulls without 
   const restored = app.gateway.getState().parts.energyBalance;
   assert.equal(restored.cumulativeEnergyBalanceKcal, 42, 'restored cumulative kept');
   assert.equal(restored.slowFatMassKg, 15);
+  assert.equal(restored.leptinRelative, null, 'missing leptinRelative backfills null');
   assert.equal(restored.restingEnergyKcal, null);
   assert.equal(restored.activityEnergyKcal, null);
   assert.equal(restored.digestionEnergyKcal, null);
@@ -798,6 +809,7 @@ test('old archive energyBalance part missing new fields backfills nulls without 
   assert.equal(energy.restingEnergyKcal, null);
   assert.equal(energy.activityEnergyKcal, null);
   assert.equal(energy.digestionEnergyKcal, null);
+  assert.equal(energy.leptinRelative, null, 'legacy lease round keeps leptinRelative null');
   assertClose(energy.expenditureEnergyKcal, 250 * 0.005, 'legacy expenditure after backfill');
   assertClose(energy.cumulativeEnergyBalanceKcal, 42 - 1.25, 'legacy cumulative continues from restored value');
 });
@@ -823,6 +835,9 @@ test('old v3 frozen parameter files without resting keys boot in legacy mode', a
     'energyBalance.restingKcalPerKgFfmPerDay',
     'energyBalance.restingKcalPerKgFatMassPerDay',
     'energyBalance.restingInterceptKcalPerDay',
+    'energyBalance.leptinReferenceFatKg',
+    'energyBalance.leptinAdiposityGain',
+    'energyBalance.leptinMaxRelative',
   ]) {
     assert.equal(frozenValues[key], null, `${key} defaults null before regression`);
     delete frozenValues[key];
@@ -837,6 +852,7 @@ test('old v3 frozen parameter files without resting keys boot in legacy mode', a
   assert.equal(booted.slowFatMassKg, 15);
   assert.equal(booted.slowLeanMassKg, 60);
   assert.equal(booted.restingEnergyKcal, null);
+  assert.equal(booted.leptinRelative, null);
 
   await postAction(app, eatKnown('v3-legacy-meal', 500));
   const round = await tick(app);
@@ -846,6 +862,7 @@ test('old v3 frozen parameter files without resting keys boot in legacy mode', a
   assert.equal(energy.restingEnergyKcal, null);
   assert.equal(energy.activityEnergyKcal, null);
   assert.equal(energy.digestionEnergyKcal, null);
+  assert.equal(energy.leptinRelative, null, 'missing frozen leptin keys stay null');
   await app.gateway.stop();
 });
 
@@ -963,4 +980,116 @@ test('structured resting with slow conversion survives restart and keeps one-rou
     energy2.netEnergyKcal,
     'restarted slow conservation',
   );
+});
+
+test('leptinRelative in the real Gateway follows slow fat mass and drives optional interoception modulation one round later', async (t) => {
+  const modulationParams = {
+    ...LEPTIN_PARAMS,
+    'interoception.hunger.leptinSuppressionGain': 25,
+    'interoception.fullness.leptinGain': 25,
+  };
+  const ghrelinParts = { stomachGhrelin: { relativeConcentration: 0.8 } };
+  const deficit = await boot(t, {
+    seed: seedBody({
+      profile: { weightKg: 75, bodyFatPercent: 10, timezoneOffsetMin: 0 },
+      parameters: modulationParams,
+      parts: ghrelinParts,
+    }),
+  });
+  const surplus = await boot(t, {
+    seed: seedBody({
+      profile: { weightKg: 75, bodyFatPercent: 30, timezoneOffsetMin: 0 },
+      parameters: modulationParams,
+      parts: ghrelinParts,
+    }),
+  });
+  const control = await boot(t, {
+    seed: seedBody({
+      profile: { weightKg: 75, bodyFatPercent: 20, timezoneOffsetMin: 0 },
+      parts: ghrelinParts,
+    }),
+  });
+  const expectedDeficit = 1 + 0.75 * (7.5 / 16 - 1);
+  const expectedSurplus = 1 + 0.75 * (22.5 / 16 - 1);
+
+  const deficit1 = await tick(deficit);
+  const surplus1 = await tick(surplus);
+  const control1 = await tick(control);
+  assertClose(deficit1.parts.energyBalance.leptinRelative, expectedDeficit, 'deficit leptin proxy');
+  assertClose(surplus1.parts.energyBalance.leptinRelative, expectedSurplus, 'surplus leptin proxy');
+  assert.ok(deficit1.parts.energyBalance.leptinRelative < 1);
+  assert.ok(surplus1.parts.energyBalance.leptinRelative > 1);
+  assert.equal(control1.parts.energyBalance.leptinRelative, null, 'control has no leptin params');
+  assert.equal(
+    deficit1.parts.interoception.hunger,
+    control1.parts.interoception.hunger,
+    'round 1 interoception reads initial null leptinRelative',
+  );
+  assert.equal(
+    surplus1.parts.interoception.fullness,
+    control1.parts.interoception.fullness,
+    'round 1 fullness unaffected before leptinRelative is committed',
+  );
+
+  const deficit2 = await tick(deficit);
+  const surplus2 = await tick(surplus);
+  const control2 = await tick(control);
+  assertClose(deficit2.parts.energyBalance.leptinRelative, expectedDeficit, 'deficit leptin proxy round 2');
+  assertClose(surplus2.parts.energyBalance.leptinRelative, expectedSurplus, 'surplus leptin proxy round 2');
+  assert.equal(control2.parts.energyBalance.leptinRelative, null, 'control leptin proxy round 2');
+  assertJsonValue(deficit2.parts.energyBalance);
+  assertJsonValue(surplus2.parts.energyBalance);
+  assert.ok(
+    deficit2.parts.interoception.hunger > surplus2.parts.interoception.hunger,
+    'low leptin raises hunger relative to high leptin',
+  );
+  assert.ok(
+    deficit2.parts.interoception.fullness < surplus2.parts.interoception.fullness,
+    'low leptin lowers fullness relative to high leptin',
+  );
+  assert.equal(
+    deficit2.parts.interoception.hunger > control2.parts.interoception.hunger,
+    true,
+    'deficit increases hunger above unmodulated control',
+  );
+  assert.equal(
+    surplus2.parts.interoception.hunger < control2.parts.interoception.hunger,
+    true,
+    'surplus decreases hunger below unmodulated control',
+  );
+  assert.ok(
+    deficit2.parts.interoception.fullness < control2.parts.interoception.fullness
+      || deficit2.parts.interoception.fullness === 0,
+    'deficit lowers fullness toward clamp floor',
+  );
+  assert.ok(
+    surplus2.parts.interoception.fullness > control2.parts.interoception.fullness,
+    'surplus raises fullness above unmodulated control',
+  );
+  const deltaHunger = 25 * (expectedSurplus - expectedDeficit);
+  assertClose(
+    deficit2.parts.interoception.hunger - surplus2.parts.interoception.hunger,
+    deltaHunger,
+    'hunger difference matches leptin modulation without saturation',
+    1e-9,
+  );
+});
+
+test('leptin proxy in the real Gateway rolls back an invalid round atomically', async (t) => {
+  const app = await boot(t, {
+    seed: seedBody({
+      profile: { weightKg: 75, bodyFatPercent: 20, timezoneOffsetMin: 0 },
+      parameters: LEPTIN_PARAMS,
+      parts: { bloodOxygen: { oxygenConsumptionMlMin: -1 } },
+    }),
+  });
+  await postAction(app, eatKnown('bad-leptin-meal', 500));
+  const failed = await app.tick();
+  assert.deepEqual(failed, { ran: true, failed: true });
+  const saved = JSON.parse(readFileSync(app.statePath, 'utf8'));
+  assert.equal(saved.snapshot.simulatedSeconds, 0);
+  assert.equal(saved.snapshot.parts.energyBalance.intakeEnergyKcal, 0, 'failed meal not committed');
+  assert.equal(saved.snapshot.parts.energyBalance.leptinRelative, null, 'failed leptin proxy not committed');
+  assert.equal(app.gateway.getReceipt('bad-leptin-meal').status, 'queued');
+  await app.gateway.stop();
 });

@@ -73,11 +73,26 @@
  *   未启用时：fatOxidationKcal/fatOxidationShare/fatOxidizedG/rqProxy 为 null，
  *            substrateUnassignedKcal = E，cumulativeFatOxidationKcal 保持 prev。
  *
+ * 瘦素相对代理（M92 一期，参数门控；仅作慢脂肪存量单调代理）：
+ *   三个参数 leptinReferenceFatKg (>0)、leptinAdiposityGain (>=0)、leptinMaxRelative (>0)
+ *   必须全 null（关闭，默认）或全非 null；部分配置在 import 期抛错。旧 v3 冻结参数文件
+ *   缺这些键时按 null（parameters[id] ?? null），不抛错。
+ *   slowFatMassKg 有限且 >= 0 且三参数全非 null 时：
+ *     leptinRelative = clamp(1 + leptinAdiposityGain × (slowFatMassKg / leptinReferenceFatKg − 1),
+ *                            0, leptinMaxRelative)
+ *   否则 leptinRelative = null（不写 1/0 冒充）。每轮按本轮写出的 slowFatMassKg 重算
+ *   （含慢组织换算启用时的同轮新值）；不从 bodyComposition.bodyFatPercent 或静态体组成
+ *   反推，不改变慢组织分配、脂肪氧化、净能量或累计账。它不是实测 leptin ng/mL、不是
+ *   瘦素抵抗模型；方向候选证据（未登记为参数默认）见 references/notes 的
+ *   SRC-MAFFEI-1995、SRC-CONSIDINE-1996、SRC-FAROOQI-2002、SRC-ROSENBAUM-2008。
+ *   第二/三阶段（延迟饱腹、餐终止驱动、餐食奖赏增益、适应性产热、energyTone、冷热寻求）
+ *   尚未建模；不新增动作、transfer 或通知。
+ *
  * 参数与证据：除 kcalPerMlOxygen=0.005（design，与 thermoregulation.metabolicFactor 同量，
- * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率、脂肪氧化驱动/RQ 与结构化 resting 三参数
- * 默认均为 null/unset、source null；仓内没有可支撑这些数值的人体登记来源，未配置时既有轨迹不变。
- * 读取新参数用 parameters[id] ?? null，兼容旧 v3 冻结参数文件缺键（按 null → legacy）。
- * 不得把 test-only 覆盖或模型回放称为 validated。
+ * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率、脂肪氧化驱动/RQ、结构化 resting 与本
+ * 代理三参数默认均为 null/unset、source null；仓内没有可支撑这些数值的人体登记来源，
+ * 未配置时既有轨迹不变。读取新参数用 parameters[id] ?? null，兼容旧 v3 冻结参数文件
+ * 缺键（按 null → 关闭）。不得把 test-only 覆盖或模型回放称为 validated。
  *
  * 上游读取全部为轮初快照；只有已配置的驱动组才会读取对应可选部位。可选部位未加载按“无该项”
  * 中性处理；已加载但字段缺失、非有限或超范围时抛错使本轮整批失败（不部分写入）。写出的全部
@@ -115,6 +130,7 @@ type EnergyBalanceState = {
   slowLeanMassKg: number | null;
   slowBodyMassKg: number | null;
   slowMassChangeKg: number | null;
+  leptinRelative: number | null;
   fatOxidationKcal: number | null;
   fatOxidationShare: number | null;
   substrateUnassignedKcal: number;
@@ -229,6 +245,21 @@ const restingInterceptKcalPerDay = optionalParameter(
   'energyBalance.restingInterceptKcalPerDay',
   parameters['energyBalance.restingInterceptKcalPerDay'] ?? null,
   { min: 0 },
+);
+const leptinReferenceFatKg = optionalParameter(
+  'energyBalance.leptinReferenceFatKg',
+  parameters['energyBalance.leptinReferenceFatKg'] ?? null,
+  { min: 0, exclusiveMin: true },
+);
+const leptinAdiposityGain = optionalParameter(
+  'energyBalance.leptinAdiposityGain',
+  parameters['energyBalance.leptinAdiposityGain'] ?? null,
+  { min: 0 },
+);
+const leptinMaxRelative = optionalParameter(
+  'energyBalance.leptinMaxRelative',
+  parameters['energyBalance.leptinMaxRelative'] ?? null,
+  { min: 0, exclusiveMin: true },
 );
 
 const kcalPerKgFatMass = optionalParameter(
@@ -377,6 +408,11 @@ assertCompleteGroup('resting', 'restingEnergy', [
   restingKcalPerKgFatMassPerDay,
   restingInterceptKcalPerDay,
 ]);
+const leptinGroupEnabled = assertCompleteGroup('leptin', 'leptinRelative', [
+  leptinReferenceFatKg,
+  leptinAdiposityGain,
+  leptinMaxRelative,
+]);
 
 let activityGroupEnabled = false;
 let fastingGroupEnabled = false;
@@ -475,6 +511,7 @@ export const initialState: EnergyBalanceState = {
   slowLeanMassKg: initialLeanMassKg,
   slowBodyMassKg: initialFatMassKg === null ? null : profile.weightKg,
   slowMassChangeKg: initialFatMassKg === null ? null : 0,
+  leptinRelative: null,
   fatOxidationKcal: null,
   fatOxidationShare: null,
   substrateUnassignedKcal: 0,
@@ -498,6 +535,7 @@ export const fields = {
   slowLeanMassKg: { unit: 'kg', mode: 'absolute' },
   slowBodyMassKg: { unit: 'kg', mode: 'absolute' },
   slowMassChangeKg: { unit: 'kg', mode: 'absolute' },
+  leptinRelative: { unit: '1', mode: 'absolute' },
   fatOxidationKcal: { unit: 'kcal', mode: 'absolute' },
   fatOxidationShare: { unit: '1', mode: 'absolute' },
   substrateUnassignedKcal: { unit: 'kcal', mode: 'absolute' },
@@ -855,6 +893,28 @@ export function heartbeat(io: IO): void {
     unallocatedEnergyKcal = netEnergyKcal - allocatedKcal;
   }
 
+  let leptinRelative: number | null = null;
+  const inputSlowFatMassKg = state.slowFatMassKg === undefined
+    ? initialState.slowFatMassKg
+    : state.slowFatMassKg;
+  if (
+    leptinGroupEnabled
+    && leptinReferenceFatKg !== null
+    && leptinAdiposityGain !== null
+    && leptinMaxRelative !== null
+    && typeof inputSlowFatMassKg === 'number'
+    && Number.isFinite(inputSlowFatMassKg)
+    && inputSlowFatMassKg >= 0
+    && slowFatMassKg !== null
+    && Number.isFinite(slowFatMassKg)
+    && slowFatMassKg >= 0
+  ) {
+    const rawLeptin = leptinAdiposityGain === 0
+      ? 1
+      : 1 + leptinAdiposityGain * (slowFatMassKg / leptinReferenceFatKg - 1);
+    leptinRelative = clamp(rawLeptin, 0, leptinMaxRelative);
+  }
+
   let fatOxidationKcal: number | null = null;
   let fatOxidationShare: number | null = null;
   let substrateUnassignedKcal = expenditureEnergyKcal;
@@ -1005,6 +1065,7 @@ export function heartbeat(io: IO): void {
     slowLeanMassKg,
     slowBodyMassKg,
     slowMassChangeKg,
+    leptinRelative,
     fatOxidationKcal,
     fatOxidationShare,
     substrateUnassignedKcal,

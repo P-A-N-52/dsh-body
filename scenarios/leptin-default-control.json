@@ -1,0 +1,33 @@
+{
+  "id": "leptin-default-control",
+  "source": null,
+  "note": "Test-only 默认未配置对照（design 默认参数关闭，非人体证据、非 validated）：与 leptin-deficit-defense 相同的合成基线 slowFatMassKg=10 与 stomachGhrelin.relativeConcentration=0.8，但不覆盖任何 leptin/interoception 参数；期望 energyBalance.leptinRelative 恒为 null，hunger/fullness 不出现 leptin 调制，仅由 ghrelin 等既有默认项决定。",
+  "profile": {
+    "weightKg": 75,
+    "heightCm": 170,
+    "timezoneOffsetMin": 0
+  },
+  "baseline": {
+    "energyBalance.slowFatMassKg": 10,
+    "energyBalance.slowLeanMassKg": 60,
+    "energyBalance.slowBodyMassKg": 70,
+    "energyBalance.slowMassChangeKg": -5,
+    "stomachGhrelin.relativeConcentration": 0.8
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 15, 30, 60],
+    "signals": [
+      "energyBalance.leptinRelative",
+      "energyBalance.slowFatMassKg",
+      "energyBalance.slowLeanMassKg",
+      "energyBalance.slowBodyMassKg",
+      "energyBalance.slowMassChangeKg",
+      "interoception.hunger",
+      "interoception.fullness",
+      "stomachGhrelin.relativeConcentration"
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "leptin-surplus-defense",
+  "source": null,
+  "note": "Test-only 方向回放（design 工程参数，非人体证据、非仓库默认、非 validated）：合成基线 slowFatMassKg=24（相对参考 16 偏高，不依赖静态 profile.bodyFatPercent）、slowLeanMassKg=60、slowMassChangeKg=+4；仅测试临时覆盖 leptin 三参数与 interoception 两项调制增益，观察高 leptinRelative 相对对照使 hunger 降低、fullness 升高。第一阶段仅 leptinRelative 与 hunger/fullness 调制；未实现第二/三阶段字段。",
+  "profile": {
+    "weightKg": 75,
+    "heightCm": 170,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.leptinReferenceFatKg": 16,
+    "energyBalance.leptinAdiposityGain": 0.75,
+    "energyBalance.leptinMaxRelative": 2.5,
+    "interoception.hunger.leptinSuppressionGain": 25,
+    "interoception.fullness.leptinGain": 25
+  },
+  "baseline": {
+    "energyBalance.slowFatMassKg": 24,
+    "energyBalance.slowLeanMassKg": 60,
+    "energyBalance.slowBodyMassKg": 84,
+    "energyBalance.slowMassChangeKg": 4,
+    "stomachGhrelin.relativeConcentration": 0.8
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 15, 30, 60],
+    "signals": [
+      "energyBalance.leptinRelative",
+      "energyBalance.slowFatMassKg",
+      "energyBalance.slowLeanMassKg",
+      "energyBalance.slowBodyMassKg",
+      "energyBalance.slowMassChangeKg",
+      "interoception.hunger",
+      "interoception.fullness",
+      "stomachGhrelin.relativeConcentration"
+    ]
+  }
+}

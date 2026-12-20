@@ -64,6 +64,17 @@
  *   仅参照女性卵巢激素滞后对主观性欲的方向与边界，非人类动物证据单列排除、不作人体定量参数。
  *
  * design（不是人体测量或拟合）
+ * - 瘦素慢反馈调制（M76/M92 一期，design，默认关闭，仅阶段一）：可选轮初读取
+ *   `energyBalance.leptinRelative`（单位 1，optionalPart/optionalField，缺失/null/非有限/负数
+ *   按无调制）。三项 leptin 代理参数全非 null 且 `energyBalance.slowFatMassKg` 有限非负时，
+ *   `leptinRelative = clamp(1 + gain × (slowFatMassKg / refFatKg − 1), 0, maxRelative)`；
+ *   本脚本只用 `ΔL = L − 1`：`hunger += −hunger.leptinSuppressionGain × ΔL`，
+ *   `fullness += fullness.leptinGain × ΔL`（两增益默认 0，`design`、`source: null`，>= 0；
+ *   默认 0 关闭时与旧公式逐位一致）。方向候选仅摘要级（`SRC-CONSIDINE-1996`、
+ *   `SRC-MAFFEI-1995`、`SRC-FAROOQI-2002`、`SRC-ROSENBAUM-2008`、`SRC-FAROOQI-2007` 等，
+ *   已登记为 candidate/exploratory），无人体 mm/1 剂量-响应证据；不得称 validated。
+ *   不新增状态字段；不实现第二阶段（延迟饱腹、餐终止驱动、餐食奖赏增益）或第三阶段
+ *   （适应性产热、energyTone、冷热寻求）字段；不写回 energyBalance/reward 或自动进食。
  * - 各通道映射公式、增益、阈值、衰减半时、七路 `discomfort` 聚合与 `nsfw` 门控均为工程假设，
  *   不代表临床量表或个体正常值。详见 `organs/human-organs/brain/README.md` 与 `interoception.parameters.json`。
  * - 实现按职责拆分到 `interoception-params.ts`（参数加载）、`interoception-senses.ts`（各感觉通道计算）
@@ -213,6 +224,7 @@ export const reads = {
     { source: 'muscleLimbs.glycogenG', unit: 'g', optionalPart: true, fallback: null },
     { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
     { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'energyBalance.leptinRelative', unit: '1', optionalPart: true, optionalField: true, fallback: null },
   ],
   published: [
     { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },

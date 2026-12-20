@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validateScenarioStrict } from '../tools/model-validation/schema.mjs';
 
 import { setWorkerParameterConfig } from '../lib/parameters.js';
 import * as interoception from '../organs/human-organs/brain/interoception.ts';
@@ -40,10 +45,11 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.deepEqual(interoception.actionTypes, []);
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
   assert.equal(interoception.reads.scan, true);
-  assert.equal(interoception.reads.fields.length, 45);
-  assert.deepEqual(interoception.reads.fields.slice(-2), [
+  assert.equal(interoception.reads.fields.length, 46);
+  assert.deepEqual(interoception.reads.fields.slice(-3), [
     { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
     { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },
+    { source: 'energyBalance.leptinRelative', unit: '1', optionalPart: true, optionalField: true, fallback: null },
   ]);
   assert.equal(interoception.reads.published.length, 3);
 });
@@ -243,4 +249,62 @@ test('interoception-params rejects non-positive override with original parameter
     () => loadInteroceptionParams(),
     /interoception\.thirst\.oralReliefHalfTimeMin.*finite positive number/,
   );
+});
+
+
+test('leptin phase-1 scenarios are test-only direction replays with explicit design parameters and default control', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const names = ['leptin-deficit-defense', 'leptin-surplus-defense', 'leptin-default-control'];
+  const results = {};
+  for (const name of names) {
+    const raw = JSON.parse(readFileSync(join(root, 'scenarios', `${name}.json`), 'utf8'));
+    validateScenarioStrict(raw);
+    assert.equal(raw.id, name);
+    assert.equal(raw.source, null);
+    assert.match(raw.note, /test-only/i, `${name} note marks test-only`);
+    assert.match(raw.note, /design/i, `${name} note marks design`);
+    assert.match(raw.note, /非人体/, `${name} note marks non-human`);
+    assert.match(raw.note, /validated/i, `${name} note mentions not validated`);
+    const output = execFileSync(
+      process.execPath,
+      ['tools/replay.mjs', '--manifest', 'body-modules.json', `scenarios/${name}.json`],
+      { cwd: root, encoding: 'utf8' },
+    );
+    results[name] = JSON.parse(output);
+    assert.equal(results[name].actionLagRounds, 1);
+  }
+  const deficit = results['leptin-deficit-defense'].observations;
+  const surplus = results['leptin-surplus-defense'].observations;
+  const control = results['leptin-default-control'].observations;
+  assert.equal(deficit.length, surplus.length);
+  assert.equal(deficit.length, control.length);
+  for (let index = 0; index < deficit.length; index += 1) {
+    const d = deficit[index];
+    const s = surplus[index];
+    const c = control[index];
+    assert.equal(s.simMin, d.simMin);
+    assert.equal(c.simMin, d.simMin);
+    if (d.simMin === 0) {
+      assert.equal(d['energyBalance.leptinRelative'], null);
+      assert.equal(s['energyBalance.leptinRelative'], null);
+      assert.equal(c['energyBalance.leptinRelative'], null);
+      continue;
+    }
+    assert.ok(Math.abs(d['energyBalance.leptinRelative'] - (1 + 0.75 * (10 / 16 - 1))) < 1e-12, 'deficit proxy');
+    assert.ok(Math.abs(s['energyBalance.leptinRelative'] - (1 + 0.75 * (24 / 16 - 1))) < 1e-12, 'surplus proxy');
+    assert.ok(d['energyBalance.leptinRelative'] < 1);
+    assert.ok(s['energyBalance.leptinRelative'] > 1);
+    assert.equal(c['energyBalance.leptinRelative'], null, 'control has no leptin parameters');
+    if (d.simMin === 1) {
+      assert.equal(d['interoception.hunger'], c['interoception.hunger'], 'round 1 reads initial null leptinRelative');
+      assert.equal(d['interoception.fullness'], c['interoception.fullness']);
+      assert.equal(s['interoception.hunger'], c['interoception.hunger']);
+      assert.equal(s['interoception.fullness'], c['interoception.fullness']);
+      continue;
+    }
+    assert.ok(d['interoception.hunger'] > c['interoception.hunger'], `min ${d.simMin}: deficit hunger above control`);
+    assert.ok(c['interoception.hunger'] > s['interoception.hunger'], `min ${d.simMin}: control hunger above surplus`);
+    assert.ok(d['interoception.fullness'] < c['interoception.fullness'], `min ${d.simMin}: deficit fullness below control`);
+    assert.ok(c['interoception.fullness'] < s['interoception.fullness'], `min ${d.simMin}: control fullness below surplus`);
+  }
 });

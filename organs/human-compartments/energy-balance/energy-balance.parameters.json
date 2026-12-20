@@ -239,6 +239,30 @@
       "status": "unset",
       "source": null,
       "note": "结构化静息模式的静息能量支出截距；与 restingKcalPerKgFfmPerDay、restingKcalPerKgFatMassPerDay 三项成组配置（component 形式可显式 0），保持 unset"
+    },
+    {
+      "id": "energyBalance.leptinReferenceFatKg",
+      "unit": "kg",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "M92 一期慢脂肪存量瘦素相对代理 leptinRelative 的参考脂肪量；须 > 0，与 leptinAdiposityGain、leptinMaxRelative 三项全 null（关闭，leptinRelative=null）或全非 null 成组配置，部分配置加载期抛错。slowFatMassKg/参考脂肪量 = 1 时代理为 1。无人体线性斜率或参考值来源（方向候选 notes：SRC-CONSIDINE-1996、SRC-MAFFEI-1995、SRC-FAROOQI-2002、SRC-ROSENBAUM-2008），保持 unset；不是实测 leptin ng/mL 或瘦素抵抗模型，不从 bodyComposition/静态体组成反推"
+    },
+    {
+      "id": "energyBalance.leptinAdiposityGain",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "M92 一期慢脂肪存量相对参考每偏离 1 个单位（slowFatMassKg/leptinReferenceFatKg − 1）的 leptinRelative 斜率；须 >= 0，与另两项成组配置；0 使代理恒为 clamp(1, 0, maxRelative)。方向候选（leptin 随脂肪量升高、减重下降：SRC-CONSIDINE-1996、SRC-MAFFEI-1995；leptin 影响食欲/脂肪量方向：SRC-FAROOQI-2002）；无人体定量系数证据，保持 unset"
+    },
+    {
+      "id": "energyBalance.leptinMaxRelative",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "M92 一期 leptinRelative 的 clamp 上界；须 > 0，与另两项成组配置；仅工程限幅，无人体阈值证据，保持 unset"
     }
   ]
 }

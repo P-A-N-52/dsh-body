@@ -86,11 +86,18 @@ export function computeBaseChannels(
   const overfullnessMm = clamp(finiteOr(io.read('stomachSensory')?.overfullnessMm, 0), 0, 100);
   const ghrelin = Math.max(0, finiteOr(io.read('stomachGhrelin')?.relativeConcentration, 1));
   const nutrient = Math.max(0, finiteOr(io.read('duodenum')?.nutrientExposure, 0));
+  const rawLeptinRelative = io.read('energyBalance')?.leptinRelative;
+  const leptinDelta = isFiniteNumber(rawLeptinRelative) && rawLeptinRelative >= 0
+    ? rawLeptinRelative - 1
+    : 0;
+  const hungerLeptinTerm = params.hungerLeptinSuppressionGain * leptinDelta;
+  const fullnessLeptinTerm = params.fullnessLeptinGain * leptinDelta;
   const hunger = clampOrFallback(
     params.hungerBaseline
       + params.hungerGhrelinGain * (ghrelin - 1)
       + params.hungerMechanicalGain * mechanical
-      + params.hungerNutrientGain * nutrient,
+      + params.hungerNutrientGain * nutrient
+      + (hungerLeptinTerm === 0 ? 0 : -hungerLeptinTerm),
     params.hungerBaseline,
   );
   const fullness = clampOrFallback(
@@ -100,7 +107,8 @@ export function computeBaseChannels(
       + params.fullnessOverfullnessGainMm * overfullnessMm
       + params.fullnessNutrientGain * nutrient
       + params.fullnessIncretinGain * nutrient
-        / (nutrient + params.fullnessIncretinHalfSaturationKcalPerMin),
+        / (nutrient + params.fullnessIncretinHalfSaturationKcalPerMin)
+      + (fullnessLeptinTerm === 0 ? 0 : fullnessLeptinTerm),
     params.fullnessBaseline,
   );
   const slowThirstMm = clampMm(finiteOr(io.read('hypothalamusThirst')?.thirst, params.thirstFallbackMm));

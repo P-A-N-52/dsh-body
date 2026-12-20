@@ -469,6 +469,22 @@
       "range": [0, 168],
       "source": "SRC-RONEY-2013",
       "note": "卵巢孕酮（P4）对主观性欲抑制的一阶平滑滞后半时（design 初始值，仅取 Roney & Simmons 2013 当日至前 1–2 天负向滞后方向启发，不冒充已验证的人体固定时间常数；0 表示无滞后即时跟随）"
+    },
+    {
+      "id": "interoception.hunger.leptinSuppressionGain",
+      "unit": "mm/1",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "note": "M92 一期可选慢反馈调制：hunger 加 −本项 × (L − 1)，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按调制项 0）；须 >= 0，0 即关闭（默认 0，与旧公式逐位一致）。方向候选仅摘要级（高 leptin→hunger 降、减重后相对低 leptin→hunger 升：SRC-CONSIDINE-1996、SRC-MAFFEI-1995、SRC-ROSENBAUM-2008）；无人体 mm/1 剂量-响应证据，纯工程开关，不是 validated"
+    },
+    {
+      "id": "interoception.fullness.leptinGain",
+      "unit": "mm/1",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "note": "M92 一期可选慢反馈调制：fullness 加 本项 × (L − 1)，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按调制项 0）；须 >= 0，0 即关闭（默认 0，与旧公式逐位一致）。方向候选仅摘要级（高 leptin→fullness 升、减重后相对低 leptin→fullness 降：SRC-CONSIDINE-1996、SRC-FAROOQI-2007、SRC-ROSENBAUM-2008）；无人体 mm/1 剂量-响应证据，纯工程开关，不是 validated"
     }
   ]
 }

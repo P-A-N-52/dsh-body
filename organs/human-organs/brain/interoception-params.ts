@@ -179,6 +179,10 @@ export type MuscleConditionReading = {
   recoveryDebt?: unknown;
 };
 
+export type EnergyBalanceReading = {
+  leptinRelative?: unknown;
+};
+
 export type SnapshotReading = {
   simulatedSeconds?: number;
   parts?: Readonly<Record<string, unknown>>;
@@ -222,6 +226,7 @@ export type InteroceptionIO = PublishedThermalInput & {
   read(id: 'muscleTrunk'): Readonly<MuscleRegionReading> | null | undefined;
   read(id: 'muscleLimbs'): Readonly<MuscleRegionReading> | null | undefined;
   read(id: 'muscleCondition'): Readonly<MuscleConditionReading> | null | undefined;
+  read(id: 'energyBalance'): Readonly<EnergyBalanceReading> | null | undefined;
   write(next: InteroceptionState): void;
 };
 
@@ -271,6 +276,8 @@ export type InteroceptionParams = Readonly<{
   fullnessNutrientGain: number;
   fullnessIncretinGain: number;
   fullnessIncretinHalfSaturationKcalPerMin: number;
+  hungerLeptinSuppressionGain: number;
+  fullnessLeptinGain: number;
   thirstFallbackMm: number;
   oralReliefHalfTimeMin: number;
   oralReliefHalfDoseMl: number;
@@ -361,6 +368,8 @@ export function loadInteroceptionParams(): InteroceptionParams {
     fullnessNutrientGain: requireParameter(parameters, 'interoception.fullness.nutrientGain'),
     fullnessIncretinGain: requireParameter(parameters, 'interoception.fullness.incretinGain'),
     fullnessIncretinHalfSaturationKcalPerMin: requirePositiveParameter('interoception.fullness.incretinHalfSaturationKcalPerMin'),
+    hungerLeptinSuppressionGain: requireNonNegativeParameter('interoception.hunger.leptinSuppressionGain'),
+    fullnessLeptinGain: requireNonNegativeParameter('interoception.fullness.leptinGain'),
     thirstFallbackMm: requireParameter(parameters, 'interoception.thirst.fallbackMm'),
     oralReliefHalfTimeMin: requirePositiveParameter('interoception.thirst.oralReliefHalfTimeMin'),
     oralReliefHalfDoseMl: requirePositiveParameter('interoception.thirst.oralReliefHalfDoseMl'),
