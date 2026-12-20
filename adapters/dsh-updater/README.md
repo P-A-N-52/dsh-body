@@ -47,6 +47,12 @@ Node 内建模块和本目录文件**，绝不静态或动态 `import` 主插件
 
 ## 安装与宿主注册
 
+需要本机有完整的 dsh-body 仓库 checkout（适配器不随根 npm 包发布，包清单为 `private: true`）；离线 link 安装进被管的 `web` profile：
+
+```sh
+dsh plugin --profile web add <本仓库目录>/adapters/dsh-updater
+```
+
 `package.json` 清单：
 
 ```json
@@ -56,6 +62,8 @@ Node 内建模块和本目录文件**，绝不静态或动态 `import` 主插件
   "private": true,
   "type": "module",
   "main": "./index.js",
+  "exports": { ".": "./index.js" },
+  "engines": { "node": ">=22.18" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }
 ```
