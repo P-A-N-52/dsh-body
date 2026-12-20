@@ -266,6 +266,10 @@ test('view-service and standalone attach view-server aggregate multiple bodies s
   assert.equal(coreJsRes.status, 200);
   assert.match(await coreJsRes.text(), /export function mountBodyMonitor/);
 
+  const configFormJsRes = await fetch(`${viewer.url}/ui/core/config-form.js`);
+  assert.equal(configFormJsRes.status, 200);
+  assert.match(await configFormJsRes.text(), /export function buildConfigPayloadFromDraft/);
+
   const rpcListRes = await fetch(`${viewer.url}/rpc/listBodies`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

@@ -976,3 +976,221 @@ test('dsh-7ih.17: Flows tab dependency graph subview renders read-only dependenc
   nodeChips[0].dispatch('click');
   assert.match(container.textContent, /读 \.waterVolumeMl/);
 });
+
+test('config edit form round-trip: echo, payload, error text, and exactly one submit per save across repeated opens', async (t) => {
+  const flush = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const baseOverview = {
+    bodyId: 'main',
+    resolvedBy: 'default',
+    editable: true,
+    fingerprint: 'cfg-fp-1',
+    serverTimeMs: 1_700_000_000_000,
+    bodies: { bodies: [{ id: 'main', online: true, active: true, dormant: false }] },
+    topology: { host: { platform: 'standalone' }, agents: [], sessions: [], bodies: [], edges: [] },
+    health: { active: true, dormant: false, simulatedSeconds: 60, status: 'ok', moduleIds: ['heart'] },
+    schema: {
+      schemaVersion: 1,
+      bodyId: 'main',
+      active: true,
+      loaded: true,
+      modules: [{ id: 'heart', actionTypes: [], fields: { heartRatePerMin: { unit: 'bpm', mode: 'absolute' } } }],
+      transfers: [],
+    },
+    config: {
+      sourceKind: 'v3-checkpoint',
+      active: true,
+      nsfwSexual: false,
+      nsfwLactation: false,
+      catchUpMinutes: null,
+      parameterOverrideCount: 2,
+      thermalDefaults: {},
+      profile: { weightKg: 70, heightCm: 175, bodyFatPercent: null, timezoneOffsetMin: 480, lactating: false },
+      parameters: { 'stomach.emptyingK': 0.4, 'heart.hrRest': null },
+    },
+    state: { simulatedSeconds: 60, parts: { heart: { heartRatePerMin: 68 } } },
+    history: [],
+    actions: [],
+    notifications: { pending: [], history: [] },
+  };
+
+  const updateCalls = [];
+  const validateCalls = [];
+  let validateResult = { ok: true, warnings: [] };
+  let updateResult = { bodyId: 'main', backupName: 'body-state.1700000000000.bak', warnings: [] };
+  let updateError = null;
+  const mockTransport = {
+    async getOverview() {
+      return { ...baseOverview, config: structuredClone(baseOverview.config) };
+    },
+    async getCapabilitiesMeta() {
+      return {
+        editable: true,
+        nsfwPackPresent: true,
+        presets: [],
+        availableModules: [],
+        parametersCatalog: [
+          { id: 'sweat.rate', owner: 'sweat', notes: '出汗速率', defaultValue: 1.2, unit: 'mL/min', status: 'literature' },
+          { id: 'lung.vc', owner: 'lung', notes: '肺活量', defaultValue: 4600, unit: 'mL', status: 'literature' },
+        ],
+      };
+    },
+    async validateBodyChange(payload) {
+      validateCalls.push(structuredClone(payload));
+      return validateResult;
+    },
+    async updateBodyConfig(payload) {
+      updateCalls.push(structuredClone(payload));
+      if (updateError) throw new Error(updateError);
+      // 模拟服务器真实行为：写入存档并受控重启，之后 getOverview 返回新配置
+      baseOverview.config = {
+        ...baseOverview.config,
+        active: payload.active,
+        nsfwSexual: payload.nsfwSexual,
+        nsfwLactation: payload.nsfwLactation,
+        profile: structuredClone(payload.profile),
+        parameters: structuredClone(payload.parameters),
+      };
+      return updateResult;
+    },
+  };
+
+  const { container } = createMiniDom();
+  const ctrl = mountBodyMonitor(container, {
+    transport: mockTransport,
+    hostOptions: { visible: false },
+  });
+  t.after(() => ctrl.destroy());
+  await ctrl.refresh({ forceRender: true });
+  const root = container.children[0];
+
+  const tabs = root.findAll((n) => n.classList.contains('vb-tab'));
+  tabs[1].dispatch('click');
+  const subBtn = (text) => root.findAll((n) => n.classList.contains('vb-btn') && n.textContent === text)[0];
+  subBtn('编辑体型与参数').dispatch('click');
+  await flush();
+
+  // 回显：四个数字输入框顺序为 体重/身高/体脂率/时区偏移；null 显示为空串
+  const numInputs = () => root.findAll((n) => n.tagName === 'INPUT' && n.type === 'number' && n.className === 'vb-input');
+  const inputs0 = numInputs();
+  assert.equal(inputs0[0].value, '70');
+  assert.equal(inputs0[1].value, '175');
+  assert.equal(inputs0[2].value, '');
+  assert.equal(inputs0[3].value, '480');
+
+  // 已有稀疏覆盖两行：数值 0.4 与 null（空串）
+  const paramValInputs = inputs0.slice(4);
+  assert.deepEqual(paramValInputs.map((i) => i.value), ['0.4', '']);
+
+  // 编辑：体重、清空时区、切换亲密开关与静息泌乳
+  numInputs()[0].value = '72.5';
+  numInputs()[0].dispatch('input');
+  numInputs()[3].value = '';
+  numInputs()[3].dispatch('input');
+  const checks = () => root.findAll((n) => n.tagName === 'INPUT' && n.type === 'checkbox');
+  const boxes = checks();
+  assert.equal(boxes[0].checked, true); // active
+  boxes[2].checked = true; // nsfwSexual
+  boxes[2].dispatch('change');
+  boxes[1].checked = true; // lactating
+  boxes[1].dispatch('change');
+
+  // 参数检索：大小写不敏感 + notes 命中 + 已添加排除
+  const searchInput = root.findAll((n) => n.tagName === 'INPUT' && n.type === 'search')[0];
+  searchInput.value = 'SWEAT';
+  searchInput.dispatch('input');
+  let addBtn = root.findAll((n) => n.classList.contains('vb-btn') && n.textContent === '+ 覆盖')[0];
+  assert.ok(addBtn);
+  addBtn.dispatch('click');
+  // 新行以默认值字符串入草稿
+  const rowValues = () => numInputs().slice(4).map((i) => i.value);
+  assert.deepEqual(rowValues(), ['0.4', '', '1.2']);
+  // 已添加的 id 不再出现在检索结果（renderBody 后须重新取搜索框）
+  const searchInput2 = root.findAll((n) => n.tagName === 'INPUT' && n.type === 'search')[0];
+  searchInput2.value = 'sweat';
+  searchInput2.dispatch('input');
+  assert.equal(root.findAll((n) => n.classList.contains('vb-btn') && n.textContent === '+ 覆盖').length, 0);
+  // 编辑已有覆盖行：heart.hrRest 由 null（空）改为数值
+  numInputs()[5].value = '58';
+  numInputs()[5].dispatch('input');
+
+  // Dry-run 校验：payload 与错误文本
+  validateResult = { ok: false, errors: ['profile.weightKg 超出范围 20–300 kg'] };
+  subBtn('Dry-run 校验').dispatch('click');
+  await flush();
+  const expectedPayload = {
+    bodyId: 'main',
+    active: true,
+    nsfwSexual: true,
+    nsfwLactation: false,
+    profile: { weightKg: 72.5, heightCm: 175, bodyFatPercent: null, timezoneOffsetMin: null, lactating: true },
+    parameters: { 'stomach.emptyingK': 0.4, 'heart.hrRest': 58, 'sweat.rate': 1.2 },
+  };
+  assert.deepEqual(validateCalls, [{ kind: 'config', ...expectedPayload }]);
+  assert.match(root.textContent, /profile\.weightKg 超出范围 20–300 kg/);
+
+  // 保存：同一 payload（无 kind），成功提示逐字一致
+  subBtn('备份存档并重启生效').dispatch('click');
+  await flush();
+  assert.deepEqual(updateCalls, [expectedPayload]);
+  assert.match(root.textContent, /配置已写入并完成单身体受控重启（main）。/);
+  assert.match(root.textContent, /自动备份文件: body-state\.1700000000000\.bak/);
+
+  // 服务器落盘后的回读：只读总览与重开表单都回显新值
+  await ctrl.refresh({ forceRender: true });
+  subBtn('配置总览').dispatch('click');
+  assert.match(root.textContent, /72\.5 kg \/ 175 cm/);
+  assert.match(root.textContent, /跟随宿主时区/);
+  assert.match(root.textContent, /亲密开 · 泌乳关/);
+  assert.match(root.textContent, /sweat\.rate/);
+
+  subBtn('编辑体型与参数').dispatch('click');
+  await flush();
+  const inputs1 = numInputs();
+  assert.equal(inputs1[0].value, '72.5');
+  assert.equal(inputs1[3].value, '');
+  assert.deepEqual(inputs1.slice(4).map((i) => i.value), ['0.4', '58', '1.2']);
+
+  // 重置草稿（取消编辑）后回到服务器值
+  numInputs()[0].value = '999';
+  numInputs()[0].dispatch('input');
+  subBtn('重置草稿').dispatch('click');
+  assert.equal(numInputs()[0].value, '72.5');
+
+  // 保存失败：错误文本原样显示，草稿保留
+  updateError = '找不到身体 "main" 的存档文件';
+  subBtn('备份存档并重启生效').dispatch('click');
+  await flush();
+  assert.match(root.textContent, /找不到身体 "main" 的存档文件/);
+  assert.equal(numInputs()[0].value, '72.5');
+  updateError = null;
+
+  // 反复开关表单后：每次保存仍恰好触发一次提交，且请求体逐字节一致
+  updateCalls.length = 0;
+  subBtn('备份存档并重启生效').dispatch('click');
+  await flush();
+  assert.equal(updateCalls.length, 1);
+  assert.deepEqual(updateCalls[0], expectedPayload);
+  subBtn('配置总览').dispatch('click');
+  subBtn('编辑体型与参数').dispatch('click');
+  await flush();
+  subBtn('备份存档并重启生效').dispatch('click');
+  await flush();
+  assert.equal(updateCalls.length, 2);
+  subBtn('配置总览').dispatch('click');
+  subBtn('编辑体型与参数').dispatch('click');
+  await flush();
+  subBtn('备份存档并重启生效').dispatch('click');
+  await flush();
+  assert.equal(updateCalls.length, 3);
+  assert.deepEqual(updateCalls[1], updateCalls[0]);
+  assert.deepEqual(updateCalls[2], updateCalls[0]);
+
+  // Dry-run 带警告的提示文本
+  validateCalls.length = 0;
+  validateResult = { ok: true, warnings: ['体脂率未配置，热模型使用性别默认'] };
+  subBtn('Dry-run 校验').dispatch('click');
+  await flush();
+  assert.equal(validateCalls.length, 1);
+  assert.match(root.textContent, /配置参数校验通过，可安全备份并重启生效。/);
+  assert.match(root.textContent, /提示: 体脂率未配置，热模型使用性别默认/);
+});

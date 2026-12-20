@@ -6,6 +6,14 @@ import {
   resolveOrganDisplay,
 } from './catalog.js';
 import {
+  buildConfigDryRunNotice,
+  buildConfigPayloadFromDraft,
+  buildConfigSaveNotice,
+  createConfigDraft,
+  filterParameterCatalogMatches,
+  formatTimezoneOffset,
+} from './config-form.js';
+import {
   renderCompactMountingTree,
   renderCompactTransferList,
   renderDetailChart,
@@ -79,15 +87,6 @@ function formatActionStatusZh(status) {
   if (status === 'queued') return '排队中';
   if (status === 'failed') return '失败';
   return status || '未知';
-}
-
-function formatTimezoneOffset(offsetMin) {
-  if (typeof offsetMin !== 'number' || !Number.isFinite(offsetMin)) return '跟随宿主时区';
-  const sign = offsetMin >= 0 ? '+' : '-';
-  const abs = Math.abs(offsetMin);
-  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
-  const mm = String(abs % 60).padStart(2, '0');
-  return `UTC${sign}${hh}:${mm}`;
 }
 
 function renderDeltaPill(doc, deltaInfo, precision) {
@@ -293,23 +292,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
   }
 
   function initConfigDraft(overview) {
-    const cfg = overview?.config;
-    const prof = cfg?.profile ?? {};
-    uiState.configDraft = {
-      bodyId: overview.bodyId,
-      weightKg: String(prof.weightKg ?? 75),
-      heightCm: String(prof.heightCm ?? 170),
-      bodyFatPercent: prof.bodyFatPercent !== null && prof.bodyFatPercent !== undefined ? String(prof.bodyFatPercent) : '',
-      timezoneOffsetMin: prof.timezoneOffsetMin !== null && prof.timezoneOffsetMin !== undefined ? String(prof.timezoneOffsetMin) : '',
-      lactating: Boolean(prof.lactating),
-      active: cfg?.active !== false,
-      nsfwSexual: Boolean(cfg?.nsfwSexual),
-      nsfwLactation: Boolean(cfg?.nsfwLactation),
-      parameters: Object.entries(cfg?.parameters ?? {}).map(([id, val]) => ({
-        id,
-        value: val === null ? '' : String(val),
-      })),
-    };
+    uiState.configDraft = createConfigDraft(overview);
   }
 
   function initAssemblyDraft(overview) {
@@ -1222,30 +1205,6 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     return frag;
   }
 
-  function buildConfigPayloadFromDraft(draft) {
-    const profile = {
-      weightKg: Number(draft.weightKg),
-      heightCm: Number(draft.heightCm),
-      bodyFatPercent: draft.bodyFatPercent.trim() === '' ? null : Number(draft.bodyFatPercent),
-      timezoneOffsetMin: draft.timezoneOffsetMin.trim() === '' ? null : Number(draft.timezoneOffsetMin),
-      lactating: Boolean(draft.lactating),
-    };
-    const parameters = {};
-    for (const row of draft.parameters) {
-      const id = row.id.trim();
-      if (!id) continue;
-      parameters[id] = row.value.trim() === '' ? null : Number(row.value);
-    }
-    return {
-      bodyId: draft.bodyId,
-      active: Boolean(draft.active),
-      nsfwSexual: Boolean(draft.nsfwSexual),
-      nsfwLactation: Boolean(draft.nsfwLactation),
-      profile,
-      parameters,
-    };
-  }
-
   function renderConfigEditForm(overview) {
     if (!uiState.configDraft || uiState.configDraft.bodyId !== overview.bodyId) {
       initConfigDraft(overview);
@@ -1350,16 +1309,11 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
 
       function renderParamResults() {
         resultsHost.replaceChildren();
-        const q = uiState.configParamSearch.trim().toLowerCase();
-        if (!q) return;
-        const added = new Set(draft.parameters.map((p) => p.id));
-        const matches = meta.parametersCatalog.filter(
-          (c) => !added.has(c.id) && (
-            c.id.toLowerCase().includes(q)
-            || (c.owner && c.owner.toLowerCase().includes(q))
-            || (c.notes && c.notes.toLowerCase().includes(q))
-          ),
-        ).slice(0, 8);
+        const matches = filterParameterCatalogMatches(
+          meta.parametersCatalog,
+          uiState.configParamSearch,
+          draft.parameters,
+        );
         for (const c of matches) {
           const row = el(doc, 'div', 'vb-param-row');
           row.append(
@@ -1399,12 +1353,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
           kind: 'config',
           ...buildConfigPayloadFromDraft(draft),
         });
-        uiState.adminNotice = res.ok
-          ? {
-            tone: res.warnings?.length > 0 ? 'warn' : 'ok',
-            lines: ['配置参数校验通过，可安全备份并重启生效。', ...(res.warnings ?? []).map((w) => `提示: ${w}`)],
-          }
-          : { tone: 'err', lines: res.errors ?? ['配置校验未通过'] };
+        uiState.adminNotice = buildConfigDryRunNotice(res);
       } catch (err) {
         uiState.adminNotice = { tone: 'err', lines: [err instanceof Error ? err.message : String(err)] };
       } finally {
@@ -1423,14 +1372,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       try {
         const res = await transport.updateBodyConfig(buildConfigPayloadFromDraft(draft));
         uiState.configDraft = null;
-        uiState.adminNotice = {
-          tone: 'ok',
-          lines: [
-            `配置已写入并完成单身体受控重启（${res.bodyId}）。`,
-            res.backupName ? `自动备份文件: ${res.backupName}` : null,
-            ...(res.warnings ?? []).map((w) => `提示: ${w}`),
-          ].filter(Boolean),
-        };
+        uiState.adminNotice = buildConfigSaveNotice(res);
         await refresh({ forceBodyId: overview.bodyId, forceRender: true });
       } catch (err) {
         uiState.adminNotice = { tone: 'err', lines: [err instanceof Error ? err.message : String(err)] };
