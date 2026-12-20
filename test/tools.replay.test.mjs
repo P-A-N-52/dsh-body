@@ -420,3 +420,395 @@ test('dsh-ny2: replay expands items/description deterministically, validates dir
     assert.throws(() => runManifest(sPath), Error, `expected rejection for ${label}`);
   }
 });
+
+const energyScenarioNames = [
+  'energy-balance-default-lag',
+  'energy-balance-structured-lean',
+  'energy-balance-structured-obese',
+  'energy-balance-structured-t4-sleep',
+  'energy-balance-t4-sleep-legacy',
+  'energy-balance-structured-slow-lag',
+  'energy-balance-digestion-dedup',
+  'energy-balance-digestion-legacy',
+];
+
+function replayEnergyScenario(name) {
+  const output = execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', '--manifest', 'body-modules.json', `scenarios/${name}.json`],
+    { cwd: root, encoding: 'utf8' },
+  );
+  return JSON.parse(output);
+}
+
+function closeEnough(actual, expected, label, tolerance = 1e-9) {
+  assert.ok(
+    typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
+    `${label}: ${actual} != ${expected}`,
+  );
+}
+
+function oxygenFields(entry) {
+  return {
+    oxygenConsumptionMlMin: entry['bloodOxygen.oxygenConsumptionMlMin'],
+    basalOxygenDemandMlMin: entry['bloodOxygen.basalOxygenDemandMlMin'],
+    activityOxygenDemandMlMin: entry['bloodOxygen.activityOxygenDemandMlMin'],
+    digestionOxygenDemandMlMin: entry['bloodOxygen.digestionOxygenDemandMlMin'],
+    basalOxygenModifier: entry['bloodOxygen.basalOxygenModifier'],
+  };
+}
+
+function assertEnergyComponentSum(entry, label, { checkUnallocated = true } = {}) {
+  const oxygen = oxygenFields(entry);
+  closeEnough(
+    oxygen.basalOxygenDemandMlMin + oxygen.activityOxygenDemandMlMin + oxygen.digestionOxygenDemandMlMin,
+    oxygen.oxygenConsumptionMlMin,
+    `${label}: bloodOxygen component sum`,
+  );
+  const resting = entry['energyBalance.restingEnergyKcal'];
+  const activity = entry['energyBalance.activityEnergyKcal'];
+  const digestion = entry['energyBalance.digestionEnergyKcal'];
+  assert.ok(
+    [resting, activity, digestion].every((value) => typeof value === 'number' && Number.isFinite(value)),
+    `${label}: structured components must be finite`,
+  );
+  closeEnough(resting + activity + digestion, entry['energyBalance.expenditureEnergyKcal'], `${label}: energy component sum`);
+  closeEnough(
+    entry['energyBalance.netEnergyKcal'],
+    entry['energyBalance.intakeEnergyKcal'] - entry['energyBalance.expenditureEnergyKcal'],
+    `${label}: net energy`,
+  );
+  if (checkUnallocated) {
+    closeEnough(entry['energyBalance.unallocatedEnergyKcal'], entry['energyBalance.netEnergyKcal'], `${label}: unallocated net`);
+  }
+}
+
+test('energy-balance scenarios validate strictly and replay under the root manifest', async () => {
+  const { validateScenarioStrict } = await import('../tools/model-validation/schema.mjs');
+  for (const name of energyScenarioNames) {
+    const scenario = JSON.parse(readFileSync(join(root, 'scenarios', `${name}.json`), 'utf8'));
+    validateScenarioStrict(scenario);
+    assert.equal(scenario.id, name);
+    const result = replayEnergyScenario(name);
+    assert.equal(result.scenario, name);
+    assert.equal(result.actionLagRounds, 1);
+    assert.ok(result.observations.length >= 8, `${name}: observations`);
+  }
+});
+
+test('energy-balance default scenario keeps legacy expenditure formulas and null structured fields', () => {
+  const result = replayEnergyScenario('energy-balance-default-lag');
+  let previousOxygen = oxygenFields({
+    'bloodOxygen.oxygenConsumptionMlMin': 250,
+    'bloodOxygen.basalOxygenDemandMlMin': 250,
+    'bloodOxygen.activityOxygenDemandMlMin': 0,
+    'bloodOxygen.digestionOxygenDemandMlMin': 0,
+    'bloodOxygen.basalOxygenModifier': 1,
+  });
+  let previousMin = 0;
+  let mealIntake = 0;
+  for (const entry of result.observations) {
+    const oxygen = oxygenFields(entry);
+    closeEnough(
+      oxygen.basalOxygenDemandMlMin + oxygen.activityOxygenDemandMlMin + oxygen.digestionOxygenDemandMlMin,
+      oxygen.oxygenConsumptionMlMin,
+      `min ${entry.simMin}: oxygen component sum`,
+    );
+    assert.equal(entry['energyBalance.restingEnergyKcal'], null, `min ${entry.simMin}: legacy resting null`);
+    assert.equal(entry['energyBalance.activityEnergyKcal'], null, `min ${entry.simMin}: legacy activity null`);
+    assert.equal(entry['energyBalance.digestionEnergyKcal'], null, `min ${entry.simMin}: legacy digestion null`);
+    assert.equal(entry['energyBalance.slowFatMassKg'], 15);
+    assert.equal(entry['energyBalance.slowLeanMassKg'], 60);
+    assert.equal(entry['energyBalance.slowMassChangeKg'], 0);
+    mealIntake += entry['energyBalance.intakeEnergyKcal'];
+    if (entry.simMin > 0) {
+      if (entry.simMin - previousMin === 1) {
+        closeEnough(
+          entry['energyBalance.expenditureEnergyKcal'],
+          previousOxygen.oxygenConsumptionMlMin * 0.005,
+          `min ${entry.simMin}: legacy expenditure from round-start bloodOxygen`,
+        );
+      }
+      closeEnough(
+        entry['energyBalance.netEnergyKcal'],
+        entry['energyBalance.intakeEnergyKcal'] - entry['energyBalance.expenditureEnergyKcal'],
+        `min ${entry.simMin}: legacy net`,
+      );
+      closeEnough(
+        entry['energyBalance.unallocatedEnergyKcal'],
+        entry['energyBalance.netEnergyKcal'],
+        `min ${entry.simMin}: legacy unallocated`,
+      );
+    }
+    previousOxygen = oxygen;
+    previousMin = entry.simMin;
+  }
+  assert.equal(mealIntake, 500, 'durationMin meal is counted once in its first effective round');
+  assert.ok(
+    result.observations.some((entry) => entry['bloodOxygen.activityOxygenDemandMlMin'] > 0),
+    'exercise raises the activity component',
+  );
+  assert.ok(
+    result.observations.some((entry) => entry['bloodOxygen.digestionOxygenDemandMlMin'] > 0),
+    'meal raises the digestion component',
+  );
+});
+
+test('energy-balance structured scenarios conserve components, separate FFM/FM profiles, and do not stack on legacy basal', () => {
+  const legacy = replayEnergyScenario('energy-balance-default-lag');
+  const lean = replayEnergyScenario('energy-balance-structured-lean');
+  const obese = replayEnergyScenario('energy-balance-structured-obese');
+  const legacyByMin = new Map(legacy.observations.map((entry) => [entry.simMin, entry]));
+  let previousLean = null;
+  let previousObese = null;
+  let sawActivity = false;
+  let sawDigestion = false;
+  for (let index = 0; index < lean.observations.length; index += 1) {
+    const leanEntry = lean.observations[index];
+    const obeseEntry = obese.observations[index];
+    const legacyEntry = legacyByMin.get(leanEntry.simMin);
+    assert.equal(obeseEntry.simMin, leanEntry.simMin);
+    assert.ok(legacyEntry, `legacy observation at min ${leanEntry.simMin}`);
+    for (const key of Object.keys(leanEntry)) {
+      if (key.startsWith('energyBalance.')) continue;
+      assert.deepEqual(leanEntry[key], obeseEntry[key], `min ${leanEntry.simMin}: ${key} must not differ by profile fat split`);
+      assert.deepEqual(leanEntry[key], legacyEntry[key], `min ${leanEntry.simMin}: ${key} must not differ with energyBalance mode`);
+    }
+    if (leanEntry.simMin === 0) {
+      assert.equal(leanEntry['energyBalance.restingEnergyKcal'], null);
+      previousLean = leanEntry;
+      previousObese = obeseEntry;
+      continue;
+    }
+    assertEnergyComponentSum(leanEntry, `lean min ${leanEntry.simMin}`);
+    assertEnergyComponentSum(obeseEntry, `obese min ${obeseEntry.simMin}`);
+    assert.equal(leanEntry['energyBalance.slowFatMassKg'], 15);
+    assert.equal(leanEntry['energyBalance.slowLeanMassKg'], 60);
+    assert.equal(obeseEntry['energyBalance.slowFatMassKg'], 22.5);
+    assert.equal(obeseEntry['energyBalance.slowLeanMassKg'], 52.5);
+    assert.ok(
+      leanEntry['energyBalance.restingEnergyKcal'] > obeseEntry['energyBalance.restingEnergyKcal'],
+      `min ${leanEntry.simMin}: higher FFM/lower fat mass raises resting expenditure`,
+    );
+    if (leanEntry['energyBalance.activityEnergyKcal'] > 0) sawActivity = true;
+    if (leanEntry['energyBalance.digestionEnergyKcal'] > 0) sawDigestion = true;
+    const naiveStack = legacyEntry['energyBalance.expenditureEnergyKcal']
+      + leanEntry['energyBalance.restingEnergyKcal'];
+    assert.ok(
+      Math.abs(leanEntry['energyBalance.expenditureEnergyKcal'] - naiveStack) > 1e-6,
+      `min ${leanEntry.simMin}: structured expenditure is not legacy plus resting`,
+    );
+    if (leanEntry.simMin - previousLean.simMin === 1) {
+      const prevOxygen = oxygenFields(previousLean);
+      const prevObeseOxygen = oxygenFields(previousObese);
+      closeEnough(
+        leanEntry['energyBalance.restingEnergyKcal'],
+        ((30 * 60 + 5 * 15 + 100) / 1440) * prevOxygen.basalOxygenModifier,
+        `lean min ${leanEntry.simMin}: resting from round-start modifier`,
+      );
+      closeEnough(
+        obeseEntry['energyBalance.restingEnergyKcal'],
+        ((30 * 52.5 + 5 * 22.5 + 100) / 1440) * prevObeseOxygen.basalOxygenModifier,
+        `obese min ${obeseEntry.simMin}: resting from round-start modifier`,
+      );
+      closeEnough(
+        leanEntry['energyBalance.activityEnergyKcal'],
+        prevOxygen.activityOxygenDemandMlMin * 0.005,
+        `lean min ${leanEntry.simMin}: activity kcal from round-start component`,
+      );
+      closeEnough(
+        leanEntry['energyBalance.digestionEnergyKcal'],
+        prevOxygen.digestionOxygenDemandMlMin * 0.005,
+        `lean min ${leanEntry.simMin}: digestion kcal from round-start component`,
+      );
+    }
+    previousLean = leanEntry;
+    previousObese = obeseEntry;
+  }
+  assert.ok(sawActivity, 'structured activity component is exercised');
+  assert.ok(sawDigestion, 'structured digestion component is exercised');
+});
+
+test('energy-balance structured T4/sleep scenario applies the modifier only to resting and leaves thermo unchanged', () => {
+  const structured = replayEnergyScenario('energy-balance-structured-t4-sleep');
+  const legacy = replayEnergyScenario('energy-balance-t4-sleep-legacy');
+  let previousStructured = null;
+  let previousLegacy = null;
+  let sawScaledModifier = false;
+  let sawUnscaledActivity = false;
+  let sawUnscaledDigestion = false;
+  for (let index = 0; index < structured.observations.length; index += 1) {
+    const s = structured.observations[index];
+    const l = legacy.observations[index];
+    assert.equal(s.simMin, l.simMin);
+    for (const key of Object.keys(s)) {
+      if (key.startsWith('energyBalance.')) continue;
+      assert.deepEqual(s[key], l[key], `min ${s.simMin}: ${key} must not differ with energyBalance mode`);
+    }
+    assert.equal(l['energyBalance.restingEnergyKcal'], null, `min ${l.simMin}: legacy resting null`);
+    assert.equal(l['energyBalance.activityEnergyKcal'], null, `min ${l.simMin}: legacy activity null`);
+    assert.equal(l['energyBalance.digestionEnergyKcal'], null, `min ${l.simMin}: legacy digestion null`);
+    if (s.simMin === 0) {
+      previousStructured = s;
+      previousLegacy = l;
+      continue;
+    }
+    assertEnergyComponentSum(s, `t4-sleep min ${s.simMin}`);
+    if (Math.abs(s['bloodOxygen.basalOxygenModifier'] - 1.4 * 0.85) < 1e-9) sawScaledModifier = true;
+    if (previousStructured && s.simMin - previousStructured.simMin === 1) {
+      const previousOxygen = oxygenFields(previousStructured);
+      closeEnough(
+        s['energyBalance.restingEnergyKcal'],
+        ((30 * 60 + 5 * 15 + 100) / 1440) * previousOxygen.basalOxygenModifier,
+        `t4-sleep min ${s.simMin}: resting scaled by round-start modifier`,
+      );
+      closeEnough(
+        s['energyBalance.activityEnergyKcal'],
+        previousOxygen.activityOxygenDemandMlMin * 0.005,
+        `t4-sleep min ${s.simMin}: activity not scaled by modifier`,
+      );
+      closeEnough(
+        s['energyBalance.digestionEnergyKcal'],
+        previousOxygen.digestionOxygenDemandMlMin * 0.005,
+        `t4-sleep min ${s.simMin}: digestion not scaled by modifier`,
+      );
+      if (
+        previousOxygen.basalOxygenModifier > 1.05
+        && s['energyBalance.activityEnergyKcal'] > 0
+      ) {
+        sawUnscaledActivity = true;
+      }
+      if (
+        previousOxygen.basalOxygenModifier > 1.05
+        && s['energyBalance.digestionEnergyKcal'] > 0
+      ) {
+        sawUnscaledDigestion = true;
+      }
+      closeEnough(
+        l['energyBalance.expenditureEnergyKcal'],
+        oxygenFields(previousLegacy).oxygenConsumptionMlMin * 0.005,
+        `t4-sleep legacy min ${l.simMin}: expenditure from round-start oxygen`,
+      );
+    }
+    previousStructured = s;
+    previousLegacy = l;
+  }
+  assert.ok(sawScaledModifier, 'seeded T4=2 and deep sleep produced modifier 1.19');
+  assert.ok(sawUnscaledActivity, 'activity energy stays independent of modifier');
+  assert.ok(sawUnscaledDigestion, 'digestion energy stays independent of modifier');
+});
+
+test('energy-balance structured slow scenario keeps one-round lag and conservation', () => {
+  const result = replayEnergyScenario('energy-balance-structured-slow-lag');
+  let previous = null;
+  let sawIncreasedResting = false;
+  for (const entry of result.observations) {
+    assert.equal(entry['energyBalance.slowBodyMassKg'], entry['energyBalance.slowFatMassKg'] + entry['energyBalance.slowLeanMassKg']);
+    assert.ok(entry['energyBalance.slowFatMassKg'] >= 0 && entry['energyBalance.slowLeanMassKg'] >= 0, 'no negative inventory');
+    if (entry.simMin === 0) {
+      assert.equal(entry['energyBalance.slowFatMassKg'], 15);
+      assert.equal(entry['energyBalance.slowLeanMassKg'], 60);
+      assert.equal(entry['energyBalance.slowMassChangeKg'], 0);
+      previous = entry;
+      continue;
+    }
+    assertEnergyComponentSum(entry, `slow min ${entry.simMin}`, { checkUnallocated: false });
+    if (previous && entry.simMin - previous.simMin === 1) {
+      const previousOxygen = oxygenFields(previous);
+      closeEnough(
+        entry['energyBalance.restingEnergyKcal'],
+        ((30 * previous['energyBalance.slowLeanMassKg']
+          + 5 * previous['energyBalance.slowFatMassKg']
+          + 100) / 1440) * previousOxygen.basalOxygenModifier,
+        `slow min ${entry.simMin}: resting uses previous round slow masses`,
+      );
+      const allocatedDelta = (entry['energyBalance.slowFatMassKg'] - previous['energyBalance.slowFatMassKg']) * 9000
+        + (entry['energyBalance.slowLeanMassKg'] - previous['energyBalance.slowLeanMassKg']) * 1800;
+      closeEnough(
+        entry['energyBalance.unallocatedEnergyKcal'] + allocatedDelta,
+        entry['energyBalance.netEnergyKcal'],
+        `slow min ${entry.simMin}: net energy conservation`,
+        1e-6,
+      );
+    }
+    if (
+      previous
+      && previous.simMin === 1
+      && entry.simMin === 2
+      && entry['energyBalance.restingEnergyKcal'] > previous['energyBalance.restingEnergyKcal']
+    ) {
+      sawIncreasedResting = true;
+    }
+    previous = entry;
+  }
+  assert.ok(sawIncreasedResting, 'slow surplus feeds resting on the next round');
+  const last = result.observations.at(-1);
+  assert.ok(last['energyBalance.slowMassChangeKg'] > 0);
+  assert.ok(last['energyBalance.cumulativeEnergyBalanceKcal'] > 0);
+});
+
+test('energy-balance digestion scenarios count the existing digestion proxy once and keep legacy regression', () => {
+  const structured = replayEnergyScenario('energy-balance-digestion-dedup');
+  const legacy = replayEnergyScenario('energy-balance-digestion-legacy');
+  let previousStructured = null;
+  let previousLegacy = null;
+  let sawDigestion = false;
+  for (let index = 0; index < structured.observations.length; index += 1) {
+    const s = structured.observations[index];
+    const l = legacy.observations[index];
+    assert.equal(s.simMin, l.simMin);
+    for (const key of Object.keys(s)) {
+      if (key.startsWith('energyBalance.')) continue;
+      assert.deepEqual(s[key], l[key], `min ${s.simMin}: ${key} must not differ with energyBalance mode`);
+    }
+    assert.equal(l['energyBalance.restingEnergyKcal'], null);
+    assert.equal(l['energyBalance.activityEnergyKcal'], null);
+    assert.equal(l['energyBalance.digestionEnergyKcal'], null);
+    if (s.simMin === 0) {
+      previousStructured = s;
+      previousLegacy = l;
+      continue;
+    }
+    assertEnergyComponentSum(s, `digestion min ${s.simMin}`);
+    assert.equal(s['energyBalance.activityEnergyKcal'], 0, 'no activity in digestion scenarios');
+    closeEnough(
+      s['energyBalance.expenditureEnergyKcal'],
+      s['energyBalance.restingEnergyKcal'] + s['energyBalance.digestionEnergyKcal'],
+      `min ${s.simMin}: resting plus single digestion term`,
+    );
+    if (s['energyBalance.digestionEnergyKcal'] > 0) sawDigestion = true;
+    const naiveStack = l['energyBalance.expenditureEnergyKcal'] + s['energyBalance.restingEnergyKcal'];
+    assert.ok(
+      Math.abs(s['energyBalance.expenditureEnergyKcal'] - naiveStack) > 1e-6,
+      `min ${s.simMin}: structured expenditure is not legacy plus resting`,
+    );
+    if (
+      previousStructured
+      && s.simMin - previousStructured.simMin === 1
+    ) {
+      const previousOxygen = oxygenFields(previousStructured);
+      const previousLegacyOxygen = oxygenFields(previousLegacy);
+      closeEnough(
+        s['energyBalance.digestionEnergyKcal'],
+        previousOxygen.digestionOxygenDemandMlMin * 0.005,
+        `min ${s.simMin}: digestion kcal from round-start oxygen component`,
+      );
+      closeEnough(
+        l['energyBalance.expenditureEnergyKcal'],
+        previousLegacyOxygen.oxygenConsumptionMlMin * 0.005,
+        `min ${l.simMin}: legacy expenditure from round-start total oxygen`,
+      );
+      const legacyDigestionKcal = l['energyBalance.expenditureEnergyKcal']
+        - (previousLegacyOxygen.basalOxygenDemandMlMin
+          + previousLegacyOxygen.activityOxygenDemandMlMin) * 0.005;
+      closeEnough(
+        s['energyBalance.digestionEnergyKcal'],
+        legacyDigestionKcal,
+        `min ${s.simMin}: structured digestion equals legacy digestion term once`,
+      );
+    }
+    previousStructured = s;
+    previousLegacy = l;
+  }
+  assert.ok(sawDigestion, 'meal raises the digestion component');
+});

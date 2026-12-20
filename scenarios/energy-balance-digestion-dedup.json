@@ -1,0 +1,61 @@
+{
+  "id": "energy-balance-digestion-dedup",
+  "source": null,
+  "note": "工程回放（test-only 结构化 resting 参数覆盖，不是人体默认或 validated）：仅 3 个 resting 参数覆盖、无活动；300 kcal 固体餐触发 duodenum.nutrientExposure，观察 digestionEnergyKcal 只来自现有 bloodOxygen 消化分量（digestionGain 代理）一次、resting+digestion=expenditure 且不是 legacy 总支出 + resting 的叠加。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.restingKcalPerKgFfmPerDay": 30,
+    "energyBalance.restingKcalPerKgFatMassPerDay": 5,
+    "energyBalance.restingInterceptKcalPerDay": 100
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "dedup-meal",
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 300,
+        "mealKind": "solid",
+        "durationMin": 0
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      10,
+      15,
+      20,
+      30,
+      45,
+      60,
+      90
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.substrateUnassignedKcal",
+      "energyBalance.unallocatedEnergyKcal"
+    ]
+  }
+}

@@ -12,8 +12,25 @@
  *     energyKcal.status = known     → intakeEnergyKcal += value
  *     energyKcal.status = estimated → intakeEnergyKcal += value；estimatedIntakeEnergyKcal += value
  *     energyKcal.status = unknown   → unaccountedIntakeCount += 1（不把未知当 0）
- *   VO2 = 轮初 bloodOxygen.oxygenConsumptionMlMin（未加载按 0；已加载但字段缺失/非有限/负值抛错）
- *   expenditureEnergyKcal = VO2 × kcalPerMlOxygen × dtMin
+ *   legacy（默认，结构化静息三参数全 null）：
+ *     VO2 = 轮初 bloodOxygen.oxygenConsumptionMlMin（未加载按 0；已加载但字段缺失/非有限/负值抛错）
+ *     expenditureEnergyKcal = VO2 × kcalPerMlOxygen × dtMin
+ *     restingEnergyKcal = activityEnergyKcal = digestionEnergyKcal = null
+ *   结构化静息模式（M89，三参数全非 null 时启用；部分配置 import 期抛错）：
+ *     不读 oxygenConsumptionMlMin 总量，改读轮初 bloodOxygen 分量：
+ *       basalOxygenModifier（无量纲修正系数，> 0；只乘 resting）
+ *       activityOxygenDemandMlMin、digestionOxygenDemandMlMin（≥ 0）
+ *     从本模块状态取 slowLeanMassKg / slowFatMassKg（须已知且 ≥ 0，否则抛错不写）：
+ *       restingEnergyKcal = (restingKcalPerKgFfmPerDay × slowLeanMassKg
+ *                            + restingKcalPerKgFatMassPerDay × slowFatMassKg
+ *                            + restingInterceptKcalPerDay) × dtDay × basalOxygenModifier
+ *       activityEnergyKcal = activityOxygenDemandMlMin × kcalPerMlOxygen × dtMin
+ *       digestionEnergyKcal = digestionOxygenDemandMlMin × kcalPerMlOxygen × dtMin
+ *       expenditureEnergyKcal = restingEnergyKcal + activityEnergyKcal + digestionEnergyKcal
+ *     去重：结构化 resting 替换（不是叠加）旧 bloodOxygen 基础氧耗分量；现有 digestionGain 分量
+ *     只经 digestionEnergyKcal 计一次（TEF 代理，不再另加）；thermoregulation.metabolicHeatKcal
+ *     与支出同源同值，本模块不改热账；无 EPOC/寒战项，bloodOxygen 供氧/SpO2 不因此改变。
+ *     bloodOxygen 未加载时分量按 fallback（activity=0、digestion=0、modifier=1）。
  *   netEnergyKcal = intakeEnergyKcal − expenditureEnergyKcal
  *   cumulativeEnergyBalanceKcal = prev + netEnergyKcal
  *
@@ -57,9 +74,10 @@
  *            substrateUnassignedKcal = E，cumulativeFatOxidationKcal 保持 prev。
  *
  * 参数与证据：除 kcalPerMlOxygen=0.005（design，与 thermoregulation.metabolicFactor 同量，
- * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率与脂肪氧化驱动/RQ 参数默认均为 null/unset、
- * source null；仓内没有可支撑这些数值的人体登记来源，未配置时既有轨迹不变。不得把 test-only
- * 覆盖或模型回放称为 validated。
+ * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率、脂肪氧化驱动/RQ 与结构化 resting 三参数
+ * 默认均为 null/unset、source null；仓内没有可支撑这些数值的人体登记来源，未配置时既有轨迹不变。
+ * 读取新参数用 parameters[id] ?? null，兼容旧 v3 冻结参数文件缺键（按 null → legacy）。
+ * 不得把 test-only 覆盖或模型回放称为 validated。
  *
  * 上游读取全部为轮初快照；只有已配置的驱动组才会读取对应可选部位。可选部位未加载按“无该项”
  * 中性处理；已加载但字段缺失、非有限或超范围时抛错使本轮整批失败（不部分写入）。写出的全部
@@ -90,6 +108,9 @@ type EnergyBalanceState = {
   netEnergyKcal: number;
   cumulativeEnergyBalanceKcal: number;
   unallocatedEnergyKcal: number;
+  restingEnergyKcal: number | null;
+  activityEnergyKcal: number | null;
+  digestionEnergyKcal: number | null;
   slowFatMassKg: number | null;
   slowLeanMassKg: number | null;
   slowBodyMassKg: number | null;
@@ -104,6 +125,9 @@ type EnergyBalanceState = {
 
 type BloodOxygenReading = {
   readonly oxygenConsumptionMlMin?: unknown;
+  readonly activityOxygenDemandMlMin?: unknown;
+  readonly digestionOxygenDemandMlMin?: unknown;
+  readonly basalOxygenModifier?: unknown;
 };
 
 type ActivityReading = {
@@ -188,6 +212,23 @@ const kcalPerMlOxygen = assertPositiveParameter(
   'energyBalance.kcalPerMlOxygen',
   requireParameter(parameters, 'energyBalance.kcalPerMlOxygen'),
   parametersUrl,
+);
+
+// 新参数用 `?? null` 读取：旧 v3 冻结参数快照缺这些键时按 null（legacy）处理，不用 requireParameter。
+const restingKcalPerKgFfmPerDay = optionalParameter(
+  'energyBalance.restingKcalPerKgFfmPerDay',
+  parameters['energyBalance.restingKcalPerKgFfmPerDay'] ?? null,
+  { min: 0, exclusiveMin: true },
+);
+const restingKcalPerKgFatMassPerDay = optionalParameter(
+  'energyBalance.restingKcalPerKgFatMassPerDay',
+  parameters['energyBalance.restingKcalPerKgFatMassPerDay'] ?? null,
+  { min: 0 },
+);
+const restingInterceptKcalPerDay = optionalParameter(
+  'energyBalance.restingInterceptKcalPerDay',
+  parameters['energyBalance.restingInterceptKcalPerDay'] ?? null,
+  { min: 0 },
 );
 
 const kcalPerKgFatMass = optionalParameter(
@@ -318,17 +359,24 @@ const rqCarb = optionalParameter(
 );
 
 function assertCompleteGroup(
+  group: string,
   name: string,
   values: readonly (number | null)[],
 ): boolean {
   const configured = values.filter((value) => value !== null).length;
   if (configured !== 0 && configured !== values.length) {
     throw new Error(
-      `Parameter group energyBalance.fatOxidation ${name} must be entirely unset or fully configured`,
+      `Parameter group energyBalance.${group} ${name} must be entirely unset or fully configured`,
     );
   }
   return configured === values.length;
 }
+
+assertCompleteGroup('resting', 'restingEnergy', [
+  restingKcalPerKgFfmPerDay,
+  restingKcalPerKgFatMassPerDay,
+  restingInterceptKcalPerDay,
+]);
 
 let activityGroupEnabled = false;
 let fastingGroupEnabled = false;
@@ -364,27 +412,27 @@ if (fatOxidationShareBase === null) {
     );
   }
 } else {
-  activityGroupEnabled = assertCompleteGroup('activity', [
+  activityGroupEnabled = assertCompleteGroup('fatOxidation', 'activity', [
     fatOxidationActivityPeakIntensity,
     fatOxidationActivityGainBelowPeak,
     fatOxidationActivityLossAbovePeak,
   ]);
-  fastingGroupEnabled = assertCompleteGroup('fasting', [
+  fastingGroupEnabled = assertCompleteGroup('fatOxidation', 'fasting', [
     fatOxidationFastingGain,
     fatOxidationFastingHalfTimeMin,
   ]);
-  insulinGroupEnabled = assertCompleteGroup('insulin', [
+  insulinGroupEnabled = assertCompleteGroup('fatOxidation', 'insulin', [
     fatOxidationInsulinReferencePmolL,
     fatOxidationInsulinSuppressionGain,
   ]);
-  cortisolGroupEnabled = assertCompleteGroup('cortisol', [
+  cortisolGroupEnabled = assertCompleteGroup('fatOxidation', 'cortisol', [
     fatOxidationCortisolReferenceNmolL,
     fatOxidationCortisolGain,
   ]);
   sympatheticEnabled = fatOxidationSympatheticGain !== null;
   thyroxineEnabled = fatOxidationThyroxineGain !== null;
   trainingLoadEnabled = fatOxidationTrainingLoadGain !== null;
-  rqGroupEnabled = assertCompleteGroup('rq', [
+  rqGroupEnabled = assertCompleteGroup('fatOxidation', 'rq', [
     weirO2KcalPerL,
     weirCo2KcalPerL,
     rqFat,
@@ -420,6 +468,9 @@ export const initialState: EnergyBalanceState = {
   netEnergyKcal: 0,
   cumulativeEnergyBalanceKcal: 0,
   unallocatedEnergyKcal: 0,
+  restingEnergyKcal: null,
+  activityEnergyKcal: null,
+  digestionEnergyKcal: null,
   slowFatMassKg: initialFatMassKg,
   slowLeanMassKg: initialLeanMassKg,
   slowBodyMassKg: initialFatMassKg === null ? null : profile.weightKg,
@@ -440,6 +491,9 @@ export const fields = {
   netEnergyKcal: { unit: 'kcal', mode: 'absolute' },
   cumulativeEnergyBalanceKcal: { unit: 'kcal', mode: 'absolute' },
   unallocatedEnergyKcal: { unit: 'kcal', mode: 'absolute' },
+  restingEnergyKcal: { unit: 'kcal', mode: 'absolute' },
+  activityEnergyKcal: { unit: 'kcal', mode: 'absolute' },
+  digestionEnergyKcal: { unit: 'kcal', mode: 'absolute' },
   slowFatMassKg: { unit: 'kg', mode: 'absolute' },
   slowLeanMassKg: { unit: 'kg', mode: 'absolute' },
   slowBodyMassKg: { unit: 'kg', mode: 'absolute' },
@@ -453,10 +507,14 @@ export const fields = {
 };
 
 // 读取契约（试点）：全部来源为可选部位；缺席时按“无该项”中性处理。只有已配置的
-// 脂肪氧化驱动组才读取对应部位；已加载但字段缺失、非有限或超范围时抛错使本轮失败。
+// 脂肪氧化驱动组才读取对应部位；结构化静息开启时才校验 bloodOxygen 的新分量字段。
+// 已加载但字段缺失、非有限或超范围时抛错使本轮失败。
 export const reads = {
   fields: [
     { source: 'bloodOxygen.oxygenConsumptionMlMin', unit: 'mL/min', optionalPart: true, fallback: 0 },
+    { source: 'bloodOxygen.activityOxygenDemandMlMin', unit: 'mL/min', optionalPart: true, fallback: 0 },
+    { source: 'bloodOxygen.digestionOxygenDemandMlMin', unit: 'mL/min', optionalPart: true, fallback: 0 },
+    { source: 'bloodOxygen.basalOxygenModifier', unit: '1', optionalPart: true, fallback: 1 },
     { source: 'physicalActivity.remainingExerciseMin', unit: 'min', optionalPart: true, fallback: 0 },
     { source: 'physicalActivity.intensity', unit: '1', optionalPart: true, fallback: 0 },
     { source: 'stomachGhrelin.minutesSinceEnergyIntake', unit: 'min', optionalPart: true, fallback: 0 },
@@ -485,6 +543,25 @@ function nullableNumberOr(value: unknown, fallback: number | null): number | nul
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+function readStructuredSlowMass(
+  value: unknown,
+  initialValue: number | null,
+  field: string,
+): number {
+  const raw = value === undefined ? initialValue : value;
+  if (raw === null) {
+    throw new Error(
+      `energyBalance: structured resting requires known ${field} from profile.bodyFatPercent`,
+    );
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw new Error(
+      `energyBalance: structured resting requires ${field} to be a finite non-negative number`,
+    );
+  }
+  return raw;
+}
+
 function readBloodOxygen(
   bloodOxygen: Readonly<BloodOxygenReading> | undefined,
 ): number {
@@ -503,6 +580,48 @@ function readBloodOxygen(
     );
   }
   return oxygenConsumptionMlMin;
+}
+
+function readStructuredOxygenComponents(
+  bloodOxygen: Readonly<BloodOxygenReading> | undefined,
+): {
+  activityOxygenDemandMlMin: number;
+  digestionOxygenDemandMlMin: number;
+  basalOxygenModifier: number;
+} {
+  if (bloodOxygen === undefined) {
+    return {
+      activityOxygenDemandMlMin: 0,
+      digestionOxygenDemandMlMin: 0,
+      basalOxygenModifier: 1,
+    };
+  }
+  if (!isRecord(bloodOxygen)) {
+    throw new Error('energyBalance: bloodOxygen must be an object');
+  }
+  const activity = bloodOxygen.activityOxygenDemandMlMin;
+  if (typeof activity !== 'number' || !Number.isFinite(activity) || activity < 0) {
+    throw new Error(
+      'energyBalance: bloodOxygen.activityOxygenDemandMlMin must be a finite non-negative number',
+    );
+  }
+  const digestion = bloodOxygen.digestionOxygenDemandMlMin;
+  if (typeof digestion !== 'number' || !Number.isFinite(digestion) || digestion < 0) {
+    throw new Error(
+      'energyBalance: bloodOxygen.digestionOxygenDemandMlMin must be a finite non-negative number',
+    );
+  }
+  const modifier = bloodOxygen.basalOxygenModifier;
+  if (typeof modifier !== 'number' || !Number.isFinite(modifier) || modifier <= 0) {
+    throw new Error(
+      'energyBalance: bloodOxygen.basalOxygenModifier must be a finite positive number',
+    );
+  }
+  return {
+    activityOxygenDemandMlMin: activity,
+    digestionOxygenDemandMlMin: digestion,
+    basalOxygenModifier: modifier,
+  };
 }
 
 function readActivity(
@@ -646,16 +765,49 @@ export function heartbeat(io: IO): void {
   const { intakeEnergyKcal, estimatedIntakeEnergyKcal, unaccountedIntakeCount } =
     summarizeIntake(io.actions ?? [], dt);
 
-  const oxygenConsumptionMlMin = readBloodOxygen(io.read('bloodOxygen'));
-  const expenditureEnergyKcal = oxygenConsumptionMlMin * kcalPerMlOxygen * dtMin;
-  const netEnergyKcal = intakeEnergyKcal - expenditureEnergyKcal;
-  const cumulativeEnergyBalanceKcal = numberOr(state.cumulativeEnergyBalanceKcal, 0)
-    + netEnergyKcal;
-
   let slowFatMassKg = nullableNumberOr(state.slowFatMassKg, initialState.slowFatMassKg);
   let slowLeanMassKg = nullableNumberOr(state.slowLeanMassKg, initialState.slowLeanMassKg);
   let slowBodyMassKg = nullableNumberOr(state.slowBodyMassKg, initialState.slowBodyMassKg);
   let slowMassChangeKg = nullableNumberOr(state.slowMassChangeKg, initialState.slowMassChangeKg);
+
+  let restingEnergyKcal: number | null = null;
+  let activityEnergyKcal: number | null = null;
+  let digestionEnergyKcal: number | null = null;
+  let expenditureEnergyKcal: number;
+  if (
+    restingKcalPerKgFfmPerDay !== null
+    && restingKcalPerKgFatMassPerDay !== null
+    && restingInterceptKcalPerDay !== null
+  ) {
+    const fatMassKg = readStructuredSlowMass(
+      state.slowFatMassKg,
+      initialState.slowFatMassKg,
+      'slowFatMassKg',
+    );
+    const leanMassKg = readStructuredSlowMass(
+      state.slowLeanMassKg,
+      initialState.slowLeanMassKg,
+      'slowLeanMassKg',
+    );
+    slowFatMassKg = fatMassKg;
+    slowLeanMassKg = leanMassKg;
+    const oxygen = readStructuredOxygenComponents(io.read('bloodOxygen'));
+    restingEnergyKcal = (
+      restingKcalPerKgFfmPerDay * leanMassKg
+      + restingKcalPerKgFatMassPerDay * fatMassKg
+      + restingInterceptKcalPerDay
+    ) * dtDay * oxygen.basalOxygenModifier;
+    activityEnergyKcal = oxygen.activityOxygenDemandMlMin * kcalPerMlOxygen * dtMin;
+    digestionEnergyKcal = oxygen.digestionOxygenDemandMlMin * kcalPerMlOxygen * dtMin;
+    expenditureEnergyKcal = restingEnergyKcal + activityEnergyKcal + digestionEnergyKcal;
+  } else {
+    const oxygenConsumptionMlMin = readBloodOxygen(io.read('bloodOxygen'));
+    expenditureEnergyKcal = oxygenConsumptionMlMin * kcalPerMlOxygen * dtMin;
+  }
+  const netEnergyKcal = intakeEnergyKcal - expenditureEnergyKcal;
+  const cumulativeEnergyBalanceKcal = numberOr(state.cumulativeEnergyBalanceKcal, 0)
+    + netEnergyKcal;
+
   let unallocatedEnergyKcal = netEnergyKcal;
 
   if (
@@ -846,6 +998,9 @@ export function heartbeat(io: IO): void {
     netEnergyKcal,
     cumulativeEnergyBalanceKcal,
     unallocatedEnergyKcal,
+    restingEnergyKcal,
+    activityEnergyKcal,
+    digestionEnergyKcal,
     slowFatMassKg,
     slowLeanMassKg,
     slowBodyMassKg,

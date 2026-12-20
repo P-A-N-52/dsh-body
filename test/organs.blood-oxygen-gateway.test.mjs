@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
-import { checkpoint, nsfwPackPresent } from '../test-support/harness.mjs';
+import { checkpoint, launch, makeTempDir, nsfwPackPresent } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
@@ -250,6 +250,10 @@ test('restarting on the same statePath continues the supply and demand chain', a
   assert.equal(before.parts.bloodOxygen.oxygenConsumptionMlMin, 1250);
   assert.equal(before.parts.bloodOxygen.oxygenSupplyMlMin, 1250);
   assert.equal(before.parts.bloodOxygen.spo2Percent, 97);
+  assert.equal(before.parts.bloodOxygen.basalOxygenDemandMlMin, 250);
+  assert.equal(before.parts.bloodOxygen.activityOxygenDemandMlMin, 1000);
+  assert.equal(before.parts.bloodOxygen.digestionOxygenDemandMlMin, 0);
+  assert.equal(before.parts.bloodOxygen.basalOxygenModifier, 1);
   assert.ok(
     before.parts.lungsVentilation.ventilationMlMin > 30000
       && before.parts.lungsVentilation.ventilationMlMin < 31000,
@@ -267,6 +271,15 @@ test('restarting on the same statePath continues the supply and demand chain', a
   assert.equal(parts.bloodOxygen.oxygenConsumptionMlMin, 1250);
   assert.equal(parts.bloodOxygen.oxygenSupplyMlMin, 1250);
   assert.equal(parts.bloodOxygen.spo2Percent, 97);
+  assert.equal(parts.bloodOxygen.basalOxygenDemandMlMin, 250);
+  assert.equal(parts.bloodOxygen.activityOxygenDemandMlMin, 1000);
+  assert.equal(parts.bloodOxygen.basalOxygenModifier, 1);
+  assert.equal(
+    parts.bloodOxygen.basalOxygenDemandMlMin
+      + parts.bloodOxygen.activityOxygenDemandMlMin
+      + parts.bloodOxygen.digestionOxygenDemandMlMin,
+    parts.bloodOxygen.oxygenConsumptionMlMin,
+  );
   assert.equal(
     parts.physicalActivity.remainingExerciseMin,
     before.parts.physicalActivity.remainingExerciseMin - 1,
@@ -306,4 +319,181 @@ test('the root body boots the endocrine parts at baseline and keeps resting dema
     250 * (0.6 + 0.4),
   );
   assert.equal(gateway.getState().parts.bloodOxygen.oxygenDeficit, 0);
+});
+
+test('real Gateway writes the four component fields and keeps their sum equal to total demand', async (t) => {
+  const body = createBody(t);
+  const gateway = await body.start();
+  assert.equal(
+    gateway.submitAction({ id: 'component-exercise', type: 'exercise', intensity: 0.5, durationMin: 10 }).statusCode,
+    202,
+  );
+  for (let round = 1; round <= 4; round++) {
+    await gateway.tick();
+    const parts = gateway.getState().parts;
+    const oxygen = parts.bloodOxygen;
+    assert.equal(
+      oxygen.basalOxygenDemandMlMin + oxygen.activityOxygenDemandMlMin + oxygen.digestionOxygenDemandMlMin,
+      oxygen.oxygenConsumptionMlMin,
+      `round ${round}: component sum`,
+    );
+    assert.equal(oxygen.basalOxygenModifier, 1, `round ${round}: default modifier`);
+    assert.equal(oxygen.basalOxygenDemandMlMin, 250, `round ${round}: basal`);
+    if (round === 1) {
+      assert.equal(oxygen.activityOxygenDemandMlMin, 0, 'activity writes after the round-start snapshot');
+    } else {
+      assert.equal(oxygen.activityOxygenDemandMlMin, 500, `round ${round}: activity component`);
+    }
+  }
+
+  assert.equal(
+    gateway.submitAction({
+      id: 'component-meal',
+      type: 'eat',
+      volumeMl: 300,
+      energyKcal: 200,
+      mealKind: 'solid',
+    }).statusCode,
+    202,
+  );
+  for (let round = 1; round <= 12; round++) {
+    const exposureBefore = gateway.getState().parts.duodenum.nutrientExposure;
+    await gateway.tick();
+    const oxygen = gateway.getState().parts.bloodOxygen;
+    assert.equal(
+      oxygen.digestionOxygenDemandMlMin,
+      0.1 * exposureBefore * 250,
+      `meal round ${round}: digestion component from round-start exposure`,
+    );
+    assert.equal(
+      oxygen.basalOxygenDemandMlMin + oxygen.activityOxygenDemandMlMin + oxygen.digestionOxygenDemandMlMin,
+      oxygen.oxygenConsumptionMlMin,
+      `meal round ${round}: component sum`,
+    );
+  }
+});
+
+test('old archives without component fields backfill defaults without inverse inference', async (t) => {
+  const body = createBody(t, {
+    parts: {
+      bloodOxygen: {
+        oxygenConsumptionMlMin: 300,
+        oxygenSupplyMlMin: 300,
+        spo2Percent: 97,
+        oxygenDeficit: 0,
+      },
+    },
+  });
+  const gateway = await body.start();
+  const booted = gateway.getState().parts.bloodOxygen;
+  assert.equal(booted.oxygenConsumptionMlMin, 300, 'old fields stay as archived');
+  assert.equal(booted.basalOxygenDemandMlMin, 250, 'initial basal default from scaled basalMlMin');
+  assert.equal(booted.activityOxygenDemandMlMin, 0);
+  assert.equal(booted.digestionOxygenDemandMlMin, 0);
+  assert.equal(booted.basalOxygenModifier, 1);
+
+  await gateway.tick();
+  const ticked = gateway.getState().parts.bloodOxygen;
+  assert.equal(ticked.oxygenConsumptionMlMin, 250, 'next round recomputes from current inputs');
+  assert.equal(ticked.basalOxygenDemandMlMin, 250);
+  assert.equal(ticked.activityOxygenDemandMlMin, 0);
+  assert.equal(ticked.digestionOxygenDemandMlMin, 0);
+  assert.equal(ticked.basalOxygenModifier, 1);
+});
+
+test('seeded T4 and deep sleep modulate basal demand once through basalOxygenModifier', async (t) => {
+  const body = createBody(t, {
+    parts: {
+      thyroid: { thyroxineRelative: 2 },
+      sleep: {
+        sleeping: true,
+        sleepPressureMm: 80,
+        sleepDurationMin: 180,
+        sleepStage: 'deep',
+        sleepInertiaMm: 0,
+        wakeEvent: 'none',
+        sleepOnsetDriveMm: 0,
+      },
+    },
+  });
+  const gateway = await body.start();
+  await gateway.tick();
+  const first = gateway.getState().parts.bloodOxygen;
+  assert.ok(Math.abs(first.basalOxygenModifier - 1.4 * 0.85) < 1e-9, `modifier ${first.basalOxygenModifier}`);
+  assert.ok(Math.abs(first.basalOxygenDemandMlMin - 250 * 1.4 * 0.85) < 1e-9, `basal ${first.basalOxygenDemandMlMin}`);
+  assert.equal(first.activityOxygenDemandMlMin, 0);
+  assert.equal(first.digestionOxygenDemandMlMin, 0);
+  assert.equal(
+    first.basalOxygenDemandMlMin + first.activityOxygenDemandMlMin + first.digestionOxygenDemandMlMin,
+    first.oxygenConsumptionMlMin,
+  );
+  assert.equal(first.spo2Percent, 97);
+});
+
+test('a failed batch rolls back component writes and retry commits the round once', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const countPath = join(dir, 'flaky-count');
+  const oxygenUrl = new URL(
+    '../organs/human-compartments/blood-oxygen/oxygen.ts',
+    import.meta.url,
+  ).href;
+  const app = await launch(t, {
+    seed: checkpoint({
+      wallTimeMs: 0,
+      simulatedSeconds: 0,
+      parts: {
+        bloodOxygen: {
+          oxygenConsumptionMlMin: 300,
+          oxygenSupplyMlMin: 300,
+          spo2Percent: 97,
+          oxygenDeficit: 0,
+        },
+      },
+    }),
+    modules: {
+      'oxygen.mjs': `export * from '${oxygenUrl}';`,
+      'flaky.mjs': `
+        import { readFileSync, writeFileSync } from 'node:fs';
+        export const id = 'flaky';
+        export const actionTypes = [];
+        export const fields = {};
+        export const initialState = {};
+        export function heartbeat() {
+          let count = 0;
+          try { count = Number(readFileSync(${JSON.stringify(countPath)}, 'utf8')) || 0; } catch {}
+          count += 1;
+          writeFileSync(${JSON.stringify(countPath)}, String(count));
+          if (count === 1) throw new Error('planned component rollback');
+        }
+      `,
+    },
+    gatewayOptions: { now: () => 0 },
+  });
+
+  const failed = await app.tick();
+  assert.deepEqual(failed, { ran: true, failed: true });
+  const savedAfterFailure = JSON.parse(readFileSync(app.statePath, 'utf8'));
+  assert.equal(savedAfterFailure.snapshot.simulatedSeconds, 0);
+  assert.deepEqual(savedAfterFailure.snapshot.parts.bloodOxygen, {
+    oxygenConsumptionMlMin: 300,
+    oxygenSupplyMlMin: 300,
+    spo2Percent: 97,
+    oxygenDeficit: 0,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 0,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
+  });
+
+  const retried = await app.tick();
+  assert.deepEqual(retried, { ran: true, failed: false });
+  const state = app.gateway.getState();
+  const committed = state.parts.bloodOxygen;
+  assert.equal(committed.oxygenConsumptionMlMin, 250);
+  assert.equal(committed.basalOxygenDemandMlMin, 250);
+  assert.equal(committed.activityOxygenDemandMlMin, 0);
+  assert.equal(committed.digestionOxygenDemandMlMin, 0);
+  assert.equal(committed.basalOxygenModifier, 1);
+  assert.equal(state.simulatedSeconds, 60);
 });

@@ -2,7 +2,7 @@
 
 **功能标签：** 血氧（供氧—需氧平衡代理，不是解剖器官）。
 
-`bloodOxygen` 位于 `organs/human-compartments/blood-oxygen/`，由 `oxygen.ts` 维护。它每轮按轮初快照合成需氧 `oxygenConsumptionMlMin`（基础 + 活动 + 消化），其中基础项按轮初 `thyroid.thyroxineRelative` 缩放为 `basalMlMin × max(0.2, 0.6 + 0.4 × T4)`（`T4 = 1` 时正好为 `1.0 × basalMlMin = 250 mL/min`）；再读取轮初 `lungsVentilation.alveolarO2CapacityMlMin`（通气能力上限）与 `blood.maxOxygenDeliveryMlPerMin`（循环能力上限），取两者较紧者为供给能力，按缺口写 `oxygenDeficit` 与 `spo2Percent`。**它是供—需平衡，不是可耗空的氧气账本**：不保存氧气质量，不做逐轮扣减，也不累计“氧债”；每轮重算供需，供 ≥ 需时 SpO2 停在基线，供 < 需时按缺口比例下降。它没有动作、通知或 `transfer`，也不写其他部位。
+`bloodOxygen` 位于 `organs/human-compartments/blood-oxygen/`，由 `oxygen.ts` 维护。它每轮按轮初快照合成需氧 `oxygenConsumptionMlMin`（基础 + 活动 + 消化），其中基础项按轮初 `thyroid.thyroxineRelative` 缩放为 `basalMlMin × max(0.2, 0.6 + 0.4 × T4)`（`T4 = 1` 时正好为 `1.0 × basalMlMin = 250 mL/min`）；同时输出四个只读分解读数 `basalOxygenDemandMlMin`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin` 与无量纲修正系数 `basalOxygenModifier`（T4 × 睡眠因子）：前三项之和恒等于 `oxygenConsumptionMlMin`，`basalOxygenModifier` 只描述基础项的修正倍数，不能与三个氧耗分量相加。再读取轮初 `lungsVentilation.alveolarO2CapacityMlMin`（通气能力上限）与 `blood.maxOxygenDeliveryMlPerMin`（循环能力上限），取两者较紧者为供给能力，按缺口写 `oxygenDeficit` 与 `spo2Percent`。**它是供—需平衡，不是可耗空的氧气账本**：不保存氧气质量，不做逐轮扣减，也不累计“氧债”；每轮重算供需，供 ≥ 需时 SpO2 停在基线，供 < 需时按缺口比例下降。它没有动作、通知或 `transfer`，也不写其他部位。
 
 实现状态（2026-11-26）：脚本与参数在 `organs/human-compartments/blood-oxygen/`，已加入根清单。当前根清单为 43 部位、39 份唯一参数文件，女性清单 46 部位、42 份，男性清单 45 部位、41 份；硬 transfer 闭包为根/男性 15 部位、女性 17 部位，本切片不新增 transfer。同期相关部位包括 `lungsVentilation`（见 [`lungs`](../../human-organs/lungs/README.md)）、`heart` / `blood`（见 [`heart`](../../human-organs/heart/README.md) 与 [`blood`](../blood/README.md)）、`interoception.dyspneaMm`（见 [`brain`](../../human-organs/brain/README.md)）与 `thyroid.thyroxineRelative`（见 [`thyroid`](../../human-organs/thyroid/README.md)）。本切片有模块测试与真实 Gateway 进程的离线集成测试；未做真实 DSH 会话、独立人体氧耗/通气/SpO2 数据或临床验证。
 
@@ -36,7 +36,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `oxygen.ts` | `bloodOxygen` | `oxygenConsumptionMlMin`、`oxygenSupplyMlMin`、`spo2Percent`、`oxygenDeficit` | 轮初 `physicalActivity.remainingExerciseMin` / `intensity`、`duodenum.nutrientExposure`、`lungsVentilation.alveolarO2CapacityMlMin`、`blood.maxOxygenDeliveryMlPerMin`、`thyroid.thyroxineRelative` | `oxygen.parameters.json` |
+| `oxygen.ts` | `bloodOxygen` | `oxygenConsumptionMlMin`、`oxygenSupplyMlMin`、`spo2Percent`、`oxygenDeficit`、`basalOxygenDemandMlMin`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin`、`basalOxygenModifier` | 轮初 `physicalActivity.remainingExerciseMin` / `intensity`、`duodenum.nutrientExposure`、`lungsVentilation.alveolarO2CapacityMlMin`、`blood.maxOxygenDeliveryMlPerMin`、`thyroid.thyroxineRelative`、`sleep` | `oxygen.parameters.json` |
 
 - `actionTypes = []`；无动作、无通知、无 `transfer`，只写自己的部位。
 - 五个上游都是可选软读：未加载时分别按“无活动”“无消化氧耗”“该上限不参与 min”“该上限不参与 min”“基础项不随 T4 缩放”处理；两个能力上限都未加载时按需氧全额供给。已加载但字段缺失、非有限或为负时抛错，本轮不 `write`，Gateway 整轮原子提交作废。
@@ -45,7 +45,7 @@
 
 ## 2. 字段与单位
 
-四个字段都是 `absolute`，初值为静息基线 `250 / 250 / 97 / 0`。该初值只用于新部位或旧档补键，不反推历史。
+八个字段都是 `absolute`，初值为静息基线：旧四项 `250 / 250 / 97 / 0`，新四项 `basalOxygenDemandMlMin = basalMlMin（250）`、`activityOxygenDemandMlMin = 0`、`digestionOxygenDemandMlMin = 0`、`basalOxygenModifier = 1`。该初值只用于新部位或旧档补键，不反推历史。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
@@ -53,6 +53,10 @@
 | `oxygenSupplyMlMin` | `mL/min` | 本轮采用的供氧能力；取轮初 `lungsVentilation.alveolarO2CapacityMlMin` 与 `blood.maxOxygenDeliveryMlPerMin` 的较紧者并钳到需氧，两个上限都未加载时等于本轮需氧 |
 | `spo2Percent` | `%` | 血氧饱和度代理；`baselineSpo2Percent × (1 − oxygenDeficit)`，不是脉搏血氧仪读数、血气分析或氧合曲线 |
 | `oxygenDeficit` | `1` | 本轮未满足需求的比例，0–1；不是累计氧债、组织缺氧量、乳酸或临床指标 |
+| `basalOxygenDemandMlMin` | `mL/min` | 本轮基础需氧分量 = `basalMlMin × basalOxygenModifier`（已含 T4 与睡眠缩放）；初值 `basalMlMin`，不是独立实测 |
+| `activityOxygenDemandMlMin` | `mL/min` | 本轮活动附加需氧分量 = `activityGainMlMin × intensity`（仅轮初 `remainingExerciseMin > 0` 时，否则 0）；初值 0 |
+| `digestionOxygenDemandMlMin` | `mL/min` | 本轮消化（现有餐后产热代理）需氧分量 = `digestionGain × nutrientExposure × basalMlMin`；初值 0 |
+| `basalOxygenModifier` | `1` | 基础需氧的无量纲修正系数 = T4 因子 × 睡眠代谢因子（范围（0, 1.8] 视 T4，默认 1）；不是氧耗量，不能与三个 `mL/min` 分量相加 |
 
 `spo2Percent` 与 `oxygenDeficit` 只是 `design` 口径的模型读数：供氧充足时 97%，完全无供给时 0%；它们不对应任何个体的实测血氧，也不能用血气分压或血红蛋白反推。
 
@@ -61,18 +65,22 @@
 设轮初活动剩余分钟 `R`、相对强度 `I`、营养暴露 `N`（`kcal/min`）、甲状腺相对量 `T4`：
 
 ```text
-basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × T4) × sleepMetabolicFactor
-              （未加载 thyroid 时 T4 缩放为 1；醒 1 / 深睡 0.85 / 浅睡或 REM 0.9，design 内联值）
-demand = basalDemand
-       + activityGainMlMin × I                （R > 0 时）
-       + digestionGain × N × basalMlMin
+basalOxygenModifier = (未加载 thyroid ? 1 : max(0.2, 0.6 + 0.4 × T4)) × sleepMetabolicFactor
+                      （sleepMetabolicFactor：醒 1 / 深睡 0.85 / 浅睡或 REM 0.9，design 内联值）
+basalOxygenDemandMlMin = basalMlMin × basalOxygenModifier
+activityOxygenDemandMlMin = R > 0 ? activityGainMlMin × I : 0
+digestionOxygenDemandMlMin = digestionGain × N × basalMlMin
+demand = basalOxygenDemandMlMin + activityOxygenDemandMlMin + digestionOxygenDemandMlMin
 capacity = min(lungsVentilation.alveolarO2CapacityMlMin,   （未加载的项不参与 min）
              blood.maxOxygenDeliveryMlPerMin)
 supply = min(demand, capacity)                            （两项都未加载时 supply = demand）
 deficit = demand > 0 ? clamp((demand − supply) / demand, 0, 1) : 0
 spo2Percent = baselineSpo2Percent × (1 − deficit)
-write { oxygenConsumptionMlMin: demand, oxygenSupplyMlMin: supply, spo2Percent, oxygenDeficit: deficit }
+write { oxygenConsumptionMlMin: demand, oxygenSupplyMlMin: supply, spo2Percent, oxygenDeficit: deficit,
+        basalOxygenDemandMlMin, activityOxygenDemandMlMin, digestionOxygenDemandMlMin, basalOxygenModifier }
 ```
+
+- **代数分解不变量。** `basalOxygenDemandMlMin + activityOxygenDemandMlMin + digestionOxygenDemandMlMin === oxygenConsumptionMlMin`（容差 1e-9）。前三项是同一总需氧公式的只读拆分，不新增供需要素、不改旧四项；`basalOxygenModifier` 是无量纲系数，只乘基础项一次，不参与加法。下游 `energyBalance` 结构化静息模式只在参数成组配置时复用一次该 modifier 与活动/消化分量。
 
 - `T4 = 1` 时基础项正好等于 `1.0 × basalMlMin = 250 mL/min`（与静息参考和热平衡对齐）；`T4 = 0` 时为 `0.6 × basalMlMin = 150 mL/min`（下限钳在 `0.2 × basalMlMin = 50 mL/min`），`T4 = 2` 时为 `1.4 × basalMlMin = 350 mL/min`。`0.6 + 0.4 × T4` 是 `design` 常量，不是代谢率或甲状腺功能测量；睡眠代谢因子（醒 1 / 深睡 0.85 / 浅睡或 REM 0.9）是 `oxygen.ts` 内联 `design` 值、不在参数文件中，同样不是人体测量；活动附加项与消化项仍按 `basalMlMin` 计，不随 T4 或睡眠缩放。
 - `R = 0` 时活动项为 0，即使 `I` 仍是旧值；`I = 0` 或 `N = 0` 时对应项也为 0。
@@ -107,8 +115,12 @@ lungsVentilation.alveolarO2CapacityMlMin ────────────┘
         └──────────── 下一轮通气能力上限 ────────────┘
 
 bloodOxygen.oxygenDeficit ─► interoception.dyspneaMm = clamp(100 × deficit, 0, 100)
+bloodOxygen.basalOxygenModifier / activityOxygenDemandMlMin / digestionOxygenDemandMlMin
+  ─► energyBalance 结构化静息模式（3 个 resting 参数全非 null 时；默认 legacy 不读）
 bloodOxygen.spo2Percent / oxygenDeficit ─► GET /state / gateway.getState()（原始数值只读；body_state 仅返回纯定性感受）
 ```
+
+- `energyBalance` 的结构化静息模式（M89）轮初读取 `basalOxygenModifier`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin` 计算 resting/activity/digestion 支出；resting 替换而不是叠加旧基础氧耗分量，modifier 只乘 resting 一次，活动/消化不缩放；legacy 参数（默认全 null）仍只读旧 `oxygenConsumptionMlMin`。
 
 - `lungsVentilation` 是**自动调节**：它下一轮读 `oxygenConsumptionMlMin`，按死腔与吸入氧分数换算目标通气量；LLM 不提交呼吸动作，也不能直接写通气或 SpO2。
 - `interoception` 软读 `oxygenDeficit` 写 `dyspneaMm`；`bloodOxygen` 未加载、字段缺失或非有限时按 0。`dyspneaMm` 不进入 `discomfort`，现已接入 `brainNotify`（≥ 90 mm 触发高危紧急 `wake`）与纯定性 `body_state`（无数字）。
@@ -136,7 +148,7 @@ bloodOxygen.spo2Percent / oxygenDeficit ─► GET /state / gateway.getState()�
 
 ## 6. 旧档、重启与可选部位
 
-- **旧档：** 启动时只为缺失的 `bloodOxygen` 补初值 `250 / 250 / 97 / 0`，不反推历史氧耗、SpO2 或氧债；已有活动、十二指肠、通气与甲状腺状态不重置。旧档缺 `thyroid` 时由甲状腺模块补 `thyroxineRelative = 1`，第一轮基础项仍为 `250 mL/min`（`1.0 × basalMlMin`）。
+- **旧档：** 启动时只为缺失的 `bloodOxygen` 旧字段补初值 `250 / 250 / 97 / 0`，为缺失的新四个分量补初值 `250 / 0 / 0 / 1`（由 `withDefaults` 用 `initialState` 补键），不反推历史氧耗、SpO2 或氧债；已有活动、十二指肠、通气与甲状腺状态不重置。旧档缺 `thyroid` 时由甲状腺模块补 `thyroxineRelative = 1`，第一轮基础项仍为 `250 mL/min`（`1.0 × basalMlMin`）。
 - **重启：** 没有累计氧气质量或历史缺口需要恢复；下一次 heartbeat 按当时的轮初活动、营养暴露、T4 和存档中的通气重新合成供需。若重启前通气或 T4 处于高位，血氧第一轮可能读到这些旧值，属于正常的轮初快照，不是重复消耗。
 - **合法零值：** `oxygenDeficit = 0`、`spo2Percent = 0`（极端供给不足）与 `oxygenSupplyMlMin = 0` 都是合法状态，不是缺失。
 - **自定义清单没有 `bloodOxygen`：** `lungsVentilation` 按基础需氧 250 mL/min 回退，`interoception.dyspneaMm` 按 0；根清单不依赖这个回退，而是完整加载三者。
@@ -158,6 +170,7 @@ bloodOxygen.spo2Percent / oxygenDeficit ─► GET /state / gateway.getState()�
 - 气促通道：`dyspneaMm` 只是 `interoception` 的软读，不进入 `discomfort`，也不自动产生呼吸动作；现已接入 `brainNotify`（≥ 90 mm 触发高危紧急 `wake`）与纯定性 `body_state`。
 - 氧气质量守恒、累计氧债、组织缺氧损伤、乳酸、疲劳与运动耐量反馈；血氧下降不会自动限制活动或改变动作校验。
 - 运动类型、MET、能量消耗、体温调节、环境温度/湿度/海拔、年龄、性别、BMI、训练状态与个体差异；`intensity` 只是模型内相对强度，`thermoregulation` 只经 `skin` / `lungsVentilation` 间接影响本隔室，不进入供需方程。
+- 四个新只读分量是同一需氧公式的代数分解与无量纲修正系数（`design` 口径），不是新增实测耗氧或能量测量；本隔室不建能量账、FFM/FM、TEF 或 EPOC，`energyBalance` 的结构化静息支出只是外部消费者，`thermoregulation` 仍读旧总需氧、未与结构化静息同步。
 
 **未验证：** 四个参数全部是 `design`、`source: null`，没有登记人体来源；`basalMlMin = 250 mL/min` 与一般成年参考体重 `75 kg`（经 `scaleByBodyWeight` 缩放）保持约 `3.3 mL/(min·kg)` 代理量级；参考文献 [`byrne-2005.md`](../../human-organs/skeletal-muscle/references/notes/byrne-2005.md)（`SRC-BYRNE-2005`，提示高龄/高脂群体实际静息 1 MET 可显著低于 3.5 mL/(min·kg)）与 [`amaro-gahete-2019.md`](../../human-organs/skeletal-muscle/references/notes/amaro-gahete-2019.md)（`SRC-AMARO-GAHETE-2019`）仅作静息氧耗量级核对背景，不支撑把 1000 mL/min、0.1、97% 或 `max(0.2, 0.6 + 0.4 × T4)` 外推为实测值或人群通用公式。模块测试与真实 Gateway 离线测试只核对公式、供需平衡、时序、回退、异常与 JSON-safe，不等于独立人体数据、临床验证或真实 DSH 会话验收。不能把本隔室的 SpO2、需氧或缺口外推为人体测量、血气结论或疾病判断。循环能力上限由 `blood` 以 `design` 参数给出，本切片未做 38 / 41 部位性能基线。
 

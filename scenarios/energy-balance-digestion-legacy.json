@@ -1,0 +1,56 @@
+{
+  "id": "energy-balance-digestion-legacy",
+  "source": null,
+  "note": "工程回放（默认 legacy 参数对照，不是人体默认或 validated）：与 energy-balance-digestion-dedup 相同的 300 kcal 固体餐、无活动，但 3 个结构化 resting 参数保持 unset/null；观察旧总支出逐点等于 bloodOxygen 总需氧×0.005×dtMin、新 3 字段 null、digestion 氧耗分量与结构化配对一致，用于证明结构化模式替换而非叠加基础项。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "dedup-meal",
+        "type": "eat",
+        "volumeMl": 500,
+        "energyKcal": 300,
+        "mealKind": "solid",
+        "durationMin": 0
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      10,
+      15,
+      20,
+      30,
+      45,
+      60,
+      90
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.substrateUnassignedKcal",
+      "energyBalance.unallocatedEnergyKcal"
+    ]
+  }
+}

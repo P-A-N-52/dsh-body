@@ -193,7 +193,7 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
   const url = new URL('../organs/human-compartments/energy-balance/energy-balance.parameters.json', import.meta.url);
   const data = readParameters(url);
   const byId = Object.fromEntries(data.parameters.map((entry) => [entry.id, entry]));
-  assert.equal(data.parameters.length, 26);
+  assert.equal(data.parameters.length, 29);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].value, 0.005);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].unit, 'kcal/mL');
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].status, 'design');

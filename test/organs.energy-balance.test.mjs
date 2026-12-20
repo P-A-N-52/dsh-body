@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { assertJsonValue } from '../json-safe.js';
 import { buildRecordedNutritionFromIntake } from '../lib/intake.js';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
@@ -11,11 +12,12 @@ const moduleUrl = new URL(
 
 let moduleSequence = 0;
 
-async function importModule(parameters = {}, profile) {
+async function importModule(parameters = {}, profile, options = {}) {
   moduleSequence += 1;
   setWorkerParameterConfig({
     parameters,
     ...(profile === undefined ? {} : { profile }),
+    ...options,
   });
   return import(`${moduleUrl.href}?case=${moduleSequence}`);
 }
@@ -37,6 +39,26 @@ const SLOW_PARAMS = {
   'energyBalance.maxLeanGainKgPerDay': 100,
   'energyBalance.maxLeanLossKgPerDay': 100,
 };
+
+const RESTING_PARAMS = {
+  'energyBalance.restingKcalPerKgFfmPerDay': 30,
+  'energyBalance.restingKcalPerKgFatMassPerDay': 5,
+  'energyBalance.restingInterceptKcalPerDay': 100,
+};
+
+function structuredOxygen({
+  activity = 0,
+  digestion = 0,
+  modifier = 1,
+  oxygenConsumptionMlMin = -1,
+} = {}) {
+  return {
+    oxygenConsumptionMlMin,
+    activityOxygenDemandMlMin: activity,
+    digestionOxygenDemandMlMin: digestion,
+    basalOxygenModifier: modifier,
+  };
+}
 
 const FAT_OX_PARAMS = {
   'energyBalance.fatOxidationShareBase': 0.2,
@@ -158,6 +180,9 @@ test('energyBalance exports the compartment contract and default unconfigured st
     netEnergyKcal: 0,
     cumulativeEnergyBalanceKcal: 0,
     unallocatedEnergyKcal: 0,
+    restingEnergyKcal: null,
+    activityEnergyKcal: null,
+    digestionEnergyKcal: null,
     slowFatMassKg: null,
     slowLeanMassKg: null,
     slowBodyMassKg: null,
@@ -173,6 +198,9 @@ test('energyBalance exports the compartment contract and default unconfigured st
     module.reads.fields.map((entry) => [entry.source, entry.unit, entry.optionalPart]),
     [
       ['bloodOxygen.oxygenConsumptionMlMin', 'mL/min', true],
+      ['bloodOxygen.activityOxygenDemandMlMin', 'mL/min', true],
+      ['bloodOxygen.digestionOxygenDemandMlMin', 'mL/min', true],
+      ['bloodOxygen.basalOxygenModifier', '1', true],
       ['physicalActivity.remainingExerciseMin', 'min', true],
       ['physicalActivity.intensity', '1', true],
       ['stomachGhrelin.minutesSinceEnergyIntake', 'min', true],
@@ -199,6 +227,9 @@ test('energyBalance exports the compartment contract and default unconfigured st
   assertClose(written.netEnergyKcal, 500 - 1.25, 'net');
   assertClose(written.cumulativeEnergyBalanceKcal, 498.75, 'cumulative');
   assertClose(written.unallocatedEnergyKcal, 498.75, 'unallocated');
+  assert.equal(written.restingEnergyKcal, null, 'legacy resting is null');
+  assert.equal(written.activityEnergyKcal, null, 'legacy activity is null');
+  assert.equal(written.digestionEnergyKcal, null, 'legacy digestion is null');
   assert.equal(written.slowFatMassKg, null);
   assert.equal(written.slowLeanMassKg, null);
   assert.equal(written.slowBodyMassKg, null);
@@ -702,4 +733,322 @@ test('parameter validation rejects invalid values, partial groups and drivers wi
     'energyBalance.fatOxidationSympatheticGain': 0,
     'energyBalance.kcalPerKgFatMass': 9000,
   });
+});
+
+test('structured resting replaces the basal oxygen term with FFM/FM/intercept and keeps conservation', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const module = await importModule(RESTING_PARAMS, profile);
+  assert.equal(module.initialState.slowFatMassKg, 15);
+  assert.equal(module.initialState.slowLeanMassKg, 60);
+  assert.equal(module.initialState.restingEnergyKcal, null);
+
+  const oxygen = structuredOxygen({ activity: 200, digestion: 50, modifier: 1.19 });
+  const { written } = runRound(module.heartbeat, {
+    bloodOxygen: oxygen,
+    actions: [eatKnown(500)],
+  });
+  const resting = ((30 * 60 + 5 * 15 + 100) / 1440) * 1.19;
+  const activity = 200 * 0.005;
+  const digestion = 50 * 0.005;
+  assertClose(written.restingEnergyKcal, resting, 'resting kcal');
+  assertClose(written.activityEnergyKcal, activity, 'activity kcal');
+  assertClose(written.digestionEnergyKcal, digestion, 'digestion kcal');
+  assertClose(
+    written.restingEnergyKcal + written.activityEnergyKcal + written.digestionEnergyKcal,
+    written.expenditureEnergyKcal,
+    'component sum equals expenditure',
+  );
+  assertClose(written.expenditureEnergyKcal, resting + activity + digestion, 'total');
+  assertClose(written.netEnergyKcal, 500 - written.expenditureEnergyKcal, 'net');
+  assertClose(written.unallocatedEnergyKcal, written.netEnergyKcal, 'unallocated without slow conversion');
+  assertClose(written.cumulativeEnergyBalanceKcal, written.netEnergyKcal, 'cumulative');
+  assert.equal(written.fatOxidationKcal, null, 'fat oxidation stays disabled');
+  assertClose(written.substrateUnassignedKcal, written.expenditureEnergyKcal, 'unassigned substrate');
+  assert.equal(written.slowFatMassKg, 15);
+  assert.equal(written.slowLeanMassKg, 60);
+  assertJsonValue(written);
+
+  const unmodified = runRound(module.heartbeat, {
+    bloodOxygen: structuredOxygen({ activity: 200, digestion: 50, modifier: 1 }),
+  }).written;
+  assertClose(
+    unmodified.restingEnergyKcal * 1.19,
+    written.restingEnergyKcal,
+    'modifier scales resting only',
+  );
+  assertClose(unmodified.activityEnergyKcal, activity, 'activity is not scaled by modifier');
+  assertClose(unmodified.digestionEnergyKcal, digestion, 'digestion is not scaled by modifier');
+  assertClose(
+    unmodified.expenditureEnergyKcal,
+    resting / 1.19 + activity + digestion,
+    'unmodified total',
+  );
+});
+
+test('structured resting replaces legacy basal demand instead of stacking on it', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const structured = await importModule(RESTING_PARAMS, profile);
+  const legacy = await importModule({}, profile);
+  const oxygen = structuredOxygen({ activity: 200, digestion: 50, modifier: 1.19 });
+  const legacyRound = runRound(legacy.heartbeat, {
+    bloodOxygen: { oxygenConsumptionMlMin: 250 * 1.19 + 200 + 50 },
+  }).written;
+  const structuredRound = runRound(structured.heartbeat, { bloodOxygen: oxygen }).written;
+  assert.equal(legacyRound.restingEnergyKcal, null);
+  assert.equal(legacyRound.activityEnergyKcal, null);
+  assert.equal(legacyRound.digestionEnergyKcal, null);
+  assertClose(legacyRound.expenditureEnergyKcal, (250 * 1.19 + 250) * 0.005, 'legacy total');
+  assertClose(structuredRound.digestionEnergyKcal, 0.25, 'digestion counted once');
+  const componentActivity = 200 * 0.005;
+  assertClose(
+    structuredRound.expenditureEnergyKcal,
+    structuredRound.restingEnergyKcal + componentActivity + 0.25,
+    'no extra TEF term beyond the single digestion component',
+  );
+  assert.ok(
+    Math.abs(
+      legacyRound.expenditureEnergyKcal + structuredRound.restingEnergyKcal
+        - structuredRound.expenditureEnergyKcal,
+    ) > 1e-6,
+    'structured total is not legacy plus another resting term',
+  );
+});
+
+test('structured resting follows the profile FFM and fat mass split at fixed weight', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const leanBody = await importModule(RESTING_PARAMS, { weightKg: 75, bodyFatPercent: 20 });
+  const fattyBody = await importModule(RESTING_PARAMS, { weightKg: 75, bodyFatPercent: 30 });
+  const lean = runRound(leanBody.heartbeat, { bloodOxygen: structuredOxygen() }).written;
+  const fatty = runRound(fattyBody.heartbeat, { bloodOxygen: structuredOxygen() }).written;
+  const dtDay = 1 / 1440;
+  assertClose(lean.restingEnergyKcal, (30 * 60 + 5 * 15 + 100) * dtDay, 'lean resting');
+  assertClose(fatty.restingEnergyKcal, (30 * 52.5 + 5 * 22.5 + 100) * dtDay, 'fatty resting');
+  assert.ok(
+    lean.restingEnergyKcal > fatty.restingEnergyKcal,
+    'with FFM coefficient above fat coefficient, higher FFM has higher resting',
+  );
+  assertClose(lean.activityEnergyKcal, 0, 'zero activity component');
+  assertClose(fatty.digestionEnergyKcal, 0, 'zero digestion component');
+  assert.equal(lean.expenditureEnergyKcal, lean.restingEnergyKcal);
+  assert.equal(fatty.expenditureEnergyKcal, fatty.restingEnergyKcal);
+
+  // Component form supports fat coefficient 0 and intercept 0; regression form expressed by fat coefficient 0.
+  const regression = await importModule({
+    'energyBalance.restingKcalPerKgFfmPerDay': 26.5,
+    'energyBalance.restingKcalPerKgFatMassPerDay': 0,
+    'energyBalance.restingInterceptKcalPerDay': 597,
+  }, { weightKg: 75, bodyFatPercent: 20 });
+  const regressionRound = runRound(regression.heartbeat, { bloodOxygen: structuredOxygen() }).written;
+  assertClose(regressionRound.restingEnergyKcal, (26.5 * 60 + 597) * dtDay, 'regression form');
+});
+
+test('structured resting reads slow masses at round start and lags slow conversion by one round', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const params = {
+    ...SLOW_PARAMS,
+    ...RESTING_PARAMS,
+    'energyBalance.maxFatGainKgPerDay': 1000,
+    'energyBalance.maxFatLossKgPerDay': 1000,
+    'energyBalance.maxLeanGainKgPerDay': 1000,
+    'energyBalance.maxLeanLossKgPerDay': 1000,
+  };
+  const module = await importModule(params, { weightKg: 75, bodyFatPercent: 20 });
+  const dtDay = 1 / 1440;
+  const oxygen = structuredOxygen({ activity: 100, modifier: 1 });
+  const first = runRound(module.heartbeat, {
+    bloodOxygen: oxygen,
+    actions: [eatKnown(500)],
+  }).written;
+  const restingFromInitial = (30 * 60 + 5 * 15 + 100) * dtDay;
+  assertClose(first.restingEnergyKcal, restingFromInitial, 'round 1 resting from initial slow masses');
+  assertClose(first.activityEnergyKcal, 0.5, 'round 1 activity');
+  assertClose(first.expenditureEnergyKcal, restingFromInitial + 0.5, 'round 1 expenditure');
+  const net1 = 500 - first.expenditureEnergyKcal;
+  assertClose(first.netEnergyKcal, net1, 'round 1 net');
+  const fatGain = net1 * 0.7 / 9000;
+  const leanGain = net1 * 0.3 / 1800;
+  assertClose(first.slowFatMassKg, 15 + fatGain, 'slow fat after round 1');
+  assertClose(first.slowLeanMassKg, 60 + leanGain, 'slow lean after round 1');
+  assertClose(first.unallocatedEnergyKcal, 0, 'slow allocation uses unlimited rates', 1e-8);
+  assertClose(
+    first.unallocatedEnergyKcal + fatGain * 9000 + leanGain * 1800,
+    first.netEnergyKcal,
+    'net conservation with slow allocation',
+  );
+  assertJsonValue(first);
+
+  const second = runRound(module.heartbeat, { state: first, bloodOxygen: oxygen }).written;
+  const restingFromUpdated = (30 * first.slowLeanMassKg + 5 * first.slowFatMassKg + 100) * dtDay;
+  assertClose(second.restingEnergyKcal, restingFromUpdated, 'round 2 resting uses round 1 slow masses');
+  assert.ok(second.restingEnergyKcal > first.restingEnergyKcal, 'surplus raises next-round resting');
+  assertClose(second.expenditureEnergyKcal, restingFromUpdated + 0.5, 'round 2 expenditure');
+  assertClose(
+    second.restingEnergyKcal,
+    (30 * 60 + 5 * 15 + 100) * dtDay + (30 * leanGain + 5 * fatGain) * dtDay,
+    'one-round lag delta',
+  );
+});
+
+test('structured resting feeds the fat oxidation subaccount without breaking its split', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule(
+    { ...RESTING_PARAMS, 'energyBalance.fatOxidationShareBase': 0.25 },
+    { weightKg: 75, bodyFatPercent: 20 },
+  );
+  const written = runRound(module.heartbeat, {
+    bloodOxygen: structuredOxygen({ activity: 200, digestion: 50, modifier: 1 }),
+  }).written;
+  const resting = (30 * 60 + 5 * 15 + 100) / 1440;
+  const expenditure = resting + 200 * 0.005 + 50 * 0.005;
+  assertClose(written.expenditureEnergyKcal, expenditure, 'expenditure');
+  assertClose(written.fatOxidationKcal, expenditure * 0.25, 'fat oxidation');
+  assertClose(written.substrateUnassignedKcal, expenditure * 0.75, 'unassigned substrate');
+  assertClose(
+    written.fatOxidationKcal + written.substrateUnassignedKcal,
+    written.expenditureEnergyKcal,
+    'subaccount sum',
+  );
+  assertClose(written.cumulativeFatOxidationKcal, written.fatOxidationKcal, 'cumulative fat oxidation');
+  assertClose(written.netEnergyKcal, -expenditure, 'net unchanged by decomposition');
+});
+
+test('structured resting parameters must be all null or fully configured with valid bounds', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  for (const [label, overrides, pattern] of [
+    ['only FFM', { 'energyBalance.restingKcalPerKgFfmPerDay': 30 }, /restingEnergy/],
+    ['only fat mass', { 'energyBalance.restingKcalPerKgFatMassPerDay': 5 }, /restingEnergy/],
+    ['only intercept', { 'energyBalance.restingInterceptKcalPerDay': 100 }, /restingEnergy/],
+    ['FFM and fat mass', {
+      'energyBalance.restingKcalPerKgFfmPerDay': 30,
+      'energyBalance.restingKcalPerKgFatMassPerDay': 5,
+    }, /restingEnergy/],
+    ['FFM and intercept', {
+      'energyBalance.restingKcalPerKgFfmPerDay': 30,
+      'energyBalance.restingInterceptKcalPerDay': 100,
+    }, /restingEnergy/],
+    ['fat mass and intercept', {
+      'energyBalance.restingKcalPerKgFatMassPerDay': 5,
+      'energyBalance.restingInterceptKcalPerDay': 100,
+    }, /restingEnergy/],
+    ['zero FFM coefficient', {
+      ...RESTING_PARAMS,
+      'energyBalance.restingKcalPerKgFfmPerDay': 0,
+    }, /restingKcalPerKgFfmPerDay/],
+    ['negative FFM coefficient', {
+      ...RESTING_PARAMS,
+      'energyBalance.restingKcalPerKgFfmPerDay': -1,
+    }, /restingKcalPerKgFfmPerDay/],
+    ['negative fat mass coefficient', {
+      ...RESTING_PARAMS,
+      'energyBalance.restingKcalPerKgFatMassPerDay': -1,
+    }, /restingKcalPerKgFatMassPerDay/],
+    ['negative intercept', {
+      ...RESTING_PARAMS,
+      'energyBalance.restingInterceptKcalPerDay': -1,
+    }, /restingInterceptKcalPerDay/],
+  ]) {
+    await assert.rejects(importModule(overrides, profile), pattern, label);
+  }
+  await importModule(RESTING_PARAMS, profile);
+  await importModule({
+    'energyBalance.restingKcalPerKgFfmPerDay': 30,
+    'energyBalance.restingKcalPerKgFatMassPerDay': 0,
+    'energyBalance.restingInterceptKcalPerDay': 0,
+  }, profile);
+});
+
+test('old frozen parameter files without resting keys fall back to legacy without throwing', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const parametersPath = new URL(
+    '../organs/human-compartments/energy-balance/energy-balance.parameters.json',
+    import.meta.url,
+  );
+  const data = JSON.parse(readFileSync(parametersPath, 'utf8'));
+  const oldValues = Object.fromEntries(
+    data.parameters
+      .filter((parameter) => !parameter.id.startsWith('energyBalance.resting'))
+      .map((parameter) => [parameter.id, parameter.value]),
+  );
+  assert.equal(oldValues['energyBalance.kcalPerMlOxygen'], 0.005);
+  assert.equal(Object.hasOwn(oldValues, 'energyBalance.restingKcalPerKgFfmPerDay'), false);
+  const module = await importModule({}, { weightKg: 75, bodyFatPercent: 20 }, {
+    parameterFiles: {
+      'organs/human-compartments/energy-balance/energy-balance.parameters.json': oldValues,
+    },
+  });
+  const written = runRound(module.heartbeat, {
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  assertClose(written.expenditureEnergyKcal, 1.25, 'legacy expenditure from frozen old parameters');
+  assert.equal(written.restingEnergyKcal, null);
+  assert.equal(written.activityEnergyKcal, null);
+  assert.equal(written.digestionEnergyKcal, null);
+});
+
+test('structured resting fails without writing when slow masses or oxygen components are invalid', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const unknownBodyFat = await importModule(RESTING_PARAMS, { weightKg: 75, bodyFatPercent: null });
+  {
+    const writes = [];
+    assert.throws(
+      () => unknownBodyFat.heartbeat({
+        read: (partId) => (partId === 'bloodOxygen' ? structuredOxygen() : undefined),
+        actions: [],
+        dt: 60,
+        simulatedSeconds: 60,
+        write: (next) => { writes.push(next); },
+      }),
+      /energyBalance: structured resting/,
+      'unknown body fat must reject the round',
+    );
+    assert.equal(writes.length, 0);
+  }
+
+  const module = await importModule(RESTING_PARAMS, { weightKg: 75, bodyFatPercent: 20 });
+  for (const [label, state] of [
+    ['negative slow fat mass', { ...module.initialState, slowFatMassKg: -1 }],
+    ['negative slow lean mass', { ...module.initialState, slowLeanMassKg: -1 }],
+    ['NaN slow fat mass', { ...module.initialState, slowFatMassKg: Number.NaN }],
+    ['string slow lean mass', { ...module.initialState, slowLeanMassKg: '60' }],
+    ['null slow fat mass', { ...module.initialState, slowFatMassKg: null }],
+  ]) {
+    expectRoundThrows(module.heartbeat, { state, bloodOxygen: structuredOxygen() }, label);
+  }
+
+  // Absent bloodOxygen part is treated as unloaded optional part with neutral fallbacks.
+  const writes = [];
+  module.heartbeat({
+    read: () => undefined,
+    actions: [],
+    dt: 60,
+    simulatedSeconds: 60,
+    write: (next) => { writes.push(next); },
+  });
+  const fallback = writes.at(-1);
+  const resting = (30 * 60 + 5 * 15 + 100) / 1440;
+  assertClose(fallback.restingEnergyKcal, resting, 'resting with absent bloodOxygen');
+  assert.equal(fallback.activityEnergyKcal, 0, 'absent bloodOxygen activity fallback');
+  assert.equal(fallback.digestionEnergyKcal, 0, 'absent bloodOxygen digestion fallback');
+  assertClose(fallback.expenditureEnergyKcal, resting, 'absent bloodOxygen total');
+
+  for (const [label, bloodOxygen] of [
+    ['missing activity', { digestionOxygenDemandMlMin: 0, basalOxygenModifier: 1 }],
+    ['missing digestion', { activityOxygenDemandMlMin: 0, basalOxygenModifier: 1 }],
+    ['missing modifier', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: 0 }],
+    ['negative activity', { activityOxygenDemandMlMin: -1, digestionOxygenDemandMlMin: 0, basalOxygenModifier: 1 }],
+    ['negative digestion', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: -1, basalOxygenModifier: 1 }],
+    ['zero modifier', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: 0, basalOxygenModifier: 0 }],
+    ['negative modifier', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: 0, basalOxygenModifier: -1 }],
+    ['NaN activity', { activityOxygenDemandMlMin: Number.NaN, digestionOxygenDemandMlMin: 0, basalOxygenModifier: 1 }],
+    ['infinite digestion', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: Number.POSITIVE_INFINITY, basalOxygenModifier: 1 }],
+    ['infinite modifier', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: 0, basalOxygenModifier: Number.POSITIVE_INFINITY }],
+    ['string digestion', { activityOxygenDemandMlMin: 0, digestionOxygenDemandMlMin: '0', basalOxygenModifier: 1 }],
+    ['null part', null],
+    ['array part', []],
+  ]) {
+    expectRoundThrows(module.heartbeat, { bloodOxygen }, label);
+  }
 });

@@ -553,6 +553,10 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     oxygenSupplyMlMin: 250,
     spo2Percent: 97,
     oxygenDeficit: 0,
+    basalOxygenDemandMlMin: 250,
+    activityOxygenDemandMlMin: 0,
+    digestionOxygenDemandMlMin: 0,
+    basalOxygenModifier: 1,
   });
   assert.deepEqual(all.parts.lungsVentilation, {
     tidalVolumeMl: 500,

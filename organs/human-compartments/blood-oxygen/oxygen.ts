@@ -2,11 +2,13 @@
  * 血氧池（bloodOxygen）：供—需平衡代理，不是可耗空的氧气账本；部位 `bloodOxygen` 的唯一写者。
  * 本脚本每轮按轮初快照合成需氧，并读取轮初通气能力上限：
  *
- *   basalDemand = basalMlMin × max(0.2, 0.6 + 0.4 × thyroxineRelative) × sleepMetabolicFactor
- *               （thyroid 未加载时 T4 缩放为 1；sleepMetabolicFactor：醒 1 / 深睡 0.85 / 其他睡眠 0.9）
- *   demand = basalDemand
- *          + activityGainMlMin × intensity（轮初 remainingExerciseMin > 0 时）
- *          + digestionGain × nutrientExposure × basalMlMin
+ *   basalOxygenModifier = (thyroid 未加载 ? 1 : max(0.2, 0.6 + 0.4 × thyroxineRelative))
+ *                         × sleepMetabolicFactor
+ *                         （sleepMetabolicFactor：醒 1 / 深睡 0.85 / 其他睡眠 0.9；无量纲修正系数）
+ *   basalOxygenDemandMlMin = basalMlMin × basalOxygenModifier
+ *   activityOxygenDemandMlMin = activityGainMlMin × intensity（轮初 remainingExerciseMin > 0 时）
+ *   digestionOxygenDemandMlMin = digestionGain × nutrientExposure × basalMlMin
+ *   demand = basalOxygenDemandMlMin + activityOxygenDemandMlMin + digestionOxygenDemandMlMin
  *   capacity = min(lungsVentilation.alveolarO2CapacityMlMin（通气能力上限）,
  *                  blood.maxOxygenDeliveryMlPerMin（循环最大氧输送能力）)
  *              未加载的选项不参与 min；两者都未加载时按 demand 全额供给
@@ -28,6 +30,10 @@
  * `thyroid.thyroxineRelative` 只缩放基础氧耗项：`1` 是相对基线，不代表 T4 浓度；0.6 + 0.4 × T4
  * （下限 0.2）的系数是 `design`，`thyroid` 未加载时基础项保持 `basalMlMin` 不变。活动附加氧耗与
  * 消化项仍按原公式，不随 T4 缩放。
+ * 四个附加输出字段是同一需氧公式的只读分解，不新增供需要素、不改变旧 4 字段：
+ *   basalOxygenDemandMlMin / activityOxygenDemandMlMin / digestionOxygenDemandMlMin 三者之和恒等于
+ *   oxygenConsumptionMlMin；basalOxygenModifier 是无量纲修正系数（T4 × 睡眠因子），不是氧耗量，
+ *   不能与三个氧耗分量相加。下游（如 energyBalance 结构化静息模式）只复用 modifier 与分量一次。
  * 可选部位未加载时按缺失处理；已加载但字段缺失、非有限或为负时抛错使本轮失败。
  * `sleep` 已加载时对已存在的 `sleeping` / `sleepStage` 做类型与枚举校验（`awake`/`light`/
  * `deep`/`rem`），不把非法值当成“未睡眠”；字段缺失仍按旧档兼容路径处理。
@@ -54,6 +60,10 @@ type BloodOxygenState = {
   oxygenSupplyMlMin: number;
   spo2Percent: number;
   oxygenDeficit: number;
+  basalOxygenDemandMlMin: number;
+  activityOxygenDemandMlMin: number;
+  digestionOxygenDemandMlMin: number;
+  basalOxygenModifier: number;
 };
 
 type ActivityReading = {
@@ -101,6 +111,10 @@ export const initialState: BloodOxygenState = {
   oxygenSupplyMlMin: basalMlMin,
   spo2Percent: baselineSpo2Percent,
   oxygenDeficit: 0,
+  basalOxygenDemandMlMin: basalMlMin,
+  activityOxygenDemandMlMin: 0,
+  digestionOxygenDemandMlMin: 0,
+  basalOxygenModifier: 1,
 };
 
 export const fields = {
@@ -108,6 +122,10 @@ export const fields = {
   oxygenSupplyMlMin: { unit: 'mL/min', mode: 'absolute' },
   spo2Percent: { unit: '%', mode: 'absolute' },
   oxygenDeficit: { unit: '1', mode: 'absolute' },
+  basalOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+  activityOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+  digestionOxygenDemandMlMin: { unit: 'mL/min', mode: 'absolute' },
+  basalOxygenModifier: { unit: '1', mode: 'absolute' },
 };
 
 // 读取契约（试点）：装配期按写侧字段注册表校验来源部位、字段与单位。
@@ -278,15 +296,20 @@ export function heartbeat(io: IO): void {
   const thyroxineRelative = readThyroxineRelative(io.read('thyroid'));
   const sleepMetabolicFactor = readSleepMetabolicFactor(io.read('sleep'));
 
-  const basalDemandMlMin = (thyroxineRelative === undefined
+  const thyroxineFactor = thyroxineRelative === undefined
+    ? 1
+    : Math.max(0.2, 0.6 + 0.4 * thyroxineRelative);
+  const basalOxygenModifier = thyroxineFactor * sleepMetabolicFactor;
+  const basalOxygenDemandMlMin = (thyroxineRelative === undefined
     ? basalMlMin
-    : basalMlMin * Math.max(0.2, 0.6 + 0.4 * thyroxineRelative)) * sleepMetabolicFactor;
-  const activityDemandMlMin = activity !== undefined && activity.remainingExerciseMin > 0
+    : basalMlMin * thyroxineFactor) * sleepMetabolicFactor;
+  const activityOxygenDemandMlMin = activity !== undefined && activity.remainingExerciseMin > 0
     ? activityGainMlMin * activity.intensity
     : 0;
-  const demandMlMin = basalDemandMlMin
-    + activityDemandMlMin
-    + digestionGain * nutrientExposure * basalMlMin;
+  const digestionOxygenDemandMlMin = digestionGain * nutrientExposure * basalMlMin;
+  const demandMlMin = basalOxygenDemandMlMin
+    + activityOxygenDemandMlMin
+    + digestionOxygenDemandMlMin;
 
   const alveolarCapacityMlMin = readAlveolarCapacity(io.read('lungsVentilation'));
   const maxOxygenDeliveryMlPerMin = readMaxOxygenDelivery(io.read('blood'));
@@ -302,5 +325,9 @@ export function heartbeat(io: IO): void {
     oxygenSupplyMlMin: supplyMlMin,
     spo2Percent,
     oxygenDeficit,
+    basalOxygenDemandMlMin,
+    activityOxygenDemandMlMin,
+    digestionOxygenDemandMlMin,
+    basalOxygenModifier,
   });
 }

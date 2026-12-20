@@ -1,0 +1,70 @@
+{
+  "id": "energy-balance-t4-sleep-legacy",
+  "source": null,
+  "note": "工程回放（默认 legacy 参数对照，不是人体默认或 validated）：与 energy-balance-structured-t4-sleep 相同的 seed T4=2、深睡基线、餐与运动，但 3 个结构化 resting 参数保持 unset/null；观察默认参数下 bloodOxygen 四分量与旧总需氧、energyBalance 新字段 null、thermoregulation 与结构化场景逐点一致（结构化 resting 不联动热账）。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "baseline": {
+    "thyroid.thyroxineRelative": 2,
+    "sleep.sleeping": true,
+    "sleep.sleepStage": "deep",
+    "sleep.sleepPressureMm": 80,
+    "sleep.sleepDurationMin": 180
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "t4-sleep-meal",
+        "type": "eat",
+        "volumeMl": 300,
+        "energyKcal": 300,
+        "mealKind": "solid",
+        "durationMin": 0
+      },
+      {
+        "atMin": 0,
+        "id": "t4-sleep-exercise",
+        "type": "exercise",
+        "intensity": 1,
+        "durationMin": 10
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      10,
+      15,
+      20,
+      30
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "thyroid.thyroxineRelative",
+      "sleep.sleeping",
+      "sleep.sleepStage",
+      "thermoregulation.coreTemperatureC",
+      "thermoregulation.setpointC"
+    ]
+  }
+}

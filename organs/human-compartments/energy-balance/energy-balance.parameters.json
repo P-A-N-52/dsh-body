@@ -215,6 +215,30 @@
       "range": [0, 1],
       "source": null,
       "note": "碳水氧化 RQ 端点（候选值待登记来源）；需与其余三项 RQ 参数成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.restingKcalPerKgFfmPerDay",
+      "unit": "kcal/(kg·day)",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "结构化静息模式的去脂质量静息能量支出比代谢率；与 restingKcalPerKgFatMassPerDay、restingInterceptKcalPerDay 三项必须全 null（legacy）或全非 null（结构化），开启后替换而非叠加 bloodOxygen 基础氧耗分量；无登记人体来源前保持 unset，不是默认 0"
+    },
+    {
+      "id": "energyBalance.restingKcalPerKgFatMassPerDay",
+      "unit": "kcal/(kg·day)",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "结构化静息模式的脂肪质量静息能量支出比代谢率；脂肪质量取 profile.bodyFatPercent 定义的 slowFatMassKg（不是湿脂肪组织），regression 形式可显式 0 但须所有者批准；与同组三项成组配置，保持 unset"
+    },
+    {
+      "id": "energyBalance.restingInterceptKcalPerDay",
+      "unit": "kcal/day",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "结构化静息模式的静息能量支出截距；与 restingKcalPerKgFfmPerDay、restingKcalPerKgFatMassPerDay 三项成组配置（component 形式可显式 0），保持 unset"
     }
   ]
 }

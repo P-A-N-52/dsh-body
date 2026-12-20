@@ -1,0 +1,77 @@
+{
+  "id": "energy-balance-structured-t4-sleep",
+  "source": null,
+  "note": "工程回放（test-only 结构化 resting 参数 + 种子 T4/深睡基线，不是人体默认或 validated）：baseline 设 thyroid.thyroxineRelative=2 与 sleep 深睡态，参数 30/5/100 仅用于演示；观察 bloodOxygen.basalOxygenModifier（T4×睡眠）只乘 resting 一次，activity/digestion 不缩放，energyBalance 不改变 bloodOxygen 或 thermoregulation 轨迹，结构化 resting 存在一轮快照滞后。",
+  "profile": {
+    "weightKg": 75,
+    "bodyFatPercent": 20,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "energyBalance.restingKcalPerKgFfmPerDay": 30,
+    "energyBalance.restingKcalPerKgFatMassPerDay": 5,
+    "energyBalance.restingInterceptKcalPerDay": 100
+  },
+  "baseline": {
+    "thyroid.thyroxineRelative": 2,
+    "sleep.sleeping": true,
+    "sleep.sleepStage": "deep",
+    "sleep.sleepPressureMm": 80,
+    "sleep.sleepDurationMin": 180
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "t4-sleep-meal",
+        "type": "eat",
+        "volumeMl": 300,
+        "energyKcal": 300,
+        "mealKind": "solid",
+        "durationMin": 0
+      },
+      {
+        "atMin": 0,
+        "id": "t4-sleep-exercise",
+        "type": "exercise",
+        "intensity": 1,
+        "durationMin": 10
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      10,
+      15,
+      20,
+      30
+    ],
+    "signals": [
+      "bloodOxygen.oxygenConsumptionMlMin",
+      "bloodOxygen.basalOxygenDemandMlMin",
+      "bloodOxygen.activityOxygenDemandMlMin",
+      "bloodOxygen.digestionOxygenDemandMlMin",
+      "bloodOxygen.basalOxygenModifier",
+      "energyBalance.restingEnergyKcal",
+      "energyBalance.activityEnergyKcal",
+      "energyBalance.digestionEnergyKcal",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.netEnergyKcal",
+      "energyBalance.intakeEnergyKcal",
+      "energyBalance.unallocatedEnergyKcal",
+      "thyroid.thyroxineRelative",
+      "sleep.sleeping",
+      "sleep.sleepStage",
+      "thermoregulation.coreTemperatureC",
+      "thermoregulation.setpointC"
+    ]
+  }
+}
