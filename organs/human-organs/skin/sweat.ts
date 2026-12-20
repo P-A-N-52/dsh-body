@@ -30,6 +30,7 @@ import {
   appliedLutealOffsetC,
   type PublishedThermalInput,
 } from '../brain/thermoregulation-fever.ts';
+import { readActivity } from '../skeletal-muscle/activity-reading.ts';
 
 export const id = 'skin';
 export const actionTypes: string[] = [];
@@ -186,27 +187,6 @@ export function sweatRequestMl({
   return dtMin > 0 ? rateMlPerMin * dtMin : 0;
 }
 
-function requireFinite(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`physicalActivity.${name} must be a finite number`);
-  }
-  return value;
-}
-
-function readActivity(io: IO): { remainingExerciseMin: number; intensity: number } | undefined {
-  const activity = io.read('physicalActivity');
-  if (activity === undefined) return undefined;
-  const remainingExerciseMin = requireFinite(activity.remainingExerciseMin, 'remainingExerciseMin');
-  const intensity = requireFinite(activity.intensity, 'intensity');
-  if (remainingExerciseMin < 0) {
-    throw new Error('physicalActivity.remainingExerciseMin must not be negative');
-  }
-  if (intensity < 0 || intensity > 1) {
-    throw new Error('physicalActivity.intensity must be between 0 and 1');
-  }
-  return { remainingExerciseMin, intensity };
-}
-
 function readThermoregulation(io: IO, baselineCoreC: number): { coreTemperatureC: number; setpointC: number } {
   const thermoregulation = io.read('thermoregulation');
   if (thermoregulation === undefined) return { coreTemperatureC: baselineCoreC, setpointC: baselineCoreC };
@@ -235,7 +215,7 @@ function readAldosteroneRelative(part: unknown): number {
 }
 
 export function heartbeat(io: IO): void {
-  const activity = readActivity(io);
+  const activity = readActivity(io.read('physicalActivity'));
   const { baselineCoreC, coreBandRelative } = io.getThermalProfile?.() ?? getThermalProfile();
   const staticReferenceC = coreBandRelative ? baselineCoreC : thermoregulationSetpointC;
   const { coreTemperatureC, setpointC } = readThermoregulation(io, staticReferenceC);

@@ -59,6 +59,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../../lib/parameters.js';
+import { readActivity } from '../activity-reading.ts';
 
 export type MuscleRegionId = 'muscleHead' | 'muscleTrunk' | 'muscleLimbs';
 
@@ -110,32 +111,6 @@ const glycogenUseRateGPerMin = scaleByBodyWeight(
 
 function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
-
-function requireFinite(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`physicalActivity.${name} must be a finite number`);
-  }
-  return value;
-}
-
-function readActivity(
-  io: IO,
-): { remainingExerciseMin: number; intensity: number } | undefined {
-  const activity = io.read('physicalActivity');
-  if (activity === undefined) return undefined;
-  const remainingExerciseMin = requireFinite(
-    activity.remainingExerciseMin,
-    'remainingExerciseMin',
-  );
-  const intensity = requireFinite(activity.intensity, 'intensity');
-  if (remainingExerciseMin < 0) {
-    throw new Error('physicalActivity.remainingExerciseMin must not be negative');
-  }
-  if (intensity < 0 || intensity > 1) {
-    throw new Error('physicalActivity.intensity must be between 0 and 1');
-  }
-  return { remainingExerciseMin, intensity };
 }
 
 function readLegacyGlycogenShareG(io: IO, id: MuscleRegionId): number | undefined {
@@ -190,7 +165,7 @@ export function createMuscleRegion(id: MuscleRegionId) {
         ? legacyG
         : stockedG + legacyG;
     const availableG = baseG + uptakeG;
-    const activity = readActivity(io);
+    const activity = readActivity(io.read('physicalActivity'));
 
     const consumedG = activity !== undefined && activity.remainingExerciseMin > 0
       ? Math.min(
