@@ -79,6 +79,7 @@ function round(inputs = {}, beat = heartbeat) {
     muscleTrunk: inputs.muscleTrunk,
     muscleLimbs: inputs.muscleLimbs,
     muscleCondition: inputs.muscleCondition,
+    energyBalance: inputs.energyBalance,
   };
   let written;
   beat({
@@ -1745,4 +1746,144 @@ test('ovarian E2/P4 smooth lag hydrates legacy saves, avoids instantaneous jumps
       new RegExp(`${paramId.replaceAll('.', '\\.')}.*finite non-negative number`),
     );
   }
+});
+
+test('leptinRelative modulation is neutral with default zero gains and preserves old outputs bitwise', () => {
+  const baseline = round();
+  for (const energyBalance of [
+    undefined,
+    null,
+    {},
+    { leptinRelative: null },
+    { leptinRelative: 0 },
+    { leptinRelative: 0.25 },
+    { leptinRelative: 1 },
+    { leptinRelative: 1.5 },
+    { leptinRelative: 2.75 },
+    { leptinRelative: '2' },
+    { leptinRelative: Number.NaN },
+    { leptinRelative: Number.POSITIVE_INFINITY },
+    { leptinRelative: -1 },
+  ]) {
+    assert.deepEqual(
+      round({ energyBalance }),
+      baseline,
+      `default gains stay neutral for energyBalance=${JSON.stringify(energyBalance)}`,
+    );
+  }
+  const withMeal = { ghrelin: { relativeConcentration: 0.5 }, sensory: { mechanical: 0.4, overfullnessMm: 10 }, nutrient: { nutrientExposure: 4 } };
+  assert.deepEqual(
+    round({ ...withMeal, energyBalance: { leptinRelative: 2 } }),
+    round(withMeal),
+    'default gains stay neutral with meal signals present',
+  );
+});
+
+test('high and low leptinRelative modulate hunger and fullness in opposite directions when gains are enabled', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.hunger.leptinSuppressionGain': 10,
+      'interoception.fullness.leptinGain': 12,
+    },
+  });
+  const enabled = await import('../organs/human-organs/brain/interoception.ts?leptin-gain');
+
+  const input = { ghrelin: { relativeConcentration: 0.5 } };
+  const neutral = round(input, enabled.heartbeat);
+  assert.equal(neutral.hunger, 40, 'default ghrelin-only hunger');
+  assert.equal(neutral.fullness, 10, 'default ghrelin-only fullness');
+
+  // L = 2 → ΔL = 1: hunger −10, fullness +12.
+  const high = round({ ...input, energyBalance: { leptinRelative: 2 } }, enabled.heartbeat);
+  assertClose(high.hunger, 30, 'high leptin lowers hunger');
+  assertClose(high.fullness, 22, 'high leptin raises fullness');
+  assert.ok(high.hunger < neutral.hunger);
+  assert.ok(high.fullness > neutral.fullness);
+
+  // L = 0.5 → ΔL = −0.5: hunger +5, fullness −6.
+  const low = round({ ...input, energyBalance: { leptinRelative: 0.5 } }, enabled.heartbeat);
+  assertClose(low.hunger, 45, 'low leptin raises hunger');
+  assertClose(low.fullness, 4, 'low leptin lowers fullness');
+  assert.ok(low.hunger > neutral.hunger);
+  assert.ok(low.fullness < neutral.fullness);
+
+  // Missing, null or invalid L contributes a zero modulation term.
+  for (const energyBalance of [
+    undefined,
+    null,
+    {},
+    { leptinRelative: null },
+    { leptinRelative: '2' },
+    { leptinRelative: Number.NaN },
+    { leptinRelative: Number.POSITIVE_INFINITY },
+    { leptinRelative: -0.5 },
+  ]) {
+    assert.deepEqual(
+      round({ ...input, energyBalance }, enabled.heartbeat),
+      neutral,
+      `neutral fallback for energyBalance=${JSON.stringify(energyBalance)}`,
+    );
+  }
+
+  // L = 1 is neutral.
+  assert.deepEqual(
+    round({ ...input, energyBalance: { leptinRelative: 1 } }, enabled.heartbeat),
+    neutral,
+    'L = 1 is neutral',
+  );
+
+  // Clamp stays within 0–100 mm at extreme gain/L.
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.hunger.leptinSuppressionGain': 100,
+      'interoception.fullness.leptinGain': 100,
+    },
+  });
+  const clamped = await import('../organs/human-organs/brain/interoception.ts?leptin-clamp');
+  const saturated = round({
+    ghrelin: { relativeConcentration: 1 },
+    energyBalance: { leptinRelative: 3 },
+  }, clamped.heartbeat);
+  assert.equal(saturated.hunger, 0, 'hunger clamps at zero');
+  assert.equal(saturated.fullness, 100, 'fullness clamps at 100');
+  const saturatedLow = round({
+    ghrelin: { relativeConcentration: 1 },
+    sensory: { mechanical: 1 },
+    nutrient: { nutrientExposure: 2 },
+    energyBalance: { leptinRelative: 0 },
+  }, clamped.heartbeat);
+  assert.equal(saturatedLow.hunger, 100, 'low L raises hunger to clamp 100');
+  assert.equal(saturatedLow.fullness, 0, 'low L lowers fullness to clamp 0');
+});
+
+test('interoception leptin modulation parameters default to 0 design and reject negative values', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  const expected = {
+    'interoception.hunger.leptinSuppressionGain': 'mm/1',
+    'interoception.fullness.leptinGain': 'mm/1',
+  };
+  for (const [id, unit] of Object.entries(expected)) {
+    const entry = parameterFile.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} declared`);
+    assert.equal(entry.value, 0, `${id} default 0`);
+    assert.equal(entry.status, 'design', `${id} design`);
+    assert.equal(entry.source, null, `${id} no source`);
+    assert.equal(entry.unit, unit, `${id} unit`);
+    assert.equal(parameterValues[id], 0, `${id} loads 0`);
+  }
+
+  for (const id of Object.keys(expected)) {
+    setWorkerParameterConfig({ parameters: { [id]: -0.01 } });
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?leptin-bad-${id.split('.').at(-1)}`),
+      new RegExp(`${id.replaceAll('.', '\\.')}.*finite non-negative number`),
+      `${id} negative override rejected`,
+    );
+  }
+  setWorkerParameterConfig({ parameters: { 'interoception.hunger.leptinSuppressionGain': 0 } });
+  const zeroModule = await import('../organs/human-organs/brain/interoception.ts?leptin-zero-explicit');
+  assert.deepEqual(round({ ghrelin: { relativeConcentration: 0.5 }, energyBalance: { leptinRelative: 2 } }, zeroModule.heartbeat), round({ ghrelin: { relativeConcentration: 0.5 } }), 'explicit zero gain stays neutral');
 });

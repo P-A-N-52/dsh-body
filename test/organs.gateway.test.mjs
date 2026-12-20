@@ -151,6 +151,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.ok(first.parts.duodenum.nutrientExposure >= 0);
   assert.ok(Number.isFinite(first.parts.interoception.hunger));
   assert.ok(Number.isFinite(first.parts.interoception.fullness));
+  assert.equal(first.parts.energyBalance.leptinRelative, null, 'old archive without energyBalance initializes leptinRelative null');
   assert.equal(first.parts.interoception.thirst, 0);
   assert.ok(Number.isFinite(first.parts.interoception.urinaryUrgency));
   assert.deepEqual(first.parts.heart, {

@@ -522,6 +522,103 @@ test('interoception validates optional muscleCondition reads and falls back when
   assert.equal(validGateway.getState().parts.muscleCondition.enduranceIndex, 1.5);
 });
 
+test('interoception validates optional energyBalance.leptinRelative reads and falls back when absent or missing', async (t) => {
+  const app = fixture(t);
+
+  const absentCreation = writeCreation(app.dir, 'absent-energy-balance', [scriptPath(app.dir, interoceptionPath)]);
+  const absentState = join(app.dir, 'absent-energy-balance-state.json');
+  await createBody({ creationPath: absentCreation, statePath: absentState });
+  const absentGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: absentState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await absentGateway.ready;
+  assert.deepEqual(await absentGateway.tick(), { ran: true, failed: false });
+  assert.ok(Number.isFinite(absentGateway.getState().parts.interoception.hunger));
+  assert.ok(Number.isFinite(absentGateway.getState().parts.interoception.fullness));
+  const declared = absentGateway.getSchema().reads.declared
+    .filter((entry) => entry.consumer === 'interoception' && entry.source === 'energyBalance.leptinRelative');
+  assert.deepEqual(declared, [{
+    consumer: 'interoception',
+    source: 'energyBalance.leptinRelative',
+    unit: '1',
+    timing: 'round-start',
+    optionalPart: true,
+    optionalField: true,
+    fallback: null,
+    validation: 'assembly',
+  }]);
+
+  const writeEnergyBalance = (name, fields, initialState) => {
+    const file = join(app.dir, name);
+    writeFileSync(file, noopStub({ id: 'energyBalance', initialState, fields }));
+    return file;
+  };
+  const wrongUnit = writeEnergyBalance('energy-balance-wrong-unit.mjs', {
+    leptinRelative: { unit: 'mm', mode: 'absolute' },
+  }, { leptinRelative: 1 });
+  await rejectReadContract(createBody({
+    creationPath: writeCreation(app.dir, 'wrong-unit-energy-balance', [
+      scriptPath(app.dir, wrongUnit),
+      scriptPath(app.dir, interoceptionPath),
+    ]),
+    statePath: join(app.dir, 'wrong-unit-energy-balance-state.json'),
+  }), { part: 'energyBalance', field: 'leptinRelative' });
+
+  // optionalField allows a mounted energyBalance without the field; the reader treats it as neutral.
+  const missingField = writeEnergyBalance('energy-balance-missing-field.mjs', {
+    other: { unit: '1', mode: 'absolute' },
+  }, { other: 0 });
+  const missingState = join(app.dir, 'missing-field-energy-balance-state.json');
+  await createBody({
+    creationPath: writeCreation(app.dir, 'missing-field-energy-balance', [
+      scriptPath(app.dir, missingField),
+      scriptPath(app.dir, interoceptionPath),
+    ]),
+    statePath: missingState,
+  });
+  const missingGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: missingState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await missingGateway.ready;
+  assert.deepEqual(await missingGateway.tick(), { ran: true, failed: false });
+  assert.equal(missingGateway.getState().parts.interoception.hunger, 50);
+  assert.equal(missingGateway.getState().parts.interoception.fullness, 0);
+
+  const valid = writeEnergyBalance('energy-balance-valid.mjs', {
+    leptinRelative: { unit: '1', mode: 'absolute' },
+  }, { leptinRelative: 2 });
+  const validCreationPath = join(app.dir, 'valid-energy-balance.json');
+  writeJson(validCreationPath, {
+    schemaVersion: 1,
+    scripts: [scriptPath(app.dir, valid), scriptPath(app.dir, interoceptionPath)],
+    parameters: {
+      'interoception.hunger.leptinSuppressionGain': 10,
+      'interoception.fullness.leptinGain': 12,
+    },
+  });
+  const validState = join(app.dir, 'valid-energy-balance-state.json');
+  await createBody({ creationPath: validCreationPath, statePath: validState });
+  const validGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: validState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await validGateway.ready;
+  assert.deepEqual(await validGateway.tick(), { ran: true, failed: false });
+  assert.equal(validGateway.getState().parts.interoception.hunger, 40, 'L=2 lowers hunger with gain 10');
+  assert.equal(validGateway.getState().parts.interoception.fullness, 12, 'L=2 raises fullness with gain 12');
+});
+
 test('schema projects declared consumers, read timing and fields without declared consumers', async (t) => {
   const app = fixture(t);
   writeFileSync(join(app.dir, 'legacy.mjs'), `

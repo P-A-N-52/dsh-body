@@ -46,6 +46,16 @@ const RESTING_PARAMS = {
   'energyBalance.restingInterceptKcalPerDay': 100,
 };
 
+const LEPTIN_PARAMS = {
+  'energyBalance.leptinReferenceFatKg': 16,
+  'energyBalance.leptinAdiposityGain': 0.75,
+  'energyBalance.leptinMaxRelative': 2.5,
+};
+
+function expectedLeptin(slowFatMassKg, { reference = 16, gain = 0.75, max = 2.5 } = {}) {
+  return Math.min(max, Math.max(0, 1 + gain * (slowFatMassKg / reference - 1)));
+}
+
 function structuredOxygen({
   activity = 0,
   digestion = 0,
@@ -187,6 +197,7 @@ test('energyBalance exports the compartment contract and default unconfigured st
     slowLeanMassKg: null,
     slowBodyMassKg: null,
     slowMassChangeKg: null,
+    leptinRelative: null,
     fatOxidationKcal: null,
     fatOxidationShare: null,
     substrateUnassignedKcal: 0,
@@ -234,6 +245,7 @@ test('energyBalance exports the compartment contract and default unconfigured st
   assert.equal(written.slowLeanMassKg, null);
   assert.equal(written.slowBodyMassKg, null);
   assert.equal(written.slowMassChangeKg, null);
+  assert.equal(written.leptinRelative, null);
   assert.equal(written.fatOxidationKcal, null);
   assert.equal(written.fatOxidationShare, null);
   assertClose(written.substrateUnassignedKcal, 1.25, 'substrate unassigned');
@@ -960,7 +972,7 @@ test('structured resting parameters must be all null or fully configured with va
   }, profile);
 });
 
-test('old frozen parameter files without resting keys fall back to legacy without throwing', async (t) => {
+test('old frozen parameter files without resting or leptin keys fall back to legacy and null leptin without throwing', async (t) => {
   t.after(() => setWorkerParameterConfig({}));
   const parametersPath = new URL(
     '../organs/human-compartments/energy-balance/energy-balance.parameters.json',
@@ -974,6 +986,16 @@ test('old frozen parameter files without resting keys fall back to legacy withou
   );
   assert.equal(oldValues['energyBalance.kcalPerMlOxygen'], 0.005);
   assert.equal(Object.hasOwn(oldValues, 'energyBalance.restingKcalPerKgFfmPerDay'), false);
+  for (const key of [
+    'energyBalance.leptinReferenceFatKg',
+    'energyBalance.leptinAdiposityGain',
+    'energyBalance.leptinMaxRelative',
+  ]) {
+    assert.equal(Object.hasOwn(oldValues, key), true, `${key} present before simulating old v3 file`);
+    assert.equal(oldValues[key], null, `${key} defaults null`);
+    delete oldValues[key];
+    assert.equal(Object.hasOwn(oldValues, key), false, `${key} removed for old v3 file`);
+  }
   const module = await importModule({}, { weightKg: 75, bodyFatPercent: 20 }, {
     parameterFiles: {
       'organs/human-compartments/energy-balance/energy-balance.parameters.json': oldValues,
@@ -986,6 +1008,8 @@ test('old frozen parameter files without resting keys fall back to legacy withou
   assert.equal(written.restingEnergyKcal, null);
   assert.equal(written.activityEnergyKcal, null);
   assert.equal(written.digestionEnergyKcal, null);
+  assert.equal(written.leptinRelative, null, 'missing frozen leptin keys fall back to null');
+  assertJsonValue(written);
 });
 
 test('structured resting fails without writing when slow masses or oxygen components are invalid', async (t) => {
@@ -1050,5 +1074,175 @@ test('structured resting fails without writing when slow masses or oxygen compon
     ['array part', []],
   ]) {
     expectRoundThrows(module.heartbeat, { bloodOxygen }, label);
+  }
+});
+
+test('leptinRelative is a parameter-gated slow-fat proxy with clamp bounds and neutral fallbacks', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const defaultModule = await importModule({}, profile);
+  const defaultWritten = runRound(defaultModule.heartbeat, {
+    state: defaultModule.initialState,
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(defaultWritten.leptinRelative, null, 'unconfigured leptin proxy stays null');
+  assert.equal(defaultWritten.slowFatMassKg, 15);
+  assertJsonValue(defaultWritten);
+
+  const module = await importModule(LEPTIN_PARAMS, profile);
+  assert.equal(module.initialState.leptinRelative, null);
+  const first = runRound(module.heartbeat, {
+    state: module.initialState,
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assertClose(first.leptinRelative, expectedLeptin(15), 'leptin from slow fat 15');
+  assertClose(first.slowFatMassKg, 15, 'slow conversion disabled keeps slow fat');
+  assertClose(first.netEnergyKcal, 500 - 1.25, 'net energy unchanged by leptin proxy');
+  assertClose(first.unallocatedEnergyKcal, first.netEnergyKcal, 'unallocated unchanged');
+  assert.equal(first.fatOxidationKcal, null);
+  assertJsonValue(first);
+
+  let previous = -Infinity;
+  for (const slowFatMassKg of [0, 4, 15, 30, 100]) {
+    const state = {
+      ...module.initialState,
+      slowFatMassKg,
+      slowLeanMassKg: 60,
+      slowBodyMassKg: 60 + slowFatMassKg,
+    };
+    const written = runRound(module.heartbeat, { state }).written;
+    assertClose(written.leptinRelative, expectedLeptin(slowFatMassKg), `leptin at slow fat ${slowFatMassKg}`);
+    assert.ok(written.leptinRelative > previous, `monotone increasing at slow fat ${slowFatMassKg}`);
+    previous = written.leptinRelative;
+  }
+
+  const clamped = await importModule({
+    'energyBalance.leptinReferenceFatKg': 16,
+    'energyBalance.leptinAdiposityGain': 3,
+    'energyBalance.leptinMaxRelative': 2,
+  }, profile);
+  const low = runRound(clamped.heartbeat, {
+    state: { ...clamped.initialState, slowFatMassKg: 0 },
+  }).written;
+  assert.equal(low.leptinRelative, 0, 'lower clamp zero');
+  const high = runRound(clamped.heartbeat, {
+    state: { ...clamped.initialState, slowFatMassKg: 100 },
+  }).written;
+  assert.equal(high.leptinRelative, 2, 'upper clamp maxRelative');
+
+  const zeroGain = await importModule({
+    'energyBalance.leptinReferenceFatKg': 16,
+    'energyBalance.leptinAdiposityGain': 0,
+    'energyBalance.leptinMaxRelative': 0.5,
+  }, profile);
+  const zeroWritten = runRound(zeroGain.heartbeat, {
+    state: { ...zeroGain.initialState, slowFatMassKg: 40 },
+  }).written;
+  assert.equal(zeroWritten.leptinRelative, 0.5, 'zero gain is 1 clamped by maxRelative');
+
+  const unknownProfile = await importModule(LEPTIN_PARAMS, { weightKg: 75, bodyFatPercent: null });
+  assert.equal(unknownProfile.initialState.slowFatMassKg, null);
+  assert.equal(
+    runRound(unknownProfile.heartbeat, { state: unknownProfile.initialState }).written.leptinRelative,
+    null,
+    'unknown slow fat from profile stays null',
+  );
+  for (const [label, slowFatMassKg] of [
+    ['null slow fat', null],
+    ['negative slow fat', -5],
+    ['NaN slow fat', Number.NaN],
+    ['infinite slow fat', Number.POSITIVE_INFINITY],
+    ['string slow fat', '15'],
+  ]) {
+    const written = runRound(module.heartbeat, {
+      state: { ...module.initialState, slowFatMassKg },
+    }).written;
+    assert.equal(written.leptinRelative, null, `${label} -> null`);
+  }
+});
+
+test('leptinRelative tracks same-round slow conversion without changing energy ledger conservation', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const slow = await importModule(SLOW_PARAMS, profile);
+  const slowLeptin = await importModule({ ...SLOW_PARAMS, ...LEPTIN_PARAMS }, profile);
+  const surplusBase = runRound(slow.heartbeat, {
+    bloodOxygen: { oxygenConsumptionMlMin: 0 },
+    actions: [eatKnown(100)],
+  }).written;
+  const surplus = runRound(slowLeptin.heartbeat, {
+    bloodOxygen: { oxygenConsumptionMlMin: 0 },
+    actions: [eatKnown(100)],
+  }).written;
+  for (const field of [
+    'intakeEnergyKcal',
+    'expenditureEnergyKcal',
+    'netEnergyKcal',
+    'cumulativeEnergyBalanceKcal',
+    'unallocatedEnergyKcal',
+    'slowFatMassKg',
+    'slowLeanMassKg',
+    'slowBodyMassKg',
+    'slowMassChangeKg',
+  ]) {
+    assertClose(surplus[field], surplusBase[field], `${field} unchanged by leptin proxy`);
+  }
+  assertClose(surplus.leptinRelative, expectedLeptin(surplus.slowFatMassKg), 'same-round updated slow fat');
+  assert.ok(surplus.slowFatMassKg > 15);
+  assert.ok(surplus.leptinRelative > expectedLeptin(15), 'surplus raises leptin proxy');
+
+  const deficit = runRound(slowLeptin.heartbeat, {
+    state: surplus,
+    bloodOxygen: { oxygenConsumptionMlMin: 20000 },
+  }).written;
+  assertClose(deficit.leptinRelative, expectedLeptin(deficit.slowFatMassKg), 'deficit round uses updated slow fat');
+  assert.ok(deficit.slowFatMassKg < surplus.slowFatMassKg);
+  assert.ok(deficit.leptinRelative < surplus.leptinRelative, 'deficit lowers leptin proxy');
+  assertJsonValue(deficit);
+});
+
+test('leptin proxy parameters require all three or none and reject invalid bounds', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  for (const [label, overrides, pattern] of [
+    ['only reference', { 'energyBalance.leptinReferenceFatKg': 16 }, /energyBalance\.leptin/],
+    ['only gain', { 'energyBalance.leptinAdiposityGain': 0.75 }, /energyBalance\.leptin/],
+    ['only max', { 'energyBalance.leptinMaxRelative': 2.5 }, /energyBalance\.leptin/],
+    ['reference and gain', {
+      'energyBalance.leptinReferenceFatKg': 16,
+      'energyBalance.leptinAdiposityGain': 0.75,
+    }, /energyBalance\.leptin/],
+    ['reference and max', {
+      'energyBalance.leptinReferenceFatKg': 16,
+      'energyBalance.leptinMaxRelative': 2.5,
+    }, /energyBalance\.leptin/],
+    ['gain and max', {
+      'energyBalance.leptinAdiposityGain': 0.75,
+      'energyBalance.leptinMaxRelative': 2.5,
+    }, /energyBalance\.leptin/],
+    ['zero reference', { ...LEPTIN_PARAMS, 'energyBalance.leptinReferenceFatKg': 0 }, /leptinReferenceFatKg/],
+    ['negative reference', { ...LEPTIN_PARAMS, 'energyBalance.leptinReferenceFatKg': -1 }, /leptinReferenceFatKg/],
+    ['negative gain', { ...LEPTIN_PARAMS, 'energyBalance.leptinAdiposityGain': -0.1 }, /leptinAdiposityGain/],
+    ['zero max', { ...LEPTIN_PARAMS, 'energyBalance.leptinMaxRelative': 0 }, /leptinMaxRelative/],
+    ['negative max', { ...LEPTIN_PARAMS, 'energyBalance.leptinMaxRelative': -1 }, /leptinMaxRelative/],
+  ]) {
+    await assert.rejects(importModule(overrides), pattern, label);
+  }
+  await importModule(LEPTIN_PARAMS);
+});
+
+test('leptin proxy enabled round fails atomically when a legacy upstream reading is invalid', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule(LEPTIN_PARAMS, { weightKg: 75, bodyFatPercent: 20 });
+  for (const [label, bloodOxygen] of [
+    ['negative oxygen', { oxygenConsumptionMlMin: -1 }],
+    ['missing oxygen', {}],
+    ['null oxygen part', null],
+  ]) {
+    expectRoundThrows(module.heartbeat, {
+      state: module.initialState,
+      bloodOxygen,
+      actions: [eatKnown(500)],
+    }, label);
   }
 });

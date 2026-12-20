@@ -193,7 +193,7 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
   const url = new URL('../organs/human-compartments/energy-balance/energy-balance.parameters.json', import.meta.url);
   const data = readParameters(url);
   const byId = Object.fromEntries(data.parameters.map((entry) => [entry.id, entry]));
-  assert.equal(data.parameters.length, 29);
+  assert.equal(data.parameters.length, 32);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].value, 0.005);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].unit, 'kcal/mL');
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].status, 'design');
@@ -240,7 +240,7 @@ test('muscle condition leaves all nine evidence-gated parameters unset', () => {
 test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
   const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
   const data = readParameters(url);
-  assert.equal(data.parameters.length, 52);
+  assert.equal(data.parameters.length, 54);
   const expected = {
     'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
     'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },
@@ -254,12 +254,26 @@ test('interoception leaves its two muscle-fatigue adaptation parameters unset', 
     assert.equal(entry.unit, unit, `${id} unit`);
     assert.deepEqual(entry.range, range, `${id} range`);
   }
+  const leptinModulation = {
+    'interoception.hunger.leptinSuppressionGain': 'mm/1',
+    'interoception.fullness.leptinGain': 'mm/1',
+  };
+  for (const [id, unit] of Object.entries(leptinModulation)) {
+    const entry = data.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.value, 0, `${id} defaults to zero gain`);
+    assert.equal(entry.status, 'design', `${id} status`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+    assert.equal(entry.unit, unit, `${id} unit`);
+  }
   const values = loadParameters(url);
   assert.equal(values['interoception.muscleFatigue.enduranceRelief'], null);
   assert.equal(values['interoception.muscleFatigue.recoveryDebtProlongation'], null);
   assert.equal(values['interoception.muscleFatigue.halfTimeMin'], 30);
   assert.equal(values['interoception.muscleFatigue.exerciseGainMmPerMin'], 2.1);
   assert.equal(values['interoception.muscleFatigue.depletionWeight'], 0.5);
+  assert.equal(values['interoception.hunger.leptinSuppressionGain'], 0);
+  assert.equal(values['interoception.fullness.leptinGain'], 0);
 });
 
 test('breast composition has no default volume or fibroglandular percentage', () => {
