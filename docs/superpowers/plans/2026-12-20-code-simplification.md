@@ -22,10 +22,10 @@
 
 先迁移 [bed-ac](../../../test/organs.bed-ac.test.mjs) 和 [shower](../../../test/organs.shower.test.mjs)，两者都涉及临时目录、初始存档、日志、Gateway 启动和清理。
 
-- [ ] 对照两份测试的模块清单、初始状态、时间来源和返回对象。先运行下方命令，记录现有用例及结果。
-- [ ] 在 [harness.mjs](../../../test-support/harness.mjs) 复用已有能力，补齐使用真实模块清单的启动流程。保留 `launch` 创建临时脚本的用途。
-- [ ] 统一临时目录、端口 0、固定 `now`、`autoTick: false` 和退出清理。让测试文件继续声明场景数据、动作顺序、推进时长与断言。
-- [ ] 迁移两份测试并重跑同一命令。确认场景和断言完整保留，失败时仍能看到诊断信息，结束后不残留监听端口、日志替换或测试存档。
+- [x] 对照两份测试的模块清单、初始状态、时间来源和返回对象。先运行下方命令，记录现有用例及结果。（已完成：基线 13/13 绿，差异记录于迁移提交）
+- [x] 在 [harness.mjs](../../../test-support/harness.mjs) 复用已有能力，补齐使用真实模块清单的启动流程。保留 `launch` 创建临时脚本的用途。（已实现 `startRealBody`）
+- [x] 统一临时目录、端口 0、固定 `now`、`autoTick: false` 和退出清理。让测试文件继续声明场景数据、动作顺序、推进时长与断言。
+- [x] 迁移两份测试并重跑同一命令。确认场景和断言完整保留，失败时仍能看到诊断信息，结束后不残留监听端口、日志替换或测试存档。（bed-ac 7/7、shower 6/6 迁移后同绿）
 - [ ] 按启动方式给其余助手分组，只迁移生命周期一致的组。专门测试启动失败、时钟或日志行为的用例保留自己的设置。
 
 ```sh
@@ -38,16 +38,16 @@ node --test test/organs.bed-ac.test.mjs test/organs.shower.test.mjs
 
 ### 2A　宿主规则
 
-- [ ] 对照 [DSH 入口](../../../index.js) 和 [OpenClaw 入口](../../../openclaw/plugin.js)，按宿主记录清醒与睡眠时的工具放行结果、提示文本和通知行为。优先复用现有测试补齐差异用例。
-- [ ] 单独核对 DSH 对 `set_environment` 的 `describe`、`inspect`、`kick_off_duvet` 豁免。保留两端现状，产品行为是否统一另行决定。
-- [ ] 提取两端相同的提示内容和判断。宿主注册、会话绑定、通知投递及特有豁免留在各自入口。
+- [x] 对照 [DSH 入口](../../../index.js) 和 [OpenClaw 入口](../../../openclaw/plugin.js)，按宿主记录清醒与睡眠时的工具放行结果、提示文本和通知行为。优先复用现有测试补齐差异用例。（提取前逐行对照，共同部分逐字节一致方入 `lib/host-body-rules.js`）
+- [x] 单独核对 DSH 对 `set_environment` 的 `describe`、`inspect`、`kick_off_duvet` 豁免。保留两端现状，产品行为是否统一另行决定。（豁免留在 index.js 并注明；是否统一另行决定）
+- [x] 提取两端相同的提示内容和判断。宿主注册、会话绑定、通知投递及特有豁免留在各自入口。（`lib/host-body-rules.js`）
 
 **验收**　分别与两个宿主各自的改前结果对照。共同提示只维护一份，宿主特有行为仍有直接可读的测试。
 
 ### 2B　Gateway 绑定
 
-- [ ] 在 [runtime.js](../../../gateway/runtime.js) 合并结构相同的绑定结果构造，核对成功、拒绝和会话已变更时的返回字段。
-- [ ] 对照 [simulation.js](../../../gateway/simulation.js) 与 `runtime.js` 中的 `expectedSessionId` 处理。仅共享相同的输入归一化逻辑，保留异步等待前后的会话复核。
+- [x] 在 [runtime.js](../../../gateway/runtime.js) 合并结构相同的绑定结果构造，核对成功、拒绝和会话已变更时的返回字段。（拒绝/会话变更无结果对象，是 simulation 抛出的 409 Error；已注明）
+- [x] 对照 [simulation.js](../../../gateway/simulation.js) 与 `runtime.js` 中的 `expectedSessionId` 处理。仅共享相同的输入归一化逻辑，保留异步等待前后的会话复核。（`normalizeExpectedSessionId`）
 
 **验收**　等待期间切换会话时，旧请求仍不能改变新会话的绑定。错误信息、返回结构和通知目标均与改前一致。
 
@@ -70,17 +70,17 @@ node --test test/organs.bed-ac.test.mjs test/organs.shower.test.mjs
 
 ## 第四期　按语义提取跨器官校验
 
-- [ ] 比对 `sweat.ts`、`region-core.ts`、`glucose-uptake-core.ts`、`respiratory-water-loss.ts`、`oxygen.ts`、`energy-balance.ts` 的活动读取逻辑，记录字段、单位、范围和缺失处理。
-- [ ] 对模块缺席、字段缺失、显式 `null`、零值和边界值，按各自现有契约核对返回值或错误。仅提取确实一致的数值校验。
-- [ ] 保留各器官对缺失输入的处理和独立替换能力。若共享函数需要识别调用器官，停止合并。简单的局部 `clamp` 不做批量替换。
+- [x] 比对 `sweat.ts`、`region-core.ts`、`glucose-uptake-core.ts`、`respiratory-water-loss.ts`、`oxygen.ts`、`energy-balance.ts` 的活动读取逻辑，记录字段、单位、范围和缺失处理。（`docs/superpowers/specs/2026-12-21-readactivity-validation-audit.md`）
+- [x] 对模块缺席、字段缺失、显式 `null`、零值和边界值，按各自现有契约核对返回值或错误。仅提取确实一致的数值校验。（仅 sweat 与 region-core 逐字节一致，提取至 `activity-reading.ts`；其余四处记录差异原因后保留局部实现）
+- [x] 保留各器官对缺失输入的处理和独立替换能力。若共享函数需要识别调用器官，停止合并。简单的局部 `clamp` 不做批量替换。（共享函数无需识别调用器官；四处差异实现保留局部）
 
 **验收**　各器官在完整清单和原先支持的缺模块场景中维持原行为。缺失观测不会因共享校验被替换成零。
 
 ## 第五期　审计字段、参数与兼容路径
 
-- [ ] 对每个候选项记录写入者、直接和间接读取者、默认值、显式配置场景、存档及外部契约。检查动态键、模块清单、UI、工具输出、回放脚本和适配器。
-- [ ] 分为保留、暂缓、可删除三类，逐项附证据。默认 `unset` 或文本搜索无命中都不足以证明无人使用。
-- [ ] 有旧存档或外部消费者风险的项目先保留。涉及可观察行为变化的删除另行提出，写明迁移与回退方式。
+- [x] 对每个候选项记录写入者、直接和间接读取者、默认值、显式配置场景、存档及外部契约。检查动态键、模块清单、UI、工具输出、回放脚本和适配器。（三切片并行取证，见 `docs/superpowers/specs/2026-12-21-field-params-compat-audit.md`）
+- [x] 分为保留、暂缓、可删除三类，逐项附证据。默认 `unset` 或文本搜索无命中都不足以证明无人使用。（lib 232/15/32；器官 全部/约30字段/0；gateway 16/7/5）
+- [x] 有旧存档或外部消费者风险的项目先保留。涉及可观察行为变化的删除另行提出，写明迁移与回退方式。（审计仅出证据清单，不构成删除批准）
 
 **验收**　本期交付有依据的去留清单。保留科学来源、参数依据、字段单位与模式，以及守恒、时序、回滚和并发测试。
 
