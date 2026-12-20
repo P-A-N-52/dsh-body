@@ -4,6 +4,10 @@
  * `docs/gateway-and-scripts.md`；面料模板与含水账本在 `lib/wardrobe.js`，占槽词表校验
  * 同处完成；占槽占用、跨槽冲突与由内到外穿着顺序的即时派生在 `lib/wardrobe-slots.js`
  * （wearConflicts/wornInZone），三个穿入入口先检查后写，汗液转移按该顺序逐件结算。
+ * `wear_layer`/`remove_layer` 与 `wardrobe` 的实例穿脱共用 applyInstanceWear/
+ * applyInstanceRemoval（占槽拒绝、洗澡打断、晾晒目标与最后一件热层移除），
+ * 旧 layerId 路径保留原语义；heartbeat 沿轮初快照按汗→雨→污染→干燥→动作→通知
+ * 的顺序分阶段提交一次完整写回。
  * 头足配件含水位置（head/feet）与七区皮肤分区严格分开，不接收皮肤汗液。
  *
  * v0.3 双向暴露（design，参数见 clothing.parameters.json 的 clothing.exposure.* 与
@@ -827,466 +831,614 @@ function recordSweatDeposit(garment: GarmentInstance, grams: number, ledger: Moi
   }
 }
 
-export function heartbeat(io: IO): void {
-  const prev = io.read(id);
-  const worn = new Set(prev?.wornLayerIds ?? initialState.wornLayerIds);
-  const wardrobe = cloneWardrobe(prev?.wardrobe);
-  const wornStacks = wornByZone(wardrobe);
-  const skinSurface = cloneSkinSurface(prev?.skinSurface);
-  const moistureLedger = cloneLedger(prev?.moistureLedger);
-  let moistureConfig = normalizeMoistureConfig(prev?.moistureConfig);
-  const shower = cloneShowerState(prev?.shower) as ShowerState;
-  const dtMin = typeof io.dt === 'number' && Number.isFinite(io.dt) && io.dt > 0 ? io.dt / 60 : 1;
-  const simSec = typeof io.simulatedSeconds === 'number' && Number.isFinite(io.simulatedSeconds) && io.simulatedSeconds >= 0
-    ? io.simulatedSeconds
-    : null;
-  const climateSnapshot = io.read('climate');
-  const sleepSnapshot = io.read('sleep');
-  let roundIndoor = (climateSnapshot?.exposure?.environment ?? 'indoor') === 'indoor';
-  let roundInBed = climateSnapshot?.bed?.inBed === true;
-  let roundSleeping = sleepSnapshot?.sleeping === true;
-  const wasShowerActive = shower.active;
-  let startedSweatClearedG = 0;
-  let changed = false;
+/**
+ * One simulation round's working state: cloned round-start snapshots plus the
+ * fixed reads every phase needs. Phases mutate these clones in place; the
+ * entry point performs the single complete write-back at the end.
+ * `designExposure` / `dryingFraction` are frozen at round start on purpose:
+ * a same-round configure_moisture must not change the physics already settled.
+ */
+type Round = {
+  prev: Readonly<Partial<ClothingState>> | undefined;
+  worn: Set<string>;
+  wardrobe: Record<string, GarmentInstance>;
+  wornStacks: ReturnType<typeof wornByZone>;
+  skinSurface: ClothingState['skinSurface'];
+  moistureLedger: MoistureLedger;
+  moistureConfig: MoistureConfig | null;
+  shower: ShowerState;
+  dtMin: number;
+  simSec: number | null;
+  climateSnapshot: Readonly<ClimateSnapshot> | undefined;
+  sleepSnapshot: Readonly<{ sleeping?: unknown }> | undefined;
+  roundIndoor: boolean;
+  roundInBed: boolean;
+  roundSleeping: boolean;
+  wasShowerActive: boolean;
+  startedSweatClearedG: number;
+  changed: boolean;
+  designExposure: ExposureConfig | null;
+  dryingFraction: number;
+  wearCue: Record<string, unknown> | null;
+};
 
-  function settleShowerEnd(reason: ShowerEndReason): boolean {
-    if (!shower.active) return false;
-    shower.active = false;
-    shower.endedAtSimSec = simSec;
-    shower.endReason = reason;
-    changed = true;
-    return true;
-  }
+function createRound(io: IO): Round {
+  const prev = io.read(id);
+  const wardrobe = cloneWardrobe(prev?.wardrobe);
+  const moistureConfig = normalizeMoistureConfig(prev?.moistureConfig);
+  const climateSnapshot = io.read('climate');
+  const shower = cloneShowerState(prev?.shower) as ShowerState;
+  const designExposure = moistureConfig?.exposure ?? null;
+  const sleepSnapshot = io.read('sleep');
+  return {
+    prev,
+    worn: new Set(prev?.wornLayerIds ?? initialState.wornLayerIds),
+    wardrobe,
+    wornStacks: wornByZone(wardrobe),
+    skinSurface: cloneSkinSurface(prev?.skinSurface),
+    moistureLedger: cloneLedger(prev?.moistureLedger),
+    moistureConfig,
+    shower,
+    dtMin: typeof io.dt === 'number' && Number.isFinite(io.dt) && io.dt > 0 ? io.dt / 60 : 1,
+    simSec: typeof io.simulatedSeconds === 'number' && Number.isFinite(io.simulatedSeconds) && io.simulatedSeconds >= 0
+      ? io.simulatedSeconds
+      : null,
+    climateSnapshot,
+    sleepSnapshot,
+    roundIndoor: (climateSnapshot?.exposure?.environment ?? 'indoor') === 'indoor',
+    roundInBed: climateSnapshot?.bed?.inBed === true,
+    roundSleeping: sleepSnapshot?.sleeping === true,
+    wasShowerActive: shower.active,
+    startedSweatClearedG: 0,
+    changed: false,
+    designExposure,
+    dryingFraction: designExposure ? exposureDryingFraction(climateSnapshot) : 1,
+    wearCue: prev?.wearCue ?? null,
+  };
+}
+
+export function heartbeat(io: IO): void {
+  const round = createRound(io);
 
   // 1. Round-start paid sweat moisture flow.
+  applySweatMoistureFlow(round, io);
+
+  // 1b. Rain ingress in design mode (outdoor exposed precipitation only).
+  applyRainIngress(round);
+
+  // 1c. Soil transfer (sebum/flakes to innermost, dust to outermost garment).
+  applySoilTransfer(round);
+
+  // 2. Natural drying per garment + wet-duration tracking + odor/cleanliness integration.
+  applyDrying(round);
+
+  // 3. Ongoing shower elapsed progression via Gateway's single io.dt clock.
+  progressShowerElapsed(round);
+
+  // 4. Process actions (preserve legacy layerId behavior; support instanceId, wardrobe ops, and shower).
+  processActions(round, io.actions);
+
+  // 5. Round-end notifications (shower start notice, then passive wearing feel).
+  emitRoundNotifications(round, io);
+
+  // 6. Single complete write-back of everything this round changed.
+  if (round.changed) {
+    io.write({
+      wornLayerIds: [...round.worn],
+      wardrobe: round.wardrobe,
+      skinSurface: round.skinSurface,
+      moistureLedger: round.moistureLedger,
+      moistureConfig: round.moistureConfig,
+      wearCue: round.wearCue,
+      shower: round.shower,
+    });
+  }
+}
+
+function settleShowerEnd(round: Round, reason: ShowerEndReason): boolean {
+  if (!round.shower.active) return false;
+  round.shower.active = false;
+  round.shower.endedAtSimSec = round.simSec;
+  round.shower.endReason = reason;
+  round.changed = true;
+  return true;
+}
+
+/**
+ * Instance wear state change shared by `wear_layer(instanceId)` and
+ * `wardrobe` op `wear`: slot occupancy is checked first (a conflicting wear is
+ * rejected entirely), an applied wear interrupts an active shower, and the
+ * garment's thermal layer id joins the worn layer set. `wardrobe` op `add`
+ * with location 'worn' shares the same conflict vocabulary but keeps its own
+ * create-or-reject-entirely flow, so it is deliberately not routed here.
+ */
+function applyInstanceWear(round: Round, instanceId: string): void {
+  const garment = round.wardrobe[instanceId];
+  if (!garment) return;
+  if (applyWearWithSlotCheck(round.wardrobe, round.worn, garment) === 'applied') {
+    settleShowerEnd(round, 'interrupted_wear');
+    round.changed = true;
+  }
+}
+
+/**
+ * Instance removal state change shared by `remove_layer(instanceId)` and
+ * `wardrobe` op `remove`: the garment leaves 'worn' for the requested target
+ * location (defaulting by cleanliness), a drying target parses the requested
+ * context, and the worn thermal layer id is released only when this was the
+ * last worn garment carrying it.
+ */
+function applyInstanceRemoval(round: Round, instanceId: string, action: Readonly<Record<string, unknown>>): void {
+  const garment = round.wardrobe[instanceId];
+  if (!garment || garment.location !== 'worn') return;
+  const target = typeof action.targetLocation === 'string'
+    && GARMENT_LOCATIONS.includes(action.targetLocation)
+    && action.targetLocation !== 'worn'
+    ? action.targetLocation as 'stored' | 'laundry' | 'drying'
+    : defaultRemovalLocation(garment);
+  garment.location = target;
+  garment.dryingContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
+  if (target !== 'drying') garment.dryingRateStatus = 'not_drying';
+  const tpl = getGarmentTemplate(garment.templateId);
+  if (
+    tpl?.thermalLayerId
+    && !hasOtherWornWithLayer(round.wardrobe, garment.instanceId, tpl.thermalLayerId)
+  ) {
+    round.worn.delete(tpl.thermalLayerId);
+  }
+  round.changed = true;
+}
+
+// 1. Round-start paid sweat moisture flow. The design mode and the frozen legacy
+//    replay mode are mutually exclusive per round (same dispatch as before).
+function applySweatMoistureFlow(round: Round, io: IO): void {
   const rawSweatMl = io.read('skin')?.sweatVolumeMl;
   const paidSweatG = typeof rawSweatMl === 'number' && Number.isFinite(rawSweatMl) && rawSweatMl > 0
     ? rawSweatMl
     : 0;
-  const designExposure = moistureConfig?.exposure ?? null;
-  const dryingFraction = designExposure ? exposureDryingFraction(climateSnapshot) : 1;
-
-  if (designExposure !== null && moistureConfig !== null) {
-    // v0.3 设计模式：逐区带方向有限通量与容量。汗由内向外（未饱和层折返汗池、饱和
-    // 层渗透）；边界蒸发与皮肤蒸发按 io.dt 积分；全部来源守恒。汗池转移在每轮进行，
-    // 不依赖本轮是否有新汗支付。
-    if (paidSweatG > 0) {
-      moistureLedger.sweatInG += paidSweatG;
-      const uncoveredSweatG = Math.max(0, paidSweatG - paidSweatG * moistureConfig.coveredBodyAreaFraction);
-      moistureLedger.sweatUncoveredG += uncoveredSweatG;
-      changed = true;
-    }
-    const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
-    const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
-
-    for (const zone of GARMENT_ZONES) {
-      const weight = moistureConfig.zoneWeights[zone] ?? 0;
-      const zoneInG = coveredSweatG * weight;
-      // 淋浴冲刷分区：新汗直接冲走，不进皮肤也不进衣物（同旧语义）。
-      if (zoneInG > 0 && showerWetZoneSet?.has(zone)) {
-        moistureLedger.sweatClearedG += zoneInG;
-        changed = true;
-        continue;
-      }
-      const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
-      skinZone.sweatG += zoneInG;
-      if (skinZone.sweatG + skinZone.otherG <= 0) continue;
-      skinSurface.zones[zone] = skinZone;
-      const layers = [];
-      let sealed = false;
-      for (const { instanceId } of wornStacks[zone]) {
-        const garment = wardrobe[instanceId];
-        const transfer = resolveGarmentSetting(designExposure.transferFractionPerMin, garment);
-        if (transfer === null) continue;
-        if (transfer === 0) {
-          sealed = true;
-          break;
-        }
-        layers.push({
-          key: instanceId, transfer,
-          absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
-          roomG: Math.max(0, designZoneCapacityFor(garment, zone, moistureConfig) - totalWaterInZone(garment.zoneWaterG[zone])),
-        });
-      }
-      // 皮肤旧雨水也能沾到干衣上；与汗共用衣料剩余容量，按来源分别核销。
-      for (const source of ['sweatG', 'otherG'] as const) {
-        const pool = skinZone[source];
-        if (pool <= 0) continue;
-        const surface = pool * Math.min(1, designExposure.skinSweatEvaporationFractionPerMin * dryingFraction * dtMin);
-        const { absorbedByKey, poolLossG } = sweatTransferStep(
-          pool - surface, layers, layers[0]?.transfer ?? 0, dtMin, designExposure.passOnFraction,
-        );
-        for (const layer of layers) {
-          const absorbedG = absorbedByKey[layer.key] ?? 0;
-          if (absorbedG <= 0) continue;
-          const target = wardrobe[layer.key];
-          target.zoneWaterG[zone][source] += absorbedG;
-          layer.roomG -= absorbedG;
-          if (source === 'sweatG') recordSweatDeposit(target, absorbedG, moistureLedger);
-        }
-        const remaining = Math.max(0, pool - surface - poolLossG);
-        const boundary = sealed ? 0 : remaining * Math.min(1, designExposure.boundaryEvaporationFraction * dryingFraction * dtMin);
-        skinZone[source] = remaining - boundary;
-        const ledgerKey = source === 'sweatG' ? 'sweatEvaporatedG' : 'skinOtherEvaporatedG';
-        moistureLedger[ledgerKey] += surface + boundary;
-        if (skinZone[source] !== pool) changed = true;
-      }
-    }
+  const moistureConfig = round.moistureConfig;
+  if (round.designExposure !== null && moistureConfig !== null) {
+    applyDesignSweatFlow(round, paidSweatG);
   } else if (moistureConfig !== null && Object.keys(moistureConfig.zoneWeights).length > 0 && paidSweatG > 0) {
-    // 冻结旧式定量回放（显式配置不含 exposure 键）：数值语义与 v0.3 之前逐位一致。
+    applyFrozenSweatFlow(round, paidSweatG);
+  }
+}
+
+// v0.3 设计模式：逐区带方向有限通量与容量。汗由内向外（未饱和层折返汗池、饱和
+// 层渗透）；边界蒸发与皮肤蒸发按 io.dt 积分；全部来源守恒。汗池转移在每轮进行，
+// 不依赖本轮是否有新汗支付。
+function applyDesignSweatFlow(round: Round, paidSweatG: number): void {
+  const moistureConfig = round.moistureConfig;
+  const designExposure = round.designExposure;
+  if (moistureConfig === null || designExposure === null) return;
+  const {
+    wardrobe, wornStacks, skinSurface, moistureLedger, dtMin, dryingFraction, wasShowerActive, shower,
+  } = round;
+  if (paidSweatG > 0) {
     moistureLedger.sweatInG += paidSweatG;
-    const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
-    const uncoveredSweatG = Math.max(0, paidSweatG - coveredSweatG);
+    const uncoveredSweatG = Math.max(0, paidSweatG - paidSweatG * moistureConfig.coveredBodyAreaFraction);
     moistureLedger.sweatUncoveredG += uncoveredSweatG;
+    round.changed = true;
+  }
+  const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
+  const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
 
-    // Transfer order derives from wear slots inner-to-outer (see lib/wardrobe-slots.js),
-    // independent of the order garments were put on.
-    const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
-
-    for (const [zone, weight] of Object.entries(moistureConfig.zoneWeights)) {
-      const zoneInG = coveredSweatG * weight;
-      if (zoneInG <= 0) continue;
-      // During an active shower, new sweat on showered skin zones is rinsed away immediately
-      // into sweatClearedG without accumulating on skin or fabricating extra rinse water.
-      if (showerWetZoneSet?.has(zone)) {
-        moistureLedger.sweatClearedG += zoneInG;
-        continue;
+  for (const zone of GARMENT_ZONES) {
+    const weight = moistureConfig.zoneWeights[zone] ?? 0;
+    const zoneInG = coveredSweatG * weight;
+    // 淋浴冲刷分区：新汗直接冲走，不进皮肤也不进衣物（同旧语义）。
+    if (zoneInG > 0 && showerWetZoneSet?.has(zone)) {
+      moistureLedger.sweatClearedG += zoneInG;
+      round.changed = true;
+      continue;
+    }
+    const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
+    skinZone.sweatG += zoneInG;
+    if (skinZone.sweatG + skinZone.otherG <= 0) continue;
+    skinSurface.zones[zone] = skinZone;
+    const layers = [];
+    let sealed = false;
+    for (const { instanceId } of wornStacks[zone]) {
+      const garment = wardrobe[instanceId];
+      const transfer = resolveGarmentSetting(designExposure.transferFractionPerMin, garment);
+      if (transfer === null) continue;
+      if (transfer === 0) {
+        sealed = true;
+        break;
       }
-      const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
-      skinZone.sweatG += zoneInG;
-
-      // Explicit skin-side evaporation (never double-counted into garment).
-      if (moistureConfig.skinEvaporationFraction > 0 && skinZone.sweatG > 0) {
-        const evapG = Math.min(skinZone.sweatG, zoneInG * moistureConfig.skinEvaporationFraction);
-        skinZone.sweatG = Math.max(0, skinZone.sweatG - evapG);
-        moistureLedger.sweatEvaporatedG += evapG;
+      layers.push({
+        key: instanceId, transfer,
+        absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
+        roomG: Math.max(0, designZoneCapacityFor(garment, zone, moistureConfig) - totalWaterInZone(garment.zoneWaterG[zone])),
+      });
+    }
+    // 皮肤旧雨水也能沾到干衣上；与汗共用衣料剩余容量，按来源分别核销。
+    for (const source of ['sweatG', 'otherG'] as const) {
+      const pool = skinZone[source];
+      if (pool <= 0) continue;
+      const surface = pool * Math.min(1, designExposure.skinSweatEvaporationFractionPerMin * dryingFraction * dtMin);
+      const { absorbedByKey, poolLossG } = sweatTransferStep(
+        pool - surface, layers, layers[0]?.transfer ?? 0, dtMin, designExposure.passOnFraction,
+      );
+      for (const layer of layers) {
+        const absorbedG = absorbedByKey[layer.key] ?? 0;
+        if (absorbedG <= 0) continue;
+        const target = wardrobe[layer.key];
+        target.zoneWaterG[zone][source] += absorbedG;
+        layer.roomG -= absorbedG;
+        if (source === 'sweatG') recordSweatDeposit(target, absorbedG, moistureLedger);
       }
+      const remaining = Math.max(0, pool - surface - poolLossG);
+      const boundary = sealed ? 0 : remaining * Math.min(1, designExposure.boundaryEvaporationFraction * dryingFraction * dtMin);
+      skinZone[source] = remaining - boundary;
+      const ledgerKey = source === 'sweatG' ? 'sweatEvaporatedG' : 'skinOtherEvaporatedG';
+      moistureLedger[ledgerKey] += surface + boundary;
+      if (skinZone[source] !== pool) round.changed = true;
+    }
+  }
+}
 
-      // Skin -> garment contact transfer, inner-to-outer per the wear-slot order
-      // (deducted from skin, added identically to garment). Stable insertion order
-      // breaks ties between garments sharing the same fine layer.
-      if (skinZone.sweatG > 0) {
-        for (const stackEntry of wornStacks[zone]) {
-          const garment = wardrobe[stackEntry.instanceId];
-          if (!garment || garment.location !== 'worn') continue;
-          if (!Object.hasOwn(garment.zoneWaterG, zone)) continue;
-          const transferFrac = resolveGarmentSetting(moistureConfig.skinToGarmentTransferFraction, garment);
-          if (transferFrac === null || transferFrac <= 0) continue;
-          const cap = zoneCapacityFor(garment, zone, moistureConfig);
-          // Unknown capacity (e.g. uncalibrated blend template) refuses to fabricate a transfer cap.
-          if (cap === null) continue;
-          const room = Math.max(0, cap - totalWaterInZone(garment.zoneWaterG[zone]));
-          if (room <= 0) continue;
-          const transferredG = Math.min(skinZone.sweatG * transferFrac, room);
-          if (transferredG <= 0) continue;
-          skinZone.sweatG = Math.max(0, skinZone.sweatG - transferredG);
-          garment.zoneWaterG[zone].sweatG += transferredG;
-          recordSweatDeposit(garment, transferredG, moistureLedger);
+// 冻结旧式定量回放（显式配置不含 exposure 键）：数值语义与 v0.3 之前逐位一致。
+function applyFrozenSweatFlow(round: Round, paidSweatG: number): void {
+  const moistureConfig = round.moistureConfig;
+  if (moistureConfig === null) return;
+  const {
+    wardrobe, wornStacks, skinSurface, moistureLedger, wasShowerActive, shower,
+  } = round;
+  moistureLedger.sweatInG += paidSweatG;
+  const coveredSweatG = paidSweatG * moistureConfig.coveredBodyAreaFraction;
+  const uncoveredSweatG = Math.max(0, paidSweatG - coveredSweatG);
+  moistureLedger.sweatUncoveredG += uncoveredSweatG;
+
+  // Transfer order derives from wear slots inner-to-outer (see lib/wardrobe-slots.js),
+  // independent of the order garments were put on.
+  const showerWetZoneSet = wasShowerActive ? new Set(shower.wetZones) : null;
+
+  for (const [zone, weight] of Object.entries(moistureConfig.zoneWeights)) {
+    const zoneInG = coveredSweatG * weight;
+    if (zoneInG <= 0) continue;
+    // During an active shower, new sweat on showered skin zones is rinsed away immediately
+    // into sweatClearedG without accumulating on skin or fabricating extra rinse water.
+    if (showerWetZoneSet?.has(zone)) {
+      moistureLedger.sweatClearedG += zoneInG;
+      continue;
+    }
+    const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
+    skinZone.sweatG += zoneInG;
+
+    // Explicit skin-side evaporation (never double-counted into garment).
+    if (moistureConfig.skinEvaporationFraction > 0 && skinZone.sweatG > 0) {
+      const evapG = Math.min(skinZone.sweatG, zoneInG * moistureConfig.skinEvaporationFraction);
+      skinZone.sweatG = Math.max(0, skinZone.sweatG - evapG);
+      moistureLedger.sweatEvaporatedG += evapG;
+    }
+
+    // Skin -> garment contact transfer, inner-to-outer per the wear-slot order
+    // (deducted from skin, added identically to garment). Stable insertion order
+    // breaks ties between garments sharing the same fine layer.
+    if (skinZone.sweatG > 0) {
+      for (const stackEntry of wornStacks[zone]) {
+        const garment = wardrobe[stackEntry.instanceId];
+        if (!garment || garment.location !== 'worn') continue;
+        if (!Object.hasOwn(garment.zoneWaterG, zone)) continue;
+        const transferFrac = resolveGarmentSetting(moistureConfig.skinToGarmentTransferFraction, garment);
+        if (transferFrac === null || transferFrac <= 0) continue;
+        const cap = zoneCapacityFor(garment, zone, moistureConfig);
+        // Unknown capacity (e.g. uncalibrated blend template) refuses to fabricate a transfer cap.
+        if (cap === null) continue;
+        const room = Math.max(0, cap - totalWaterInZone(garment.zoneWaterG[zone]));
+        if (room <= 0) continue;
+        const transferredG = Math.min(skinZone.sweatG * transferFrac, room);
+        if (transferredG <= 0) continue;
+        skinZone.sweatG = Math.max(0, skinZone.sweatG - transferredG);
+        garment.zoneWaterG[zone].sweatG += transferredG;
+        recordSweatDeposit(garment, transferredG, moistureLedger);
+      }
+    }
+
+    skinSurface.zones[zone] = skinZone;
+  }
+  round.changed = true;
+}
+
+// 1b. v0.3 设计模式雨水：户外露天且降水 > 0 时，雨由外向内逐层渗入在穿衣物。
+//     同一分区只按雨强 × 面积份额计一次输入（避免内外层重复接雨）；未被吸收的
+//     通量继续向内，到达最内层后落到皮肤 otherG；头/足配件位无皮肤承接，余量
+//     计 rainLostG。indoor / outdoor_sheltered / rainSheltered===true 无雨。
+function applyRainIngress(round: Round): void {
+  const moistureConfig = round.moistureConfig;
+  const designExposure = round.designExposure;
+  if (moistureConfig === null || designExposure === null) return;
+  const {
+    wardrobe, wornStacks, skinSurface, moistureLedger, dtMin, climateSnapshot,
+  } = round;
+  const outdoor = climateSnapshot?.outdoor;
+  const exposureEnv = climateSnapshot?.exposure?.environment;
+  const rainSheltered = climateSnapshot?.exposure?.rainSheltered === true;
+  const precipMm = isPlainRecord(outdoor)
+    && typeof outdoor.precipitationMm === 'number'
+    && Number.isFinite(outdoor.precipitationMm)
+    && outdoor.precipitationMm > 0
+    ? outdoor.precipitationMm
+    : 0;
+  if (!(exposureEnv === 'outdoor_exposed' && !rainSheltered && precipMm > 0 && designExposure.rainCatchGPerMmPerMin > 0)) return;
+  const totalInputG = precipMm * designExposure.rainCatchGPerMmPerMin * dtMin;
+  let totalAreaM2 = 0;
+  for (const zone of Object.keys(moistureConfig.zoneAreaM2 ?? {})) totalAreaM2 += moistureConfig.zoneAreaM2?.[zone] ?? 0;
+  if (!(totalInputG > 0 && totalAreaM2 > 0)) return;
+  moistureLedger.rainInputG += totalInputG;
+  for (const zone of [...GARMENT_ZONES, ...GARMENT_ACCESSORY_ZONES]) {
+    const area = moistureConfig.zoneAreaM2?.[zone] ?? 0;
+    if (area <= 0) continue;
+    const zoneInputG = totalInputG * (area / totalAreaM2);
+    if (zoneInputG <= 0) continue;
+    const outsideFirst = wornStacks[zone].toReversed().map(({ instanceId }) => {
+      const garment = wardrobe[instanceId];
+      const cap = designZoneCapacityFor(garment, zone, moistureConfig);
+      return {
+        key: instanceId,
+        absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
+        roomG: Math.max(0, cap - totalWaterInZone(garment.zoneWaterG[zone])),
+      };
+    });
+    const absorbed = cascadeAbsorb(zoneInputG, outsideFirst);
+    for (const [key, grams] of Object.entries(absorbed.totalAbsorbedG)) {
+      wardrobe[key].zoneWaterG[zone].otherG += grams;
+    }
+    if (absorbed.remainingG > 0) {
+      if (GARMENT_ACCESSORY_ZONES.includes(zone)) {
+        moistureLedger.rainLostG += absorbed.remainingG;
+      } else {
+        const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
+        skinZone.otherG += absorbed.remainingG;
+        skinSurface.zones[zone] = skinZone;
+        moistureLedger.rainToSkinG += absorbed.remainingG;
+      }
+    }
+  }
+  round.changed = true;
+}
+
+// 1c. 污染转移（design，无配置也生效）：皮脂/皮屑转移到逐区最内层在穿衣物；
+//     户外尘埃沉积在逐区最外层在穿衣物；配件位同法处理。
+function applySoilTransfer(round: Round): void {
+  if (!exposureChemistryEnabled) return;
+  const {
+    wardrobe, wornStacks, moistureLedger, dtMin, climateSnapshot, designExposure,
+  } = round;
+  const areas = designExposure?.zoneAreaM2 ?? DEFAULT_EXPOSURE_ZONE_AREA_M2;
+  for (const zone of Object.keys(wornStacks)) {
+    const stack = wornStacks[zone];
+    const areaM2 = areas[zone] ?? 0;
+    if (!stack.length || areaM2 <= 0) continue;
+    const inner = wardrobe[stack[0].instanceId].soil;
+    const outer = wardrobe[stack.at(-1).instanceId].soil;
+    if (inner) {
+      const skin = { dtMin, areaM2, contactFraction: exposureCoefficients.skinContactFraction };
+      const sebum = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.sebumGPerM2Min });
+      const flakes = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.flakesGPerM2Min });
+      inner.sebum += sebum;
+      inner.flakes += flakes;
+      moistureLedger.soilSebumInG += sebum;
+      moistureLedger.soilFlakesInG += flakes;
+      if (sebum + flakes > 0) round.changed = true;
+    }
+    if (outer) {
+      const dust = dustDepositG({
+        dtMin, areaM2, environment: climateSnapshot?.exposure?.environment,
+        rateGPerM2Min: exposureCoefficients.dustGPerM2Min,
+        shelteredMultiplier: exposureCoefficients.dustShelteredMultiplier,
+      });
+      outer.dust += dust;
+      moistureLedger.soilDustInG += dust;
+      if (dust > 0) round.changed = true;
+    }
+  }
+}
+
+// 2. Natural drying on tick (indoor vs outdoor climate separated) + raw wet-duration tracking.
+//    Auto-deduction happens ONLY when an explicit design-labeled rate applies and the required
+//    environment is known; uncalibrated fabrics/environments stay unknown (0 deduction) without
+//    fabricating drying times, humidity multipliers, or odor thresholds.
+function applyDrying(round: Round): void {
+  for (const garment of Object.values(round.wardrobe)) {
+    stepGarmentDrying(round, garment);
+    // Raw wet-duration tracking (separates clean washed rinse-wet from sweaty laundry-wet).
+    const after = garmentWaterTotals(garment);
+    trackGarmentWetDurations(round, garment, after);
+    stepGarmentOdorAndCleanliness(round, garment, after);
+  }
+}
+
+function stepGarmentDrying(round: Round, garment: GarmentInstance): void {
+  const { moistureLedger, moistureConfig, dtMin, dryingFraction, climateSnapshot } = round;
+  const before = garmentWaterTotals(garment);
+
+  if (garment.location === 'drying') {
+    const ctx = garment.dryingContext;
+    const outdoorReady = hasValidOutdoorWeather(climateSnapshot);
+    const precipMm = outdoorReady
+      && typeof climateSnapshot?.outdoor?.precipitationMm === 'number'
+      && Number.isFinite(climateSnapshot.outdoor.precipitationMm)
+      && climateSnapshot.outdoor.precipitationMm > 0
+      ? climateSnapshot.outdoor.precipitationMm
+      : null;
+
+    if (ctx === 'outdoor_exposed' && precipMm !== null) {
+      if (garment.dryingRateStatus !== 'paused_rain_exposure') {
+        garment.dryingRateStatus = 'paused_rain_exposure';
+        round.changed = true;
+      }
+      // Only add rain water (to `otherG`, never sweat/rinse) when caller supplied explicit design rain-catch rate.
+      const rainCatch = moistureConfig?.outdoorRainCatchGPerMmPerMin ?? null;
+      if (rainCatch !== null) {
+        const addedRainG = distributeAddToGarmentZones(
+          garment,
+          precipMm * rainCatch.rateGPerMmPerMin * dtMin,
+          'otherG',
+          moistureConfig,
+        );
+        if (addedRainG > 0) {
+          moistureLedger.rainAddedToGarmentG += addedRainG;
+          round.changed = true;
         }
       }
-
-      skinSurface.zones[zone] = skinZone;
-    }
-    changed = true;
-  }
-
-  // 1b. v0.3 设计模式雨水：户外露天且降水 > 0 时，雨由外向内逐层渗入在穿衣物。
-  //     同一分区只按雨强 × 面积份额计一次输入（避免内外层重复接雨）；未被吸收的
-  //     通量继续向内，到达最内层后落到皮肤 otherG；头/足配件位无皮肤承接，余量
-  //     计 rainLostG。indoor / outdoor_sheltered / rainSheltered===true 无雨。
-  if (designExposure !== null && moistureConfig !== null) {
-    const outdoor = climateSnapshot?.outdoor;
-    const exposureEnv = climateSnapshot?.exposure?.environment;
-    const rainSheltered = climateSnapshot?.exposure?.rainSheltered === true;
-    const precipMm = isPlainRecord(outdoor)
-      && typeof outdoor.precipitationMm === 'number'
-      && Number.isFinite(outdoor.precipitationMm)
-      && outdoor.precipitationMm > 0
-      ? outdoor.precipitationMm
-      : 0;
-    if (exposureEnv === 'outdoor_exposed' && !rainSheltered && precipMm > 0 && designExposure.rainCatchGPerMmPerMin > 0) {
-      const totalInputG = precipMm * designExposure.rainCatchGPerMmPerMin * dtMin;
-      let totalAreaM2 = 0;
-      for (const zone of Object.keys(moistureConfig.zoneAreaM2 ?? {})) totalAreaM2 += moistureConfig.zoneAreaM2?.[zone] ?? 0;
-      if (totalInputG > 0 && totalAreaM2 > 0) {
-        moistureLedger.rainInputG += totalInputG;
-        for (const zone of [...GARMENT_ZONES, ...GARMENT_ACCESSORY_ZONES]) {
-          const area = moistureConfig.zoneAreaM2?.[zone] ?? 0;
-          if (area <= 0) continue;
-          const zoneInputG = totalInputG * (area / totalAreaM2);
-          if (zoneInputG <= 0) continue;
-          const outsideFirst = wornStacks[zone].toReversed().map(({ instanceId }) => {
-            const garment = wardrobe[instanceId];
-            const cap = designZoneCapacityFor(garment, zone, moistureConfig);
-            return {
-              key: instanceId,
-              absorptionFraction: resolveGarmentSetting(designExposure.absorptionFraction, garment) ?? 0,
-              roomG: Math.max(0, cap - totalWaterInZone(garment.zoneWaterG[zone])),
-            };
-          });
-          const absorbed = cascadeAbsorb(zoneInputG, outsideFirst);
-          for (const [key, grams] of Object.entries(absorbed.totalAbsorbedG)) {
-            wardrobe[key].zoneWaterG[zone].otherG += grams;
-          }
-          if (absorbed.remainingG > 0) {
-            if (GARMENT_ACCESSORY_ZONES.includes(zone)) {
-              moistureLedger.rainLostG += absorbed.remainingG;
-            } else {
-              const skinZone = skinSurface.zones[zone] ?? createEmptyZoneWater();
-              skinZone.otherG += absorbed.remainingG;
-              skinSurface.zones[zone] = skinZone;
-              moistureLedger.rainToSkinG += absorbed.remainingG;
-            }
-          }
-        }
-        changed = true;
-      }
-    }
-  }
-
-  // 1c. 污染转移（design，无配置也生效）：皮脂/皮屑转移到逐区最内层在穿衣物；
-  //     户外尘埃沉积在逐区最外层在穿衣物；配件位同法处理。
-  if (exposureChemistryEnabled) {
-    const areas = designExposure?.zoneAreaM2 ?? DEFAULT_EXPOSURE_ZONE_AREA_M2;
-    for (const zone of Object.keys(wornStacks)) {
-      const stack = wornStacks[zone];
-      const areaM2 = areas[zone] ?? 0;
-      if (!stack.length || areaM2 <= 0) continue;
-      const inner = wardrobe[stack[0].instanceId].soil;
-      const outer = wardrobe[stack.at(-1).instanceId].soil;
-      if (inner) {
-        const skin = { dtMin, areaM2, contactFraction: exposureCoefficients.skinContactFraction };
-        const sebum = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.sebumGPerM2Min });
-        const flakes = skinSoilTransferG({ ...skin, rateGPerM2Min: exposureCoefficients.flakesGPerM2Min });
-        inner.sebum += sebum;
-        inner.flakes += flakes;
-        moistureLedger.soilSebumInG += sebum;
-        moistureLedger.soilFlakesInG += flakes;
-        if (sebum + flakes > 0) changed = true;
-      }
-      if (outer) {
-        const dust = dustDepositG({
-          dtMin, areaM2, environment: climateSnapshot?.exposure?.environment,
-          rateGPerM2Min: exposureCoefficients.dustGPerM2Min,
-          shelteredMultiplier: exposureCoefficients.dustShelteredMultiplier,
-        });
-        outer.dust += dust;
-        moistureLedger.soilDustInG += dust;
-        if (dust > 0) changed = true;
-      }
-    }
-  }
-
-  // 2. Natural drying on tick (indoor vs outdoor climate separated) + raw wet-duration tracking.
-  //    Auto-deduction happens ONLY when an explicit design-labeled rate applies and the required
-  //    environment is known; uncalibrated fabrics/environments stay unknown (0 deduction) without
-  //    fabricating drying times, humidity multipliers, or odor thresholds.
-  for (const garment of Object.values(wardrobe)) {
-    const before = garmentWaterTotals(garment);
-
-    if (garment.location === 'drying') {
-      const ctx = garment.dryingContext;
-      const outdoorReady = hasValidOutdoorWeather(climateSnapshot);
-      const precipMm = outdoorReady
-        && typeof climateSnapshot?.outdoor?.precipitationMm === 'number'
-        && Number.isFinite(climateSnapshot.outdoor.precipitationMm)
-        && climateSnapshot.outdoor.precipitationMm > 0
-        ? climateSnapshot.outdoor.precipitationMm
+    } else if (before.totalG > 1e-9) {
+      const envKnown = ctx === 'indoor'
+        ? Boolean(resolveIndoorClimate(climateSnapshot))
+        : (ctx === 'outdoor_sheltered' || ctx === 'outdoor_exposed' ? outdoorReady : true);
+      const contextRateSetting = ctx !== null && moistureConfig?.dryingRatesGPerMin
+        ? moistureConfig.dryingRatesGPerMin[ctx]
+        : null;
+      const explicitRate = envKnown
+        ? (resolveGarmentSetting(contextRateSetting, garment)
+          ?? resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment))
         : null;
 
-      if (ctx === 'outdoor_exposed' && precipMm !== null) {
-        if (garment.dryingRateStatus !== 'paused_rain_exposure') {
-          garment.dryingRateStatus = 'paused_rain_exposure';
-          changed = true;
+      if (explicitRate !== null && explicitRate > 0) {
+        const evap = evaporateGarmentTotal(garment, explicitRate * dtMin, moistureLedger);
+        const nextStatus: DryingRateStatus = garmentWaterTotals(garment).totalG <= 1e-9
+          ? 'not_drying'
+          : 'explicit_design_rate';
+        if (evap > 0 || garment.dryingRateStatus !== nextStatus) {
+          garment.dryingRateStatus = nextStatus;
+          round.changed = true;
         }
-        // Only add rain water (to `otherG`, never sweat/rinse) when caller supplied explicit design rain-catch rate.
-        const rainCatch = moistureConfig?.outdoorRainCatchGPerMmPerMin ?? null;
-        if (rainCatch !== null) {
-          const addedRainG = distributeAddToGarmentZones(
-            garment,
-            precipMm * rainCatch.rateGPerMmPerMin * dtMin,
-            'otherG',
-            moistureConfig,
-          );
-          if (addedRainG > 0) {
-            moistureLedger.rainAddedToGarmentG += addedRainG;
-            changed = true;
-          }
-        }
-      } else if (before.totalG > 1e-9) {
-        const envKnown = ctx === 'indoor'
-          ? Boolean(resolveIndoorClimate(climateSnapshot))
-          : (ctx === 'outdoor_sheltered' || ctx === 'outdoor_exposed' ? outdoorReady : true);
-        const contextRateSetting = ctx !== null && moistureConfig?.dryingRatesGPerMin
-          ? moistureConfig.dryingRatesGPerMin[ctx]
-          : null;
-        const explicitRate = envKnown
-          ? (resolveGarmentSetting(contextRateSetting, garment)
-            ?? resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment))
-          : null;
-
-        if (explicitRate !== null && explicitRate > 0) {
-          const evap = evaporateGarmentTotal(garment, explicitRate * dtMin, moistureLedger);
-          const nextStatus: DryingRateStatus = garmentWaterTotals(garment).totalG <= 1e-9
-            ? 'not_drying'
-            : 'explicit_design_rate';
-          if (evap > 0 || garment.dryingRateStatus !== nextStatus) {
-            garment.dryingRateStatus = nextStatus;
-            changed = true;
-          }
-        } else if (garment.dryingRateStatus !== 'uncalibrated_unknown') {
-          garment.dryingRateStatus = 'uncalibrated_unknown';
-          changed = true;
-        }
-      } else if (garment.dryingRateStatus !== 'not_drying') {
-        garment.dryingRateStatus = 'not_drying';
-        changed = true;
-      }
-    } else if (garment.location === 'worn' && moistureConfig?.garmentEvaporationRateGPerMin !== null && before.totalG > 1e-9) {
-      const rateGPerMin = resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment);
-      if (rateGPerMin !== null && rateGPerMin > 0) {
-        const evap = evaporateGarmentTotal(garment, rateGPerMin * dryingFraction * dtMin, moistureLedger);
-        if (evap > 0) changed = true;
+      } else if (garment.dryingRateStatus !== 'uncalibrated_unknown') {
+        garment.dryingRateStatus = 'uncalibrated_unknown';
+        round.changed = true;
       }
     } else if (garment.dryingRateStatus !== 'not_drying') {
       garment.dryingRateStatus = 'not_drying';
-      changed = true;
+      round.changed = true;
     }
+  } else if (garment.location === 'worn' && moistureConfig?.garmentEvaporationRateGPerMin !== null && before.totalG > 1e-9) {
+    const rateGPerMin = resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment);
+    if (rateGPerMin !== null && rateGPerMin > 0) {
+      const evap = evaporateGarmentTotal(garment, rateGPerMin * dryingFraction * dtMin, moistureLedger);
+      if (evap > 0) round.changed = true;
+    }
+  } else if (garment.dryingRateStatus !== 'not_drying') {
+    garment.dryingRateStatus = 'not_drying';
+    round.changed = true;
+  }
+}
 
-    // Raw wet-duration tracking (separates clean washed rinse-wet from sweaty laundry-wet).
-    const after = garmentWaterTotals(garment);
-    if (after.totalG > 1e-9) {
-      garment.wetDurationMin += dtMin;
-      if (after.sweatG > 1e-9) {
-        garment.sweatyWetDurationMin += dtMin;
-        garment.rinseWetDurationMin = 0;
-      } else if (after.rinseG > 1e-9) {
-        garment.rinseWetDurationMin += dtMin;
-        garment.sweatyWetDurationMin = 0;
-      } else {
-        garment.sweatyWetDurationMin = 0;
-        garment.rinseWetDurationMin = 0;
-      }
-      changed = true;
-    } else if (garment.wetDurationMin > 0 || garment.sweatyWetDurationMin > 0 || garment.rinseWetDurationMin > 0) {
-      garment.wetDurationMin = 0;
+function trackGarmentWetDurations(round: Round, garment: GarmentInstance, after: ReturnType<typeof garmentWaterTotals>): void {
+  if (after.totalG > 1e-9) {
+    garment.wetDurationMin += round.dtMin;
+    if (after.sweatG > 1e-9) {
+      garment.sweatyWetDurationMin += round.dtMin;
+      garment.rinseWetDurationMin = 0;
+    } else if (after.rinseG > 1e-9) {
+      garment.rinseWetDurationMin += round.dtMin;
+      garment.sweatyWetDurationMin = 0;
+    } else {
       garment.sweatyWetDurationMin = 0;
       garment.rinseWetDurationMin = 0;
-      changed = true;
     }
-
-    // 异味 design 代理积分与污染驱动的清洁度迁移；旧档实例（无 soil 键）与
-    // 系数缺席（冻结 v0.3 前参数档）均跳过——后者退回无异味积分的旧行为。
-    if (garment.soil && exposureChemistryEnabled) {
-      const integralBefore = garment.odorWetIntegralGMin ?? 0;
-      const stepped = stepOdor(
-        { soil: garment.soil, waterTotals: after, odorWetIntegralGMin: integralBefore },
-        exposureCoefficients,
-        dtMin,
-      );
-      if (stepped.odorWetIntegralGMin !== integralBefore || stepped.odor !== garment.odor) {
-        garment.odorWetIntegralGMin = stepped.odorWetIntegralGMin;
-        garment.odor = stepped.odor;
-        changed = true;
-      }
-      if (
-        garment.cleanliness !== 'sweaty'
-        && garment.cleanliness !== 'washed_wet'
-        && garment.cleanliness !== 'soiled'
-        && (garment.soil.dust + garment.soil.sebum + garment.soil.flakes + garment.soil.sweatResidue) >= exposureCoefficients.soiledThresholdG
-      ) {
-        garment.cleanliness = 'soiled';
-        changed = true;
-      }
-    }
+    round.changed = true;
+  } else if (garment.wetDurationMin > 0 || garment.sweatyWetDurationMin > 0 || garment.rinseWetDurationMin > 0) {
+    garment.wetDurationMin = 0;
+    garment.sweatyWetDurationMin = 0;
+    garment.rinseWetDurationMin = 0;
+    round.changed = true;
   }
+}
 
-  // 3. Ongoing shower elapsed progression via Gateway's single io.dt clock (no countdown or auto-stop).
-  if (wasShowerActive) {
-    shower.elapsedMin += dtMin;
-    changed = true;
+// 异味 design 代理积分与污染驱动的清洁度迁移；旧档实例（无 soil 键）与
+// 系数缺席（冻结 v0.3 前参数档）均跳过——后者退回无异味积分的旧行为。
+function stepGarmentOdorAndCleanliness(round: Round, garment: GarmentInstance, after: ReturnType<typeof garmentWaterTotals>): void {
+  if (!garment.soil || !exposureChemistryEnabled) return;
+  const integralBefore = garment.odorWetIntegralGMin ?? 0;
+  const stepped = stepOdor(
+    { soil: garment.soil, waterTotals: after, odorWetIntegralGMin: integralBefore },
+    exposureCoefficients,
+    round.dtMin,
+  );
+  if (stepped.odorWetIntegralGMin !== integralBefore || stepped.odor !== garment.odor) {
+    garment.odorWetIntegralGMin = stepped.odorWetIntegralGMin;
+    garment.odor = stepped.odor;
+    round.changed = true;
   }
+  if (
+    garment.cleanliness !== 'sweaty'
+    && garment.cleanliness !== 'washed_wet'
+    && garment.cleanliness !== 'soiled'
+    && (garment.soil.dust + garment.soil.sebum + garment.soil.flakes + garment.soil.sweatResidue) >= exposureCoefficients.soiledThresholdG
+  ) {
+    garment.cleanliness = 'soiled';
+    round.changed = true;
+  }
+}
 
-  // 4. Process actions (preserve legacy layerId behavior; support instanceId, wardrobe ops, and shower).
-  for (const action of io.actions) {
+// 3. Ongoing shower elapsed progression via Gateway's single io.dt clock (no countdown or auto-stop).
+function progressShowerElapsed(round: Round): void {
+  if (round.wasShowerActive) {
+    round.shower.elapsedMin += round.dtMin;
+    round.changed = true;
+  }
+}
+
+// 4. Process actions (preserve legacy layerId behavior; support instanceId, wardrobe ops, and shower).
+function processActions(round: Round, actions: readonly Readonly<Record<string, unknown>>[]): void {
+  const { wardrobe, worn, skinSurface, moistureLedger, shower } = round;
+  for (const action of actions) {
     const type = action?.type;
 
     if (type === 'set_environment') {
       const envOp = action.op;
       if (envOp === 'set_exposure') {
         if (action.environment === 'outdoor_sheltered' || action.environment === 'outdoor_exposed') {
-          roundIndoor = false;
-          roundInBed = false;
-          settleShowerEnd('interrupted_outdoor');
+          round.roundIndoor = false;
+          round.roundInBed = false;
+          settleShowerEnd(round, 'interrupted_outdoor');
         } else if (action.environment === 'indoor') {
-          roundIndoor = true;
+          round.roundIndoor = true;
         }
       } else if (envOp === 'enter_bed') {
-        if (roundIndoor && validateBedAcEnvironmentAction(action) === null) {
-          roundInBed = true;
-          settleShowerEnd('interrupted_bed');
+        if (round.roundIndoor && validateBedAcEnvironmentAction(action) === null) {
+          round.roundInBed = true;
+          settleShowerEnd(round, 'interrupted_bed');
         }
       } else if (envOp === 'leave_bed') {
-        roundInBed = false;
+        round.roundInBed = false;
       }
       continue;
     }
 
     if (type === 'sleep') {
-      roundSleeping = true;
-      settleShowerEnd('interrupted_sleep');
+      round.roundSleeping = true;
+      settleShowerEnd(round, 'interrupted_sleep');
       continue;
     }
 
     if (type === 'wake_up') {
-      roundSleeping = false;
+      round.roundSleeping = false;
       continue;
     }
 
     if (isValidExerciseAction(action)) {
-      settleShowerEnd('interrupted_exercise');
+      settleShowerEnd(round, 'interrupted_exercise');
       continue;
     }
 
     if (type === 'wear_layer') {
       if (isSafeKey(action.instanceId)) {
-        const garment = wardrobe[action.instanceId.trim()];
-        if (!garment) continue;
-        // 占槽检查先于实例与热层更新：任一独占槽冲突则整体拒绝该动作。
-        if (applyWearWithSlotCheck(wardrobe, worn, garment) === 'applied') {
-          settleShowerEnd('interrupted_wear');
-          changed = true;
-        }
+        applyInstanceWear(round, action.instanceId.trim());
         continue;
       }
       if (typeof action.layerId === 'string' && layers.has(action.layerId) && !worn.has(action.layerId)) {
         worn.add(action.layerId);
-        settleShowerEnd('interrupted_wear');
-        changed = true;
+        settleShowerEnd(round, 'interrupted_wear');
+        round.changed = true;
       }
       continue;
     }
 
     if (type === 'remove_layer') {
       if (isSafeKey(action.instanceId)) {
-        const garment = wardrobe[action.instanceId.trim()];
-        if (!garment || garment.location !== 'worn') continue;
-        const requestedTarget = typeof action.targetLocation === 'string'
-          && GARMENT_LOCATIONS.includes(action.targetLocation)
-          && action.targetLocation !== 'worn'
-          ? action.targetLocation as 'stored' | 'laundry' | 'drying'
-          : defaultRemovalLocation(garment);
-        garment.location = requestedTarget;
-        garment.dryingContext = requestedTarget === 'drying' ? parseDryingContext(action.dryingContext) : null;
-        if (requestedTarget !== 'drying') garment.dryingRateStatus = 'not_drying';
-        const tpl = getGarmentTemplate(garment.templateId);
-        if (
-          tpl?.thermalLayerId
-          && !hasOtherWornWithLayer(wardrobe, garment.instanceId, tpl.thermalLayerId)
-        ) {
-          worn.delete(tpl.thermalLayerId);
-        }
-        changed = true;
+        applyInstanceRemoval(round, action.instanceId.trim(), action);
         continue;
       }
       if (
@@ -1295,7 +1447,7 @@ export function heartbeat(io: IO): void {
         && !hasOtherWornWithLayer(wardrobe, '', action.layerId)
         && worn.delete(action.layerId)
       ) {
-        changed = true;
+        round.changed = true;
       }
       continue;
     }
@@ -1315,7 +1467,7 @@ export function heartbeat(io: IO): void {
           location: spec.location,
           cleanliness: spec.cleanliness,
         }) as GarmentInstance;
-        changed = true;
+        round.changed = true;
       }
       continue;
     }
@@ -1341,38 +1493,19 @@ export function heartbeat(io: IO): void {
       if (location === 'worn') {
         const tpl = getGarmentTemplate(created.templateId);
         if (tpl?.thermalLayerId && layers.has(tpl.thermalLayerId)) worn.add(tpl.thermalLayerId);
-        settleShowerEnd('interrupted_wear');
+        settleShowerEnd(round, 'interrupted_wear');
       }
-      changed = true;
+      round.changed = true;
       continue;
     }
 
     if (op === 'wear' && isSafeKey(action.instanceId)) {
-      const garment = wardrobe[action.instanceId.trim()];
-      if (!garment) continue;
-      if (applyWearWithSlotCheck(wardrobe, worn, garment) === 'applied') {
-        settleShowerEnd('interrupted_wear');
-        changed = true;
-      }
+      applyInstanceWear(round, action.instanceId.trim());
       continue;
     }
 
     if (op === 'remove' && isSafeKey(action.instanceId)) {
-      const garment = wardrobe[action.instanceId.trim()];
-      if (!garment || garment.location !== 'worn') continue;
-      const target = typeof action.targetLocation === 'string'
-        && GARMENT_LOCATIONS.includes(action.targetLocation)
-        && action.targetLocation !== 'worn'
-        ? action.targetLocation as 'stored' | 'laundry' | 'drying'
-        : defaultRemovalLocation(garment);
-      garment.location = target;
-      garment.dryingContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
-      if (target !== 'drying') garment.dryingRateStatus = 'not_drying';
-      const tpl = getGarmentTemplate(garment.templateId);
-      if (tpl?.thermalLayerId && !hasOtherWornWithLayer(wardrobe, garment.instanceId, tpl.thermalLayerId)) {
-        worn.delete(tpl.thermalLayerId);
-      }
-      changed = true;
+      applyInstanceRemoval(round, action.instanceId.trim(), action);
       continue;
     }
 
@@ -1383,7 +1516,7 @@ export function heartbeat(io: IO): void {
       if (garment.location !== 'drying' || garment.dryingContext !== nextContext) {
         garment.location = 'drying';
         garment.dryingContext = nextContext;
-        changed = true;
+        round.changed = true;
       }
       continue;
     }
@@ -1398,7 +1531,7 @@ export function heartbeat(io: IO): void {
         garment.location = target as 'stored' | 'laundry' | 'drying';
         garment.dryingContext = nextContext;
         if (target !== 'drying') garment.dryingRateStatus = 'not_drying';
-        changed = true;
+        round.changed = true;
       }
       continue;
     }
@@ -1430,7 +1563,7 @@ export function heartbeat(io: IO): void {
         garment.odor = 0;
       }
       const rinseWaterG = finiteNonNeg(action.rinseWaterG);
-      const addedRinse = distributeAddToGarmentZones(garment, rinseWaterG, 'rinseG', moistureConfig);
+      const addedRinse = distributeAddToGarmentZones(garment, rinseWaterG, 'rinseG', round.moistureConfig);
       moistureLedger.rinseAddedToGarmentG += addedRinse;
       garment.cleanliness = addedRinse > 0 ? 'washed_wet' : 'clean';
       garment.wetDurationMin = 0;
@@ -1443,7 +1576,7 @@ export function heartbeat(io: IO): void {
       garment.location = target;
       garment.dryingContext = target === 'drying' ? parseDryingContext(action.dryingContext) : null;
       garment.dryingRateStatus = 'not_drying';
-      changed = true;
+      round.changed = true;
       continue;
     }
 
@@ -1452,7 +1585,7 @@ export function heartbeat(io: IO): void {
       const evaporateG = finiteNonNeg(action.evaporateG);
       if (!garment || evaporateG <= 0) continue;
       const evap = evaporateGarmentTotal(garment, evaporateG, moistureLedger);
-      if (evap > 0) changed = true;
+      if (evap > 0) round.changed = true;
       continue;
     }
 
@@ -1468,14 +1601,14 @@ export function heartbeat(io: IO): void {
         skinSurface.zones[zone] = z;
       }
       moistureLedger.rinseAddedToSkinG += rinseWaterG;
-      changed = true;
+      round.changed = true;
       continue;
     }
 
     if (op === 'start_shower') {
       if (validateShowerWardrobeAction(action) !== null) continue;
       if (shower.active) continue;
-      if (!roundIndoor || roundInBed || roundSleeping) continue;
+      if (!round.roundIndoor || round.roundInBed || round.roundSleeping) continue;
       if (hasAnyWornGarment(worn, wardrobe)) continue;
 
       const zones = resolveShowerZones(action.zones);
@@ -1504,22 +1637,22 @@ export function heartbeat(io: IO): void {
       if (explicitRinseWaterG !== null && explicitRinseWaterG > 0) {
         moistureLedger.rinseAddedToSkinG += explicitRinseWaterG;
       }
-      startedSweatClearedG = clearedOnStart;
+      round.startedSweatClearedG = clearedOnStart;
 
       shower.active = true;
-      shower.startedAtSimSec = simSec;
+      shower.startedAtSimSec = round.simSec;
       shower.endedAtSimSec = null;
       shower.elapsedMin = 0;
       shower.endReason = null;
       shower.skinWet = true;
       shower.wetZones = [...zones];
-      changed = true;
+      round.changed = true;
       continue;
     }
 
     if (op === 'end_shower') {
       if (validateShowerWardrobeAction(action) !== null) continue;
-      settleShowerEnd('manual_stop');
+      settleShowerEnd(round, 'manual_stop');
       continue;
     }
 
@@ -1535,20 +1668,20 @@ export function heartbeat(io: IO): void {
         z.sweatG = 0;
         z.rinseG = 0;
         z.otherG = 0;
-        changed = true;
+        round.changed = true;
       }
       if (shower.skinWet || shower.wetZones.length > 0) {
         if (action.zones === undefined) {
           shower.wetZones = [];
           shower.skinWet = false;
-          changed = true;
+          round.changed = true;
         } else {
           const wipedSet = new Set(selectZones(action.zones, GARMENT_ZONES));
           const remaining = shower.wetZones.filter((z) => !wipedSet.has(z));
           if (remaining.length !== shower.wetZones.length) {
             shower.wetZones = remaining;
             shower.skinWet = remaining.length > 0;
-            changed = true;
+            round.changed = true;
           }
         }
       }
@@ -1556,11 +1689,17 @@ export function heartbeat(io: IO): void {
     }
 
     if (op === 'configure_moisture') {
-      moistureConfig = action.config === null ? null : normalizeMoistureConfig(action.config);
-      changed = true;
+      round.moistureConfig = action.config === null ? null : normalizeMoistureConfig(action.config);
+      round.changed = true;
     }
   }
+}
 
+// 5. Round-end notifications in their original order: first the one-shot shower
+//    start notice, then the passive wearing-feel cue with its cooldown/adaptation
+//    bookkeeping against the round-start snapshot.
+function emitRoundNotifications(round: Round, io: IO): void {
+  const { shower, wardrobe, startedSweatClearedG, wasShowerActive, simSec, prev, sleepSnapshot } = round;
   if (
     !wasShowerActive
     && shower.active
@@ -1578,29 +1717,16 @@ export function heartbeat(io: IO): void {
     });
   }
 
-  let wearCue = prev?.wearCue ?? null;
-  if (wearCueCooldownMin !== null && simSec !== null && (wearCue || Object.keys(wardrobe).length > 0)) {
+  if (wearCueCooldownMin !== null && simSec !== null && (round.wearCue || Object.keys(wardrobe).length > 0)) {
     const motion = io.read('physicalActivity');
     const activity = motion?.remainingExerciseMin > 0 ? motion.intensity : 0;
     const canNotify = Boolean(io.boundSessionId && io.notify && !io.suppressNotifications
-      && !roundSleeping && !sleepSnapshot?.sleeping && !wasShowerActive && !shower.active);
+      && !round.roundSleeping && !sleepSnapshot?.sleeping && !wasShowerActive && !shower.active);
     // 旧存档静默采纳轮初穿搭；同轮动作产生的变化仍可被注意到。
-    const prior = wearCue ?? advanceWearCue(null, wearingFeel(prev?.wardrobe, activity), simSec, wearCueCooldownMin, false).state;
+    const prior = round.wearCue ?? advanceWearCue(null, wearingFeel(prev?.wardrobe, activity), simSec, wearCueCooldownMin, false).state;
     const cue = advanceWearCue(prior, wearingFeel(wardrobe, activity), simSec, wearCueCooldownMin, canNotify, wearAdaptationMin);
     if (cue.text && io.boundSessionId) io.notify?.({ mode: 'context', sessionId: io.boundSessionId, text: cue.text });
-    if (!changed && JSON.stringify(cue.state) !== JSON.stringify(wearCue)) changed = true;
-    wearCue = cue.state;
-  }
-
-  if (changed) {
-    io.write({
-      wornLayerIds: [...worn],
-      wardrobe,
-      skinSurface,
-      moistureLedger,
-      moistureConfig,
-      wearCue,
-      shower,
-    });
+    if (!round.changed && JSON.stringify(cue.state) !== JSON.stringify(round.wearCue)) round.changed = true;
+    round.wearCue = cue.state;
   }
 }

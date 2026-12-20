@@ -263,7 +263,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "eb036cf30de1e97de3456b6084bd9e93aea04ca83808d01dbc3a88aabfb21650"
+        "runtimeSha256": "20bf64e7a60a4d73011ae67dad43b28576e077239e1185237d09e5bfb132fe79"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -586,7 +586,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "eb036cf30de1e97de3456b6084bd9e93aea04ca83808d01dbc3a88aabfb21650"
+        "runtimeSha256": "20bf64e7a60a4d73011ae67dad43b28576e077239e1185237d09e5bfb132fe79"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
