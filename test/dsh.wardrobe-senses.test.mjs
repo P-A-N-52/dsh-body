@@ -67,6 +67,29 @@ test('a wardrobe sensation action is read-only even with a description', async (
   assert.deepEqual(saved(), before);
 });
 
+test('self_touch is a zero-digit read-only body query that never enqueues or rewrites the archive', async (t) => {
+  const { read, saved } = await outfit(t);
+  const before = saved();
+  const chest = await read('self_touch', { zone: 'chest', description: '摸一下胸口' });
+  assert.equal(chest.statusCode, 200);
+  assert.equal(chest.ok, true);
+  assert.equal(chest.receipt.status, 'observed');
+  assert.equal(chest.receipt.op, 'self_touch');
+  assert.equal(chest.receipt.zone, 'chest');
+  assert.equal(chest.receipt.zoneLabel, '胸口');
+  assert.equal(/[\d０-９]/.test(JSON.stringify(chest.receipt)), false);
+  assert.doesNotMatch(JSON.stringify(chest.receipt), privateFacts);
+  const hands = await read('self_touch', { zone: 'hands' });
+  assert.equal(hands.statusCode, 200);
+  assert.equal(hands.receipt.surface, 'skin');
+  assert.equal(hands.receipt.skinMoisture.level, 'unknown');
+  assert.deepEqual(await read('self_touch', {}), {
+    ok: false, statusCode: 400, receipt: { error: 'self_touch 需要有效 zone（允许：chest, abdomen, upperBack, lowerBack, shouldersArms, hipsThighs, lowerLegs, head, face, neck, hands, feet）' },
+  });
+  assert.equal((await read('self_touch', { zone: 'elbow' })).statusCode, 400);
+  assert.deepEqual(saved(), before);
+});
+
 test('clothing focus changes with layers, remains brief and keeps routine fabric detail out of the default context', async (t) => {
   const { step, sense } = await outfit(t);
   const skirt = { instanceId: 'everyday-aline-skirt' };

@@ -761,7 +761,7 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 
 `heatBalance.garmentThermal` 列出每件干热路径、未知件、按 `profile` 身高体重算出的 Mosteller 面积 A（m²）和整身等效附加热阻（m²·K/W）。所有衣柜单品（含三款短袖与 `jacket_design`）及未被在穿实例覆盖的抽象 `tshirt`/`jacket` 层均统一走 `thermoregulation.garmentResistance.*` 串联干热阻（老 v3 冻结快照缺键时回退设计默认；显式 `null` 或 `hairband_design` 仍保持未知）；蒸发透过倍率仍独立由 `clothing.parameters.json` 维护。跨槽整件只加一次。湿衣按本区水量与参考容量的比值折减阻力，整件按覆盖面积加权。旧式定量回放（显式 `moistureConfig` 不含 `exposure`）保留整身干热阻不随含水折减，湿感仍按局部含水计算。设裸体基础与舒张总导度为 G₀（W/K），以等效干交换倍率 D = 1 / (1 + G₀ × ΣR_eff / A) 与 G₀ 相乘计算串联导度，再按带符号温差交换热量。
 
-`regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。手/足/胸代理皮温与 `heatBalance.vasodilationConductanceKcalMinPerC` 在 `sleep` 热增益开启时可被当作远端散热代理读取（见 `sleep` 的 S05 热调制），但它们不是实测 DPG、皮肤血流、微循环或选择性远端血管舒张。
+`regionalThermal` 以七个衣物皮肤区及头、面、颈、手、足分别记录代理皮温（°C）、冷感和热感（0–100 mm）。每轮向局部目标松弛，速度和灵敏度可单独设置。手足组织热阻随环境冷暖调节；末梢收缩方向在缺个人舒适带时为 `null`。仅原七区维护皮肤水池；湿鞋袜通过湿衣保温影响足部。露天风速沿用气象观测的 10 m 高度，局部对流与蒸发潜力修正是设计代理。日晒负荷、血流实测与不可逆组织损伤未建模。手/足/胸代理皮温与 `heatBalance.vasodilationConductanceKcalMinPerC` 在 `sleep` 热增益开启时可被当作远端散热代理读取（见 `sleep` 的 S05 热调制），但它们不是实测 DPG、皮肤血流、微循环或选择性远端血管舒张。`regionalThermal` 的 `coldMm`/`heatMm` 档位也被 `body_act` 的只读 `wardrobe(self_touch, zone)` 查询复用（不改字段、参数或写入者）；其中 `wetness` 是衣物饱和代理，不是皮肤湿度。
 
 `thermalExposure` 记录轮初至轮末的核心温度、变化率（°C/min）、相对正常带的有符号偏离和回归方向，按环境切段并以模拟秒计时。空气舒适带齐全时累计同侧暴露时间。局部感觉不重复扣热。证据见 [Luo 2020](../skin/references/notes/luo-2020.md) 的局部差异与 [Helland 2025](../skeletal-muscle/references/notes/helland-2025.md) 的湿衣冷暴露方向；日常单品默认值和感觉时间尺度都是工程估值。
 

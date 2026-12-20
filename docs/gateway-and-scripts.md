@@ -737,15 +737,16 @@ DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。
 
 #### `wardrobe` 的 op 全集（消费者 `organs/body-inputs/clothing.ts`）
 
-共 17 个。管理类 9 项：`seed_starter`（可选 `pack`：`starter` 6 件 / `feminine` 6 件 / `all` 12 件，幂等补齐、不覆盖已有实例）、`add`（`instanceId` + `templateId` 必填，可选 `label` / `location` / `dryingContext`）、`wear` / `remove` / `hang` / `move` / `wash` / `dry_garment`（`evaporateG` 显式手动蒸发量）与 `configure_moisture`（`config` 为显式 `design` 湿度/干燥参数，`null` **或省略**都清空恢复默认关闭，且省略/非法 `config` 会清掉已有配置——字段形态与键组有效性见上段）；淋浴与皮肤 4 项：`start_shower` / `end_shower` / `wipe_skin` / `rinse_skin`（淋浴仅室内、离床、清醒且已显式脱衣可开始，**不设时长/倒计时**——`durationMin`/`duration`/`timerMin` 会被工具层拒绝——持续至显式 `end_shower` 或入睡/上床/外出/运动/穿衣打断）；只读 4 项：`inspect` / `look` / `touch` / `smell` 见下。模板目录与证据边界见[衣柜 v0.1 说明](./2026-12-09-wardrobe-v01-and-moisture.md)与[天气/晾干/保暖层接口](./2026-12-09-weather-drying-odor-and-thermal-layers.md)。
+共 18 个。管理类 9 项：`seed_starter`（可选 `pack`：`starter` 6 件 / `feminine` 6 件 / `all` 12 件，幂等补齐、不覆盖已有实例）、`add`（`instanceId` + `templateId` 必填，可选 `label` / `location` / `dryingContext`）、`wear` / `remove` / `hang` / `move` / `wash` / `dry_garment`（`evaporateG` 显式手动蒸发量）与 `configure_moisture`（`config` 为显式 `design` 湿度/干燥参数，`null` **或省略**都清空恢复默认关闭，且省略/非法 `config` 会清掉已有配置——字段形态与键组有效性见上段）；淋浴与皮肤 4 项：`start_shower` / `end_shower` / `wipe_skin` / `rinse_skin`（淋浴仅室内、离床、清醒且已显式脱衣可开始，**不设时长/倒计时**——`durationMin`/`duration`/`timerMin` 会被工具层拒绝——持续至显式 `end_shower` 或入睡/上床/外出/运动/穿衣打断）；只读 5 项：`inspect` / `look` / `touch` / `smell` / `self_touch` 见下。模板目录与证据边界见[衣柜 v0.1 说明](./2026-12-09-wardrobe-v01-and-moisture.md)与[天气/晾干/保暖层接口](./2026-12-09-weather-drying-odor-and-thermal-layers.md)。
 
 #### 渐进式披露：`op: "describe"` 与 `op: "inspect"`
 
-`body_act` 在绑定和启停检查后，直接读取已提交的状态。衣柜的 `describe`、`inspect`、`look`、`touch`、`smell` 都是同步查询，DSH 和 OpenClaw 的防梦游钩子均豁免。`set_environment` 查询的防梦游豁免仅在 DSH 入口生效。
+`body_act` 在绑定和启停检查后，直接读取已提交的状态。衣柜的 `describe`、`inspect`、`look`、`touch`、`smell`、`self_touch` 都是同步查询，DSH 和 OpenClaw 的防梦游钩子均豁免。`set_environment` 查询的防梦游豁免仅在 DSH 入口生效。
 
 - `op: "describe"`：不带 `name` 时返回该类型全部 op 的完整规格（`parameters` + 示例）；带 `query` 时只回轻量摘要（`name` / `summary` / `readOnly` / `executeVia`）；带 `name` 返回单个 op 规格，未知 op 返回 `404` 并附 `availableOps` 全名单。这是 LLM 在运行时发现上述 op 与 `dryingContext` 等参数的**唯一渠道**——`body_act` 的 JSON schema 不逐字段声明它们（靠 `additionalProperties` 透传）。注意 `describe` 只覆盖 `set_environment` / `wardrobe` 两个类型的 op 体系：对 `wardrobe` 查 `name: "wear_layer"` 会 `404`（它是独立动作，不在 op 名单里）；直接提交 `{type: "wear_layer", op: "describe"}` 则**不会**短路，只作为普通动作入队（`202`，`op` 字段被 `clothing` 忽略）。
 - `op: "inspect"`：`set_environment` 返回有效温湿、`lightLux`、`exposure`、床/被子、虚拟空调与床品目录（`inspectBedAcState`；室内外分项用 `GET /state`）。`wardrobe` 返回角色可见的衣柜摘要，按需传 `includeCatalog: true` 查模板。精确状态由管理端 `GET /state` 或 `inspectWardrobeState` 读取。
 - `wardrobe` 的 `look` 查看外观，`touch` 触摸布料，`smell` 近闻气味。摸、闻须传 `instanceId`，可选 `zone` 指定部位。查询结果按可接触范围给出线索，精确水量、洗涤历史和异味分值由模拟端保管。
+- `wardrobe` 的 `self_touch` 只读触摸自身一处身体分区：必填 `zone`（12 个体感分区 `chest` / `abdomen` / `upperBack` / `lowerBack` / `shouldersArms` / `hipsThighs` / `lowerLegs` / `head` / `face` / `neck` / `hands` / `feet`），缺省或非法返回 `400`。按九衣物分区（七皮肤区 + 头/足配件位）的在穿栈最外层判定 `surface`（`garment` 或 `skin`）；多层衣物只反馈实际接触的最外层，被遮住的内层不出现名称或水量；旧式 `wornLayerIds` 未被等价在穿实例覆盖时记为 `legacyLayer` 且触感未知，不误报裸皮。输出按定性档位给出 `garmentTouch`（`contact` / `dampness` / `sticky` / `greasy`）或 `skinMoisture`（`level` `dry`/`damp`/`wet`/`soaked`/`unknown`、`scope` `zone`/`body`/`null`、`basis`、`sticky`；`greasy` 恒 `null`）与 `temperature`（`cold` / `heat` 档位，缺失为 `basis: "unknown"`）；默认 `moistureConfig: null` 时分区水账为空不会报干爽，而会回退全局 `interoception.sweatDampMm` 并明确标记 `scope: "body"` 与 `basis: "whole_body_sweat_proxy"`；头/面/颈/手/足无局部皮肤水账，缺数据返回 `unknown`。不读取体脂率或体成分，不建软硬/厚度/敏感度/皮脂模型；不写存档、不入队、不唤醒。
 
 ```json
 {"type":"wardrobe","op":"inspect","includeCatalog":true}
@@ -754,18 +755,20 @@ DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。
 {"type":"wardrobe","op":"look","instanceId":"dress"}
 {"type":"wardrobe","op":"touch","instanceId":"dress","zone":"chest"}
 {"type":"wardrobe","op":"smell","instanceId":"dress"}
+{"type":"wardrobe","op":"self_touch","zone":"hands"}
 ```
 
 穿衣、洗衣等写入在下一轮结算；同轮换装先脱再穿。需要模拟汗、雨穿透时，先用 `{"type":"wardrobe","op":"configure_moisture","config":{"exposure":{}}}` 启用设计参数。每件衣物独占一组部位与细层，跨槽冲突将整件拒绝，保留原穿着。例：女仆裙可搭围裙、含足连体黑丝、发箍和鞋；连体泳衣与分体泳裤争用下身泳装位。
 
 `body_state` 传 `focus:"clothing"` 看当下最明显的至多两条穿着感。感觉来自每款的接触属性、内搭遮隔、分区含水和活动强度。穿换、运动或沾湿造成显著变化时，只往绑定会话被动送一句（至多四十字）；默认冷却二十模拟分钟，稳定后适应。常规上下文只列短穿着摘要及已有不适。温度焦点 `focus:"temperature"` 另给最明显的局部冷、热感，`focus:"bowel"` 查看当前腹部不适、便意或刚排便的感受。
 
-这些查询只在宿主工具层存在：直接 `POST /actions` 提交 `describe` / `inspect` / `look` / `touch` / `smell` 不会被任何器官消费，等同无效载荷（`202` 入队后静默无效果）——**查询必须走 `body_act`**，例如（`body_act` 入参，省略会话字段）：
+这些查询只在宿主工具层存在：直接 `POST /actions` 提交 `describe` / `inspect` / `look` / `touch` / `smell` / `self_touch` 不会被任何器官消费，等同无效载荷（`202` 入队后静默无效果）——**查询必须走 `body_act`**，例如（`body_act` 入参，省略会话字段）：
 
 ```jsonl
 {"type":"wardrobe","op":"describe","name":"hang"}
 {"type":"set_environment","op":"inspect"}
 {"type":"wardrobe","op":"describe","query":"dry"}
+{"type":"wardrobe","op":"self_touch","zone":"chest"}
 ```
 
 写入类动作可以直接 `POST /actions`（HTTP 例子省略会话字段）。**每行都是独立场景**——多行连发时注意顺序耦合：例如 `set_exposure` 切到室外后，`enter_bed`（仅室内有效）不再生效，要先切回 `indoor`：
