@@ -1,15 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
-import { createBodyTools } from '../tools.js';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const rootManifestPath = join(root, 'body-modules.json');
 const sessionId = 'thirst-session';
 const initialBodyWaterMl = 28400;
 const initialWaterDeficit = 1;
@@ -19,12 +11,6 @@ const thirstStrongMm = 85;
 const resetBelowMm = 40;
 const thirstWakeText = '身体感受：嘴里和喉咙干得发紧，口渴得厉害。';
 
-function makeTaskTempDir() {
-  const parent = join(tmpdir(), 'dsh-body');
-  mkdirSync(parent, { recursive: true });
-  return mkdtempSync(join(parent, 'thirst-notify.'));
-}
-
 function fakeExec({ callId = 'call-1' } = {}) {
   return {
     agent: { session: { id: sessionId } },
@@ -33,22 +19,9 @@ function fakeExec({ callId = 'call-1' } = {}) {
   };
 }
 
-function silence(t) {
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // A previous gateway in the same test already mocked this method.
-    }
-  }
-}
-
-async function startBody(t) {
-  const dir = makeTaskTempDir();
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(
-    statePath,
-    JSON.stringify(checkpoint({
+function startBody(t) {
+  return startRealBody(t, {
+    seed: checkpoint({
       wallTimeMs: 0,
       simulatedSeconds: 0,
       parts: {
@@ -70,21 +43,8 @@ async function startBody(t) {
         })(),
         brainNotify: { lastSessionId: sessionId },
       },
-    })),
-  );
-  const gateway = startGateway({
-    manifestPath: rootManifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+    }),
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, tools: createBodyTools(gateway) };
 }
 
 function queuedWaterMl(stomach) {
@@ -106,7 +66,6 @@ function thirstWakeNotifications(gateway) {
 }
 
 test('thirst needs three rounds to wake and the body never drinks on its own', async (t) => {
-  silence(t);
   const { gateway } = await startBody(t);
 
   const initial = gateway.getState().parts;
@@ -161,7 +120,6 @@ test('thirst needs three rounds to wake and the body never drinks on its own', a
 });
 
 test('a 2000 mL drink briefly relieves thirst, then absorption settles the rebound without another wake', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t);
 
   let cumulativeVoidedMl = 0;

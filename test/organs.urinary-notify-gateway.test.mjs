@@ -1,25 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
-import { checkpoint } from '../test-support/harness.mjs';
-import { createBodyTools } from '../tools.js';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const rootManifestPath = join(root, 'body-modules.json');
 const sessionId = 'urgency-session';
 const preloadedBladderMl = 410;
 const resetBelowMm = 40;
 const urinaryWakeText = '身体感受：小腹胀满发紧，尿意迫切得快憋不住了。';
-
-function makeTaskTempDir() {
-  const parent = join(tmpdir(), 'dsh-body');
-  mkdirSync(parent, { recursive: true });
-  return mkdtempSync(join(parent, 'urinary-notify.'));
-}
 
 function fakeExec({ callId = 'call-1' } = {}) {
   return {
@@ -29,22 +15,9 @@ function fakeExec({ callId = 'call-1' } = {}) {
   };
 }
 
-function silence(t) {
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // A previous gateway in the same test already mocked this method.
-    }
-  }
-}
-
-async function startBody(t) {
-  const dir = makeTaskTempDir();
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(
-    statePath,
-    JSON.stringify(checkpoint({
+function startBody(t) {
+  return startRealBody(t, {
+    seed: checkpoint({
       wallTimeMs: 0,
       simulatedSeconds: 0,
       profile: { timezoneOffsetMin: 0 },
@@ -52,25 +25,11 @@ async function startBody(t) {
         bladder: { volumeMl: preloadedBladderMl },
         brainNotify: { lastSessionId: sessionId },
       },
-    })),
-  );
-  const gateway = startGateway({
-    manifestPath: rootManifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+    }),
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, tools: createBodyTools(gateway) };
 }
 
 test('a full bladder wakes once, then an explicit urinate voids and urgency falls without repeating', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t);
 
   const initial = gateway.getState().parts;
@@ -128,7 +87,6 @@ test('a full bladder wakes once, then an explicit urinate voids and urgency fall
 });
 
 test('a urinate submitted before the wake round suppresses the stale urinary reminder', async (t) => {
-  silence(t);
   const { gateway, tools } = await startBody(t);
 
   await gateway.tick();

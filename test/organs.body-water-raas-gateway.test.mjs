@@ -1,18 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
 import { createRecordedNutrition } from '../lib/intake.js';
 import { validateScenarioStrict } from '../tools/model-validation/schema.mjs';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const rootManifestPath = join(root, 'body-modules.json');
-const femaleManifestPath = join(root, 'body-modules.female.json');
+const femaleManifest = join(root, 'body-modules.female.json');
 const INITIAL_BODY_WATER_ML = 30000;
 const INITIAL_SODIUM_MMOL = 1400;
 const INITIAL_POTASSIUM_MMOL = 3000;
@@ -23,16 +20,6 @@ function assertClose(actual, expected, label, tolerance = 1e-9) {
     Math.abs(actual - expected) <= tolerance,
     `${label}: ${actual} != ${expected}`,
   );
-}
-
-function silence(t) {
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // A previous gateway in the same test already mocked this method.
-    }
-  }
 }
 
 function bodyFluidState(waterMl, sodiumPoolMmol, potassiumPoolMmol, waterDeficit) {
@@ -79,33 +66,21 @@ function recordedNutritionWithSodium(sodiumMg, status = 'known') {
 }
 
 async function startBody(t, {
-  manifestPath = rootManifestPath,
+  manifestSource,
   parts = {},
   parameters,
   profile,
   defaultNsfw = false,
 } = {}) {
-  silence(t);
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-water-raas-'));
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify({
-    ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts, ...(profile === undefined ? {} : { profile }) }),
-    ...(parameters === undefined ? {} : { parameters }),
-  }));
-  const gateway = startGateway({
-    manifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
-    defaultNsfw,
+  const body = await startRealBody(t, {
+    manifestSource,
+    seed: {
+      ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts, ...(profile === undefined ? {} : { profile }) }),
+      ...(parameters === undefined ? {} : { parameters }),
+    },
+    gatewayOptions: { defaultNsfw },
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return gateway;
+  return body.gateway;
 }
 
 function queuedWaterMl(stomach) {
@@ -408,11 +383,11 @@ test('ADH concentration and urine dilution direction are visible through the gat
 
 test('female bleeding defaults to water-only, explicit concentrations charge once, and milk ejection never double-charges', async (t) => {
   const mensesDefault = await startBody(t, {
-    manifestPath: femaleManifestPath,
+    manifestSource: femaleManifest,
     parts: { ovaries: { cycleDay: 0 } },
   });
   const mensesOverride = await startBody(t, {
-    manifestPath: femaleManifestPath,
+    manifestSource: femaleManifest,
     parts: { ovaries: { cycleDay: 0 } },
     parameters: {
       'uterus.bleedingSodiumMmolPerL': 140,
@@ -461,7 +436,7 @@ test('female bleeding defaults to water-only, explicit concentrations charge onc
   }
 
   const lactating = await startBody(t, {
-    manifestPath: femaleManifestPath,
+    manifestSource: femaleManifest,
     parts: {
       ovaries: { cycleDay: 10 },
       mammaryGlands: { lactating: true },

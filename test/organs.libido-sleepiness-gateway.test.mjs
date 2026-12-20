@@ -1,66 +1,40 @@
 // 真实 Gateway 合成场景回归：明显困倦对主观 libidoMm 的温和影响、轻度困意保真与欲望-唤起分离。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startGateway } from '../gateway.js';
 import { loadInteroceptionParams } from '../organs/human-organs/brain/interoception-params.ts';
 import { computeSecondaryChannels } from '../organs/human-organs/brain/interoception-senses.ts';
 import { setWorkerParameterConfig } from '../lib/parameters.js';
-import { checkpoint } from '../test-support/harness.mjs';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const maleManifestPath = join(root, 'body-modules.male.json');
-const femaleManifestPath = join(root, 'body-modules.female.json');
+const maleManifest = join(root, 'body-modules.male.json');
+const femaleManifest = join(root, 'body-modules.female.json');
 
-function silence(t) {
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // Already mocked in this test context.
-    }
-  }
-}
-
-async function startBody(t, {
-  manifestPath = maleManifestPath,
+function startBody(t, {
+  manifestSource = maleManifest,
   parts = {},
   seedExtras = { nsfw: false, nsfwSexual: true, nsfwLactation: false },
   simulatedSeconds = 12 * 3600,
 } = {}) {
-  silence(t);
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-libido-sleepiness-'));
-  const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify({
-    ...checkpoint({
-      wallTimeMs: 0,
-      simulatedSeconds,
-      parts,
-    }),
-    ...seedExtras,
-  }));
-  const gateway = startGateway({
-    manifestPath,
-    statePath,
-    port: 0,
-    autoTick: false,
-    now: () => 0,
+  return startRealBody(t, {
+    manifestSource,
+    seed: {
+      ...checkpoint({
+        wallTimeMs: 0,
+        simulatedSeconds,
+        parts,
+      }),
+      ...seedExtras,
+    },
   });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  return { gateway, dir, statePath };
 }
 
 test('Gateway: marked sleepiness gently lowers subjective libido in male and female synthetic scenarios while rested baseline stays unchanged', async (t) => {
   // Male rested vs markedly sleepy
   const { gateway: maleRested } = await startBody(t, {
-    manifestPath: maleManifestPath,
+    manifestSource: maleManifest,
     parts: {
       testes: { testosteroneRelative: 1 },
       sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
@@ -68,7 +42,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     },
   });
   const { gateway: maleSleepy } = await startBody(t, {
-    manifestPath: maleManifestPath,
+    manifestSource: maleManifest,
     parts: {
       testes: { testosteroneRelative: 1 },
       sleep: { sleeping: false, sleepPressureMm: 90, sleepOnsetDriveMm: 90, sleepInertiaMm: 0 },
@@ -91,7 +65,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
 
   // Female rested vs markedly sleepy (mid-cycle E2)
   const { gateway: femaleRested } = await startBody(t, {
-    manifestPath: femaleManifestPath,
+    manifestSource: femaleManifest,
     parts: {
       ovaries: { cycleDay: 16.5, estradiolPmolL: 820, progesteroneNmolL: 1.5 },
       sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
@@ -99,7 +73,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
     },
   });
   const { gateway: femaleSleepy } = await startBody(t, {
-    manifestPath: femaleManifestPath,
+    manifestSource: femaleManifest,
     parts: {
       ovaries: { cycleDay: 16.5, estradiolPmolL: 820, progesteroneNmolL: 1.5 },
       sleep: { sleeping: false, sleepPressureMm: 90, sleepOnsetDriveMm: 90, sleepInertiaMm: 0 },
@@ -120,7 +94,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
 
   // nsfwSexual: false still forces libidoMm = 0 regardless of sleepiness.
   const { gateway: gatedOff } = await startBody(t, {
-    manifestPath: maleManifestPath,
+    manifestSource: maleManifest,
     seedExtras: { nsfw: false, nsfwSexual: false, nsfwLactation: false },
     parts: {
       testes: { testosteroneRelative: 1 },
@@ -134,7 +108,7 @@ test('Gateway: marked sleepiness gently lowers subjective libido in male and fem
 
 test('Gateway: interoception sleepiness follows sleep.sleepOnsetDriveMm when it differs from sleepPressureMm', async (t) => {
   const { gateway: rested } = await startBody(t, {
-    manifestPath: maleManifestPath,
+    manifestSource: maleManifest,
     parts: {
       testes: { testosteroneRelative: 1 },
       sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 10, sleepInertiaMm: 0 },
@@ -142,7 +116,7 @@ test('Gateway: interoception sleepiness follows sleep.sleepOnsetDriveMm when it 
     },
   });
   const { gateway: thermalDrive } = await startBody(t, {
-    manifestPath: maleManifestPath,
+    manifestSource: maleManifest,
     parts: {
       testes: { testosteroneRelative: 1 },
       sleep: { sleeping: false, sleepPressureMm: 10, sleepOnsetDriveMm: 100, sleepInertiaMm: 0 },
