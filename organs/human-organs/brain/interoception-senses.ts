@@ -27,6 +27,7 @@ export type BaseChannels = {
   fullness: number;
   delayedSatietyMm: number;
   mealTerminationDriveMm: number;
+  energyToneMm: number;
   thirst: number;
   oralThirstReliefFraction: number;
   urinaryUrgency: number;
@@ -48,6 +49,8 @@ export type SecondaryChannels = {
   bowelUrgencyMm: number;
   heatMm: number;
   coldMm: number;
+  warmthSeekingMm: number;
+  coolingSeekingMm: number;
   hypocalcemiaMm: number;
   hypercalcemiaMm: number;
   hypoglycemiaMm: number;
@@ -115,6 +118,11 @@ export function computeBaseChannels(
     0,
     100,
   );
+  const energyToneMm = clamp(
+    params.energyToneBaselineMm + params.energyToneLeptinGain * leptinDelta,
+    0,
+    100,
+  );
   const fullnessDelayedSatietyTerm = params.fullnessDelayedSatietyGain * delayedSatietyMm;
   const hunger = clampOrFallback(
     params.hungerBaseline
@@ -178,6 +186,7 @@ export function computeBaseChannels(
     fullness,
     delayedSatietyMm,
     mealTerminationDriveMm,
+    energyToneMm,
     thirst,
     oralThirstReliefFraction,
     urinaryUrgency,
@@ -387,6 +396,18 @@ export function computeSecondaryChannels(
     0,
     100,
   );
+  // 冷热寻求只是同轮 heatMm/coldMm 的线性动机代理读数，继承 fever/luteal 偏移与既有阈值，
+  // 不改 heatMm/coldMm、thermoregulation、核心温、衣物或气候，也不自动触发行为。
+  const warmthSeekingMm = clamp(
+    params.thermalSeekingColdGain * Math.max(0, coldMm - params.thermalSeekingColdOnsetMm),
+    0,
+    100,
+  );
+  const coolingSeekingMm = clamp(
+    params.thermalSeekingHeatGain * Math.max(0, heatMm - params.thermalSeekingHeatOnsetMm),
+    0,
+    100,
+  );
   const bloodCalciumMgDl = finiteOr(
     io.read('bloodCalcium')?.mgDl,
     params.calciumReferenceMgDl,
@@ -492,6 +513,8 @@ export function computeSecondaryChannels(
     bowelUrgencyMm,
     heatMm,
     coldMm,
+    warmthSeekingMm,
+    coolingSeekingMm,
     hypocalcemiaMm,
     hypercalcemiaMm,
     hypoglycemiaMm,

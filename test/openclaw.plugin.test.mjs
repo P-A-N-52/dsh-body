@@ -389,6 +389,9 @@ test('promptInjectionMode systemContext splits cognition into appendSystemContex
     assert.equal(promptRes.systemPrompt, undefined);
     assert.equal(typeof promptRes.appendSystemContext, 'string');
     assert.ok(promptRes.appendSystemContext.startsWith('【身体认知与纯感觉交互准则】'));
+    assert.match(promptRes.appendSystemContext, /focus "metabolism"/);
+    assert.match(promptRes.appendSystemContext, /focus "temperature"/);
+    assert.match(promptRes.appendSystemContext, /系统不会自动穿衣、调温、进食或执行动作/);
     assert.equal(typeof promptRes.prependContext, 'string');
     assert.ok(promptRes.prependContext.includes('[身体背景感受]'));
     assert.ok(!promptRes.prependContext.includes('【身体认知与纯感觉交互准则】'));

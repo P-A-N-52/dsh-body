@@ -52,9 +52,9 @@
     }
   ],
   "baseline": {
-    "replayKey": "25605fd7a92e6760f64efa3967c4a2ad8b32669e522dfe08037f78ec510e7438",
+    "replayKey": "c1fe11195272a86ef79f8c2612ac34ab932f2d4127fc6b5164480ab11ea0c946",
     "controls": {
-      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
+      "initialStateSha256": "c0a6a7205bd3d81fe5d1286747132874bde2a7c8cca8f56464acf53f5b9e5efe",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -63,11 +63,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
+      "controlSha256": "a63c3eaa08a50dd862c516374132501063ec3284cd6e8a297aed0596124cdaf3"
     },
     "versions": {
       "parameters": {
-        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
+        "setSha256": "6d24a91ffd664bf55c86d31093bebdac5609fc4d1e61d3d0cf36b6ae7fa75426",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -95,7 +95,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "eabccaba4bd9a52d554cfee733d1994e382300d0bde5ceec9545f3960df047f7"
+            "sha256": "c123f6f5f2637def6ff6ca14dc71acacc482670b601a2cde48855392e3cc86f1"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -127,7 +127,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
+            "sha256": "a34027a5af0c368acb540d09ac838f7867ab27666bfe7d12e032152590f4c75e"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -263,7 +263,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
+        "runtimeSha256": "a7587582ed70e2f2b170c56549a4b0ee09ced096e55698c8ccad0e2524f533a3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -372,9 +372,9 @@
     ]
   },
   "candidate": {
-    "replayKey": "79c1ac8b40cee985248a0f62584e5a2024832edc2bf5af559bd8c0ec26dc3924",
+    "replayKey": "7e998a42ba322d66c419a2bbe7a5fb82a7423de16030d88b1629b2ed4059d304",
     "controls": {
-      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
+      "initialStateSha256": "c0a6a7205bd3d81fe5d1286747132874bde2a7c8cca8f56464acf53f5b9e5efe",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -383,11 +383,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
+      "controlSha256": "a63c3eaa08a50dd862c516374132501063ec3284cd6e8a297aed0596124cdaf3"
     },
     "versions": {
       "parameters": {
-        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
+        "setSha256": "6d24a91ffd664bf55c86d31093bebdac5609fc4d1e61d3d0cf36b6ae7fa75426",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -415,7 +415,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "eabccaba4bd9a52d554cfee733d1994e382300d0bde5ceec9545f3960df047f7"
+            "sha256": "c123f6f5f2637def6ff6ca14dc71acacc482670b601a2cde48855392e3cc86f1"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -447,7 +447,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
+            "sha256": "a34027a5af0c368acb540d09ac838f7867ab27666bfe7d12e032152590f4c75e"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -586,7 +586,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
+        "runtimeSha256": "a7587582ed70e2f2b170c56549a4b0ee09ced096e55698c8ccad0e2524f533a3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

@@ -1,7 +1,7 @@
 {
   "id": "leptin-deficit-defense",
   "source": null,
-  "note": "Test-only 方向回放（design 工程参数，非人体证据、非仓库默认、非 validated）：合成基线 slowFatMassKg=10（相对参考 16 偏低，不依赖静态 profile.bodyFatPercent）、slowLeanMassKg=60、slowMassChangeKg=-5；仅测试临时覆盖 leptin 三参数与 interoception 两项调制增益，观察低 leptinRelative 相对对照使 hunger 升高、fullness 降低。第一阶段仅 leptinRelative 与 hunger/fullness 调制；未实现第二/三阶段字段（延迟饱腹、餐终止、餐食奖赏增益、适应性产热、energyTone、冷热寻求）。",
+  "note": "Test-only 方向回放（design 工程参数，非人体证据、非仓库默认、非 validated）：合成基线 slowFatMassKg=10（相对参考 16 偏低，不依赖静态 profile.bodyFatPercent）、slowLeanMassKg=60、slowMassChangeKg=-5；仅测试临时覆盖 leptin 三参数、interoception 两项瘦素调制增益、energyBalance 适应性产热四参数与 interoception.energyTone.leptinGain=15，观察低 leptinRelative 相对对照使 hunger 升高、fullness 降低、energyToneMm 偏低；负数慢组织变化使 adaptiveThermogenesisKcal 为负、totalExpenditureEnergyKcal 低于原始 expenditureEnergyKcal；全阶段均为 design 占位，不自动行为或通知。",
   "profile": {
     "weightKg": 75,
     "heightCm": 170,
@@ -12,7 +12,12 @@
     "energyBalance.leptinAdiposityGain": 0.75,
     "energyBalance.leptinMaxRelative": 2.5,
     "interoception.hunger.leptinSuppressionGain": 25,
-    "interoception.fullness.leptinGain": 25
+    "interoception.fullness.leptinGain": 25,
+    "energyBalance.adaptiveThermogenesisDownGainPerKg": 0.02,
+    "energyBalance.adaptiveThermogenesisUpGainPerKg": 0.01,
+    "energyBalance.adaptiveThermogenesisMaxDownFraction": 0.25,
+    "energyBalance.adaptiveThermogenesisMaxUpFraction": 0.2,
+    "interoception.energyTone.leptinGain": 15
   },
   "baseline": {
     "energyBalance.slowFatMassKg": 10,
@@ -25,7 +30,15 @@
     "actions": []
   },
   "observe": {
-    "atMin": [0, 1, 2, 5, 15, 30, 60],
+    "atMin": [
+      0,
+      1,
+      2,
+      5,
+      15,
+      30,
+      60
+    ],
     "signals": [
       "energyBalance.leptinRelative",
       "energyBalance.slowFatMassKg",
@@ -34,7 +47,11 @@
       "energyBalance.slowMassChangeKg",
       "interoception.hunger",
       "interoception.fullness",
-      "stomachGhrelin.relativeConcentration"
+      "stomachGhrelin.relativeConcentration",
+      "energyBalance.expenditureEnergyKcal",
+      "energyBalance.adaptiveThermogenesisKcal",
+      "energyBalance.totalExpenditureEnergyKcal",
+      "interoception.energyToneMm"
     ]
   }
 }

@@ -193,7 +193,7 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
   const url = new URL('../organs/human-compartments/energy-balance/energy-balance.parameters.json', import.meta.url);
   const data = readParameters(url);
   const byId = Object.fromEntries(data.parameters.map((entry) => [entry.id, entry]));
-  assert.equal(data.parameters.length, 32);
+  assert.equal(data.parameters.length, 36);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].value, 0.005);
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].unit, 'kcal/mL');
   assert.equal(byId['energyBalance.kcalPerMlOxygen'].status, 'design');
@@ -203,6 +203,18 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
     assert.equal(entry.value, null, `${id} must default to null`);
     assert.equal(entry.status, 'unset', `${id} must default to unset`);
     assert.equal(entry.source, null, `${id} must not claim a source`);
+  }
+  const adaptive = {
+    'energyBalance.adaptiveThermogenesisDownGainPerKg': { unit: '1/kg' },
+    'energyBalance.adaptiveThermogenesisUpGainPerKg': { unit: '1/kg' },
+    'energyBalance.adaptiveThermogenesisMaxDownFraction': { unit: '1', range: [0, 1] },
+    'energyBalance.adaptiveThermogenesisMaxUpFraction': { unit: '1', range: [0, 1] },
+  };
+  for (const [id, spec] of Object.entries(adaptive)) {
+    const entry = byId[id];
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.unit, spec.unit, `${id} unit`);
+    if (spec.range !== undefined) assert.deepEqual(entry.range, spec.range, `${id} range`);
   }
   assert.deepEqual(loadParameters(url), Object.fromEntries(
     data.parameters.map((entry) => [entry.id, entry.id === 'energyBalance.kcalPerMlOxygen' ? 0.005 : null]),
@@ -240,7 +252,7 @@ test('muscle condition leaves all nine evidence-gated parameters unset', () => {
 test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
   const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
   const data = readParameters(url);
-  assert.equal(data.parameters.length, 61);
+  assert.equal(data.parameters.length, 67);
   const expected = {
     'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
     'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },
@@ -284,7 +296,27 @@ test('interoception leaves its two muscle-fatigue adaptation parameters unset', 
     assert.equal(entry.unit, unit, `${id} unit`);
     assert.deepEqual(entry.range, range, `${id} range`);
   }
+  const phase3 = {
+    'interoception.energyTone.baselineMm': { unit: 'mm', value: 50, range: [0, 100] },
+    'interoception.energyTone.leptinGain': { unit: 'mm/1', value: 0 },
+    'interoception.thermalSeeking.coldOnsetMm': { unit: 'mm', value: 20, range: [0, 100] },
+    'interoception.thermalSeeking.coldGain': { unit: 'mm/mm', value: 1 },
+    'interoception.thermalSeeking.heatOnsetMm': { unit: 'mm', value: 20, range: [0, 100] },
+    'interoception.thermalSeeking.heatGain': { unit: 'mm/mm', value: 1 },
+  };
+  for (const [id, spec] of Object.entries(phase3)) {
+    const entry = data.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.value, spec.value, `${id} default`);
+    assert.equal(entry.status, 'design', `${id} status`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+    assert.equal(entry.unit, spec.unit, `${id} unit`);
+    if (spec.range !== undefined) assert.deepEqual(entry.range, spec.range, `${id} range`);
+  }
   const values = loadParameters(url);
+  for (const [id, spec] of Object.entries(phase3)) {
+    assert.equal(values[id], spec.value, `${id} loaded default`);
+  }
   assert.equal(values['interoception.muscleFatigue.enduranceRelief'], null);
   assert.equal(values['interoception.muscleFatigue.recoveryDebtProlongation'], null);
   assert.equal(values['interoception.muscleFatigue.halfTimeMin'], 30);

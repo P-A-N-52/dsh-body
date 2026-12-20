@@ -400,3 +400,76 @@ test('real Gateway body_state hunger focus omits meal-termination phrases withou
   assert.deepEqual(app.gateway.getNotifications(), []);
   assert.deepEqual(app.state().pendingActionIds, []);
 });
+
+test('real Gateway body_state exposes energy tone and thermal seeking phrases with zero digits, actions, notifications, or state changes', async (t) => {
+  const app = await boot(t, {
+    seed: seedBody({
+      parts: {
+        interoception: {
+          energyToneMm: 85,
+          warmthSeekingMm: 60,
+          coolingSeekingMm: 25,
+          heatMm: 0,
+          coldMm: 0,
+        },
+      },
+    }),
+  });
+  const tools = createBodyTools(app.gateway);
+  const before = app.gateway.getState();
+
+  const metabolism = await tools.body_state.execute({ focus: 'metabolism' }, fakeExec());
+  assert.equal(metabolism.focus, 'metabolism');
+  assert.deepEqual(metabolism.feelings, [{
+    area: 'metabolism',
+    level: 'strong',
+    feeling: '精力格外充沛，浑身有使不完的劲。',
+  }]);
+  assert.ok(metabolism.summary.includes('精力格外充沛'));
+  assertQualitative(metabolism, 'gateway metabolism energy tone');
+
+  const temperature = await tools.body_state.execute({ focus: 'temperature' }, fakeExec());
+  assert.equal(temperature.focus, 'temperature');
+  assert.equal(temperature.feelings.length, 2);
+  assert.ok(temperature.feelings.every((item) => item.area === 'temperature'));
+  assert.ok(temperature.feelings.some((item) => item.level === 'marked' && item.feeling.includes('添衣保暖')));
+  assert.ok(temperature.feelings.some((item) => item.level === 'mild' && item.feeling.includes('减件衣裳')));
+  assertQualitative(temperature, 'gateway temperature seeking');
+
+  const all = await tools.body_state.execute({ focus: 'all' }, fakeExec());
+  assert.equal(all.focus, 'all');
+  assert.ok(all.feelings.some((item) => item.area === 'metabolism' && item.level === 'strong'));
+  assert.ok(all.feelings.some((item) => item.area === 'temperature' && item.level === 'marked'));
+  assert.ok(all.summary.includes('精力格外充沛'));
+  assert.ok(all.summary.includes('添衣保暖'));
+  assertQualitative(all, 'gateway all phase3');
+
+  assert.deepEqual(app.gateway.getNotifications(), []);
+  assert.deepEqual(app.state().pendingActionIds, []);
+  assert.deepEqual(app.gateway.getState(), before, 'body_state queries must not mutate state or trigger actions');
+});
+
+test('real Gateway default phase-3 readouts stay neutral without new energy or seeking phrases', async (t) => {
+  const app = await boot(t, { seed: seedBody({ parts: {} }) });
+  const state = app.gateway.getState();
+  assert.equal(state.parts.interoception.energyToneMm, 50);
+  assert.equal(state.parts.interoception.warmthSeekingMm, 0);
+  assert.equal(state.parts.interoception.coolingSeekingMm, 0);
+  const tools = createBodyTools(app.gateway);
+  const before = app.gateway.getState();
+
+  const metabolism = await tools.body_state.execute({ focus: 'metabolism' }, fakeExec());
+  assert.equal(metabolism.summary, '精力平稳踏实，没有发虚或头晕乏力。');
+  assertQualitative(metabolism, 'gateway default metabolism');
+
+  const temperature = await tools.body_state.execute({ focus: 'temperature' }, fakeExec());
+  assert.equal(temperature.summary, '身上暖凉正好，皮肤干爽舒适，不冷也不热。');
+  for (const phrase of ['添衣', '添件', '减件', '寻个凉快', '寒意一阵阵', '暑热闷得']) {
+    assert.equal(JSON.stringify(temperature).includes(phrase), false, `default temperature omits ${phrase}`);
+  }
+  assertQualitative(temperature, 'gateway default temperature');
+
+  assert.deepEqual(app.gateway.getNotifications(), []);
+  assert.deepEqual(app.state().pendingActionIds, []);
+  assert.deepEqual(app.gateway.getState(), before, 'default body_state queries must not mutate state');
+});

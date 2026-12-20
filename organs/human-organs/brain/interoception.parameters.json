@@ -548,6 +548,57 @@
       "source": null,
       "range": [0, 10],
       "note": "mealTerminationDriveMm 斜率；须有限且 >= 0，输出钳 [0, 100]；仅作体感读数与 body_state hunger 区 >20/>60 mm 零数字文案，不自动停餐、不调用 body_act、不发通知；design 占位，不是 validated"
+    },
+    {
+      "id": "interoception.energyTone.baselineMm",
+      "unit": "mm",
+      "value": 50,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M76 第三阶段主观精力体感读数 energyToneMm 的中性基线（初值 50 mm，须有限且在 [0, 100]）；energyToneMm = clamp(baselineMm + leptinGain × (L − 1), 0, 100)，L 为轮初可选 energyBalance.leptinRelative。不是能耗测量、血糖、睡眠或疲劳评分，仅作工程代理与 body_state metabolism 区零数字定性句；design，不是 validated"
+    },
+    {
+      "id": "interoception.energyTone.leptinGain",
+      "unit": "mm/1",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "note": "M76 第三阶段 energyToneMm 的可选瘦素慢调制增益：energyToneMm 加 本项 × (L − 1)，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按 ΔL = 0）；须有限且 >= 0，默认 0 关闭（恒 baselineMm，旧中性 50）。方向候选仅摘要级（高 leptin/充足能量→精力读数偏高、减重后相对低 leptin→偏低；SRC-CONSIDINE-1996、SRC-MAFFEI-1995 方向），无人体 mm/1 剂量-响应证据；不是 validated，不写其他部位、不自动行为或通知"
+    },
+    {
+      "id": "interoception.thermalSeeking.coldOnsetMm",
+      "unit": "mm",
+      "value": 20,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M76 第三阶段冷寻求读数 warmthSeekingMm = clamp(coldGain × max(0, coldMm − 本项), 0, 100) 的起算阈值；须有限且在 [0, 100]。coldMm 为同轮既有阈值 + fever/luteal 偏移结果，本项不改 coldMm/heatMm、thermoregulation 或核心温；20 mm 为 design 占位，无人体阈值证据（方向见 SRC-SCHLADER-2010、SRC-KINGMA-2014、SRC-VALENZA-2024），不是 validated"
+    },
+    {
+      "id": "interoception.thermalSeeking.coldGain",
+      "unit": "mm/mm",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "note": "M76 第三阶段 warmthSeekingMm 的映射增益；须有限且 >= 0，输出钳 [0, 100]，默认 1（design 占位）。仅作体感/动机读数与 body_state temperature 区零数字句，不自动添衣、调温、调用 body_act 或发通知；无人体增益证据，不是 validated"
+    },
+    {
+      "id": "interoception.thermalSeeking.heatOnsetMm",
+      "unit": "mm",
+      "value": 20,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M76 第三阶段降温寻求读数 coolingSeekingMm = clamp(heatGain × max(0, heatMm − 本项), 0, 100) 的起算阈值；须有限且在 [0, 100]。heatMm 为同轮既有阈值 + fever/luteal 偏移结果，本项不改 heatMm/coldMm、thermoregulation 或核心温；20 mm 为 design 占位，无人体阈值证据，不是 validated"
+    },
+    {
+      "id": "interoception.thermalSeeking.heatGain",
+      "unit": "mm/mm",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "note": "M76 第三阶段 coolingSeekingMm 的映射增益；须有限且 >= 0，输出钳 [0, 100]，默认 1（design 占位）。仅作体感/动机读数与 body_state temperature 区零数字句，不自动减衣、调温、调用 body_act 或发通知；无人体增益证据，不是 validated"
     }
   ]
 }

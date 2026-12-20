@@ -46,6 +46,12 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
   assert.equal(interoception.initialState.delayedSatietyMm, 0);
   assert.equal(interoception.initialState.mealTerminationDriveMm, 0);
+  assert.equal(interoception.initialState.energyToneMm, params.energyToneBaselineMm);
+  assert.equal(interoception.initialState.warmthSeekingMm, 0);
+  assert.equal(interoception.initialState.coolingSeekingMm, 0);
+  assert.equal(interoception.fields.energyToneMm.unit, 'mm');
+  assert.equal(interoception.fields.warmthSeekingMm.unit, 'mm');
+  assert.equal(interoception.fields.coolingSeekingMm.unit, 'mm');
   assert.equal(interoception.reads.scan, true);
   assert.equal(interoception.reads.fields.length, 46);
   assert.deepEqual(interoception.reads.fields.slice(-3), [
@@ -307,7 +313,7 @@ test('meal-termination delayed-satiety scenario is a test-only direction replay 
   assert.ok(sawRelease, 'scenario shows release after the peak');
 });
 
-test('leptin phase-1 scenarios are test-only direction replays with explicit design parameters and default control', () => {
+test('leptin defense scenarios are test-only direction replays covering phase-1 leptin and phase-3 adaptive/energy tone', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const names = ['leptin-deficit-defense', 'leptin-surplus-defense', 'leptin-default-control'];
   const results = {};
@@ -343,6 +349,11 @@ test('leptin phase-1 scenarios are test-only direction replays with explicit des
       assert.equal(d['energyBalance.leptinRelative'], null);
       assert.equal(s['energyBalance.leptinRelative'], null);
       assert.equal(c['energyBalance.leptinRelative'], null);
+      for (const entry of [d, s, c]) {
+        assert.equal(entry['energyBalance.adaptiveThermogenesisKcal'], null, 'initial adaptive stays null');
+        assert.equal(entry['energyBalance.totalExpenditureEnergyKcal'], 0);
+        assert.equal(entry['interoception.energyToneMm'], 50);
+      }
       continue;
     }
     assert.ok(Math.abs(d['energyBalance.leptinRelative'] - (1 + 0.75 * (10 / 16 - 1))) < 1e-12, 'deficit proxy');
@@ -350,16 +361,98 @@ test('leptin phase-1 scenarios are test-only direction replays with explicit des
     assert.ok(d['energyBalance.leptinRelative'] < 1);
     assert.ok(s['energyBalance.leptinRelative'] > 1);
     assert.equal(c['energyBalance.leptinRelative'], null, 'control has no leptin parameters');
+
+    const dExp = d['energyBalance.expenditureEnergyKcal'];
+    const sExp = s['energyBalance.expenditureEnergyKcal'];
+    const cExp = c['energyBalance.expenditureEnergyKcal'];
+    assert.ok(dExp > 0 && sExp > 0 && cExp > 0);
+    assert.ok(Math.abs(d['energyBalance.adaptiveThermogenesisKcal'] - dExp * -0.1) < 1e-12, 'deficit lowers adaptive expenditure');
+    assert.ok(Math.abs(s['energyBalance.adaptiveThermogenesisKcal'] - sExp * 0.04) < 1e-12, 'surplus raises adaptive expenditure');
+    assert.ok(d['energyBalance.adaptiveThermogenesisKcal'] < 0);
+    assert.ok(s['energyBalance.adaptiveThermogenesisKcal'] > 0);
+    assert.ok(Math.abs(d['energyBalance.totalExpenditureEnergyKcal'] - (dExp - dExp * 0.1)) < 1e-12);
+    assert.ok(Math.abs(s['energyBalance.totalExpenditureEnergyKcal'] - (sExp + sExp * 0.04)) < 1e-12);
+    assert.equal(c['energyBalance.adaptiveThermogenesisKcal'], null, 'control leaves adaptive disabled');
+    assert.ok(Math.abs(c['energyBalance.totalExpenditureEnergyKcal'] - cExp) < 1e-12, 'control total equals raw expenditure');
+
     if (d.simMin === 1) {
       assert.equal(d['interoception.hunger'], c['interoception.hunger'], 'round 1 reads initial null leptinRelative');
       assert.equal(d['interoception.fullness'], c['interoception.fullness']);
       assert.equal(s['interoception.hunger'], c['interoception.hunger']);
       assert.equal(s['interoception.fullness'], c['interoception.fullness']);
+      for (const entry of [d, s, c]) {
+        assert.equal(entry['interoception.energyToneMm'], 50, 'round 1 reads initial null leptinRelative for energy tone');
+      }
       continue;
     }
     assert.ok(d['interoception.hunger'] > c['interoception.hunger'], `min ${d.simMin}: deficit hunger above control`);
     assert.ok(c['interoception.hunger'] > s['interoception.hunger'], `min ${d.simMin}: control hunger above surplus`);
     assert.ok(d['interoception.fullness'] < c['interoception.fullness'], `min ${d.simMin}: deficit fullness below control`);
     assert.ok(c['interoception.fullness'] < s['interoception.fullness'], `min ${d.simMin}: control fullness below surplus`);
+    const expectedDeficitTone = 50 + 15 * (d['energyBalance.leptinRelative'] - 1);
+    const expectedSurplusTone = 50 + 15 * (s['energyBalance.leptinRelative'] - 1);
+    assert.ok(Math.abs(d['interoception.energyToneMm'] - expectedDeficitTone) < 1e-12, `min ${d.simMin}: deficit energy tone`);
+    assert.ok(Math.abs(s['interoception.energyToneMm'] - expectedSurplusTone) < 1e-12, `min ${d.simMin}: surplus energy tone`);
+    assert.ok(d['interoception.energyToneMm'] < 50, `min ${d.simMin}: deficit energy tone below neutral`);
+    assert.ok(s['interoception.energyToneMm'] > 50, `min ${d.simMin}: surplus energy tone above neutral`);
+    assert.equal(c['interoception.energyToneMm'], 50, `min ${d.simMin}: default energy tone neutral`);
   }
+});
+
+test('thermal-seeking-cold-hot scenario is a test-only direction replay with both seeking directions and a zero-gain control', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const raw = JSON.parse(readFileSync(join(root, 'scenarios/thermal-seeking-cold-hot.json'), 'utf8'));
+  validateScenarioStrict(raw);
+  assert.equal(raw.id, 'thermal-seeking-cold-hot');
+  assert.equal(raw.source, null);
+  assert.match(raw.note, /test-only/i, 'note marks test-only');
+  assert.match(raw.note, /design/i, 'note marks design');
+  assert.match(raw.note, /非人体/, 'note marks non-human');
+  assert.match(raw.note, /validated/i, 'note mentions not validated');
+
+  const run = (extraArgs) => JSON.parse(execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', '--manifest', 'body-modules.json', ...extraArgs, 'scenarios/thermal-seeking-cold-hot.json'],
+    { cwd: root, encoding: 'utf8' },
+  ));
+  const enabled = run([]);
+  const control = run(['--parameters', JSON.stringify({
+    'interoception.thermalSeeking.coldGain': 0,
+    'interoception.thermalSeeking.heatGain': 0,
+  })]);
+  assert.equal(enabled.scenario, 'thermal-seeking-cold-hot');
+  assert.equal(enabled.actionLagRounds, 1);
+  assert.equal(enabled.observations.length, raw.observe.atMin.length);
+  assert.equal(control.observations.length, enabled.observations.length);
+
+  let sawColdSeeking = false;
+  let sawCoolingSeeking = false;
+  let sawMarkedCooling = false;
+  let sawNeutralWindow = false;
+  for (let index = 0; index < enabled.observations.length; index += 1) {
+    const on = enabled.observations[index];
+    const off = control.observations[index];
+    const label = `min ${on.simMin}`;
+    assert.equal(on.simMin, raw.observe.atMin[index]);
+    assert.equal(off.simMin, on.simMin);
+    assert.equal(on['thermoregulation.coreTemperatureC'], off['thermoregulation.coreTemperatureC'], `${label}: gains do not alter core temperature`);
+    assert.equal(on['interoception.heatMm'], off['interoception.heatMm'], `${label}: gains do not alter heatMm`);
+    assert.equal(on['interoception.coldMm'], off['interoception.coldMm'], `${label}: gains do not alter coldMm`);
+    assert.equal(off['interoception.warmthSeekingMm'], 0, `${label}: cold gain 0 disables warmth seeking`);
+    assert.equal(off['interoception.coolingSeekingMm'], 0, `${label}: heat gain 0 disables cooling seeking`);
+    const expectedWarmth = Math.min(100, Math.max(0, on['interoception.coldMm'] - 20));
+    const expectedCooling = Math.min(100, Math.max(0, on['interoception.heatMm'] - 20));
+    assert.ok(Math.abs(on['interoception.warmthSeekingMm'] - expectedWarmth) < 1e-9, `${label}: warmth seeking formula`);
+    assert.ok(Math.abs(on['interoception.coolingSeekingMm'] - expectedCooling) < 1e-9, `${label}: cooling seeking formula`);
+    assert.ok(on['interoception.warmthSeekingMm'] >= 0 && on['interoception.warmthSeekingMm'] <= 100);
+    assert.ok(on['interoception.coolingSeekingMm'] >= 0 && on['interoception.coolingSeekingMm'] <= 100);
+    if (on['interoception.warmthSeekingMm'] > 0) sawColdSeeking = true;
+    if (on['interoception.coolingSeekingMm'] > 0) sawCoolingSeeking = true;
+    if (on['interoception.coolingSeekingMm'] >= 60) sawMarkedCooling = true;
+    if (on['interoception.coldMm'] <= 20 && on['interoception.heatMm'] <= 20) sawNeutralWindow = true;
+  }
+  assert.ok(sawColdSeeking, 'scenario shows cold direction warmth seeking');
+  assert.ok(sawCoolingSeeking, 'scenario shows heat direction cooling seeking');
+  assert.ok(sawMarkedCooling, 'scenario reaches marked cooling seeking >= 60 mm');
+  assert.ok(sawNeutralWindow, 'scenario passes through an onset-neutral window');
 });

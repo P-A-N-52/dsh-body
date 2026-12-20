@@ -1,0 +1,29 @@
+{
+  "id": "thermal-seeking-cold-hot",
+  "source": null,
+  "note": "Test-only 方向回放（design 工程参数，非人体证据、非仓库默认、非 validated）：合成极端冷/热环境演示 interoception.thermalSeeking 的冷热寻求方向。基线核心温 35.5 °C（低于 37 °C 设定点，第 1 轮 coldMm=75、warmthSeekingMm=55），从 atMin=0 起在合成热环境（气温 55 °C、湿度 20%）下核心温逐步升至 37.4 °C 以上，随后 heatMm 与 coolingSeekingMm 转正并在高温时触及默认上限 80（=100−20 onset）；中途存在 heatMm/coldMm 均低于 onset 20 mm 的中性窗。仅作同轮 heat/cold 的线性动机代理读数演示，不改 heatMm/coldMm、thermoregulation/核心温、衣物或气候，不写 sensations/discomfort、不触发自动行为或通知；气温、基线均为 test-only 合成设定，不是人体证据，不得标 validated。",
+  "startTime": "2026-12-20T08:00:00+00:00",
+  "timezone": "+00:00",
+  "profile": { "timezoneOffsetMin": 0 },
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "thermoregulation.coreTemperatureC": 35.5
+  },
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "type": "set_environment", "airTemperatureC": 55, "relativeHumidityPct": 20 }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 5, 15, 30, 45, 60, 90, 120],
+    "signals": [
+      "thermoregulation.coreTemperatureC",
+      "interoception.heatMm",
+      "interoception.coldMm",
+      "interoception.warmthSeekingMm",
+      "interoception.coolingSeekingMm"
+    ]
+  }
+}

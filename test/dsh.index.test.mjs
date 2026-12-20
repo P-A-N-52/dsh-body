@@ -300,6 +300,9 @@ test('apply integrates optional systemPrompt, keeps a stale boundSessionId acros
   const cognitionText = promptMock.sections.get('dsh-body:cognition').text;
   assert.equal(/\d/.test(cognitionText), false);
   assert.match(cognitionText, /不要主动调用 body_bind/);
+  assert.match(cognitionText, /focus "metabolism"/);
+  assert.match(cognitionText, /focus "temperature"/);
+  assert.match(cognitionText, /系统不会自动穿衣、调温、进食或执行动作/);
   assert.equal(/\bsex\b|\borgasm\b|express_milk|breastfeed/.test(cognitionText), false);
   assert.equal(promptMock.contexts.has('dsh-body:feelings'), true);
   assert.equal(promptMock.contexts.get('dsh-body:feelings').order, 120);

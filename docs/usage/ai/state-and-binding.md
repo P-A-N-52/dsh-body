@@ -20,6 +20,8 @@
 
 `hunger` 区除饥饿/饱胀感外，还会在 `interoception.mealTerminationDriveMm > 20 mm` 时追加“吃着吃着渐渐有些够了，筷子慢下来，心里觉得差不多可以收一收。”、`> 60 mm` 时追加“已经明显吃够了，再往嘴里送有点勉强，只想着就此停筷。”的零数字定性句；默认驱动为 0 时不出现，仅作体感提示，不自动停餐、不触发通知或动作，也不写入 `discomfort` 或 `sensations`。
 
+`metabolism` 区按 `interoception.energyToneMm` 越出 40–60 中性带追加零数字精力句（低向 `<= 40 mild`、`<= 30 marked`、`<= 15 strong`，高向 `>= 60 mild`、`>= 70 marked`、`>= 85 strong`；默认 `energyTone.baselineMm = 50`、`leptinGain = 0` 时居中不出现）；`temperature` 区在既有冷热感句外，按 `interoception.warmthSeekingMm` / `coolingSeekingMm` 越 `20/60 mm` 追加零数字添衣或寻凉动机句（`>= 20 mild`、`>= 60 marked`，默认中性状态为 0 不出现）。这些文案仅为主观体感与动机提示，不自动穿衣、调温、进食、执行动作或单独触发通知，也不改 `discomfort`/`sensations`；未改 `steadyMessageForArea`、`FOCUS_ONLY_AREAS`、焦点别名或默认文案。
+
 ### 返回字段含义
 
 | 字段 | 类型 | 含义 |
