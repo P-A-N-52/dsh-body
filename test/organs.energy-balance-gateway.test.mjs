@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertJsonValue } from '../json-safe.js';
 import { buildRecordedNutritionFromIntake } from '../lib/intake.js';
-import { checkpoint, launch, makeTempDir } from '../test-support/harness.mjs';
+import { checkpoint, copyManifest, launch, makeTempDir } from '../test-support/harness.mjs';
 
 const rootManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
 const lipidManifestPath = fileURLToPath(new URL('../organs/presets/human-lipid/body-modules.json', import.meta.url));
@@ -73,27 +72,10 @@ function eatEstimated(id, energyKcal = 300) {
 }
 
 function writeManifestWithoutEnergyBalance(dir) {
-  const source = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
-  const resolveEntry = (entry) => {
-    const raw = typeof entry === 'string' ? entry : entry.path;
-    return fileURLToPath(new URL(`../${raw.replace(/^\.\//, '')}`, import.meta.url));
-  };
-  const toEntry = (entry) => {
-    if (typeof entry !== 'string') {
-      return { ...entry, path: relative(dir, resolveEntry(entry)) };
-    }
-    return relative(dir, resolveEntry(entry));
-  };
-  const scripts = source.scripts
-    .filter((entry) => !String(typeof entry === 'string' ? entry : entry.path).endsWith('/energyBalance.ts')
-      && !String(typeof entry === 'string' ? entry : entry.path).includes('/energy-balance/energy-balance.ts'))
-    .map(toEntry);
-  writeFileSync(join(dir, 'body-modules.json'), JSON.stringify({
-    ...source,
-    startupScripts: (source.startupScripts ?? []).map(toEntry),
-    scripts,
-  }, null, 2));
-  return join(dir, 'body-modules.json');
+  return copyManifest(dir, rootManifestPath, {
+    filterScripts: (entry) => !entry.endsWith('/energyBalance.ts')
+      && !entry.includes('/energy-balance/energy-balance.ts'),
+  });
 }
 
 test('default root Gateway records intake and expenditure without inventing slow mass or fat oxidation', async (t) => {

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertJsonValue } from '../json-safe.js';
-import { checkpoint, launch, makeTempDir } from '../test-support/harness.mjs';
+import { checkpoint, copyManifest, launch, makeTempDir } from '../test-support/harness.mjs';
 
 const rootManifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
 const roundMs = 60_000;
@@ -85,27 +85,10 @@ function bootCustom(t, { seed, modules, gatewayOptions = {} }) {
 }
 
 function writeManifestWithoutCondition(dir) {
-  const source = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
-  const resolveEntry = (entry) => {
-    const raw = typeof entry === 'string' ? entry : entry.path;
-    return fileURLToPath(new URL(`../${raw.replace(/^\.\//, '')}`, import.meta.url));
-  };
-  const toEntry = (entry) => {
-    if (typeof entry !== 'string') {
-      return { ...entry, path: relative(dir, resolveEntry(entry)) };
-    }
-    return relative(dir, resolveEntry(entry));
-  };
-  const scripts = source.scripts
-    .filter((entry) => !String(typeof entry === 'string' ? entry : entry.path).endsWith('/muscleCondition.ts')
-      && !String(typeof entry === 'string' ? entry : entry.path).includes('/skeletal-muscle/condition.ts'))
-    .map(toEntry);
-  writeFileSync(join(dir, 'body-modules.json'), JSON.stringify({
-    ...source,
-    startupScripts: (source.startupScripts ?? []).map(toEntry),
-    scripts,
-  }, null, 2));
-  return join(dir, 'body-modules.json');
+  return copyManifest(dir, rootManifestPath, {
+    filterScripts: (entry) => !entry.endsWith('/muscleCondition.ts')
+      && !entry.includes('/skeletal-muscle/condition.ts'),
+  });
 }
 
 test('default root Gateway mounts muscleCondition at baseline without perturbing existing trajectories', async (t) => {
