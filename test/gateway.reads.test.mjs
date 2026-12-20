@@ -430,6 +430,98 @@ test('an optional source may be absent while a mounted source is still validated
   });
 });
 
+test('interoception validates optional muscleCondition reads and falls back when the part is absent', async (t) => {
+  const app = fixture(t);
+
+  const absentCreation = writeCreation(app.dir, 'absent-muscle-condition', [scriptPath(app.dir, interoceptionPath)]);
+  const absentState = join(app.dir, 'absent-muscle-condition-state.json');
+  await createBody({ creationPath: absentCreation, statePath: absentState });
+  const absentGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: absentState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await absentGateway.ready;
+  assert.deepEqual(await absentGateway.tick(), { ran: true, failed: false });
+  assert.ok(Number.isFinite(absentGateway.getState().parts.interoception.muscleFatigueMm));
+  const declared = absentGateway.getSchema().reads.declared
+    .filter((entry) => entry.consumer === 'interoception' && entry.source.startsWith('muscleCondition.'))
+    .map((entry) => ({
+      source: entry.source,
+      unit: entry.unit,
+      timing: entry.timing,
+      optionalPart: entry.optionalPart,
+      fallback: entry.fallback,
+    }));
+  assert.deepEqual(declared, [
+    {
+      source: 'muscleCondition.enduranceIndex',
+      unit: '1',
+      timing: 'round-start',
+      optionalPart: true,
+      fallback: 1,
+    },
+    {
+      source: 'muscleCondition.recoveryDebt',
+      unit: '1',
+      timing: 'round-start',
+      optionalPart: true,
+      fallback: 0,
+    },
+  ]);
+
+  const writeMuscleCondition = (name, fields, initialState = { enduranceIndex: 1, recoveryDebt: 0 }) => {
+    const file = join(app.dir, name);
+    writeFileSync(file, noopStub({ id: 'muscleCondition', initialState, fields }));
+    return file;
+  };
+  const wrongUnit = writeMuscleCondition('muscle-condition-wrong-unit.mjs', {
+    enduranceIndex: { unit: 's', mode: 'absolute' },
+    recoveryDebt: { unit: '1', mode: 'absolute' },
+  });
+  await rejectReadContract(createBody({
+    creationPath: writeCreation(app.dir, 'wrong-unit-muscle-condition', [
+      scriptPath(app.dir, wrongUnit),
+      scriptPath(app.dir, interoceptionPath),
+    ]),
+    statePath: join(app.dir, 'wrong-unit-muscle-condition-state.json'),
+  }), { part: 'interoception', field: 'muscleCondition.enduranceIndex' });
+
+  const missingField = writeMuscleCondition('muscle-condition-missing-field.mjs', {
+    enduranceIndex: { unit: '1', mode: 'absolute' },
+  }, { enduranceIndex: 1 });
+  await rejectReadContract(createBody({
+    creationPath: writeCreation(app.dir, 'missing-field-muscle-condition', [
+      scriptPath(app.dir, missingField),
+      scriptPath(app.dir, interoceptionPath),
+    ]),
+    statePath: join(app.dir, 'missing-field-muscle-condition-state.json'),
+  }), { part: 'interoception', field: 'muscleCondition.recoveryDebt' });
+
+  const valid = writeMuscleCondition('muscle-condition-valid.mjs', {
+    enduranceIndex: { unit: '1', mode: 'absolute' },
+    recoveryDebt: { unit: '1', mode: 'absolute' },
+  }, { enduranceIndex: 1.5, recoveryDebt: 0.25 });
+  const validCreation = writeCreation(app.dir, 'valid-muscle-condition', [
+    scriptPath(app.dir, valid),
+    scriptPath(app.dir, interoceptionPath),
+  ]);
+  const validState = join(app.dir, 'valid-muscle-condition-state.json');
+  await createBody({ creationPath: validCreation, statePath: validState });
+  const validGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: validState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await validGateway.ready;
+  assert.deepEqual(await validGateway.tick(), { ran: true, failed: false });
+  assert.equal(validGateway.getState().parts.muscleCondition.enduranceIndex, 1.5);
+});
+
 test('schema projects declared consumers, read timing and fields without declared consumers', async (t) => {
   const app = fixture(t);
   writeFileSync(join(app.dir, 'legacy.mjs'), `

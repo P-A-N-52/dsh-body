@@ -411,6 +411,25 @@ export function computeSecondaryChannels(
     )
     : prevSweatDamp;
 
+  const muscleCondition = io.read('muscleCondition');
+  const hasMuscleCondition = isPlainRecord(muscleCondition);
+  // 轮初 muscleCondition 缺席或数值非法时按中性回退：耐力指数基线 1、恢复债 0。
+  const rawEnduranceIndex = hasMuscleCondition ? muscleCondition.enduranceIndex : undefined;
+  const enduranceIndex = isFiniteNumber(rawEnduranceIndex) && rawEnduranceIndex >= 0
+    ? Math.max(0, rawEnduranceIndex)
+    : 1;
+  const recoveryDebt = hasMuscleCondition
+    ? clamp(finiteOr(muscleCondition.recoveryDebt, 0), 0, 1)
+    : 0;
+  const enduranceRelief = params.muscleFatigueEnduranceRelief;
+  const fatigueGainScale = enduranceRelief === null
+    ? 1
+    : clamp(1 - enduranceRelief * Math.max(0, enduranceIndex - 1), 0, 1);
+  const recoveryDebtProlongation = params.muscleFatigueRecoveryDebtProlongation;
+  const fatigueHalfTimeMin = recoveryDebtProlongation === null
+    ? params.muscleFatigueHalfTimeMin
+    : params.muscleFatigueHalfTimeMin * (1 + recoveryDebtProlongation * recoveryDebt);
+
   const depletionMm = params.muscleFatigueDepletionWeight * computeMuscleGlycogenDepletion(io);
   const savedAcuteMm = prevInteroception?.muscleFatigueAcuteMm;
   // null survives the Gateway's default fill, so missing legacy state is not mistaken for zero.
@@ -418,13 +437,13 @@ export function computeSecondaryChannels(
     ? Math.max(0, savedAcuteMm)
     : Math.max(0, clampMm(finiteOr(prevInteroception?.muscleFatigueMm, 0)) - depletionMm);
   const activeMin = Math.min(dtMin, remainingExerciseMin);
-  const activeExponent = -Math.LN2 * activeMin / params.muscleFatigueHalfTimeMin;
+  const activeExponent = -Math.LN2 * activeMin / fatigueHalfTimeMin;
   const effectiveActiveMin = activeExponent === 0
     ? activeMin
     : activeMin * (Math.expm1(activeExponent) / activeExponent);
-  const muscleFatigueAcuteMm = prevAcuteMm * Math.pow(0.5, dtMin / params.muscleFatigueHalfTimeMin)
-    + params.muscleFatigueExerciseGainMmPerMin * activityIntensity * effectiveActiveMin
-      * Math.pow(0.5, (dtMin - activeMin) / params.muscleFatigueHalfTimeMin);
+  const muscleFatigueAcuteMm = prevAcuteMm * Math.pow(0.5, dtMin / fatigueHalfTimeMin)
+    + params.muscleFatigueExerciseGainMmPerMin * activityIntensity * effectiveActiveMin * fatigueGainScale
+      * Math.pow(0.5, (dtMin - activeMin) / fatigueHalfTimeMin);
   const muscleFatigueMm = clampMm(muscleFatigueAcuteMm + depletionMm);
 
   return {

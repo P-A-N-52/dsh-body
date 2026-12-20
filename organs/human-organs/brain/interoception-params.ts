@@ -174,6 +174,11 @@ export type MuscleRegionReading = {
   glycogenG?: unknown;
 };
 
+export type MuscleConditionReading = {
+  enduranceIndex?: unknown;
+  recoveryDebt?: unknown;
+};
+
 export type SnapshotReading = {
   simulatedSeconds?: number;
   parts?: Readonly<Record<string, unknown>>;
@@ -216,6 +221,7 @@ export type InteroceptionIO = PublishedThermalInput & {
   read(id: 'muscleHead'): Readonly<MuscleRegionReading> | null | undefined;
   read(id: 'muscleTrunk'): Readonly<MuscleRegionReading> | null | undefined;
   read(id: 'muscleLimbs'): Readonly<MuscleRegionReading> | null | undefined;
+  read(id: 'muscleCondition'): Readonly<MuscleConditionReading> | null | undefined;
   write(next: InteroceptionState): void;
 };
 
@@ -290,6 +296,8 @@ export type InteroceptionParams = Readonly<{
   muscleFatigueHalfTimeMin: number;
   muscleFatigueExerciseGainMmPerMin: number;
   muscleFatigueDepletionWeight: number;
+  muscleFatigueEnduranceRelief: number | null;
+  muscleFatigueRecoveryDebtProlongation: number | null;
   sleepinessMelatoninWeight: number;
   sleepinessPressureWeight: number;
   sleepinessInertiaWeight: number;
@@ -321,6 +329,19 @@ export function loadInteroceptionParams(): InteroceptionParams {
     const value = requireParameter(parameters, parameterId);
     if (!isFiniteNumber(value) || value < 0) {
       throw new Error(`Parameter ${parameterId} must be a finite non-negative number`);
+    }
+    return value;
+  }
+
+  function optionalBoundedParameter(
+    parameterId: string,
+    value: unknown,
+    min: number,
+    max: number,
+  ): number | null {
+    if (value === null) return null;
+    if (!isFiniteNumber(value) || value < min || value > max) {
+      throw new Error(`Parameter ${parameterId} must be null or a finite number in [${min}, ${max}]`);
     }
     return value;
   }
@@ -415,6 +436,18 @@ export function loadInteroceptionParams(): InteroceptionParams {
     muscleFatigueDepletionWeight: requireParameter(
       parameters,
       'interoception.muscleFatigue.depletionWeight',
+    ),
+    muscleFatigueEnduranceRelief: optionalBoundedParameter(
+      'interoception.muscleFatigue.enduranceRelief',
+      parameters['interoception.muscleFatigue.enduranceRelief'],
+      0,
+      2,
+    ),
+    muscleFatigueRecoveryDebtProlongation: optionalBoundedParameter(
+      'interoception.muscleFatigue.recoveryDebtProlongation',
+      parameters['interoception.muscleFatigue.recoveryDebtProlongation'],
+      0,
+      4,
     ),
     sleepinessMelatoninWeight: requireParameter(
       parameters,

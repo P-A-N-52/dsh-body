@@ -206,6 +206,38 @@ test('real 48-module Gateway serves GET /graph with observed cycles/diffs, block
   assert.equal(beforeGraph.loaded, true);
   assert.equal(beforeGraph.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
   assert.equal(beforeGraph.summary.declaredReadsModuleCount, 6);
+
+  const adaptationReads = beforeGraph.edges.reads
+    .filter((edge) => edge.fromPart === 'interoception' && edge.toPart === 'muscleCondition')
+    .map((edge) => ({
+      field: edge.toField,
+      optionalPart: edge.optionalPart,
+      required: edge.required,
+      hasFallback: edge.hasFallback,
+      unit: edge.unit,
+      source: edge.source,
+      targetMounted: edge.targetMounted,
+    }));
+  assert.deepEqual(adaptationReads, [
+    {
+      field: 'enduranceIndex',
+      optionalPart: true,
+      required: false,
+      hasFallback: true,
+      unit: '1',
+      source: 'declared',
+      targetMounted: true,
+    },
+    {
+      field: 'recoveryDebt',
+      optionalPart: true,
+      required: false,
+      hasFallback: true,
+      unit: '1',
+      source: 'declared',
+      targetMounted: true,
+    },
+  ]);
   assert.equal(beforeGraph.summary.transferEdgeCount, 19);
   assert.equal(beforeGraph.generatedFrom.observedRounds, 0);
   assert.equal(beforeGraph.diagnostics.observedDiff.available, false);

@@ -18,8 +18,12 @@
  * 未加载时按基线/0；其中 `sexualArousalMm`、`libidoMm` 与 `afterglowMm` 受 `nsfwSexual`
  * 开关门控、`mammaryFullness` 受 `nsfwLactation` 开关门控（对应类别 `false` 时置 0，
  * 未配置时回退旧版 `nsfw` 开关）；`esophagus.chokingMm` 只留在
- * `discomfort` 内，不单独输出或发通知。本脚本不发送通知；`sweatDampMm`、
- * `muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 使用自身上一轮状态，其余读数不回灌。
+ * `discomfort` 内，不单独输出或发通知。`muscleCondition.enduranceIndex` 与
+ * `muscleCondition.recoveryDebt` 是可选部位的轮初软读（缺席或非法数值按中性 1/0）：
+ * 仅当 `interoception.muscleFatigue.enduranceRelief` / `recoveryDebtProlongation` 显式非
+ * `null` 时才改变急性肌肉疲劳加荷或半时，`null` 时逐位保持旧公式。本脚本不发送通知；
+ * `sweatDampMm`、`muscleFatigueAcuteMm` 与 `oralThirstReliefFraction` 使用自身上一轮状态，
+ * 其余读数不回灌。
  *
  * 过充盈胀感（design，M49）：`stomachSensory.overfullnessMm` 是胃过充盈（> 1 L）的胀感软读，
  * 机械读数在参考量处饱和后由它继续区分更大胃内容量；本脚本按
@@ -64,6 +68,10 @@
  *   不代表临床量表或个体正常值。详见 `organs/human-organs/brain/README.md` 与 `interoception.parameters.json`。
  * - 实现按职责拆分到 `interoception-params.ts`（参数加载）、`interoception-senses.ts`（各感觉通道计算）
  *   与 `interoception-summary.ts`（扩展感受扫描、不适聚合与状态组装）。
+ * - 训练适应门控（M90，默认关闭）：`muscleFatigue.enduranceRelief`（`[0, 2]`）与
+ *   `muscleFatigue.recoveryDebtProlongation`（`[0, 4]`）均为 `value: null, status: unset,
+ *   source: null`；无登记定量来源，仅方向候选（Holloszy & Coyle 1984 / Kiens 1993；
+ *   Meeusen 2013 / Kreher 2012），不得写成人体默认值或 `validated`。
  */
 import { getNsfwLactationSetting, getNsfwSexualSetting } from '../../../lib/parameters.js';
 import {
@@ -203,6 +211,8 @@ export const reads = {
     { source: 'muscleHead.glycogenG', unit: 'g', optionalPart: true, fallback: null },
     { source: 'muscleTrunk.glycogenG', unit: 'g', optionalPart: true, fallback: null },
     { source: 'muscleLimbs.glycogenG', unit: 'g', optionalPart: true, fallback: null },
+    { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
+    { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },
   ],
   published: [
     { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },

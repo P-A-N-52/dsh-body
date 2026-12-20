@@ -209,7 +209,7 @@ test('energy balance keeps only the design oxygen conversion constant and leaves
   ));
 });
 
-test('muscle condition leaves all eight evidence-gated parameters unset', () => {
+test('muscle condition leaves all nine evidence-gated parameters unset', () => {
   const url = new URL('../organs/human-organs/skeletal-muscle/condition.parameters.json', import.meta.url);
   const data = readParameters(url);
   const expectedIds = [
@@ -221,6 +221,7 @@ test('muscle condition leaves all eight evidence-gated parameters unset', () => 
     'muscleCondition.strengthGainPerLoad',
     'muscleCondition.enduranceAdaptHalfTimeMin',
     'muscleCondition.enduranceGainPerLoad',
+    'muscleCondition.recoveryDebtAdaptationPenalty',
   ];
   assert.deepEqual(data.parameters.map((entry) => entry.id).sort(), [...expectedIds].sort());
   for (const entry of data.parameters) {
@@ -228,9 +229,37 @@ test('muscle condition leaves all eight evidence-gated parameters unset', () => 
     assert.equal(entry.status, 'unset', `${entry.id} must default to unset`);
     assert.equal(entry.source, null, `${entry.id} must not claim a source`);
   }
+  const penalty = data.parameters.find((entry) => entry.id === 'muscleCondition.recoveryDebtAdaptationPenalty');
+  assert.equal(penalty.unit, '1');
+  assert.deepEqual(penalty.range, [0, 1]);
   assert.deepEqual(loadParameters(url), Object.fromEntries(
     [...expectedIds].sort().map((id) => [id, null]),
   ));
+});
+
+test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
+  const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
+  const data = readParameters(url);
+  assert.equal(data.parameters.length, 52);
+  const expected = {
+    'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
+    'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },
+  };
+  for (const [id, { unit, range }] of Object.entries(expected)) {
+    const entry = data.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.value, null, `${id} must default to null`);
+    assert.equal(entry.status, 'unset', `${id} must default to unset`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+    assert.equal(entry.unit, unit, `${id} unit`);
+    assert.deepEqual(entry.range, range, `${id} range`);
+  }
+  const values = loadParameters(url);
+  assert.equal(values['interoception.muscleFatigue.enduranceRelief'], null);
+  assert.equal(values['interoception.muscleFatigue.recoveryDebtProlongation'], null);
+  assert.equal(values['interoception.muscleFatigue.halfTimeMin'], 30);
+  assert.equal(values['interoception.muscleFatigue.exerciseGainMmPerMin'], 2.1);
+  assert.equal(values['interoception.muscleFatigue.depletionWeight'], 0.5);
 });
 
 test('breast composition has no default volume or fibroglandular percentage', () => {
