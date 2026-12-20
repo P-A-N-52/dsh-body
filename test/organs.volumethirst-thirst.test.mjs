@@ -14,7 +14,7 @@ import {
   readFlag,
   steadyMessageForArea,
 } from '../lib/tools/feelings-evaluate.js';
-import { buildBodyFeelingsSummary } from '../lib/tools/feelings-summary.js';
+import { buildBodyFeelingsSummary, formatBodyFeelingsContext } from '../lib/tools/feelings-summary.js';
 import { loadInteroceptionParams } from '../organs/human-organs/brain/interoception-params.ts';
 import {
   fields as interoFields,
@@ -734,7 +734,8 @@ test('body_state uses capacity wording only for a fresh projection with a strict
       intero: { thirst: mm, volumeThirstMarked: true },
       hypothalamusThirst: { thirst: mm },
     });
-    const capacity = evaluateAllAreas(fresh, NO_NSFW).feelings.filter((item) => item.area === 'thirst');
+    const capacity = evaluateAllAreas(fresh, { ...NO_NSFW, focus: 'thirst' })
+      .feelings.filter((item) => item.area === 'thirst');
     assert.deepEqual(capacity, [{
       area: 'thirst',
       level,
@@ -745,6 +746,61 @@ test('body_state uses capacity wording only for a fresh projection with a strict
     assert.deepEqual(summary.feelings, [{ area: 'thirst', level, feeling: CAPACITY_BAND_TEXTS[band] }]);
     assert.equal(summary.summary, CAPACITY_BAND_TEXTS[band]);
     noDigits(summary, `capacity summary band ${band}`);
+    for (const alias of ['hydration', 'water', 'hypothalamusThirst']) {
+      const aliasSummary = buildBodyFeelingsSummary(fresh, { focus: alias });
+      assert.deepEqual(
+        aliasSummary.feelings,
+        [{ area: 'thirst', level, feeling: CAPACITY_BAND_TEXTS[band] }],
+        `capacity alias ${alias} band ${band}`,
+      );
+      assert.equal(aliasSummary.summary, CAPACITY_BAND_TEXTS[band], `capacity alias summary ${alias} band ${band}`);
+    }
+
+    for (const [label, options] of [
+      ['evaluateAllAreas default', NO_NSFW],
+      ['evaluateAllAreas focus all', { ...NO_NSFW, focus: 'all' }],
+      ['evaluateAllAreas non-thirst focus', { ...NO_NSFW, focus: 'hunger' }],
+    ]) {
+      assert.deepEqual(
+        evaluateAllAreas(fresh, options).feelings.filter((item) => item.area === 'thirst'),
+        [{ area: 'thirst', level, feeling: OLD_BAND_TEXTS[band] }],
+        `${label} keeps old wording band ${band}`,
+      );
+    }
+    const globalSummary = buildBodyFeelingsSummary(fresh, { focus: 'all' });
+    assert.deepEqual(
+      globalSummary.feelings.filter((item) => item.area === 'thirst'),
+      [{ area: 'thirst', level, feeling: OLD_BAND_TEXTS[band] }],
+      `focus all keeps old wording band ${band}`,
+    );
+    assert.equal(globalSummary.summary.includes(OLD_BAND_TEXTS[band]), true, `focus all summary old band ${band}`);
+    assert.equal(
+      JSON.stringify(globalSummary).includes(CAPACITY_BAND_TEXTS[band]),
+      false,
+      `focus all omits capacity band ${band}`,
+    );
+    const interoAllSummary = buildBodyFeelingsSummary(fresh, { focus: 'interoception' });
+    assert.deepEqual(
+      interoAllSummary.feelings.filter((item) => item.area === 'thirst'),
+      [{ area: 'thirst', level, feeling: OLD_BAND_TEXTS[band] }],
+      `interoception alias resolves to all band ${band}`,
+    );
+    assert.equal(
+      JSON.stringify(interoAllSummary).includes(CAPACITY_BAND_TEXTS[band]),
+      false,
+      `interoception alias omits capacity band ${band}`,
+    );
+    const context = formatBodyFeelingsContext(fresh);
+    assert.equal(context.includes(OLD_BAND_TEXTS[band]), true, `global context old wording band ${band}`);
+    assert.equal(context.includes(CAPACITY_BAND_TEXTS[band]), false, `global context omits capacity band ${band}`);
+    for (const focus of ['hunger', 'temperature']) {
+      const other = buildBodyFeelingsSummary(fresh, { focus });
+      assert.equal(
+        JSON.stringify(other).includes(CAPACITY_BAND_TEXTS[band]),
+        false,
+        `non-thirst focus ${focus} omits capacity band ${band}`,
+      );
+    }
 
     for (const intero of [
       { thirst: mm },
@@ -758,6 +814,11 @@ test('body_state uses capacity wording only for a fresh projection with a strict
         evaluateAllAreas(old, NO_NSFW).feelings.filter((item) => item.area === 'thirst'),
         [{ area: 'thirst', level, feeling: OLD_BAND_TEXTS[band] }],
         `legacy wording band ${band} ${JSON.stringify(intero)}`,
+      );
+      assert.deepEqual(
+        evaluateAllAreas(old, { ...NO_NSFW, focus: 'thirst' }).feelings.filter((item) => item.area === 'thirst'),
+        [{ area: 'thirst', level, feeling: OLD_BAND_TEXTS[band] }],
+        `legacy wording under thirst focus band ${band} ${JSON.stringify(intero)}`,
       );
     }
   }
@@ -773,6 +834,11 @@ test('body_state uses capacity wording only for a fresh projection with a strict
     [{ area: 'thirst', level: 'mild', feeling: OLD_BAND_TEXTS[1] }],
     'a stale projection falls back to slow thirst and old wording',
   );
+  assert.deepEqual(
+    evaluateAllAreas(stale, { ...NO_NSFW, focus: 'thirst' }).feelings.filter((item) => item.area === 'thirst'),
+    [{ area: 'thirst', level: 'mild', feeling: OLD_BAND_TEXTS[1] }],
+    'a stale projection under focus thirst also keeps old wording',
+  );
 
   const legacyArchive = {
     simulatedSeconds: 60,
@@ -787,6 +853,10 @@ test('body_state uses capacity wording only for a fresh projection with a strict
   };
   assert.deepEqual(
     evaluateAllAreas(legacyArchive, NO_NSFW).feelings.filter((item) => item.area === 'thirst'),
+    [{ area: 'thirst', level: 'strong', feeling: OLD_BAND_TEXTS[3] }],
+  );
+  assert.deepEqual(
+    evaluateAllAreas(legacyArchive, { ...NO_NSFW, focus: 'thirst' }).feelings.filter((item) => item.area === 'thirst'),
     [{ area: 'thirst', level: 'strong', feeling: OLD_BAND_TEXTS[3] }],
   );
 });
@@ -817,6 +887,11 @@ test('body_state quick-relief wording is strictly focus-thirst steady text', () 
   );
   const all = buildBodyFeelingsSummary(snapshot, { focus: 'all' });
   assert.equal(JSON.stringify(all).includes(QUICK_RELIEF_TEXT), false, 'all focus never shows quick relief');
+  assert.equal(
+    formatBodyFeelingsContext(snapshot).includes(QUICK_RELIEF_TEXT),
+    false,
+    'global background context never shows quick relief',
+  );
   assert.equal(evaluateAllAreas(snapshot, NO_NSFW).feelings.length, 0, 'T below mild band adds no thirst feeling');
 
   for (const [label, variant, overrideSnapshot] of [
