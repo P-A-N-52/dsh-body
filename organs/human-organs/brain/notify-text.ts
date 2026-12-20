@@ -55,6 +55,11 @@ export const EXPANDED_KEYS: readonly ExpandedKey[] = [
   'libido',
 ];
 
+export const THIRST_VOLUME_CLAUSES: Record<2 | 3, string> = {
+  2: '身上隐隐发紧，喉咙发干，觉得有些缺水',
+  3: '身上发紧发沉，嘴里和喉咙干得厉害，很想喝水',
+};
+
 export const CORE_CLAUSES: Record<CoreKind, Record<2 | 3, string>> = {
   hunger: {
     2: '胃里有些发空，泛起明显的饿意',

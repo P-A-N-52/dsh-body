@@ -129,6 +129,33 @@
       "note": "衰减前填补剩余快速缓解空间一半所需的实际入胃饮水量；工程设定，不是人体口咽剂量"
     },
     {
+      "id": "interoception.thirst.volumeMarkedMm",
+      "unit": "mm",
+      "value": 5,
+      "status": "design",
+      "range": [0, 100],
+      "source": null,
+      "note": "容量主导体感标记 volumeThirstMarked 所需的容量口渴读数下限（volumeThirstMm >= 本项且 share >= volumeShareThreshold）；缺键/null 回退脚本默认 5（兼容旧 v3 冻结参数文件），显式须有限且在 [0, 100]；仅切既有文案，不是人体阈值"
+    },
+    {
+      "id": "interoception.thirst.volumeShareThreshold",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "容量主导体感标记 volumeThirstMarked 所需的容量份额下限（share = V / (O + V)）；缺键/null 回退脚本默认 0.5（兼容旧 v3 冻结参数文件），显式须有限且在 [0, 1]；仅切既有文案，不是人体测量"
+    },
+    {
+      "id": "interoception.thirst.oralReliefMarkedMm",
+      "unit": "mm",
+      "value": 5,
+      "status": "design",
+      "range": [0, 100],
+      "source": null,
+      "note": "快缓解标记 oralThirstReliefActive 所需的缓解读线下限（oralThirstReliefMm = clamp(S − T, 0, 100) 且 R > 0）；缺键/null 回退脚本默认 5（兼容旧 v3 冻结参数文件），显式须有限且在 [0, 100]；仅切 focus 稳态文案，不是人体阈值"
+    },
+    {
       "id": "interoception.urinaryUrgency.referenceVolumeMl",
       "unit": "mL",
       "value": 410,

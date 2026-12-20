@@ -19,6 +19,11 @@ const BASELINE = {
   thirst: 0,
   oralThirstReliefFraction: 0,
   thirstProjectionAtSimulatedSeconds: 60,
+  volumeThirstMm: 0,
+  osmoticThirstMm: 0,
+  volumeThirstMarked: false,
+  oralThirstReliefMm: 0,
+  oralThirstReliefActive: false,
   urinaryUrgency: 0,
   discomfort: 0,
   sexualArousalMm: 0,
@@ -120,6 +125,11 @@ test('interoception exports the organ module contract', () => {
     thirst: { unit: 'mm', mode: 'absolute' },
     oralThirstReliefFraction: { unit: '1', mode: 'absolute' },
     thirstProjectionAtSimulatedSeconds: { unit: 's', mode: 'absolute' },
+    volumeThirstMm: { unit: 'mm', mode: 'absolute' },
+    osmoticThirstMm: { unit: 'mm', mode: 'absolute' },
+    volumeThirstMarked: { unit: '1', mode: 'absolute' },
+    oralThirstReliefMm: { unit: 'mm', mode: 'absolute' },
+    oralThirstReliefActive: { unit: '1', mode: 'absolute' },
     urinaryUrgency: { unit: 'mm', mode: 'absolute' },
     discomfort: { unit: 'mm', mode: 'absolute' },
     sexualArousalMm: { unit: 'mm', mode: 'absolute' },
@@ -257,7 +267,7 @@ test('nutrient exposure at 10 kcal/min saturates fullness and clamps hunger at z
 test('thirst passes through from the hypothalamic drive and clamps to 0-100 mm', () => {
   assert.deepEqual(
     round({ thirst: { thirst: 20 } }),
-    { ...BASELINE, thirst: 20 },
+    { ...BASELINE, thirst: 20, osmoticThirstMm: 20 },
   );
   assert.equal(round({ thirst: { thirst: -5 } }).thirst, 0);
   assert.equal(round({ thirst: { thirst: 250 } }).thirst, 100);
@@ -467,6 +477,7 @@ test('sexual arousal leaves the legacy five channels point-identical', () => {
   assert.deepEqual(withoutSexual, {
     ...BASELINE,
     thirst: 85,
+    osmoticThirstMm: 85,
     urinaryUrgency: 50,
     discomfort: 50,
     uterineCrampMm: 85,
@@ -597,7 +608,15 @@ test('discomfort takes the strongest feeling instead of summing them', () => {
   });
   assert.deepEqual(
     allAt85,
-    { ...BASELINE, hunger: 45, fullness: 68, thirst: 85, urinaryUrgency: 85, discomfort: 50 },
+    {
+      ...BASELINE,
+      hunger: 45,
+      fullness: 68,
+      thirst: 85,
+      osmoticThirstMm: 85,
+      urinaryUrgency: 85,
+      discomfort: 50,
+    },
   );
 
   const oneAt100 = round({
@@ -609,7 +628,15 @@ test('discomfort takes the strongest feeling instead of summing them', () => {
   });
   assert.deepEqual(
     oneAt100,
-    { ...BASELINE, hunger: 45, fullness: 68, thirst: 100, urinaryUrgency: 85, discomfort: 100 },
+    {
+      ...BASELINE,
+      hunger: 45,
+      fullness: 68,
+      thirst: 100,
+      osmoticThirstMm: 100,
+      urinaryUrgency: 85,
+      discomfort: 100,
+    },
   );
 });
 

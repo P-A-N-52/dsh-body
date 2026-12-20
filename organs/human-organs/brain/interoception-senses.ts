@@ -30,6 +30,11 @@ export type BaseChannels = {
   energyToneMm: number;
   thirst: number;
   oralThirstReliefFraction: number;
+  volumeThirstMm: number;
+  osmoticThirstMm: number;
+  volumeThirstMarked: boolean;
+  oralThirstReliefMm: number;
+  oralThirstReliefActive: boolean;
   urinaryUrgency: number;
   uterineCrampMm: number;
   mammaryFullness: number;
@@ -144,7 +149,18 @@ export function computeBaseChannels(
       + (fullnessDelayedSatietyTerm === 0 ? 0 : fullnessDelayedSatietyTerm),
     params.fullnessBaseline,
   );
-  const slowThirstMm = clampMm(finiteOr(io.read('hypothalamusThirst')?.thirst, params.thirstFallbackMm));
+  const thirstReading = io.read('hypothalamusThirst');
+  const slowThirstMm = clampMm(finiteOr(thirstReading?.thirst, params.thirstFallbackMm));
+  const osmoticComponentMm = typeof thirstReading?.osmoticComponentMm === 'number'
+    && Number.isFinite(thirstReading.osmoticComponentMm)
+    && thirstReading.osmoticComponentMm >= 0
+    ? thirstReading.osmoticComponentMm
+    : 0;
+  const volumeComponentMm = typeof thirstReading?.volumeComponentMm === 'number'
+    && Number.isFinite(thirstReading.volumeComponentMm)
+    && thirstReading.volumeComponentMm >= 0
+    ? thirstReading.volumeComponentMm
+    : 0;
   const roundStartSeconds = io.read()?.simulatedSeconds;
   const stomach = io.read('stomach');
   // A snapshot may retain a removed provider's state. Only use the preceding round's intake.
@@ -163,6 +179,18 @@ export function computeBaseChannels(
   const oralThirstReliefFraction = (roundStartRelief + (1 - roundStartRelief) * doseFraction)
     * Math.pow(0.5, dtMin / params.oralReliefHalfTimeMin);
   const thirst = slowThirstMm * (1 - oralThirstReliefFraction);
+  const componentTotal = osmoticComponentMm + volumeComponentMm;
+  const volumeShare = componentTotal > 0
+    ? clamp(volumeComponentMm / componentTotal, 0, 1)
+    : 0;
+  const volumeThirstMm = clamp(thirst * volumeShare, 0, 100);
+  const osmoticThirstMm = clamp(thirst - volumeThirstMm, 0, 100);
+  const volumeThirstMarked = volumeThirstMm > 0
+    && volumeThirstMm >= params.volumeMarkedMm
+    && volumeShare >= params.volumeShareThreshold;
+  const oralThirstReliefMm = clamp(slowThirstMm - thirst, 0, 100);
+  const oralThirstReliefActive = oralThirstReliefFraction > 0
+    && oralThirstReliefMm >= params.oralReliefMarkedMm;
   const bladderVolume = Math.max(0, finiteOr(io.read('bladder')?.volumeMl, 0));
   const urinaryUrgency = clampOrFallback(
     (100 * bladderVolume) / params.urinaryUrgencyReferenceVolumeMl,
@@ -189,6 +217,11 @@ export function computeBaseChannels(
     energyToneMm,
     thirst,
     oralThirstReliefFraction,
+    volumeThirstMm,
+    osmoticThirstMm,
+    volumeThirstMarked,
+    oralThirstReliefMm,
+    oralThirstReliefActive,
     urinaryUrgency,
     uterineCrampMm,
     mammaryFullness,

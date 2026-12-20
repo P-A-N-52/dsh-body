@@ -17,6 +17,7 @@ import {
   RESOLVED_EPISODE_LABELS,
   SEXUAL_ORGASM_CLAUSE,
   SIGNAL_PRIORITY,
+  THIRST_VOLUME_CLAUSES,
   hasDigits,
   qualitativeTextOf,
   stripClauseAffixes,
@@ -80,6 +81,7 @@ export type InteroceptionReading = {
   hunger?: number;
   fullness?: number;
   thirst?: number;
+  volumeThirstMarked?: unknown;
   urinaryUrgency?: number;
   dryMouthMm?: number;
   bowelUrgencyMm?: number;
@@ -173,7 +175,7 @@ export type IO = {
   write(next: BrainNotifyState): void;
 };
 
-export type ObservedCore = Record<CoreKind, { level: Level; raw: number }>;
+export type ObservedCore = Record<CoreKind, { level: Level; raw: number; volumeQualified?: boolean }>;
 
 export type ObservedExpanded = Record<ExpandedKey, {
   level: Level;
@@ -432,7 +434,11 @@ export function observeCoreSignals(
   return {
     hunger: { raw: rawHunger, level: levelOf(rawHunger, hungerMarked, hungerStrong) },
     fullness: { raw: rawFullness, level: levelOf(rawFullness, fullnessMarked, fullnessStrong) },
-    thirst: { raw: rawThirst, level: levelOf(rawThirst, thirstMarked, thirstStrong) },
+    thirst: {
+      raw: rawThirst,
+      level: levelOf(rawThirst, thirstMarked, thirstStrong),
+      volumeQualified: reading?.volumeThirstMarked === true,
+    },
     urinary: { raw: rawUrinary, level: suppressUrinary ? 0 : levelOf(rawUrinary, urinaryMarked, urinaryStrong) },
   };
 }
@@ -702,6 +708,9 @@ export function buildCandidates(
     if (level !== 2 && level !== 3) continue;
     if (level <= session.levels[kind]) continue;
     const isUrgent = level >= wakeAtLevel;
+    const clause = kind === 'thirst' && observedCore.thirst.volumeQualified === true
+      ? THIRST_VOLUME_CLAUSES[level]
+      : CORE_CLAUSES[kind][level];
     candidates.push({
       id: kind,
       source: 'core',
@@ -712,7 +721,7 @@ export function buildCandidates(
       isUrgent,
       tier: isUrgent ? 'important' : 'normal',
       order: SIGNAL_PRIORITY[kind],
-      clause: CORE_CLAUSES[kind][level],
+      clause,
       resolvedClause: RESOLVED_EPISODE_LABELS[kind] ?? CORE_CLAUSES[kind][level],
     });
   }

@@ -1,0 +1,42 @@
+{
+  "id": "volumethirst-isotonic-loss",
+  "source": null,
+  "protocol": { "actions": [] },
+  "baseline": {
+    "bodyFluid.waterVolumeMl": 24000,
+    "bodyFluid.sodiumPoolMmol": 1100,
+    "bodyFluid.potassiumPoolMmol": 2400,
+    "bodyFluid.ecfWaterMl": 8000,
+    "bodyFluid.icfWaterMl": 16000,
+    "bodyFluid.plasmaSodiumMmolL": 137.5,
+    "bodyFluid.plasmaPotassiumMmolL": 4.0,
+    "bodyFluid.plasmaOsmolalityMOsmKg": 285,
+    "bodyFluid.plasmaVolumeMl": 2000
+  },
+  "observe": {
+    "atMin": [0, 1, 10, 30, 60, 120],
+    "signals": [
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "bodyFluid.plasmaVolumeMl",
+      "bodyFluid.ecfWaterMl",
+      "bodyFluid.icfWaterMl",
+      "bodyFluid.plasmaSodiumMmolL",
+      "bodyFluid.plasmaPotassiumMmolL",
+      "hypothalamusThirst.thirst",
+      "hypothalamusThirst.osmoticComponentMm",
+      "hypothalamusThirst.volumeComponentMm",
+      "interoception.thirst",
+      "interoception.volumeThirstMm",
+      "interoception.osmoticThirstMm",
+      "interoception.volumeThirstMarked",
+      "interoception.oralThirstReliefMm",
+      "interoception.oralThirstReliefActive",
+      "hypothalamusAdh.relativeConcentration",
+      "kidney.reninRelative",
+      "kidney.angiotensinIIRelative",
+      "kidney.urineOsmolalityRequestMOsmKg"
+    ]
+  },
+  "note": "示意等渗容量失水（design）：W24000/Na1100/K2400，Posm 285、PV 2000（较 2500 低 20%）；验证容量腿主导的体感分区与零数字文案，不改 M70 激素/水账方向；非临床病例或实测阈值。"
+}

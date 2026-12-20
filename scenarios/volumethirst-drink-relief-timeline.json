@@ -1,0 +1,42 @@
+{
+  "id": "volumethirst-drink-relief-timeline",
+  "source": null,
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "type": "drink", "volumeMl": 300, "durationMin": 0 }
+    ]
+  },
+  "baseline": {
+    "bodyFluid.waterVolumeMl": 28400,
+    "bodyFluid.sodiumPoolMmol": 1400,
+    "bodyFluid.potassiumPoolMmol": 3000,
+    "bodyFluid.ecfWaterMl": 9466.666666666666,
+    "bodyFluid.icfWaterMl": 18933.333333333332,
+    "bodyFluid.plasmaSodiumMmolL": 147.88732394366198,
+    "bodyFluid.plasmaPotassiumMmolL": 4.225352112676056,
+    "bodyFluid.plasmaOsmolalityMOsmKg": 301.056338028169,
+    "bodyFluid.plasmaVolumeMl": 2366.6666666666665
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120],
+    "signals": [
+      "interoception.thirst",
+      "interoception.oralThirstReliefFraction",
+      "interoception.oralThirstReliefMm",
+      "interoception.oralThirstReliefActive",
+      "interoception.volumeThirstMm",
+      "interoception.osmoticThirstMm",
+      "interoception.dryMouthMm",
+      "hypothalamusThirst.thirst",
+      "hypothalamusThirst.osmoticComponentMm",
+      "hypothalamusThirst.volumeComponentMm",
+      "stomach.waterVolumeMl",
+      "stomach.deliveredWaterMl",
+      "smallIntestine.waterVolumeMl",
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "hypothalamusAdh.relativeConcentration"
+    ]
+  },
+  "note": "示意饮水后快速主观缓解先于小肠吸收，随后吸收降低慢驱动（design）：W28400/Na1400/K3000，0 min 饮 300 mL 清水；验证 R/T/分量读数与时序连续性，非人体测量或补液方案。"
+}

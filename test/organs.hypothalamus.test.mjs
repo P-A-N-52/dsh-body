@@ -69,11 +69,15 @@ test('hypothalamus ADH exports the organ module contract', () => {
   assert.deepEqual(adhInitialState, { relativeConcentration: 1 });
 });
 
-function expectedThirst(deficit) {
+function expectedOsmoticComponent(deficit) {
   const lossMl = deficit * 500;
   if (lossMl <= 0) return 0;
   const posm = 285.23 * (30000 / Math.max(1000, 30000 - lossMl));
-  return Math.min(100, Math.max(0, 5.4 * (posm - 285.23)));
+  return 5.4 * Math.max(0, posm - 285.23);
+}
+
+function expectedThirst(deficit) {
+  return Math.min(100, Math.max(0, expectedOsmoticComponent(deficit)));
 }
 
 test('hypothalamus thirst exports the organ module contract', () => {
@@ -81,21 +85,33 @@ test('hypothalamus thirst exports the organ module contract', () => {
   assert.deepEqual(thirstActionTypes, []);
   assert.deepEqual(thirstFields, {
     thirst: { unit: 'mm', mode: 'absolute' },
+    osmoticComponentMm: { unit: 'mm', mode: 'absolute' },
+    volumeComponentMm: { unit: 'mm', mode: 'absolute' },
   });
-  assert.deepEqual(thirstInitialState, { thirst: 0 });
+  assert.deepEqual(thirstInitialState, {
+    thirst: 0,
+    osmoticComponentMm: 0,
+    volumeComponentMm: 0,
+  });
 });
 
 test('deficit -0.6 moves ADH toward 0.4 and keeps thirst at 0 mm', () => {
   const next = adhRound(adhInitialState, -0.6);
   assert.ok(Math.abs(next.relativeConcentration - (1 + APPROACH * (0.4 - 1))) < 1e-12);
-  assert.deepEqual(thirstRound(-0.6), { thirst: 0 });
+  assert.deepEqual(thirstRound(-0.6), { thirst: 0, osmoticComponentMm: 0, volumeComponentMm: 0 });
 });
 
 test('deficit 1 moves ADH toward 2 and thirst along Hughes 2018 osmotic curve', () => {
   const next = adhRound(adhInitialState, 1);
   assert.ok(Math.abs(next.relativeConcentration - (1 + APPROACH * (2 - 1))) < 1e-12);
   assert.ok(Math.abs(thirstRound(1).thirst - expectedThirst(1)) < 1e-9);
-  assert.deepEqual(thirstRound(4), { thirst: 100 });
+  assert.ok(Math.abs(thirstRound(1).osmoticComponentMm - expectedOsmoticComponent(1)) < 1e-9);
+  assert.equal(thirstRound(1).volumeComponentMm, 0);
+  assert.deepEqual(thirstRound(4), {
+    thirst: 100,
+    osmoticComponentMm: expectedOsmoticComponent(4),
+    volumeComponentMm: 0,
+  });
 });
 
 test('ADH eases from its previous value instead of jumping to the target', () => {
@@ -140,7 +156,7 @@ test('missing or non-finite water deficit defaults to 0', () => {
       write: (next) => { thirstWritten = next; },
       notify: () => { throw new Error('thirst must not notify'); },
     });
-    assert.deepEqual(thirstWritten, { thirst: 0 });
+    assert.deepEqual(thirstWritten, { thirst: 0, osmoticComponentMm: 0, volumeComponentMm: 0 });
   }
 });
 
@@ -163,8 +179,12 @@ test('ADH target and thirst respect their declared bounds', () => {
   assert.ok(Math.abs(high.relativeConcentration - (1 + APPROACH * (3 - 1))) < 1e-12);
   const low = adhRound(adhInitialState, -5);
   assert.ok(Math.abs(low.relativeConcentration - (1 + APPROACH * (0 - 1))) < 1e-12);
-  assert.deepEqual(thirstRound(-5), { thirst: 0 });
-  assert.deepEqual(thirstRound(5), { thirst: 100 });
+  assert.deepEqual(thirstRound(-5), { thirst: 0, osmoticComponentMm: 0, volumeComponentMm: 0 });
+  assert.deepEqual(thirstRound(5), {
+    thirst: 100,
+    osmoticComponentMm: expectedOsmoticComponent(5),
+    volumeComponentMm: 0,
+  });
 });
 
 test('the volume gain parameter is a design default with no source', () => {
@@ -287,7 +307,10 @@ test('the two scripts only write their own part and never act or notify', () => 
     write: (next) => { thirstWritten = next; },
     notify: (notification) => notifications.push(notification),
   });
-  assert.deepEqual(Object.keys(thirstWritten), ['thirst']);
+  assert.deepEqual(
+    Object.keys(thirstWritten),
+    ['thirst', 'osmoticComponentMm', 'volumeComponentMm'],
+  );
   assert.deepEqual(notifications, []);
 });
 
