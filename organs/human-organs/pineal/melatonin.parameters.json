@@ -91,6 +91,33 @@
       "range": [0.1, 180],
       "source": null,
       "note": "环境光或睡眠开关切换后褪黑素相对水平一阶响应半衰期，纯工程占位（取值来历不可考：审计 2026-12-10 确认全库无已登记来源含 39.4 min，此前的文献归属系误挂，已清除）；不是内源血浆实测或拟合"
+    },
+    {
+      "id": "pineal.prcCriticalHour",
+      "unit": "h",
+      "value": 5,
+      "status": "design",
+      "range": [0, 24],
+      "source": null,
+      "note": "光相位反应曲线（PRC）的关键相位所在本地/生物钟点（h）；PRC 波在该点前为延迟、后为提前、该点≈0。方向依据 SRC-KHALSA-2003/ST-HILAIRE-2012 以核心体温最低点作为关键相位，本值按 thermoregulation 余弦谷 ~05:00 映射为 design 工程默认，不是个体实测 CBTmin；可按个体参数覆盖"
+    },
+    {
+      "id": "pineal.prcGainMinPerHour",
+      "unit": "min/h",
+      "value": 67,
+      "status": "design",
+      "range": [0, 720],
+      "source": "SRC-ST-HILAIRE-2012",
+      "note": "每 1 小时有效显式光暴露（drive*wave=1）的相位偏移分钟数（+ 提前 / − 延迟）；由 St Hilaire 2012 摘要 1 h ~8000 lux 拟合 PRC 峰谷 2.20 h（单侧约 1.10 h）经正弦最优窗口积分与 logistic drive 折算的工程锚点，非拟合；PRC 正弦形状与线性时间积分为 design，共享受体照度半数锚点 photicHalfMaxLux（Zeitzer 2000）"
+    },
+    {
+      "id": "pineal.prcMaxCumulativeShiftMin",
+      "unit": "min",
+      "value": 180,
+      "status": "design",
+      "range": [0, 720],
+      "source": null,
+      "note": "累积相位偏移 circadianPhaseShiftMin 的 ± 限幅（默认 ±3 h）；工程保护并对长暴露线性积分误差封顶，非人体极限，design"
     }
   ]
 }

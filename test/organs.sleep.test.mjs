@@ -19,8 +19,10 @@ import {
   actionTypes as activityActionTypes,
   heartbeat as activityHeartbeat,
 } from '../organs/human-organs/skeletal-muscle/activity.ts';
+import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 import { startGateway } from '../gateway.js';
 import { checkpoint } from '../test-support/harness.mjs';
+import { assertJsonValue } from '../json-safe.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rootManifestPath = join(root, 'body-modules.json');
@@ -116,6 +118,7 @@ test('sleep exports the organ module contract', () => {
     sleepStage: 'awake',
     sleepInertiaMm: 0,
     wakeEvent: 'none',
+    sleepOnsetDriveMm: 0,
   });
   assert.deepEqual(fields, {
     sleeping: { unit: '1', mode: 'absolute' },
@@ -124,6 +127,7 @@ test('sleep exports the organ module contract', () => {
     sleepStage: { unit: '1', mode: 'absolute' },
     sleepInertiaMm: { unit: 'mm', mode: 'absolute' },
     wakeEvent: { unit: '1', mode: 'absolute' },
+    sleepOnsetDriveMm: { unit: 'mm', mode: 'absolute' },
   });
 });
 
@@ -562,4 +566,194 @@ test('same-round wake-then-sleep resets sleepDurationMin in shared transition an
     ),
     { sleeping: false, wakeEvent: 'natural' },
   );
+});
+
+
+function roundSleepWith(module, { state, pineal, thermo, actions = [], dt = 60 } = {}) {
+  let written;
+  module.heartbeat({
+    read: (partId) => {
+      if (partId === 'sleep') return state;
+      if (partId === 'pineal') return pineal;
+      if (partId === 'thermoregulation') return thermo;
+      return undefined;
+    },
+    actions,
+    dt,
+    write: (next) => { written = next; },
+  });
+  return written;
+}
+
+async function sleepModuleWithParameters(tag, parameters = {}) {
+  setWorkerParameterConfig({ parameters });
+  try {
+    return await import(`../organs/human-organs/brain/sleep.ts?${tag}`);
+  } finally {
+    setWorkerParameterConfig({});
+  }
+}
+
+const warmThermo = {
+  regionalThermal: {
+    hands: { skinTemperatureC: 35 },
+    feet: { skinTemperatureC: 34 },
+    chest: { skinTemperatureC: 33 },
+  },
+  heatBalance: { vasodilationConductanceKcalMinPerC: 0.04 },
+};
+const coldThermo = {
+  regionalThermal: {
+    hands: { skinTemperatureC: 28 },
+    feet: { skinTemperatureC: 27 },
+    chest: { skinTemperatureC: 33 },
+  },
+  heatBalance: { vasodilationConductanceKcalMinPerC: 0.01 },
+};
+
+test('sleepOnsetDriveMm equals sleepPressureMm whenever thermal onset gains are unset (default off)', () => {
+  const awake = roundSleep({ state: initialState, dt: 60 });
+  assertClose(awake.sleepOnsetDriveMm, awake.sleepPressureMm, 'awake default drive equals pressure');
+  assertClose(awake.sleepPressureMm, 0.08, 'awake pressure');
+  const warm = roundSleepWith({ heartbeat }, { state: initialState, thermo: warmThermo });
+  assert.equal(warm.sleepOnsetDriveMm, warm.sleepPressureMm, 'null gains ignore thermoregulation state');
+
+  const sleeping = roundSleep({
+    state: { sleeping: true, sleepPressureMm: 50, sleepDurationMin: 10, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' },
+    dt: 60,
+  });
+  assert.equal(sleeping.sleeping, true);
+  assert.equal(sleeping.sleepOnsetDriveMm, sleeping.sleepPressureMm, 'sleeping default drive equals pressure');
+
+  const legacyPrev = roundSleep({ state: { sleeping: false, sleepPressureMm: 30, sleepInertiaMm: 0 }, dt: 60 });
+  assertClose(legacyPrev.sleepPressureMm, 30.08, 'legacy prev accumulates');
+  assert.equal(legacyPrev.sleepOnsetDriveMm, legacyPrev.sleepPressureMm, 'old save without field uses next pressure');
+});
+
+test('enabled thermal onset gains modulate sleepOnsetDriveMm in the evidence direction without touching sleepPressureMm', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await sleepModuleWithParameters('thermal-on-gains', {
+    'sleep.thermalOnsetDpgGainMmPerC': 2,
+    'sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC': 100,
+  });
+  const state = { sleeping: false, sleepPressureMm: 50, sleepDurationMin: 0, sleepStage: 'awake', sleepInertiaMm: 0, wakeEvent: 'none', sleepOnsetDriveMm: 50 };
+  const warm = roundSleepWith(module, { state, thermo: warmThermo });
+  const cold = roundSleepWith(module, { state, thermo: coldThermo });
+  // warm: DPG proxy 1.5 °C -> +3 mm; vasodilation 0.04 -> +4 mm; total +7 mm
+  assertClose(warm.sleepPressureMm, 50.08, 'warm pressure unchanged');
+  assertClose(warm.sleepOnsetDriveMm, 50.08 + 7, 'warm distal/vasodilation raises onset drive');
+  // cold: DPG proxy -5.5 °C -> -11 mm; vasodilation 0.01 -> +1 mm; total -10 mm
+  assertClose(cold.sleepPressureMm, 50.08, 'cold pressure unchanged');
+  assertClose(cold.sleepOnsetDriveMm, 50.08 - 10, 'cold distal lowers onset drive');
+  assert.ok(warm.sleepOnsetDriveMm > cold.sleepOnsetDriveMm);
+  assert.ok(warm.sleepOnsetDriveMm > warm.sleepPressureMm);
+  assert.ok(cold.sleepOnsetDriveMm < cold.sleepPressureMm);
+
+  const sleepingState = { sleeping: true, sleepPressureMm: 40, sleepDurationMin: 30, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' };
+  const sleeping = roundSleepWith(module, { state: sleepingState, thermo: warmThermo });
+  assert.equal(sleeping.sleeping, true);
+  assert.equal(sleeping.sleepOnsetDriveMm, sleeping.sleepPressureMm, 'sleeping rounds apply no thermal modulation');
+
+  const extremeWarm = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: { hands: { skinTemperatureC: 100 }, feet: { skinTemperatureC: 100 }, chest: { skinTemperatureC: 0 } },
+      heatBalance: { vasodilationConductanceKcalMinPerC: 0.04 },
+    },
+  });
+  assert.equal(extremeWarm.sleepOnsetDriveMm, 100, 'positive modifier clamps and drive clamps to 100');
+  const extremeCold = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: { hands: { skinTemperatureC: 0 }, feet: { skinTemperatureC: 0 }, chest: { skinTemperatureC: 100 } },
+      heatBalance: { vasodilationConductanceKcalMinPerC: 0.04 },
+    },
+  });
+  assert.equal(extremeCold.sleepOnsetDriveMm, 0, 'negative modifier clamps and drive clamps to 0');
+  assertJsonValue(warm);
+  assertJsonValue(cold);
+});
+
+test('thermal onset modulation fails soft on missing/partial thermoregulation and ignores negative vasodilation', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await sleepModuleWithParameters('thermal-on-partial', {
+    'sleep.thermalOnsetDpgGainMmPerC': 2,
+    'sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC': 100,
+  });
+  const state = { sleeping: false, sleepPressureMm: 20, sleepDurationMin: 0, sleepStage: 'awake', sleepInertiaMm: 0, wakeEvent: 'none', sleepOnsetDriveMm: 20 };
+
+  const missing = roundSleepWith(module, { state });
+  assertClose(missing.sleepOnsetDriveMm, 20.08, 'missing thermoregulation leaves drive at pressure');
+  const nonObject = roundSleepWith(module, { state, thermo: ['not', 'a', 'record'] });
+  assertClose(nonObject.sleepOnsetDriveMm, 20.08, 'non-record thermoregulation ignored');
+
+  const vasoOnly = roundSleepWith(module, {
+    state,
+    thermo: { heatBalance: { vasodilationConductanceKcalMinPerC: 0.04 } },
+  });
+  assertClose(vasoOnly.sleepOnsetDriveMm, 20.08 + 4, 'missing regional zones skip DPG but keep vasodilation term');
+
+  const dpgOnly = roundSleepWith(module, {
+    state,
+    thermo: { regionalThermal: warmThermo.regionalThermal },
+  });
+  assertClose(dpgOnly.sleepOnsetDriveMm, 20.08 + 3, 'missing heatBalance skip vasodilation but keep DPG term');
+
+  const partialZones = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: { hands: { skinTemperatureC: 35 }, feet: { skinTemperatureC: 34 } },
+      heatBalance: { vasodilationConductanceKcalMinPerC: 0.04 },
+    },
+  });
+  assertClose(partialZones.sleepOnsetDriveMm, 20.08 + 4, 'missing chest skips DPG term');
+
+  const negativeVaso = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: warmThermo.regionalThermal,
+      heatBalance: { vasodilationConductanceKcalMinPerC: -0.5 },
+    },
+  });
+  assertClose(negativeVaso.sleepOnsetDriveMm, 20.08 + 3, 'negative vasodilation conductance ignored');
+
+  const nonFiniteVaso = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: warmThermo.regionalThermal,
+      heatBalance: { vasodilationConductanceKcalMinPerC: Number.NaN },
+    },
+  });
+  assertClose(nonFiniteVaso.sleepOnsetDriveMm, 20.08 + 3, 'non-finite vasodilation conductance ignored');
+
+  const nonFiniteZones = roundSleepWith(module, {
+    state,
+    thermo: {
+      regionalThermal: {
+        hands: { skinTemperatureC: 'warm' },
+        feet: { skinTemperatureC: 34 },
+        chest: { skinTemperatureC: 33 },
+      },
+    },
+  });
+  assertClose(nonFiniteZones.sleepOnsetDriveMm, 20.08, 'non-finite zone temperatures skip DPG');
+});
+
+test('negative thermal onset gain overrides are rejected at import time, and parameter values load as unset nulls', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const values = loadParameters(new URL('../organs/human-organs/brain/sleep.parameters.json', import.meta.url));
+  assert.equal(values['sleep.thermalOnsetDpgGainMmPerC'], null);
+  assert.equal(values['sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC'], null);
+
+  setWorkerParameterConfig({ parameters: { 'sleep.thermalOnsetDpgGainMmPerC': -1 } });
+  await assert.rejects(
+    import('../organs/human-organs/brain/sleep.ts?negative-dpg-gain'),
+    /sleep\.thermalOnsetDpgGainMmPerC/,
+  );
+  setWorkerParameterConfig({ parameters: { 'sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC': -2 } });
+  await assert.rejects(
+    import('../organs/human-organs/brain/sleep.ts?negative-vaso-gain'),
+    /sleep\.thermalOnsetVasodilationGainMmPerKcalMinPerC/,
+  );
+  setWorkerParameterConfig({});
 });

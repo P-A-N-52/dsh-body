@@ -228,6 +228,7 @@ test('the root manifest loads all forty-eight body parts', async (t) => {
     sleepStage: 'awake',
     sleepInertiaMm: 0,
     wakeEvent: 'none',
+    sleepOnsetDriveMm: 0.08,
   });
   assert.deepEqual(first.parts.liver, {
     glycogenCapacityG: 100,

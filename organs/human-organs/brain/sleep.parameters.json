@@ -208,6 +208,24 @@
       "range": [1, 120],
       "source": null,
       "note": "醒来后睡眠惯性指数消退的半衰期；design"
+    },
+    {
+      "id": "sleep.thermalOnsetDpgGainMmPerC",
+      "unit": "mm/°C",
+      "value": null,
+      "status": "unset",
+      "range": [0, 10],
+      "source": null,
+      "note": "远端-近端皮温梯度代理（hands/feet 平均 skinTemperatureC − chest skinTemperatureC）每 °C 对入睡驱动 sleepOnsetDriveMm 的线性调制增益（mm/°C）；默认 null 表示未配置/关闭（不是 0），仅清醒时生效。方向依据 SRC-KRAUCHI-2000/2007：更高 DPG（远端温暖/血管舒张、间接热失增大）关联更短入睡潜伏期；摘要无定量斜率，不得填入数值默认；覆盖须为非负有限数"
+    },
+    {
+      "id": "sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC",
+      "unit": "mm/(kcal/(min·°C))",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1000],
+      "source": null,
+      "note": "thermoregulation.heatBalance.vasodilationConductanceKcalMinPerC 每单位对入睡驱动 sleepOnsetDriveMm 的线性调制增益；默认 null 表示未配置/关闭（不是 0），仅清醒时生效。方向依据 SRC-KRAUCHI-1994/2007 与 SRC-WENGER-1976 的远端血管舒张/散热节律与入睡关联；证据无 SOL 斜率，不得填入数值默认；覆盖须为非负有限数"
     }
   ]
 }

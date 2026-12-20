@@ -541,6 +541,9 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
       'pineal.daylightPeakLux': 1000,
       'pineal.eyelidTransmittance': 0.05,
       'pineal.responseHalfTimeMin': 39.4,
+      'pineal.prcCriticalHour': 5,
+      'pineal.prcGainMinPerHour': 67,
+      'pineal.prcMaxCumulativeShiftMin': 180,
     },
   };
 
@@ -592,6 +595,7 @@ test('endocrine and reward parameters keep expected values, units, statuses and 
     'adrenal.maxSecretionNmolLPerMin',
     'adrenal.eliminationHalfTimeMin',
     'pineal.photicHalfMaxLux',
+    'pineal.prcGainMinPerHour',
   ]);
   for (const [label, values] of Object.entries(expected)) {
     const data = readParameters(new URL(`../${label}`, import.meta.url));
@@ -1310,4 +1314,18 @@ test('per-category nsfw getters split independently and fall back to the legacy 
   } finally {
     setWorkerParameterConfig();
   }
+});
+
+
+test('sleep thermal onset gains remain unset nulls with no source until explicitly overridden', () => {
+  const url = new URL('../organs/human-organs/brain/sleep.parameters.json', import.meta.url);
+  const data = readParameters(url);
+  const byId = Object.fromEntries(data.parameters.map((parameter) => [parameter.id, parameter]));
+  for (const id of ['sleep.thermalOnsetDpgGainMmPerC', 'sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC']) {
+    assert.equal(byId[id].value, null, `${id}: value`);
+    assert.equal(byId[id].status, 'unset', `${id}: status`);
+    assert.equal(byId[id].source, null, `${id}: source`);
+  }
+  assert.equal(byId['sleep.thermalOnsetDpgGainMmPerC'].unit, 'mm/°C');
+  assert.equal(byId['sleep.thermalOnsetVasodilationGainMmPerKcalMinPerC'].unit, 'mm/(kcal/(min·°C))');
 });

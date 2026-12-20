@@ -118,6 +118,7 @@ export type PinealReading = {
 
 export type SleepReading = {
   sleepPressureMm?: unknown;
+  sleepOnsetDriveMm?: unknown;
   sleeping?: unknown;
   sleepInertiaMm?: unknown;
 };
