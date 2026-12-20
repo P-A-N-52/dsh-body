@@ -199,6 +199,96 @@
       "range": [0.5, 30],
       "source": null,
       "note": "入睡过程中残余交感张力加速平复的半衰期；design"
+    },
+    {
+      "id": "autonomic.baroreflexGainScale",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 3],
+      "source": null,
+      "note": "总门控（design/unset，默认 null 关闭）：null 时完全保留旧低血压阈值交感驱动与副交感公式（legacy 逐位不变）；启用时须为非负有限数（建议 1），使传入误差 0.9/0.5 增益生效并停用旧 hypotensionDrive；不是人体测量或验证值"
+    },
+    {
+      "id": "autonomic.baroreflexSetpointSystolicMmHg",
+      "unit": "mmHg",
+      "value": 120,
+      "status": "design",
+      "range": [80, 180],
+      "source": null,
+      "note": "清醒静息压力反射设定点（design，非实测）：与 blood.baselineSystolicMmHg 120 同步；睡眠期减 sleepSetpointOffset、运动期加 exerciseSetpointGain×sqrt(intensity)"
+    },
+    {
+      "id": "autonomic.baroreflexSystolicGainMmPerMmHg",
+      "unit": "mm/mmHg",
+      "value": 0.9,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "传入误差→交感张力增益（design，非实测）：+1 mmHg 误差→+0.9 mm；BRS 文献（ms/mmHg）仅方向背景，不支撑本数值"
+    },
+    {
+      "id": "autonomic.baroreflexParasympatheticGainMmPerMmHg",
+      "unit": "mm/mmHg",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "传入误差→副交感张力增益（design，非实测，反号）：+1 mmHg 误差→−0.5 mm；不跨 ms/mmHg 量纲换算"
+    },
+    {
+      "id": "autonomic.baroreflexVolumeGainMmHgPerRelative",
+      "unit": "mmHg/1",
+      "value": 80,
+      "status": "design",
+      "range": [0, 200],
+      "source": null,
+      "note": "容量相对亏缺→传入误差增益（design，非实测）：1.0 相对亏缺对应 80 mmHg 误差；心肺容量反射仅方向背景"
+    },
+    {
+      "id": "autonomic.baroreflexReferencePlasmaVolumeMl",
+      "unit": "mL",
+      "value": 2500,
+      "status": "design",
+      "range": [1500, 4000],
+      "source": null,
+      "note": "容量误差参考血浆容量（design，按体重缩放，75 kg 基准；与 heart ANP 参考 2500 同口径）；不是实测血浆容量"
+    },
+    {
+      "id": "autonomic.baroreflexExerciseSetpointGainMmHg",
+      "unit": "mmHg",
+      "value": 80,
+      "status": "design",
+      "range": [0, 150],
+      "source": null,
+      "note": "运动期设定点上移增益（design，对现有 design 血流曲线的工程对齐，非人体拟合）：gain×sqrt(intensity)"
+    },
+    {
+      "id": "autonomic.baroreflexSleepSetpointOffsetMmHg",
+      "unit": "mmHg",
+      "value": 17,
+      "status": "design",
+      "range": [0, 40],
+      "source": null,
+      "note": "睡眠期设定点下移（design，对齐当前 deep sleep SBP≈103.6 的工程设定，非人体测量）；轮初睡眠或本轮保持睡眠时生效"
+    },
+    {
+      "id": "autonomic.baroreflexPostureVolumeEquivalentRelative",
+      "unit": "1",
+      "value": 0.15,
+      "status": "design",
+      "range": [0, 0.4],
+      "source": null,
+      "note": "站立等效容量亏缺相对量（design，无直接定量依据）：只进入传入误差，不修改 PV/血量；坐位按 postureSittingStressRelative 折算"
+    },
+    {
+      "id": "autonomic.postureSittingStressRelative",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "坐位相对站立的体位应激权重（design，无直接定量依据）：supine/null 0，standing 1，sitting 取本值"
     }
   ]
 }

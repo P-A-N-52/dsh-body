@@ -52,9 +52,9 @@
     }
   ],
   "baseline": {
-    "replayKey": "ce622c4beacc9d59776d52d56a0c32e2a817db7d499d1becf3482b29ee06f23d",
+    "replayKey": "fa6a1edcffe42db969bfb8b59b425c3337d0ed064f49ed696da675cdbb7f206f",
     "controls": {
-      "initialStateSha256": "b3eecd3ae60cecbc650793df21af77888756d6e0ef859fb13b3a0f5d3185c4e2",
+      "initialStateSha256": "fd31055f858217d2455f52f8934988f4a0c2bf895ed7cec2dc3e01cd0805b066",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -63,11 +63,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "68eb3f362339b63a599852e1f0c0cc1c16946011924004adeac4ce5456b48d34"
+      "controlSha256": "2ba0945f5dc55a36103529ff3f6650c675d6764673343deee219a65d253123f2"
     },
     "versions": {
       "parameters": {
-        "setSha256": "b4400dc5fbe8466d8565807a32aa6de6d12f76a326d1df14fe201ae955842110",
+        "setSha256": "aeee43f02b72e2599d74061a4ae36476f4372e38a32711a94720111b0be480a0",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -111,7 +111,7 @@
           },
           {
             "path": "organs/human-organs/brain/autonomic.parameters.json",
-            "sha256": "ec087be380322dab264b021fadae3d5037aac45153dc0231f222f4687fa74860"
+            "sha256": "448307ecda1403b724f0b50fde503d6932194b18bad13146a084cedec1a20a33"
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
@@ -163,7 +163,7 @@
           },
           {
             "path": "organs/human-organs/heart/heart.parameters.json",
-            "sha256": "5543333a9aa6156c446438b914457c675f51cf426f32c0a3ee71437656264ee0"
+            "sha256": "6a4b0999a6fadb054ca5185002232f4f2ff022dab620492d5579b43d22c1021a"
           },
           {
             "path": "organs/human-organs/immune/fever-drive.parameters.json",
@@ -263,7 +263,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "c94558e42d260359e61190541afd44a3d188bc008e62f5fc7a0edbdf97c2ecc2"
+        "runtimeSha256": "cb2561782bd5924f2067f4d7e880aac8f8cbf98e24448b06888b02ad559d00a3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -372,9 +372,9 @@
     ]
   },
   "candidate": {
-    "replayKey": "211170af475665ad79a0ae7fe22727a7032bb5c397ee36b377cb049b8798f687",
+    "replayKey": "96948a07b942369ebfef2b53215293b8cd3a4a230f0ace91e6dbfa868e77fe8e",
     "controls": {
-      "initialStateSha256": "b3eecd3ae60cecbc650793df21af77888756d6e0ef859fb13b3a0f5d3185c4e2",
+      "initialStateSha256": "fd31055f858217d2455f52f8934988f4a0c2bf895ed7cec2dc3e01cd0805b066",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -383,11 +383,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "68eb3f362339b63a599852e1f0c0cc1c16946011924004adeac4ce5456b48d34"
+      "controlSha256": "2ba0945f5dc55a36103529ff3f6650c675d6764673343deee219a65d253123f2"
     },
     "versions": {
       "parameters": {
-        "setSha256": "b4400dc5fbe8466d8565807a32aa6de6d12f76a326d1df14fe201ae955842110",
+        "setSha256": "aeee43f02b72e2599d74061a4ae36476f4372e38a32711a94720111b0be480a0",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -431,7 +431,7 @@
           },
           {
             "path": "organs/human-organs/brain/autonomic.parameters.json",
-            "sha256": "ec087be380322dab264b021fadae3d5037aac45153dc0231f222f4687fa74860"
+            "sha256": "448307ecda1403b724f0b50fde503d6932194b18bad13146a084cedec1a20a33"
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
@@ -483,7 +483,7 @@
           },
           {
             "path": "organs/human-organs/heart/heart.parameters.json",
-            "sha256": "5543333a9aa6156c446438b914457c675f51cf426f32c0a3ee71437656264ee0"
+            "sha256": "6a4b0999a6fadb054ca5185002232f4f2ff022dab620492d5579b43d22c1021a"
           },
           {
             "path": "organs/human-organs/immune/fever-drive.parameters.json",
@@ -586,7 +586,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "c94558e42d260359e61190541afd44a3d188bc008e62f5fc7a0edbdf97c2ecc2"
+        "runtimeSha256": "cb2561782bd5924f2067f4d7e880aac8f8cbf98e24448b06888b02ad559d00a3"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

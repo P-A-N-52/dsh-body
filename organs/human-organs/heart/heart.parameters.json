@@ -205,6 +205,42 @@
       ],
       "source": null,
       "note": "ANP 血浆容量参考（75 kg 基准，按体重缩放）；与 bodyFluid 参考 ECF 的 25% 一致，不是实测血浆容量"
+    },
+    {
+      "id": "heart.parasympatheticRateGain",
+      "unit": "1/mm",
+      "value": null,
+      "status": "unset",
+      "range": [
+        0,
+        0.02
+      ],
+      "source": null,
+      "note": "副交感心率制动总门控（design/unset，默认 null 关闭）：null 时不读取 autonomic.parasympatheticMm，心率/下限/旧 stub 逐位不变；启用时须为非负有限数（建议 0.01），清醒且非有效睡眠时对 HR 乘 clamp(1 − gain × max(0, parasympatheticMm − reference), 0.2, 1)；不是人体测量或验证值"
+    },
+    {
+      "id": "heart.parasympatheticReferenceMm",
+      "unit": "mm",
+      "value": 20,
+      "status": "design",
+      "range": [
+        0,
+        100
+      ],
+      "source": null,
+      "note": "副交感心率制动参考（design）：≤参考不制动，与 autonomic.basalParasympatheticMm 20 对齐；不是实测 mm 或已验证阈值"
+    },
+    {
+      "id": "heart.minAwakeHeartRatePerMin",
+      "unit": "1/min",
+      "value": 45,
+      "status": "design",
+      "range": [
+        35,
+        70
+      ],
+      "source": null,
+      "note": "副交感门控开启时的清醒心率下限（design 安全钳，45 bpm）；睡眠期仍用 minSleepHeartRatePerMin 42；门控关闭时清醒下限仍为 restingHeartRatePerMin 70"
     }
   ]
 }

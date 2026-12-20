@@ -1,0 +1,31 @@
+{
+  "id": "baroreflex-exercise-recovery",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启双门控，仓库默认仍为 unset/null 关闭；不是默认参数、不是人体证据或 validated。atMin 0 进行 30 min 满强度运动，观察运动期设定点上移（不压制运动升压）与停运后交感 12 min 衰减、副交感回升和心率恢复；循环/自主参数均为 design/unset，未做人体量效拟合。",
+  "parameters": {
+    "autonomic.baroreflexGainScale": 1,
+    "heart.parasympatheticRateGain": 0.01
+  },
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "id": "exercise-max", "type": "exercise", "intensity": 1, "durationMin": 30 }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 29, 30, 31, 32, 33, 35, 40, 45, 60],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "autonomic.parasympatheticMm",
+      "autonomic.posture",
+      "heart.heartRatePerMin",
+      "heart.strokeVolumeMl",
+      "heart.cardiacOutputMlMin",
+      "blood.systolicMmHg",
+      "blood.diastolicMmHg",
+      "blood.bloodVolumeMl",
+      "bodyFluid.plasmaVolumeMl",
+      "physicalActivity.remainingExerciseMin",
+      "physicalActivity.intensity"
+    ]
+  }
+}

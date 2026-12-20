@@ -12,10 +12,26 @@
  *   2. 正常过夜空腹稳态（~74 mg/dL）与睡期体温昼夜下调（~36.55°C）不触发交感兴奋；
  *   3. 入睡当轮即抑除运动驱动并加速平复残余交感、转入副交感主导；自然醒当轮立即释放副交感；
  *   4. 清醒期强烈疼痛/不适与性高潮推动一过性交感升高，但高潮不置 `startleActive`。
+ * - 动脉压力感受反射首版（M93，`baroreflexGainScale` 默认 `null` 关闭 legacy；全部新增参数 `design`/`unset`、
+ *   `source: null`，不是人体测量或 `validated`）：
+ *   门控非 `null` 时读取轮初 `bodyFluid.plasmaVolumeMl`（缺失按参考容量，已加载非法抛错不写）与
+ *   `blood.systolicMmHg`（缺失按 120）及上一轮 `posture`（`null`/`supine` 0、`sitting` 乘
+ *   `postureSittingStressRelative`、`standing` 1），按
+ *   `error = (setpoint − systolic) + volumeGain × (1 − PV/refPV + postureStress × postureVolumeEquivalent)`
+ *   生成 `sympDelta = gainScale × systolicGain × error` 与 `paraDelta = −gainScale × paraGain × error`；
+ *   setpoint 在运动期加 `exerciseSetpointGain × sqrt(intensity)`、睡眠期（轮初睡眠或本轮保持睡眠）减
+ *   `sleepSetpointOffset`。旧 `hypotensionDrive` 在门控开启时置 0（避免双计）；交感/副交感目标与既有
+ *   2 min / 12 min 滤波保留；门控开启且从睡眠醒来当轮直接把 `parasympatheticMm` 交接为当轮清醒目标。
+ *   方向背景仅参考 heart/references/notes 的 parati-1988（BRS 量级与夜间升高）、sakamoto-2025 /
+ *   westerhof-2006（站立降低 BRS）、fisher-2009（秒级潜伏期，60 s tick 不可分辨）、katona-1982（乘法
+ *   迷走控制）、oren-1993 / mohanty-1988 / tanaka-1999（心肺容量反射与快/慢腿分工）、raven-2006
+ *   （运动期重调）；这些笔记不支撑任何具体参数数值，所有增益/参考/偏移均为工程设定。
+ *   不建压力感受器解剖、递质/受体、血管分区、静脉回流、年龄/性别分层、临床血压分级或自动推断体位；
+ *   不写 M70 水钠/RAAS/ADH/口渴/ANP 慢轴；`posture` 只由 `set_posture` 动作更新。
  */
 import {
   getDefaultCoreBaselineC, getNsfwLactationSetting, getNsfwSexualSetting, getThermalProfile,
-  hasParameterOverride, loadParameters, requireParameter,
+  hasParameterOverride, loadParameters, requireParameter, scaleByBodyWeight,
 } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 import {
@@ -25,12 +41,15 @@ import {
 } from './wake-evaluation.ts';
 
 export const id = 'autonomic';
-export const actionTypes: string[] = [];
+export const actionTypes: string[] = ['set_posture'];
+
+type Posture = 'supine' | 'sitting' | 'standing';
 
 export interface AutonomicState {
   sympatheticMm: number;
   parasympatheticMm: number;
   startleActive: boolean;
+  posture: Posture | null;
 }
 
 interface AutonomicIo {
@@ -47,6 +66,7 @@ interface AutonomicIo {
   read(id: 'glucose'): Readonly<{ concentrationMgDl?: unknown }> | undefined;
   read(id: 'bloodOxygen'): Readonly<{ oxygenDeficit?: unknown }> | undefined;
   read(id: 'blood'): Readonly<{ systolicMmHg?: unknown }> | undefined;
+  read(id: 'bodyFluid'): Readonly<{ plasmaVolumeMl?: unknown }> | undefined;
   read(id: 'thermoregulation'): Readonly<{ coreTemperatureC?: unknown; setpointC?: unknown }> | undefined;
   read(id: 'interoception'): Readonly<Record<string, unknown>> | undefined;
   read(id: 'bladder'): Readonly<Record<string, unknown>> | undefined;
@@ -64,6 +84,7 @@ interface AutonomicIo {
     startle?: unknown;
     intensity?: unknown;
     durationMin?: unknown;
+    posture?: unknown;
   }>[];
   readonly dt: number;
   readonly simulatedSeconds?: number;
@@ -94,16 +115,91 @@ const painSympatheticGain = requireParameter(PARAMS, 'autonomic.painSympatheticG
 const orgasmSympatheticBurstMm = requireParameter(PARAMS, 'autonomic.orgasmSympatheticBurstMm');
 const sleepEntryDecayHalfTimeMin = requireParameter(PARAMS, 'autonomic.sleepEntryDecayHalfTimeMin');
 
+function optionalGateParameter(raw: unknown, parameterId: string): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw new Error(
+      `Parameter ${parameterId} must be null or a non-negative finite number; got ${String(raw)}`,
+    );
+  }
+  return raw;
+}
+
+function finiteParameter(raw: unknown, parameterId: string, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Parameter ${parameterId} must be a finite number; got ${String(value)}`);
+  }
+  return value;
+}
+
+// 新参数按可选读取：旧 v3 冻结参数文件缺这些键时按 null（门控关闭）或文件缺省设计值回退。
+const baroreflexGainScale = optionalGateParameter(
+  PARAMS['autonomic.baroreflexGainScale'],
+  'autonomic.baroreflexGainScale',
+);
+const baroreflexSetpointSystolicMmHg = finiteParameter(
+  PARAMS['autonomic.baroreflexSetpointSystolicMmHg'],
+  'autonomic.baroreflexSetpointSystolicMmHg',
+  120,
+);
+const baroreflexSystolicGainMmPerMmHg = finiteParameter(
+  PARAMS['autonomic.baroreflexSystolicGainMmPerMmHg'],
+  'autonomic.baroreflexSystolicGainMmPerMmHg',
+  0.9,
+);
+const baroreflexParasympatheticGainMmPerMmHg = finiteParameter(
+  PARAMS['autonomic.baroreflexParasympatheticGainMmPerMmHg'],
+  'autonomic.baroreflexParasympatheticGainMmPerMmHg',
+  0.5,
+);
+const baroreflexVolumeGainMmHgPerRelative = finiteParameter(
+  PARAMS['autonomic.baroreflexVolumeGainMmHgPerRelative'],
+  'autonomic.baroreflexVolumeGainMmHgPerRelative',
+  80,
+);
+const baroreflexReferencePlasmaVolumeRaw = finiteParameter(
+  PARAMS['autonomic.baroreflexReferencePlasmaVolumeMl'],
+  'autonomic.baroreflexReferencePlasmaVolumeMl',
+  2500,
+);
+const baroreflexReferencePlasmaVolumeMl = scaleByBodyWeight(
+  baroreflexReferencePlasmaVolumeRaw,
+  'autonomic.baroreflexReferencePlasmaVolumeMl',
+);
+const baroreflexExerciseSetpointGainMmHg = finiteParameter(
+  PARAMS['autonomic.baroreflexExerciseSetpointGainMmHg'],
+  'autonomic.baroreflexExerciseSetpointGainMmHg',
+  80,
+);
+const baroreflexSleepSetpointOffsetMmHg = finiteParameter(
+  PARAMS['autonomic.baroreflexSleepSetpointOffsetMmHg'],
+  'autonomic.baroreflexSleepSetpointOffsetMmHg',
+  17,
+);
+const baroreflexPostureVolumeEquivalentRelative = finiteParameter(
+  PARAMS['autonomic.baroreflexPostureVolumeEquivalentRelative'],
+  'autonomic.baroreflexPostureVolumeEquivalentRelative',
+  0.15,
+);
+const postureSittingStressRelative = finiteParameter(
+  PARAMS['autonomic.postureSittingStressRelative'],
+  'autonomic.postureSittingStressRelative',
+  0.5,
+);
+
 export const initialState: AutonomicState = {
   sympatheticMm: 0,
   parasympatheticMm: basalParasympatheticMm,
   startleActive: false,
+  posture: null,
 };
 
 export const fields = {
   sympatheticMm: { unit: 'mm', mode: 'absolute' },
   parasympatheticMm: { unit: 'mm', mode: 'absolute' },
   startleActive: { unit: '1', mode: 'absolute' },
+  posture: { unit: '1', mode: 'absolute' },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -120,6 +216,30 @@ function readSleepStage(value: unknown, sleeping: boolean): SleepStage {
   return 'light';
 }
 
+function isPosture(value: unknown): value is Posture {
+  return value === 'supine' || value === 'sitting' || value === 'standing';
+}
+
+function normalizePosture(value: unknown): Posture | null {
+  return isPosture(value) ? value : null;
+}
+
+function readPlasmaVolumeMl(
+  bodyFluid: Readonly<{ plasmaVolumeMl?: unknown }> | undefined,
+  referencePlasmaVolumeMl: number,
+): number {
+  if (bodyFluid === undefined) return referencePlasmaVolumeMl;
+  if (typeof bodyFluid !== 'object' || bodyFluid === null || Array.isArray(bodyFluid)) {
+    throw new Error('autonomic: bodyFluid must be an object');
+  }
+  const value = bodyFluid.plasmaVolumeMl;
+  if (value === undefined) return referencePlasmaVolumeMl;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error('autonomic: bodyFluid.plasmaVolumeMl must be a finite non-negative number');
+  }
+  return value;
+}
+
 export function heartbeat(io: AutonomicIo): void {
   const prev = io.read('autonomic');
   const prevSympathetic = clamp(finiteOr(prev?.sympatheticMm, 0), 0, 100);
@@ -129,6 +249,13 @@ export function heartbeat(io: AutonomicIo): void {
     100,
   );
   const prevStartleActive = prev?.startleActive === true;
+  const prevPosture = normalizePosture(prev?.posture);
+  let nextPosture = prevPosture;
+  for (const action of io.actions ?? []) {
+    if (action?.type === 'set_posture' && isPosture(action.posture)) {
+      nextPosture = action.posture;
+    }
+  }
 
   const sleep = io.read('sleep');
   const prevSleeping = sleep?.sleeping === true;
@@ -174,8 +301,40 @@ export function heartbeat(io: AutonomicIo): void {
   const hypoxiaDrive = hypoxiaGain * oxygenDeficit;
 
   const systolicMmHg = finiteOr(io.read('blood')?.systolicMmHg, 120);
-  const hypotensionDrive = hypotensionGainPerMmHg
-    * Math.max(0, hypotensionThresholdMmHg - systolicMmHg);
+  let hypotensionDrive: number;
+  let sympDelta = 0;
+  let paraDelta = 0;
+  if (baroreflexGainScale === null) {
+    hypotensionDrive = hypotensionGainPerMmHg
+      * Math.max(0, hypotensionThresholdMmHg - systolicMmHg);
+  } else {
+    hypotensionDrive = 0;
+    const plasmaVolumeMl = readPlasmaVolumeMl(
+      io.read('bodyFluid'),
+      baroreflexReferencePlasmaVolumeMl,
+    );
+    const volumeDeficit = baroreflexReferencePlasmaVolumeMl > 0
+      ? 1 - plasmaVolumeMl / baroreflexReferencePlasmaVolumeMl
+      : 0;
+    const postureStress = prevPosture === 'standing'
+      ? 1
+      : prevPosture === 'sitting'
+        ? postureSittingStressRelative
+        : 0;
+    const effectiveVolumeDeficit = volumeDeficit
+      + postureStress * baroreflexPostureVolumeEquivalentRelative;
+    let setpoint = baroreflexSetpointSystolicMmHg;
+    if (remainingExerciseMin > 0 && !endingSleepingLikely) {
+      setpoint += baroreflexExerciseSetpointGainMmHg * Math.sqrt(intensity);
+    }
+    if (prevSleeping || endingSleepingLikely) {
+      setpoint -= baroreflexSleepSetpointOffsetMmHg;
+    }
+    const unloadingErrorMmHg = (setpoint - systolicMmHg)
+      + baroreflexVolumeGainMmHgPerRelative * effectiveVolumeDeficit;
+    sympDelta = baroreflexGainScale * baroreflexSystolicGainMmPerMmHg * unloadingErrorMmHg;
+    paraDelta = -baroreflexGainScale * baroreflexParasympatheticGainMmPerMmHg * unloadingErrorMmHg;
+  }
 
   const thermoregulation = io.read('thermoregulation');
   const { baselineCoreC, coreBandRelative } = io.getThermalProfile?.() ?? getThermalProfile();
@@ -230,7 +389,7 @@ export function heartbeat(io: AutonomicIo): void {
   const targetSympathetic = clamp(
     Math.max(
       remToneMm,
-      exerciseDrive + hypoglycemiaDrive + hypoxiaDrive + hypotensionDrive + coldDrive + painDrive,
+      exerciseDrive + hypoglycemiaDrive + hypoxiaDrive + hypotensionDrive + coldDrive + painDrive + sympDelta,
       orgasmDrive,
     ),
     0,
@@ -282,20 +441,25 @@ export function heartbeat(io: AutonomicIo): void {
     12 * afterglowNorm + 8 * hedonicCalmNorm + 6 * oxytocinCalmNorm,
   );
   const parasympatheticTarget = clamp(
-    (baseParasympathetic + parasympatheticReboundMm) * (1 - 0.8 * (sympatheticMm / 100)),
+    Math.max(0, baseParasympathetic + parasympatheticReboundMm + paraDelta)
+      * (1 - 0.8 * (sympatheticMm / 100)),
     0,
     100,
   );
   const paraRetention = riseHalfTimeMin > 0 ? Math.pow(0.5, dtMin / riseHalfTimeMin) : 0;
-  const parasympatheticMm = clamp(
-    parasympatheticTarget + (prevParasympathetic - parasympatheticTarget) * paraRetention,
-    0,
-    100,
-  );
+  const wakingFromSleep = baroreflexGainScale !== null && prevSleeping && !endingSleepingLikely;
+  const parasympatheticMm = wakingFromSleep
+    ? parasympatheticTarget
+    : clamp(
+      parasympatheticTarget + (prevParasympathetic - parasympatheticTarget) * paraRetention,
+      0,
+      100,
+    );
 
   io.write({
     sympatheticMm,
     parasympatheticMm,
     startleActive,
+    posture: nextPosture,
   });
 }

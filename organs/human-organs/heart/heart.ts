@@ -24,6 +24,17 @@
  * 睡眠期间心率生理性下调至 ~55–60 bpm；遭遇紧急惊醒时同轮感知危机并拉高心率与心输出。
  * 不再借用 `adrenal.cortisolRelative` 充当交感代理。
  *
+ * 副交感心率制动（M93，`heart.parasympatheticRateGain` 默认 `null` 关闭 legacy；新参数全部 `design`/`unset`、
+ * `source: null`，不是人体测量或 `validated`）：门控非 null 且轮初清醒且非有效睡眠时可选读轮初
+ * `autonomic.parasympatheticMm`（缺失/未加载按 `parasympatheticReferenceMm` 20；存在但非有限或负抛错不写），
+ * `paraFactor = clamp(1 − gain × max(0, parasympatheticMm − reference), 0.2, 1)` 单侧乘入 HR；清醒下限改用
+ * `minAwakeHeartRatePerMin`（45，安全钳），睡眠仍用 42。睡眠/入睡/醒来轮跳过制动以避免与 `sleepBase`
+ * 双计；`parasympatheticMm` 高于参考的同时心醒后交接由 `autonomic` 侧的 wake handoff 提供（轮初睡眠态
+ * 上的副交感残留不在本脚本按阈值猜测）。门控关闭时不读取 `parasympatheticMm`，旧公式逐位不变。
+ * 方向背景仅参考 heart/references/notes 的 katona-1982（静息乘法迷走制动与内在心率，仅相对参考的方向，
+ * mm 映射不是该文测量）、brain/references/notes 的 perini-1989 / wang-2011（运动后交感撤退与残余时间尺度）及 autonomic 的血压反射
+ * 笔记；不建血管阻力/静脉回流、不直接扩血管、不读舒张压，SV/CO/ANP 公式不变。
+ *
  * 证据与未验证：全部参数标 `design`；三项睡眠底盘增益（`lightSleepDriveBase` /
  * `deepSleepDriveBase` / `remSleepDriveBase`）带 `source: SRC-SOMERS-1993`（仅借睡眠期心率/交感
  * 下调方向，数值本身是 design，笔记见 heart/references/notes/somers-1993.md），其余参数 `source: null`。
@@ -110,6 +121,7 @@ type ActivityReading = {
 
 type AutonomicReading = {
   sympatheticMm?: unknown;
+  parasympatheticMm?: unknown;
 };
 
 type SleepReading = {
@@ -148,6 +160,32 @@ const lightSleepDriveBase = requireParameter(parameters, 'heart.lightSleepDriveB
 const deepSleepDriveBase = requireParameter(parameters, 'heart.deepSleepDriveBase');
 const remSleepDriveBase = requireParameter(parameters, 'heart.remSleepDriveBase');
 const minSleepHeartRatePerMin = requireParameter(parameters, 'heart.minSleepHeartRatePerMin');
+
+function optionalGateParameter(raw: unknown, parameterId: string): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw new Error(
+      `Parameter ${parameterId} must be null or a non-negative finite number; got ${String(raw)}`,
+    );
+  }
+  return raw;
+}
+
+// 新参数按可选读取：旧 v3 冻结参数文件缺这些键时门控按 null（关闭），参考/下限按 design 默认值回退。
+const parasympatheticRateGain = optionalGateParameter(
+  parameters['heart.parasympatheticRateGain'],
+  'heart.parasympatheticRateGain',
+);
+const parasympatheticReferenceMm = finiteParameter(
+  'heart.parasympatheticReferenceMm',
+  parameters['heart.parasympatheticReferenceMm'],
+  20,
+);
+const minAwakeHeartRatePerMin = finiteParameter(
+  'heart.minAwakeHeartRatePerMin',
+  parameters['heart.minAwakeHeartRatePerMin'],
+  45,
+);
 const strokeVolumeGain = requireParameter(parameters, 'heart.strokeVolumeGain');
 const referenceBloodVolumeMl = getNumericParameterOverride('blood.referenceBloodVolumeMl')
   ?? scaleByBodyWeight(5000);
@@ -251,6 +289,22 @@ function readSympatheticMm(autonomic: Readonly<AutonomicReading> | undefined): n
   return clamp(sympatheticMm, 0, 100);
 }
 
+function readParasympatheticMm(
+  autonomic: Readonly<AutonomicReading> | undefined,
+  referenceMm: number,
+): number {
+  if (autonomic === undefined) return referenceMm;
+  const parasympatheticMm = autonomic.parasympatheticMm;
+  if (parasympatheticMm === undefined) return referenceMm;
+  if (typeof parasympatheticMm !== 'number' || !Number.isFinite(parasympatheticMm)) {
+    throw new Error('heart: autonomic.parasympatheticMm must be a finite number');
+  }
+  if (parasympatheticMm < 0) {
+    throw new Error('heart: autonomic.parasympatheticMm must not be negative');
+  }
+  return parasympatheticMm;
+}
+
 function readPreloadFactor(blood: Readonly<BloodReading> | undefined): number {
   if (blood === undefined) return 1;
   const bloodVolumeMl = requireFinite(blood.bloodVolumeMl, 'blood.bloodVolumeMl');
@@ -295,7 +349,8 @@ function readSleepStage(sleep: Readonly<SleepReading> | undefined): SleepStage {
 
 export function heartbeat(io: IO): void {
   const intensity = readIntensity(io.read('physicalActivity'));
-  const sympatheticMm = readSympatheticMm(io.read('autonomic'));
+  const autonomic = io.read('autonomic');
+  const sympatheticMm = readSympatheticMm(autonomic);
   const preloadFactor = readPreloadFactor(io.read('blood'));
   const sleep = io.read('sleep');
   const bodyFluid = io.read('bodyFluid');
@@ -341,11 +396,23 @@ export function heartbeat(io: IO): void {
     sympatheticDriveGain * effectiveSympatheticMm,
   );
   const drive = sleepBase + extraDrive;
+  const heartRateFactor = parasympatheticRateGain !== null && !sleeping && !effectiveSleep
+    ? clamp(
+      1 - parasympatheticRateGain * Math.max(
+        0,
+        readParasympatheticMm(autonomic, parasympatheticReferenceMm) - parasympatheticReferenceMm,
+      ),
+      0.2,
+      1,
+    )
+    : 1;
   const minHr = effectiveSleep
     ? Math.min(restingHeartRatePerMin, minSleepHeartRatePerMin)
-    : restingHeartRatePerMin;
+    : parasympatheticRateGain !== null
+      ? minAwakeHeartRatePerMin
+      : restingHeartRatePerMin;
   const heartRatePerMin = clamp(
-    restingHeartRatePerMin * drive,
+    restingHeartRatePerMin * drive * heartRateFactor,
     minHr,
     maxHeartRatePerMin,
   );

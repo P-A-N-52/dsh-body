@@ -40,13 +40,14 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.deepEqual(capabilities.stop_exercise, ['physicalActivity']);
   assert.deepEqual(capabilities.sleep, ['sleep']);
   assert.deepEqual(capabilities.wake_up, ['sleep']);
+  assert.deepEqual(capabilities.set_posture, ['autonomic']);
   // M55：sexual-response 迁 NSFW 包。裸主仓（当前树无包）不装载 sexualResponse：
   // sex/orgasm 能力隐藏；拉包后才出现。装包口径由 organs.nsfw-dlc-gateway.test.mjs 覆盖。
   assert.equal(Object.hasOwn(capabilities, 'sex'), false);
   assert.equal(Object.hasOwn(capabilities, 'orgasm'), false);
   assert.deepEqual(
     Object.keys(capabilities).sort(),
-    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'set_inflammation', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wardrobe', 'wear_layer'],
+    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'set_inflammation', 'set_posture', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wardrobe', 'wear_layer'],
   );
 
   for (const type of ['sex', 'orgasm']) {
