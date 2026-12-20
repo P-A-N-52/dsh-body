@@ -140,6 +140,13 @@ test('the female manifest pays menses and milk into the water ledger', async (t)
     activityOxygenDemandMlMin: 0,
     digestionOxygenDemandMlMin: 0,
     basalOxygenModifier: 1,
+    co2StoreMl: 0,
+    co2ProductionMlMin: 200,
+    co2EliminationMlMin: 200,
+    paco2MmHg: 40,
+    paco2DeviationMmHg: 0,
+    hco3MmolL: 24,
+    ph: 6.1 + Math.log10(24 / (0.03 * 40)),
   });
   assert.deepEqual(booted.lungsVentilation, {
     tidalVolumeMl: 500,

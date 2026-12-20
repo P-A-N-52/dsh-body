@@ -153,9 +153,17 @@ function expectedSweatRequest(coreTemperatureC, totalOffsetC) {
   return Math.min(15, 5 * Math.max(0, coreTemperatureC - threshold));
 }
 
-function expectedVentilation(coreTemperatureC, totalOffsetC) {
+function expectedVentilation(coreTemperatureC, totalOffsetC, previousBloodOxygen = null) {
   const threshold = 37 + 0.8 + totalOffsetC;
-  return Math.min(60000, restingMetabolicVentilation + 1500 * Math.max(0, coreTemperatureC - threshold));
+  const co2DriveMlMin = 500 * (previousBloodOxygen?.paco2DeviationMmHg ?? 0);
+  const hypoxicDriveMlMin = 450 * Math.max(0, 90 - (previousBloodOxygen?.spo2Percent ?? 97));
+  return Math.min(
+    60000,
+    restingMetabolicVentilation
+      + 1500 * Math.max(0, coreTemperatureC - threshold)
+      + co2DriveMlMin
+      + hypoxicDriveMlMin,
+  );
 }
 
 function writeVariantManifest(t, name, predicate, sourceManifestPath = rootManifestPath) {
@@ -520,8 +528,16 @@ test('at a higher resting core the luteal offset shifts sweat, heat sensation an
   assert.ok(expectedSweatF > 0);
   assert.ok(expectedSweatL < expectedSweatF);
 
-  const expectedVentL = expectedVentilation(l1.thermoregulation.coreTemperatureC, lutealOffset);
-  const expectedVentF = expectedVentilation(f1.thermoregulation.coreTemperatureC, 0);
+  const expectedVentL = expectedVentilation(
+    l1.thermoregulation.coreTemperatureC,
+    lutealOffset,
+    l1.bloodOxygen,
+  );
+  const expectedVentF = expectedVentilation(
+    f1.thermoregulation.coreTemperatureC,
+    0,
+    f1.bloodOxygen,
+  );
   assertClose(l2.lungsVentilation.ventilationMlMin, expectedVentL, 'luteal ventilation formula', 1e-5);
   assertClose(f2.lungsVentilation.ventilationMlMin, expectedVentF, 'follicular ventilation formula', 1e-5);
   assert.ok(expectedVentF > 6000.05);
@@ -661,7 +677,7 @@ test('fever and luteal channels stay separate while downstream thresholds add bo
     assert.ok(actual.skin.sweatRequestMl > 0 && actual.skin.sweatRequestMl < 14.5);
     assertClose(
       actual.lungsVentilation.ventilationMlMin,
-      expectedVentilation(thermo.coreTemperatureC, totalOffset),
+      expectedVentilation(thermo.coreTemperatureC, totalOffset, state.bloodOxygen),
       `formula round ${roundNumber}: ventilation`,
       1e-5,
     );

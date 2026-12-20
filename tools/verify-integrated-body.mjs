@@ -81,7 +81,8 @@ const LOW_CORE_PARAMETERS = {
 const DEFAULT_BODY_COMPOSITION = { weightKg: 75, bodyFatPercent: null, fatMassKg: null, fatFreeMassKg: null };
 // 轮初快照允许为负的合法路径：夜间净热收支、热空气下的干换热（环境向核心传热）可以为负；
 // 过量饮水后缺水代理按定义钳到 [-1, 1]；能量平衡的净能量/累计净能量/未分配净能量与慢组织
-// 累计变化量按定义可为负（缺口）。
+// 累计变化量按定义可为负（缺口）；血氧 CO2 存储偏移（相对参考存量，不钳制）与 signed PaCO2
+// 偏差按设计可为负。
 const NEGATIVE_ALLOWED_PATHS = new Set([
   'thermoregulation.heatBalance.netHeatKcal',
   'thermoregulation.heatBalance.dryHeatLossKcal',
@@ -93,6 +94,8 @@ const NEGATIVE_ALLOWED_PATHS = new Set([
   'energyBalance.cumulativeEnergyBalanceKcal',
   'energyBalance.unallocatedEnergyKcal',
   'energyBalance.slowMassChangeKg',
+  'bloodOxygen.co2StoreMl',
+  'bloodOxygen.paco2DeviationMmHg',
 ]);
 const PACKAGED_MANIFESTS = [
   // 裸主仓（未拉 NSFW 包）基线：48/51/50 根/女/男清单部位；脂质预设含 2 条可选 NSFW 条目，

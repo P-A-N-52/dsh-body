@@ -255,9 +255,15 @@ test('restarting on the same statePath continues the supply and demand chain', a
   assert.equal(before.parts.bloodOxygen.digestionOxygenDemandMlMin, 0);
   assert.equal(before.parts.bloodOxygen.basalOxygenModifier, 1);
   assert.ok(
-    before.parts.lungsVentilation.ventilationMlMin > 30000
-      && before.parts.lungsVentilation.ventilationMlMin < 31000,
-    `thermoregulation adds a panting term on top of metabolic ventilation: ${before.parts.lungsVentilation.ventilationMlMin}`,
+    before.parts.lungsVentilation.ventilationMlMin > 31000
+      && before.parts.lungsVentilation.ventilationMlMin < 33000,
+    `round-lagged CO2 storage raises PaCO2 and adds transient chemical ventilation above the metabolic baseline: ${before.parts.lungsVentilation.ventilationMlMin}`,
+  );
+  assert.ok(
+    before.parts.bloodOxygen.paco2MmHg > 40
+      && before.parts.bloodOxygen.paco2DeviationMmHg > 0
+      && before.parts.bloodOxygen.co2StoreMl > 0,
+    'activity step transiently stores CO2 above reference',
   );
   await gateway.stop();
 
@@ -391,6 +397,13 @@ test('old archives without component fields backfill defaults without inverse in
   assert.equal(booted.activityOxygenDemandMlMin, 0);
   assert.equal(booted.digestionOxygenDemandMlMin, 0);
   assert.equal(booted.basalOxygenModifier, 1);
+  assert.equal(booted.co2StoreMl, 0, 'old archive gets CO2 reference store');
+  assert.equal(booted.co2ProductionMlMin, 200, 'old archive gets basal CO2 production default');
+  assert.equal(booted.co2EliminationMlMin, 200, 'old archive gets basal CO2 elimination default');
+  assert.equal(booted.paco2MmHg, 40);
+  assert.equal(booted.paco2DeviationMmHg, 0);
+  assert.equal(booted.hco3MmolL, 24);
+  assert.ok(Math.abs(booted.ph - (6.1 + Math.log10(24 / (0.03 * 40)))) < 1e-12);
 
   await gateway.tick();
   const ticked = gateway.getState().parts.bloodOxygen;
@@ -399,6 +412,10 @@ test('old archives without component fields backfill defaults without inverse in
   assert.equal(ticked.activityOxygenDemandMlMin, 0);
   assert.equal(ticked.digestionOxygenDemandMlMin, 0);
   assert.equal(ticked.basalOxygenModifier, 1);
+  assert.ok(Math.abs(ticked.co2StoreMl - 0.001142857) < 1e-9, `first-round store drift ${ticked.co2StoreMl}`);
+  assert.equal(ticked.co2ProductionMlMin, 200);
+  assert.ok(Math.abs(ticked.co2EliminationMlMin - 199.998857) < 1e-5, `initial ventilation rounding ${ticked.co2EliminationMlMin}`);
+  assert.ok(Math.abs(ticked.paco2MmHg - 40) < 1e-4);
 });
 
 test('seeded T4 and deep sleep modulate basal demand once through basalOxygenModifier', async (t) => {
@@ -475,6 +492,7 @@ test('a failed batch rolls back component writes and retry commits the round onc
   assert.deepEqual(failed, { ran: true, failed: true });
   const savedAfterFailure = JSON.parse(readFileSync(app.statePath, 'utf8'));
   assert.equal(savedAfterFailure.snapshot.simulatedSeconds, 0);
+  const basePh = 6.1 + Math.log10(24 / (0.03 * 40));
   assert.deepEqual(savedAfterFailure.snapshot.parts.bloodOxygen, {
     oxygenConsumptionMlMin: 300,
     oxygenSupplyMlMin: 300,
@@ -484,6 +502,13 @@ test('a failed batch rolls back component writes and retry commits the round onc
     activityOxygenDemandMlMin: 0,
     digestionOxygenDemandMlMin: 0,
     basalOxygenModifier: 1,
+    co2StoreMl: 0,
+    co2ProductionMlMin: 200,
+    co2EliminationMlMin: 200,
+    paco2MmHg: 40,
+    paco2DeviationMmHg: 0,
+    hco3MmolL: 24,
+    ph: basePh,
   });
 
   const retried = await app.tick();
