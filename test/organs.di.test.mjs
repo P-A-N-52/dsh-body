@@ -115,16 +115,23 @@ function writeManifest(dir, swaps = {}) {
   return manifestPath;
 }
 
-function makeState(dir, parts = {}) {
+function makeState(dir, parts = {}, parameters) {
   const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify(checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts })));
+  const initial = checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 0,
+    parts,
+    profile: { timezoneOffsetMin: 0 },
+  });
+  if (parameters !== undefined) initial.parameters = parameters;
+  writeFileSync(statePath, JSON.stringify(initial));
   return statePath;
 }
 
-async function startBody(t, { swaps = {}, parts = {}, statePath } = {}) {
+async function startBody(t, { swaps = {}, parts = {}, statePath, parameters } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-di-'));
   const manifestPath = writeManifest(dir, swaps);
-  const actualStatePath = statePath ?? makeState(dir, parts);
+  const actualStatePath = statePath ?? makeState(dir, parts, parameters);
   const gateway = startGateway({
     manifestPath,
     statePath: actualStatePath,
@@ -178,7 +185,7 @@ test('the root manifest keeps the normal water chain with no DI variant loaded',
   }
 });
 
-test('the normal ADH and kidney keep their design defaults and do not supply a default circadian profile', () => {
+test('the normal ADH and kidney keep their calibrated design defaults', () => {
   const adhUrl = new URL('../organs/human-organs/brain/hypothalamus-adh.parameters.json', import.meta.url);
   const adh = loadParameters(adhUrl);
   assert.deepEqual(adh, {
@@ -187,14 +194,18 @@ test('the normal ADH and kidney keep their design defaults and do not supply a d
     'hypothalamusAdh.volumeGain': 0.5,
     'hypothalamusAdh.relativeMinimum': 0,
     'hypothalamusAdh.relativeMaximum': 3,
-    'hypothalamusAdh.circadianAmplitudeRelative': null,
-    'hypothalamusAdh.circadianPeakHour': null,
+    'hypothalamusAdh.circadianAmplitudeRelative': 0.5,
+    'hypothalamusAdh.circadianPeakHour': 3.0,
   });
   const { parameters: definitions } = JSON.parse(readFileSync(adhUrl, 'utf8'));
-  for (const name of ['circadianAmplitudeRelative', 'circadianPeakHour']) {
-    const { status, source } = definitions.find(({ id }) => id === 'hypothalamusAdh.' + name);
-    assert.equal(status, 'unset');
-    assert.equal(source, null);
+  const expectedSources = {
+    circadianAmplitudeRelative: 'SRC-BEGLINGER-2017',
+    circadianPeakHour: 'SRC-FORSLING-1998',
+  };
+  for (const [name, source] of Object.entries(expectedSources)) {
+    const definition = definitions.find(({ id }) => id === 'hypothalamusAdh.' + name);
+    assert.equal(definition.status, 'design');
+    assert.equal(definition.source, source);
   }
   const kidney = loadParameters(new URL('../organs/human-organs/kidney/urine-production.parameters.json', import.meta.url));
   assert.deepEqual(kidney, {
@@ -205,9 +216,14 @@ test('the normal ADH and kidney keep their design defaults and do not supply a d
   });
 });
 
-test('the default root manifest still produces the same ten rounds point by point', async (t) => {
+test('the root manifest keeps the legacy ten-round trajectory when the circadian legs are disabled', async (t) => {
   silence(t);
-  const { gateway } = await startBody(t);
+  const { gateway } = await startBody(t, {
+    parameters: {
+      'hypothalamusAdh.circadianAmplitudeRelative': 0,
+      'blood.gfrCircadianAmplitudeRelative': 0,
+    },
+  });
   assert.deepEqual(Object.keys(gateway.getState().parts).sort(), partIds);
 
   for (let index = 0; index < normalGolden.length; index++) {

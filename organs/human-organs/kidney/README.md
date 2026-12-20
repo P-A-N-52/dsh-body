@@ -108,7 +108,7 @@
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
 | `urine-production.ts`（正常） | `kidney` | `urineProductionRequestMl` | `hypothalamusAdh.relativeConcentration`；轮初 `blood.gfrMlMin`（可选）；`io.dt` | `urine-production.parameters.json` |
-| `urine-production-di-central.ts`（中枢 DI 样，可选） | `kidney` | 同上 | 同上 | `urine-production-di-central.parameters.json` |
+| `urine-production-di-central.ts`（中枢 DI 样，可选） | `kidney` | 同上 | `hypothalamusAdh.relativeConcentration`；`io.dt`（**不读** `blood.gfrMlMin`，不乘 GFR 因子） | `urine-production-di-central.parameters.json` |
 | `urine-production-di-nephrogenic.ts`（肾性 DI 样，可选） | `kidney` | 同上 | 只读 `io.dt`；**不读** `hypothalamusAdh` | `urine-production-di-nephrogenic.parameters.json` |
 | `glucose-excretion.ts`（独立部位） | `kidneyGlucose` | `excretionRequestG`、`excretedGlucoseG` | 轮初 `glucose.concentrationMgDl` 与同一读数的 `glucose.concentrationBasis`；`io.dt` | `glucose-excretion.parameters.json` |
 | `gluconeogenesis.ts`（独立部位） | `kidneyGluconeogenesis` | `glucoseOutputG` | 轮初 `glucose.concentrationMgDl`、`pancreasEndocrine.glucagonRelative`；`io.dt` | `gluconeogenesis.parameters.json` |
@@ -137,7 +137,7 @@ relativeRate = clamp(1 − adhGain × (A − 1), minRelativeRate, maxRelativeRat
 urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G / 100)
 ```
 
-`G / 100` 中的 100 mL/min 与 `blood.baselineGfrMlMin` 的 `design` 默认值同步；`blood` 未加载时因子为 1，与接入循环前行为一致。低血容量经 `blood` 的 GFR 代理降低尿请求；本脚本不自己算血容量或 GFR。已加载但 `gfrMlMin` 缺失、非有限或为负时抛错，本轮不写状态。
+`G / 100` 中的 100 mL/min 与 `blood.baselineGfrMlMin` 的 `design` 默认值同步；`blood` 未加载时因子为 1，与接入循环前行为一致。低血容量经 `blood` 的 GFR 代理降低尿请求；`blood.gfrMlMin` 现在含睡眠门控的 GFR 昼夜代理（由 `blood` 唯一写入者计算），正常入口自动继承；本脚本不读 `sleep`、不读 `io.wallTimeMs`，也不另加昼夜或睡眠乘数，不自己算血容量或 GFR。已加载但 `gfrMlMin` 缺失、非有限或为负时抛错，本轮不写状态。
 
 | 参数 ID | 值 | 单位 | 状态 | 来源 |
 | --- | --- | --- | --- | --- |
@@ -159,7 +159,7 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 | 中枢性 DI 样 | `brain/hypothalamus-adh-di-central.ts`（ADH 恒 0） | `urine-production-di-central.ts` | 同一 ADH 公式，`adhGain = 3` + `maxRelativeRate = 4`；A=0 时 4 mL/min（5.76 L/day），A=1 时 1 mL/min |
 | 肾性 DI 样 | 正常 `brain/hypothalamus-adh.ts` | `urine-production-di-nephrogenic.ts` | 不读 ADH，每轮 `4 mL/min × dtMin` |
 
-中枢情景必须同时换 ADH 与肾入口：只换 ADH 时正常肾在 A=0 只到 2 倍基线（2 mL/min ≈ 2.88 L/day），够不到综述的成人多尿 >3 L/day 量级。中枢肾变体的参数为 `baselineRateMlPerMin = 1`、`adhGain = 3`、`minRelativeRate = 0.25`、`maxRelativeRate = 4`，A=0 时为 4 倍基线；肾性变体只有一个参数 `urineRateMlPerMin = 4`。它们都在自己的参数文件里，全部 `design`、`source: null`；正常参数文件未改。
+中枢情景必须同时换 ADH 与肾入口：只换 ADH 时正常肾在 A=0 只到 2 倍基线（2 mL/min ≈ 2.88 L/day），够不到综述的成人多尿 >3 L/day 量级。中枢肾变体的参数为 `baselineRateMlPerMin = 1`、`adhGain = 3`、`minRelativeRate = 0.25`、`maxRelativeRate = 4`，A=0 时为 4 倍基线；它不读 `blood.gfrMlMin`，所以不继承睡眠门控 GFR 昼夜腿（请求固定按自身 ADH 公式算）。肾性变体只有一个参数 `urineRateMlPerMin = 4`，同样不读 ADH 或 GFR。它们都在自己的参数文件里，全部 `design`、`source: null`；正常参数文件未改。
 
 选择方式是复制 `body-modules.json` 并把对应脚本路径替换为变体，**同时使用独立 `statePath`**。`initialState` 只补缺失部位，不支持在同一份正常存档上来回切换清单，也没有热切换、预设目录或 `condition` 字段。变体导出相同的 `id` / `fields` / `actionTypes: []`，同一清单不能同时加载正常入口与变体。
 
@@ -169,10 +169,10 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 
 以下边界只针对 `kidney` 水请求；`kidneyGlucose` 的字段、transfer 与时序见 §6。
 
-- 每个入口在自己的清单里是 `kidney` 的唯一写者；正常脚本与中枢变体读 `hypothalamusAdh` 与 `io.dt`，肾性变体只读 `io.dt`。
-- 不调用 `transfer`，不写 `bodyFluid`、`bladder` 或任何其他部位。
+- 每个入口在自己的清单里是 `kidney` 的唯一写者；正常脚本读 `hypothalamusAdh`、可选轮初 `blood.gfrMlMin` 与 `io.dt`，中枢变体只读 `hypothalamusAdh` 与 `io.dt`（不读 `blood`），肾性变体只读 `io.dt`。
+- 不调用 `transfer`，不写 `bodyFluid`、`bladder` 或任何其他部位；不读 `sleep` 或时钟。
 - 与 `bodyFluid` 有一轮偏移：本轮写出的请求下一轮才被 `bodyFluid` 读取。
-- `blood.gfrMlMin` 只是一个 `design` 滤过代理；本脚本不建肾血流量、肾小管分段、重吸收分数、尿渗透压或自由水清除率，也不把 GFR 当菊粉/肌酐清除率或临床分期。
+- `blood.gfrMlMin` 是一个 `design` 滤过代理，其睡眠门控昼夜乘子也在 `blood` 内计算；本脚本不建肾血流量、肾小管分段、重吸收分数、尿渗透压或自由水清除率，也不把 GFR 当菊粉/肌酐清除率或临床分期。
 
 ## 5. 证据入口
 
@@ -180,6 +180,7 @@ urineProductionRequestMl = baselineRateMlPerMin × dtMin × relativeRate × (G /
 - 共享登记簿：[`../references/source-index.csv`](../references/source-index.csv)
 - 正常水链的逐篇笔记：[`references/notes/ota-1994.md`](references/notes/ota-1994.md)、[`references/notes/andersen-1990.md`](references/notes/andersen-1990.md)
 - DI 样代理的综述笔记：[`references/notes/flynn-2025.md`](references/notes/flynn-2025.md)、[`references/notes/hui-2024.md`](references/notes/hui-2024.md)、[`references/notes/mutter-2021.md`](references/notes/mutter-2021.md)
+- 昼夜/睡眠调制相关笔记：[`references/notes/koopman-1989.md`](references/notes/koopman-1989.md)（GFR 昼夜量级，混合睡眠协议）、[`references/notes/kamperis-2010.md`](references/notes/kamperis-2010.md)（睡眠剥夺夜尿量与 AVP 分离方向）、[`references/notes/nadal-1996.md`](references/notes/nadal-1996.md)（倒班峰相边界）、[`references/notes/claybaugh-2000.md`](references/notes/claybaugh-2000.md)（晚间等水负荷排出较少方向）；设计见 [`docs/2026-12-10-adh-circadian-modeling.md`](../../../docs/2026-12-10-adh-circadian-modeling.md)
 - 设计：[`docs/superpowers/specs/2026-11-22-water-balance-design.md`](../../../docs/superpowers/specs/2026-11-22-water-balance-design.md) §3.3；DI 样代理设计见上文链接
 - 肾糖的证据、单位换算与验证边界见 §6.8；同一 `SRC-DALLAMAN-2007` 笔记的肾糖内容不改变上述水链来源的适用范围。
 
@@ -390,7 +391,7 @@ transfer kidneyGluconeogenesis.glucoseOutputG → glucose.glucoseMassG: glucoseO
 
 - **不是 GFR 或清除率模型**：没有滤过、分泌、重吸收或肾小管分段。
 - **不是尿浓缩模型**：不建尿渗透压、电解质或自由水清除率；`urineProductionRequestMl` 只是体积请求。
-- **只有血容量—GFR 薄链路**：`blood.gfrMlMin` 按血容量代理缩放产尿，但本脚本不建血压、RAAS、心房利钠肽、交感神经或压力感受器反馈；`bloodVolumeMl` 也不会随体液变化自动更新。
-- **没有昼夜节律与个体化**：基线速率、增益与上下钳都是证据默认值，不是某具身体的最终值。
+- **只有血容量—GFR 薄链路**：`blood.gfrMlMin` 按血容量代理缩放产尿，并含 `blood` 内的睡眠门控 GFR 昼夜代理；本脚本不建血压、RAAS、心房利钠肽、交感神经或压力感受器反馈；`bloodVolumeMl` 在 `bodyFluid` 加载时随轮初 `waterVolumeMl` 耦合（未加载时保留自身状态）。
+- **肾脏自身参数无昼夜节律与个体化**：基线速率、增益与上下钳都是证据默认值，不是某具身体的最终值；正常入口经 `blood.gfrMlMin` 继承睡眠门控的 GFR 昼夜代理，中枢 DI 样变体不读 GFR，不继承该腿。不建年龄/性别/时型分层（G5）、体位（G6）、RAAS/ANP/钠/渗透性利尿/尿渗/自由水清除（G7）或睡眠分期依赖。
 - **没有临床诊断或疾病状态字段**：不建甲减、慢性肾病、部分性 DI、渴感缺失或病因分类。DI 样代理只是独立清单/存档里的可选多尿演示，默认身体不加载；4 mL/min 是 `design` 代理，不是诊断或治疗依据。
 - **肾糖不是尿糖或渗透性利尿模型**：`kidneyGlucose` 只记 g 质量汇，不产生尿量、尿糖浓度或尿渗透压；`kidney` 水请求与它互不影响，不能把肾糖换算成额外尿水。

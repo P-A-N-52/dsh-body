@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadParameters } from '../lib/parameters.js';
+import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 import { assertJsonValue } from '../json-safe.js';
 import {
   actionTypes,
@@ -16,6 +16,11 @@ const parametersUrl = new URL(
   import.meta.url,
 );
 
+function useUtcProfile(t) {
+  setWorkerParameterConfig({ profile: { timezoneOffsetMin: 0 } });
+  t.after(() => setWorkerParameterConfig({}));
+}
+
 function heartAt(cardiacOutputMlMin) {
   return { cardiacOutputMlMin };
 }
@@ -24,15 +29,17 @@ function oxygenAt(spo2Percent) {
   return { spo2Percent };
 }
 
-function round({ state, heart, bloodOxygen, bodyFluid, sink = [] } = {}) {
+function round({ state, heart, bloodOxygen, bodyFluid, sleep, wallTimeMs, sink = [] } = {}) {
   heartbeat({
     read: (partId) => {
       if (partId === 'blood') return state;
       if (partId === 'heart') return heart;
       if (partId === 'bloodOxygen') return bloodOxygen;
       if (partId === 'bodyFluid') return bodyFluid;
+      if (partId === 'sleep') return sleep;
       return undefined;
     },
+    wallTimeMs,
     write: (next) => { sink.push(next); },
   });
   return { written: sink[sink.length - 1], writes: sink };
@@ -93,34 +100,44 @@ test('blood exports the compartment contract without actions', () => {
   assert.deepEqual(Object.keys(resting.written).sort(), Object.keys(fields).sort());
 });
 
-test('the blood parameters are design defaults with no source', () => {
+test('the blood parameters are design defaults with the GFR circadian leg registered', () => {
   const data = JSON.parse(readFileSync(parametersUrl, 'utf8'));
   assert.equal(data.schemaVersion, 1);
   assert.equal(data.owner, 'blood');
 
   const expected = {
-    'blood.referenceBloodVolumeMl': { value: 5000, unit: 'mL' },
-    'blood.baselineSystolicMmHg': { value: 120, unit: 'mmHg' },
-    'blood.baselineDiastolicMmHg': { value: 80, unit: 'mmHg' },
-    'blood.baselineGfrMlMin': { value: 100, unit: 'mL/min' },
-    'blood.oxygenContentPerPercentMlPerL': { value: 2, unit: 'mL/L/%' },
-    'blood.sympatheticSystolicGain': { value: 0.002, unit: '1/mm' },
-    'blood.sympatheticDiastolicGain': { value: 0.001, unit: '1/mm' },
-    'blood.referenceMaxCardiacOutputMlMin': { value: 16380, unit: 'mL/min' },
+    'blood.referenceBloodVolumeMl': { value: 5000, unit: 'mL', source: null },
+    'blood.baselineSystolicMmHg': { value: 120, unit: 'mmHg', source: null },
+    'blood.baselineDiastolicMmHg': { value: 80, unit: 'mmHg', source: null },
+    'blood.baselineGfrMlMin': { value: 100, unit: 'mL/min', source: null },
+    'blood.oxygenContentPerPercentMlPerL': { value: 2, unit: 'mL/L/%', source: null },
+    'blood.sympatheticSystolicGain': { value: 0.002, unit: '1/mm', source: null },
+    'blood.sympatheticDiastolicGain': { value: 0.001, unit: '1/mm', source: null },
+    'blood.referenceMaxCardiacOutputMlMin': { value: 16380, unit: 'mL/min', source: null },
+    'blood.gfrCircadianAmplitudeRelative': { value: 0.165, unit: '1', source: 'SRC-KOOPMAN-1989' },
+    'blood.gfrCircadianPeakHour': { value: 3.0, unit: 'h', source: null },
   };
   assert.deepEqual(
     data.parameters.map((parameter) => parameter.id),
     Object.keys(expected),
   );
 
-  for (const [parameterId, { value, unit }] of Object.entries(expected)) {
+  for (const [parameterId, { value, unit, source }] of Object.entries(expected)) {
     const parameter = data.parameters.find((entry) => entry.id === parameterId);
     assert.ok(parameter, `${parameterId} must be declared`);
     assert.equal(parameter.value, value, `${parameterId}: value`);
     assert.equal(parameter.unit, unit, `${parameterId}: unit`);
     assert.equal(parameter.status, 'design', `${parameterId}: status`);
-    assert.equal(parameter.source, null, `${parameterId}: source`);
+    assert.equal(parameter.source, source, `${parameterId}: source`);
   }
+  assert.deepEqual(
+    data.parameters.find((entry) => entry.id === 'blood.gfrCircadianAmplitudeRelative').range,
+    [0, 0.5],
+  );
+  assert.deepEqual(
+    data.parameters.find((entry) => entry.id === 'blood.gfrCircadianPeakHour').range,
+    [0, 24],
+  );
 
   assert.deepEqual(
     loadParameters(parametersUrl),
@@ -451,5 +468,105 @@ test('blood output is finite and JSON-safe', () => {
     }
     assertJsonValue(written);
     assert.deepEqual(JSON.parse(JSON.stringify(written)), written, label);
+  }
+});
+
+test('the GFR circadian leg is gated by round-start sleep and local clock with fixed timezone', (t) => {
+  useUtcProfile(t);
+  const base = {
+    state: initialState,
+    heart: heartAt(4900),
+    bloodOxygen: oxygenAt(97),
+  };
+
+  for (const wallTimeMs of [3 * 3_600_000, 15 * 3_600_000, 23 * 3_600_000, 7 * 3_600_000]) {
+    for (const options of [
+      {},
+      { sleep: { sleeping: false } },
+      { sleep: {} },
+    ]) {
+      const { written } = round({ ...base, wallTimeMs, ...options });
+      assert.equal(written.gfrMlMin, 100, `${wallTimeMs} ${JSON.stringify(options)}`);
+    }
+  }
+
+  assertClose(round({ ...base, wallTimeMs: 3 * 3_600_000, sleep: { sleeping: true } }).written.gfrMlMin, 83.5, 'sleep 03:00');
+  assertClose(round({ ...base, wallTimeMs: 15 * 3_600_000, sleep: { sleeping: true } }).written.gfrMlMin, 116.5, 'sleep 15:00');
+  assertClose(round({ ...base, wallTimeMs: 23 * 3_600_000, sleep: { sleeping: true } }).written.gfrMlMin, 91.75, 'sleep 23:00');
+  assertClose(round({ ...base, wallTimeMs: 7 * 3_600_000, sleep: { sleeping: true } }).written.gfrMlMin, 91.75, 'sleep 07:00');
+
+  for (const wallTimeMs of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(round({ ...base, wallTimeMs, sleep: { sleeping: true } }).written.gfrMlMin, 100, 'missing clock');
+  }
+});
+
+test('the sleeping GFR factor multiplies the blood volume ratio after its clamps', (t) => {
+  useUtcProfile(t);
+  const base = {
+    state: initialState,
+    heart: heartAt(4900),
+    bloodOxygen: oxygenAt(97),
+    sleep: { sleeping: true },
+    wallTimeMs: 3 * 3_600_000,
+  };
+
+  const dehydrated = round({ ...base, bodyFluid: { waterVolumeMl: 18000 } }).written;
+  assert.equal(dehydrated.bloodVolumeMl, 3000);
+  assertClose(dehydrated.gfrMlMin, 100 * 0.6 * 0.835, 'low water coupling');
+
+  const lowClamp = round({ ...base, bodyFluid: { waterVolumeMl: 5000 } }).written;
+  assert.equal(lowClamp.bloodVolumeMl, 2500);
+  assertClose(lowClamp.gfrMlMin, 100 * 0.5 * 0.835, 'low volume clamp');
+
+  const highClamp = round({ ...base, bodyFluid: { waterVolumeMl: 50000 } }).written;
+  assert.equal(highClamp.bloodVolumeMl, 6000);
+  assertClose(highClamp.gfrMlMin, 100 * 1.2 * 0.835, 'high volume clamp');
+});
+
+test('a loaded sleep with a non-boolean sleeping or non-object fails the round without writes', (t) => {
+  useUtcProfile(t);
+  const invalid = [
+    ['null sleep', null],
+    ['array sleep', []],
+    ['string sleep', 'asleep'],
+    ['number sleep', 1],
+    ['string sleeping', { sleeping: 'yes' }],
+    ['number sleeping', { sleeping: 1 }],
+    ['null sleeping', { sleeping: null }],
+  ];
+
+  for (const [label, sleep] of invalid) {
+    const sink = [];
+    assert.throws(
+      () => round({
+        state: initialState,
+        heart: heartAt(4900),
+        bloodOxygen: oxygenAt(97),
+        sleep,
+        wallTimeMs: 3 * 3_600_000,
+        sink,
+      }),
+      Error,
+      label,
+    );
+    assert.equal(sink.length, 0, `${label}: the round must not write`);
+  }
+});
+
+test('sleeping GFR output stays finite and JSON-safe at every phase', (t) => {
+  useUtcProfile(t);
+  for (const wallTimeMs of [0, 3 * 3_600_000, 15 * 3_600_000, 23 * 3_600_000]) {
+    const { written, writes } = round({
+      state: initialState,
+      heart: heartAt(4900),
+      bloodOxygen: oxygenAt(97),
+      sleep: { sleeping: true },
+      wallTimeMs,
+    });
+    assert.equal(writes.length, 1);
+    assert.ok(Number.isFinite(written.gfrMlMin) && written.gfrMlMin > 0);
+    assert.deepEqual(Object.keys(written).sort(), Object.keys(fields).sort());
+    assertJsonValue(written);
+    assert.deepEqual(JSON.parse(JSON.stringify(written)), written);
   }
 });

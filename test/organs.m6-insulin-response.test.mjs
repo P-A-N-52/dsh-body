@@ -187,15 +187,16 @@ test('M6 75g mixed meal incretin switch ON vs OFF reproduces pre-incretin baseli
   assert.ok(incretinOff.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
   assert.ok(incretinOn.summary.otherGlucoseFlux.maxWholeBodyResidualG <= 1e-6);
 
-  // Switch OFF reproduces exact 6ac777d pre-incretin 75 g mixed meal results
+  // Switch OFF keeps the pre-incretin 75 g mixed meal shape; the exact 0-6 h
+  // baseline values below include the default ADH/GFR circadian modulation.
   assert.equal(incretinOff.summary.glucose.peakMgDl, 118.29);
   assert.equal(incretinOff.summary.glucose.peakMin, 78);
   assert.equal(incretinOff.summary.glucose.twoHourMgDl, 115.7);
   assert.equal(incretinOff.summary.glucose.iAuc0to180MgMinDl, 3849.47);
-  assert.equal(incretinOff.summary.glucose.iAuc0to360MgMinDl, 6332.32);
+  assert.equal(incretinOff.summary.glucose.iAuc0to360MgMinDl, 6333.5);
   assert.equal(incretinOff.summary.insulin.peakPmolL, 94.48);
   assert.equal(incretinOff.summary.insulin.peakMin, 99);
-  assert.equal(incretinOff.summary.insulin.iAuc0to360PmolMinL, 7737.79);
+  assert.equal(incretinOff.summary.insulin.iAuc0to360PmolMinL, 7739.18);
   assert.equal(incretinOff.summary.liver.output0to180G, 12.6711);
   assert.equal(incretinOff.summary.muscle.uptake0to180G, 16.9296);
 

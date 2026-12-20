@@ -4,16 +4,29 @@
  * 只写自己的部位，不读口渴部位，也不产出动作、通知或饮水行为；口渴由
  * `hypothalamus-thirst.ts` 独立写 `hypothalamusThirst`。
  *
- * 来源：`SRC-OTA-1994`（`organs/human-organs/kidney/references/notes/ota-1994.md`）与
- * `SRC-ANDERSEN-1990`（`organs/human-organs/kidney/references/notes/andersen-1990.md`）；
- * 原文定位、支撑的方向与不能推出什么见 `hypothalamus-adh-core.ts` 头部。
- * - SRC-FORSLING-1998 / forsling-1998（references/notes/forsling-1998.md，摘要 Results）：
- *   只支持按昼夜相位比较血浆 AVP；未提供可标定此相对池的振幅，不能把自然昼夜当纯内源相位。
- * - SRC-NADAL-1996 / nadal-1996（references/notes/nadal-1996.md，摘要）：
- *   倒班队列的峰值不在当地夜间；不给所有人固定峰相，不把睡眠与内源相位作因果归因。
- * - SRC-KAMPERIS-2010 / kamperis-2010（kidney/references/notes/kamperis-2010.md，摘要）：
- *   年轻人睡眠剥夺增多夜间产尿，却无显著 AVP 改变；本支不拿睡眠或尿量比当 ADH 输入。
- * 参数在 `hypothalamus-adh.parameters.json`；工程值标 `design`，未标定节律值标 `unset`。
+ * 来源（方向与边界；不支撑本文件的方程系数或绝对浓度）：
+ * - SRC-OTA-1994（`organs/human-organs/kidney/references/notes/ota-1994.md`）与
+ *   SRC-ANDERSEN-1990（`organs/human-organs/kidney/references/notes/andersen-1990.md`）：
+ *   水负荷后 AVP 下降/尿变稀方向、AVP 变化后肾反应可延迟；原文定位与边界见
+ *   `hypothalamus-adh-core.ts` 头部。
+ * - SRC-BEGLINGER-2017 / beglinger-2017（`references/notes/beglinger-2017.md`，
+ *   §2 Methods、§3.2–3.3、Table 1）：19 名健康志愿者 24 h 每 30 min 采血，copeptin
+ *   Cmax 5.9±1.0、Cmin 2.3±0.2、Caverage 3.7±0.3 pmol/L（mean±SEM），Tmax 04:42±0.6 h、
+ *   Tmin 17:18±1.1 h；唯一全文定量锚点但未测 AVP，振幅 0.5 是由其推导的 design 宽分布值，
+ *   不是 AVP 直接测量，不得标 validated。
+ * - SRC-FORSLING-1998 / forsling-1998（`references/notes/forsling-1998.md`，摘要 Results）：
+ *   年轻男性 n=15 均龄 25 血浆 AVP 峰 02:00、谷下午晚些；老年 n=9 均龄 70 峰显著减弱；
+ *   无振幅/单位，自然睡眠未分离。支持 03:00 峰相窗口，不支撑振幅。
+ * - SRC-GEORGE-1975 / george-1975（`references/notes/george-1975.md`，摘要 Results）：
+ *   8 男 10 周期全程卧床，8/10 夜间 AVP 升高、5/10 峰 24:00 或约 03:00–04:00，
+ *   夜间平均高于白天 P<0.001；无浓度/单位，睡眠+体位混杂。
+ * - 边界/阴性证据：SRC-NADAL-1996（倒班峰不在当地夜间，不给所有人固定峰相）、
+ *   SRC-KAMPERIS-2010（年轻队列睡眠剥夺夜尿量增多而血浆 AVP 不变，本支不拿睡眠或尿量比
+ *   当 ADH 输入，也不做睡眠门控）、SRC-TYAGI-2023（老年恒定常规夜间峰减弱，仅老年无数值，
+ *   G5 边界）、SRC-HVISTENDAHL-2007（年轻女性 AVP 节律减弱但夜间尿少保留）、
+ *   SRC-DARZY-2010（相反登记 candidate，不能引数值）、SRC-ASPLUND-1991（老年个体差异）。
+ * 参数在 `hypothalamus-adh.parameters.json`；工程值标 `design`，节律默认 α=0.5、φ=3.0 h 为
+ * 可调 design 参考值（显式 null 或 0 关闭），可覆盖以适配时型/倒班；不是 validated。
  * 相对水平不是血浆 AVP 浓度、分泌速率或渗透压。
  *
  * 工程假设（design）：一阶滞后提供工程反应延迟；初值为参考水平 1；只读轮初快照，
@@ -22,9 +35,11 @@
  * 受 [relativeMinimum, relativeMaximum] 钳制；5000 mL 是 `blood.referenceBloodVolumeMl`
  * 的 `design` 基线，不是实测血容量或血浆容量。`blood` 未加载时该项为 0（与接入前一致）；
  * 已加载但 `bloodVolumeMl` 缺失、非有限或为负时抛错使本轮失败，不写状态。
- * 可选节律对既有目标附加一个本地时钟相位余弦，仍只用现有一阶滞后、钳位及肾脏消费者。
- * 相位是钟表代理，不是实测生物相位。缺振幅、峰相或仿真钟时关闭；不使用环境照度或睡眠门控。
- * 不建模渗透压、血压/RAAS、运动或疾病；不调用 io.notify，也不处理动作。
+ * 昼夜项在既有目标上叠加一个本地时钟相位余弦，仍只用现有一阶滞后、钳位及肾脏消费者。
+ * 相位是本地钟表代理，不是实测内源相位；睡眠依赖在 `blood` 的 GFR 睡眠门控腿，本支不读
+ * `sleep`、不读睡眠分期，也不按睡眠或尿量比调整 ADH。缺振幅、峰相、显式 null/0 或仿真钟
+ * 时关闭；不使用环境照度。不建模渗透压、血压/RAAS、体位、年龄/性别分层、运动或疾病；
+ * 不调用 io.notify，也不处理动作。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {

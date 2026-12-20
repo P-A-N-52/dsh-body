@@ -47,6 +47,7 @@ async function startBody(t) {
     JSON.stringify(checkpoint({
       wallTimeMs: 0,
       simulatedSeconds: 0,
+      profile: { timezoneOffsetMin: 0 },
       parts: {
         bladder: { volumeMl: preloadedBladderMl },
         brainNotify: { lastSessionId: sessionId },

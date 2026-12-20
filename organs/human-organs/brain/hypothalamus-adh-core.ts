@@ -19,8 +19,9 @@
  * - 相对水平以 1 为无量纲参考，不是血浆 AVP 浓度、分泌速率或渗透压；
  *   `target = clamp(reference + deficitGain × waterDeficit, relativeMinimum, relativeMaximum)`；
  *   `next = current + (1 − exp(−dtMin / timeConstantMin)) × (target − current)`。
- * - 缺失或非有限输入按“无亏缺 / 参考水平”处理；不建模渗透压、血容量/血压、RAAS、
- *   昼夜节律、运动、疾病或个体差异。
+ * - 缺失或非有限输入按“无亏缺 / 参考水平”处理；核心不含时钟、睡眠或昼夜节律
+ *   （昼夜项由入口脚本 `hypothalamus-adh.ts` 叠加），不建模渗透压、血容量/血压、RAAS、
+ *   运动、疾病或个体差异。
  */
 export const REFERENCE_RELATIVE_CONCENTRATION = 1;
 

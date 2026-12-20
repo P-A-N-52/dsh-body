@@ -1,0 +1,24 @@
+{
+  "id": "adh-night-sleep",
+  "note": "ADH/AVP 与睡眠门控 GFR 夜间方向场景：23:00 入睡，观察 (0..480) min；参数用文件默认（α=0.5、φ=3、aGFR=0.165）；不是人体验证，仅方向与守恒检查。",
+  "startTime": "2026-12-01T23:00:00+08:00",
+  "timezone": "+08:00",
+  "protocol": {
+    "actions": [
+      { "atMin": 0, "type": "sleep" }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 60, 120, 180, 240, 300, 360, 420, 480],
+    "signals": [
+      "hypothalamusAdh.relativeConcentration",
+      "blood.gfrMlMin",
+      "kidney.urineProductionRequestMl",
+      "bodyFluid.waterVolumeMl",
+      "bladder.volumeMl",
+      "interoception.urinaryUrgency",
+      "sleep.sleeping",
+      "sleep.wakeEvent"
+    ]
+  }
+}

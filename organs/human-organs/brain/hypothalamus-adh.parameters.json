@@ -50,18 +50,20 @@
     {
       "id": "hypothalamusAdh.circadianAmplitudeRelative",
       "unit": "1",
-      "value": null,
-      "status": "unset",
-      "source": null,
-      "note": "相对目标的余弦振幅，非负；无可迁移的人体默认值。仅与显式峰相配对时启用，0 为主动关闭。"
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": "SRC-BEGLINGER-2017",
+      "note": "相对目标的昼夜余弦振幅（无量纲）；中心 0.5、设计不确定区间 [0.25, 0.9]。由 SRC-BEGLINGER-2017 Table 1 的 copeptin（非 AVP）峰 5.9/谷 2.3/均值 3.7 pmol/L（mean±SEM，n=19）得相对振幅 0.486–0.603，经半衰期 86 vs 44 min 的一阶滤波振幅比 1.096 校正为 0.53–0.66，再按仅高基线亚群/相反证据（SRC-DARZY-2010）保守取 0.5；推导见 docs/2026-12-10-adh-circadian-modeling.md §8.1。不是 AVP 直接测量，不是 validated；仅与显式峰相配对时启用，null 或 0 为关闭。"
     },
     {
       "id": "hypothalamusAdh.circadianPeakHour",
       "unit": "h",
-      "value": null,
-      "status": "unset",
-      "source": null,
-      "note": "本地钟表时间 [0, 24) 内的余弦峰相；不是入睡后小时或实测内源相位。"
+      "value": 3.0,
+      "status": "design",
+      "range": [0, 24],
+      "source": "SRC-FORSLING-1998",
+      "note": "本地钟表时间 [0, 24) 内的余弦峰相（小时），不是入睡后小时或实测内源相位。03:00 取自窗口 02:00–04:00：SRC-FORSLING-1998 峰 02:00、SRC-GEORGE-1975 峰 24:00 或约 03:00–04:00、SRC-BEGLINGER-2017 copeptin Tmax 04:42±0.6 h 按半衰期相位差约 51.8 min 回推 ≈03:50；相位是睡眠在场的混合相位（G3），倒班可用本参数覆盖（SRC-NADAL-1996）；null 为关闭。"
     }
   ]
 }

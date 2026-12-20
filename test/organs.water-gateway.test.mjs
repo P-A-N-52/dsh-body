@@ -85,7 +85,12 @@ function silence(t) {
 async function startBody(t, { parts = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-water-'));
   const statePath = join(dir, 'body-state.json');
-  writeFileSync(statePath, JSON.stringify(checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts })));
+  writeFileSync(statePath, JSON.stringify(checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 0,
+    parts,
+    profile: { timezoneOffsetMin: 0 },
+  })));
   const gateway = startGateway({
     manifestPath: rootManifestPath,
     statePath,
@@ -135,7 +140,12 @@ test('the legacy motility entry still starts alone without water targets', async
   const statePath = join(dir, 'body-state.json');
   const manifestPath = join(dir, 'body-modules.json');
   const motilityPath = join(root, 'organs/human-organs/stomach/motility.ts');
-  writeFileSync(statePath, JSON.stringify(checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {} })));
+  writeFileSync(statePath, JSON.stringify(checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 0,
+    parts: {},
+    profile: { timezoneOffsetMin: 0 },
+  })));
   writeFileSync(manifestPath, JSON.stringify({
     startupScripts: [],
     scripts: [relative(dir, motilityPath)],

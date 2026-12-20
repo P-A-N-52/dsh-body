@@ -87,7 +87,7 @@ async function startRealBody(t, {
       simulatedSeconds,
       parts,
     }),
-    ...(profile ? { profile } : {}),
+    profile: profile ?? { timezoneOffsetMin: 0 },
     ...(boundSessionId !== null ? { boundSessionId } : {}),
   }));
   silence(t);
