@@ -6,7 +6,7 @@
   "reasons": [
     {
       "code": "NO_ELIGIBLE_INDEPENDENT_DATASETS",
-      "message": "Repository currently has 0 eligible independent validation datasets (source-index.csv: 180 rows, 0 independent, 180 results_seen; validated parameters: 0)."
+      "message": "Repository currently has 0 eligible independent validation datasets (source-index.csv: 267 rows, 0 independent, 267 results_seen; validated parameters: 0)."
     }
   ],
   "eligibleDatasets": 0,
@@ -14,9 +14,9 @@
   "rejectedDatasets": [],
   "registeredPlans": [],
   "sourceIndexSummary": {
-    "totalRows": 180,
+    "totalRows": 267,
     "independentRows": 0,
-    "resultsSeenRows": 180,
+    "resultsSeenRows": 267,
     "eligibleBlindingRows": 0,
     "parameterStatusCounts": {
       "design": 581,
