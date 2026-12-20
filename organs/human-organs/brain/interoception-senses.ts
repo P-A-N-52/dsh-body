@@ -7,7 +7,7 @@ import {
   hasParameterOverride,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
-import { appliedFeverOffsetC } from './thermoregulation-fever.ts';
+import { appliedFeverOffsetC, appliedLutealOffsetC } from './thermoregulation-fever.ts';
 import {
   clamp,
   clampMm,
@@ -340,13 +340,15 @@ export function computeSecondaryChannels(
       : params.thermoregulationSetpointC;
   }
   const feverOffsetC = appliedFeverOffsetC(io);
+  const lutealOffsetC = appliedLutealOffsetC(io);
+  const thermalOffsetC = feverOffsetC + lutealOffsetC;
   const heatMm = clamp(
-    params.temperatureReadoutGainMmPerC * (coreTemperatureC - (heatThresholdC + feverOffsetC)),
+    params.temperatureReadoutGainMmPerC * (coreTemperatureC - (heatThresholdC + thermalOffsetC)),
     0,
     100,
   );
   const coldMm = clamp(
-    params.temperatureReadoutGainMmPerC * (coldThresholdC + feverOffsetC - coreTemperatureC),
+    params.temperatureReadoutGainMmPerC * (coldThresholdC + thermalOffsetC - coreTemperatureC),
     0,
     100,
   );

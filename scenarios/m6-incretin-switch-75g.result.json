@@ -33,7 +33,7 @@
     ]
   },
   "initialStateIdentical": true,
-  "moduleCount": 48,
+  "moduleCount": 49,
   "parameterDiff": {
     "pancreasEndocrine.insulin.incretinGain": {
       "incretinOff": 0,

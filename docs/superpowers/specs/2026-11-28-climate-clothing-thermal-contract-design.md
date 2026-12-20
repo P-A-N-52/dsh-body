@@ -4,6 +4,8 @@
 
 **当前实现。** [皮肤](../../../organs/human-organs/skin/sweat.ts)和[体温调节](../../../organs/human-organs/brain/thermoregulation.ts)分别在启动时取环境温度，默认均为 25 °C，可独立覆盖。皮肤算出汗请求，体液按可用水量结算实汗；体温目前把上轮实汗全算作蒸发，并将血管舒张作为不受环境温差约束的正散热项。体温已有昼夜和睡眠设定点，但清醒时的[冷感代理](../../../organs/human-organs/brain/interoception.ts)不会随该点上移。当前没有每身气候、穿脱层或发热输入。
 
+**M64 当前实现注记。** 现行代码已加载可选最小发热提供者 `feverDrive`（`organs/human-organs/immune/fever-drive.ts`），由显式结构化动作 `set_inflammation` 驱动（不从文本或环境推断，无病原体/免疫/用药映射），仍只向体温传设定点增量；新增黄体独立通道，由轮初 `ovaries.progesteroneNmolL` 计算 `lutealSetpointOffsetC`（无 `phase` 门控），`effectiveSetpointC = setpointC + feverSetpointOffsetC + lutealSetpointOffsetC`，下游 `skin`/`interoception`/`lungsVentilation` 对两个已发布偏移各加一次。HPA 与 `autonomic` 仍只读基线；本次未把发热或黄体接入 `heart` 或 `sleepinessMm`。既有设计决策正文保持原样。
+
 **用户已定。** 厚度滑块最省事，但不能表达穿了哪件或独立改变透湿；完整衣柜能表达库存和搭配，却超出热调节所需。首版选**逐件穿脱的衣物层**：能防重，保温和透湿各算各的。环境温湿度按身体保存，由场景更新；通知不触发自动穿脱。只留可选发热设定点接口，无模块时贡献为零。**不做**衣柜、皮肤分区、衣物蓄水、风速、日晒、免疫或感染推断。电解质调节、免疫等全身反馈另列缺口，不在首版补全。下文的输入归属、热交换和发热边界等细节均为作者提出的首版默认。
 
 ## 输入、归属与存档

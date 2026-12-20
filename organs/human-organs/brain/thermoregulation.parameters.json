@@ -974,6 +974,33 @@
       ],
       "source": null,
       "note": "颈部局部冷热感设计参数；依据部位差异设定，数值为工程假设。"
+    },
+    {
+      "id": "thermoregulation.lutealSetpointOffsetMaxC",
+      "unit": "°C",
+      "value": 0.3,
+      "status": "prior",
+      "range": [0.3, 0.7],
+      "source": "SRC-STEPHENSON-1985",
+      "note": "黄体期体温调定点上移上限；Stephenson 1985（n=4 健康有排卵女性，仅摘要）静息食管温黄体期平均较卵泡期高 0.3 °C（0400 与 1600 均成立），Baker 2020 综述范围 0.3–0.7 °C，Hessemer 1985 夜间最大约 0.59 °C，Stachenfeld 2000 基线差 0.42 与 Cagnacci 1996 24 h 均值差 0.3 为本笔记按均值相减/报告值；默认取保守清醒静息下锚，prior 非 validated"
+    },
+    {
+      "id": "thermoregulation.lutealProgesteroneFloorNmolL",
+      "unit": "nmol/L",
+      "value": 2.0,
+      "status": "design",
+      "range": [1, 5],
+      "source": null,
+      "note": "孕酮黄体驱动下限（nmol/L）：高于 Stricker 2006 卵泡期最高中位数 1.27、低于 LH 峰日中位数 2.54；映射设计阈值，不是文献激素阈值；design"
+    },
+    {
+      "id": "thermoregulation.lutealProgesteroneCeilingNmolL",
+      "unit": "nmol/L",
+      "value": 20.0,
+      "status": "design",
+      "range": [10, 45],
+      "source": null,
+      "note": "孕酮黄体驱动饱和上限（nmol/L）：近 Stricker 2006 LH+3 中位数 20.51；Écochard 2022 尿 PDG 平台仅定性，不可把尿 PDG（µg/mg Cr）当此值；design"
     }
   ]
 }

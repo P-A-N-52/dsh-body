@@ -1,0 +1,29 @@
+{
+  "id": "luteal-luteal-day23",
+  "source": null,
+  "note": "工程回放（非人体验证）：女性清单黄体期样例，cycleDay=23.1、progesteroneNmolL=39.75（与周期模型第 23.1 天一致，baseline 只活到 simMin 0）。展示 thermoregulation 由轮初 P4 三参数映射得到 lutealSetpointOffsetC≈0.3 °C、effectiveSetpointC 与核心温逐步上移、下游 coldMm 增加且汗/通气阈值方向偏移；仅工程演示，不是人体预测。",
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "ovaries.cycleDay": 23.1,
+    "ovaries.progesteroneNmolL": 39.75,
+    "ovaries.phase": "luteal",
+    "thermoregulation.coreTemperatureC": 37
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 3, 30, 60],
+    "signals": [
+      "thermoregulation.lutealSetpointOffsetC",
+      "thermoregulation.effectiveSetpointC",
+      "thermoregulation.coreTemperatureC",
+      "interoception.coldMm",
+      "interoception.heatMm",
+      "skin.sweatRequestMl",
+      "lungsVentilation.ventilationMlMin"
+    ]
+  }
+}

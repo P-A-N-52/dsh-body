@@ -36,6 +36,7 @@ const parametersFiles = [
   { label: 'organs/human-organs/brain/sleep.parameters.json', url: new URL('../organs/human-organs/brain/sleep.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/brain/autonomic.parameters.json', url: new URL('../organs/human-organs/brain/autonomic.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/brain/thermoregulation.parameters.json', url: new URL('../organs/human-organs/brain/thermoregulation.parameters.json', import.meta.url) },
+  { label: 'organs/human-organs/immune/fever-drive.parameters.json', url: new URL('../organs/human-organs/immune/fever-drive.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/brain/reward.parameters.json', url: new URL('../organs/human-organs/brain/reward.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/brain/notify.parameters.json', url: new URL('../organs/human-organs/brain/notify.parameters.json', import.meta.url) },
   { label: 'organs/human-organs/small-intestine/water-absorption.parameters.json', url: new URL('../organs/human-organs/small-intestine/water-absorption.parameters.json', import.meta.url) },
@@ -308,10 +309,11 @@ test('glucose parameters keep the fixed design defaults', () => {
   assert.deepEqual(byId['glucose.residualDisposalHalfTimeMin'].range, [10, 300]);
 });
 
-test('the parameter inventory covers fifty-eight files across the adult manifests, optional chains, lib-level shared criteria, breast composition, energy balance and muscle condition', () => {
+test('the parameter inventory covers fifty-nine files across the adult manifests, optional chains, lib-level shared criteria, breast composition, energy balance, muscle condition and fever drive', () => {
   // M55：response.parameters.json 随 sexual-response 迁 dsh-body-nsfw（57 → 56）；
-  // M58：新增 energyBalance 参数文件（56 → 57）；M61：新增 muscleCondition 参数文件（57 → 58）。
-  assert.equal(parametersFiles.length, 58);
+  // M58：新增 energyBalance 参数文件（56 → 57）；M61：新增 muscleCondition 参数文件（57 → 58）；
+  // M69：新增 fever-drive 参数文件（58 → 59）。
+  assert.equal(parametersFiles.length, 59);
   const labels = parametersFiles.map(({ label }) => label);
   assert.equal(
     labels.some((label) => label.includes('/skeletal-muscle/regions/')),
@@ -335,6 +337,7 @@ test('the parameter inventory covers fifty-eight files across the adult manifest
   assert.ok(labels.includes('organs/human-compartments/blood-oxygen/oxygen.parameters.json'));
   assert.ok(labels.includes('organs/human-compartments/energy-balance/energy-balance.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/brain/thermoregulation.parameters.json'));
+  assert.ok(labels.includes('organs/human-organs/immune/fever-drive.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/skeletal-muscle/glucose-uptake.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/skeletal-muscle/condition.parameters.json'));
   assert.ok(labels.includes('organs/human-organs/ovaries/menstrual-cycle.parameters.json'));
@@ -353,7 +356,7 @@ test('the parameter inventory covers fifty-eight files across the adult manifest
   assert.ok(labels.includes('organs/human-organs/pineal/melatonin.parameters.json'));
 });
 
-test('heart, blood and thermoregulation parameters are design defaults with no source', () => {
+test('heart, blood and thermoregulation parameters keep expected design defaults and sources', () => {
   const expected = {
     'organs/human-organs/heart/heart.parameters.json': {
       'heart.restingHeartRatePerMin': [70, '1/min'],
@@ -412,6 +415,9 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
       'thermoregulation.skinWaterSaturationG': [5, 'g'],
       'thermoregulation.wetSkinEvapCoolingMaxC': [2, '°C'],
       'thermoregulation.vpdReferenceKpa': [2, 'kPa'],
+      'thermoregulation.lutealSetpointOffsetMaxC': [0.3, '°C'],
+      'thermoregulation.lutealProgesteroneFloorNmolL': [2.0, 'nmol/L'],
+      'thermoregulation.lutealProgesteroneCeilingNmolL': [20.0, 'nmol/L'],
     },
   };
   const thermal = expected['organs/human-organs/brain/thermoregulation.parameters.json'];
@@ -450,13 +456,18 @@ test('heart, blood and thermoregulation parameters are design defaults with no s
       const parameter = byId[parameterId];
       assert.equal(parameter.value, value, `${parameterId}: value`);
       assert.equal(parameter.unit, unit, `${parameterId}: unit`);
-      assert.equal(parameter.status, value === null ? 'unset' : 'design', `${parameterId}: status`);
+      const expectedStatus = value === null
+        ? 'unset'
+        : parameterId === 'thermoregulation.lutealSetpointOffsetMaxC' ? 'prior' : 'design';
+      assert.equal(parameter.status, expectedStatus, `${parameterId}: status`);
       if (parameterId.startsWith('heart.')) {
         assert.ok(parameter.source === null || parameter.source === 'SRC-SOMERS-1993', `${parameterId}: source`);
       } else if (parameterId === 'thermoregulation.vasodilationGain') {
         assert.equal(parameter.source, 'SRC-KRAUCHI-1994', `${parameterId}: source`);
       } else if (parameterId === 'blood.gfrCircadianAmplitudeRelative') {
         assert.equal(parameter.source, 'SRC-KOOPMAN-1989', `${parameterId}: source`);
+      } else if (parameterId === 'thermoregulation.lutealSetpointOffsetMaxC') {
+        assert.equal(parameter.source, 'SRC-STEPHENSON-1985', `${parameterId}: source`);
       } else {
         assert.equal(parameter.source, null, `${parameterId}: source`);
       }

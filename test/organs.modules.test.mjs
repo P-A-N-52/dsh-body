@@ -64,6 +64,7 @@ const organModules = [
   ['skin sweat', 'skin', '../organs/human-organs/skin/sweat.ts'],
   ['lungs respiratory water loss', 'lungs', '../organs/human-organs/lungs/respiratory-water-loss.ts'],
   ['lungs ventilation', 'lungsVentilation', '../organs/human-organs/lungs/ventilation.ts'],
+  ['fever drive', 'feverDrive', '../organs/human-organs/immune/fever-drive.ts'],
   ['hypothalamus ADH central DI', 'hypothalamusAdh', '../organs/human-organs/brain/hypothalamus-adh-di-central.ts'],
   ['kidney central DI', 'kidney', '../organs/human-organs/kidney/urine-production-di-central.ts'],
   ['kidney nephrogenic DI', 'kidney', '../organs/human-organs/kidney/urine-production-di-nephrogenic.ts'],
@@ -80,9 +81,9 @@ for (const [label, expectedId, modulePath] of organModules) {
   });
 }
 
-test('the root manifest lists forty-eight scripts including climate, clothing, both composition readouts, energy balance and muscle condition', () => {
+test('the root manifest lists forty-nine scripts including climate, clothing, both composition readouts, energy balance, muscle condition and fever drive', () => {
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 48);
+  assert.equal(manifest.scripts.length, 49);
   assert.ok(manifest.scripts.includes('./organs/body-inputs/climate.ts'));
   assert.ok(manifest.scripts.includes('./organs/body-inputs/clothing.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-compartments/body-composition/composition.ts'));
@@ -112,6 +113,7 @@ test('the root manifest lists forty-eight scripts including climate, clothing, b
   assert.ok(manifest.scripts.includes('./organs/human-compartments/blood/blood.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-compartments/blood-oxygen/oxygen.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/lungs/ventilation.ts'));
+  assert.ok(manifest.scripts.includes('./organs/human-organs/immune/fever-drive.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/brain/thermoregulation.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/brain/hypothalamus-endocrine.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/brain/pituitary.ts'));
@@ -127,9 +129,9 @@ test('the root manifest lists forty-eight scripts including climate, clothing, b
   assert.equal(manifest.scripts.includes('./organs/human-organs/epididymis/storage.ts'), false);
 });
 
-test('the female manifest lists fifty-one scripts with the glucose variant, reward, parathyroid calcium, mammary glands, breast composition, energy balance and muscle condition', () => {
+test('the female manifest lists fifty-two scripts with the glucose variant, reward, parathyroid calcium, mammary glands, breast composition, energy balance, muscle condition and fever drive', () => {
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.female.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 51);
+  assert.equal(manifest.scripts.length, 52);
   assert.equal(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'), false);
   assert.ok(manifest.scripts.includes('./organs/body-inputs/climate.ts'));
   assert.ok(manifest.scripts.includes('./organs/body-inputs/clothing.ts'));
@@ -144,13 +146,14 @@ test('the female manifest lists fifty-one scripts with the glucose variant, rewa
   assert.ok(manifest.scripts.includes('./organs/human-organs/skeletal-muscle/regions/limbs.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/skeletal-muscle/condition.ts'));
   assert.ok(manifest.scripts.includes('./organs/human-organs/mammary-glands/milk.ts'));
+  assert.ok(manifest.scripts.includes('./organs/human-organs/immune/fever-drive.ts'));
   assert.equal(manifest.scripts.includes('./organs/human-compartments/glucose/glucose.ts'), false);
 });
 
 test('the male manifest adds only testes and epididymis to the root list', () => {
   const rootManifest = JSON.parse(readFileSync(new URL('../body-modules.json', import.meta.url), 'utf8'));
   const manifest = JSON.parse(readFileSync(new URL('../body-modules.male.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.scripts.length, 50);
+  assert.equal(manifest.scripts.length, 51);
   assert.equal(manifest.scripts.includes('./organs/human-organs/sexual-response/response.ts'), false);
   assert.equal(manifest.scripts.length, rootManifest.scripts.length + 2);
   assert.ok(manifest.scripts.includes('./organs/human-compartments/body-composition/composition.ts'));
@@ -402,15 +405,15 @@ const lipidOptionalSexualCount = [
 ].filter((file) => existsSync(join(root, file))).length;
 
 for (const { file, scriptCount, parameterCount, transferPartCount } of [
-  { file: 'body-modules.json', scriptCount: 48, parameterCount: 43, transferPartCount: 15 },
-  { file: 'body-modules.female.json', scriptCount: 51, parameterCount: 46, transferPartCount: 17 },
-  { file: 'body-modules.male.json', scriptCount: 50, parameterCount: 45, transferPartCount: 15 },
-  // M55：脂质预设保留 sexual-response 可选条目；裸主仓缺文件被裁剪（55 脚本、50 参数），
-  // 挂载 NSFW 包后可选脚本在场（57 脚本、52 参数）。
+  { file: 'body-modules.json', scriptCount: 49, parameterCount: 44, transferPartCount: 15 },
+  { file: 'body-modules.female.json', scriptCount: 52, parameterCount: 47, transferPartCount: 17 },
+  { file: 'body-modules.male.json', scriptCount: 51, parameterCount: 46, transferPartCount: 15 },
+  // M55：脂质预设保留 sexual-response 可选条目；裸主仓缺文件被裁剪（M69 后 56 脚本、51 参数），
+  // 挂载 NSFW 包后可选脚本在场（58 脚本、53 参数）。
   {
     file: 'organs/presets/human-lipid/body-modules.json',
-    scriptCount: 55 + lipidOptionalSexualCount,
-    parameterCount: 50 + lipidOptionalSexualCount,
+    scriptCount: 56 + lipidOptionalSexualCount,
+    parameterCount: 51 + lipidOptionalSexualCount,
     transferPartCount: 19,
   },
 ]) {
@@ -515,16 +518,16 @@ test('a required manifest entry whose file is missing still fails the boot loudl
 });
 
 test('readManifest silently merges the NSFW manifest next to the main manifest and degrades without it', () => {
-  // M55：裸主仓根清单 46 脚本；M58 加 energyBalance 后 47 脚本；M61 加 muscleCondition 后 48 脚本。挂载 body-modules-nsfw.json 时默认自动合并，mergeNsfw: false 仍保持 48。
+  // M55：裸主仓根清单 46 脚本；M58 加 energyBalance 后 47 脚本；M61 加 muscleCondition 后 48 脚本；M69 加 feverDrive 后 49 脚本。挂载 body-modules-nsfw.json 时默认自动合并，mergeNsfw: false 仍保持 49。
   const rootManifest = readManifestFile(join(root, 'body-modules.json'));
-  assert.equal(rootManifest.scripts.length, 48, 'the root manifest alone lists 48 scripts');
+  assert.equal(rootManifest.scripts.length, 49, 'the root manifest alone lists 49 scripts');
   const bare = readManifest(join(root, 'body-modules.json'), { mergeNsfw: false });
-  assert.equal(bare.scripts.length, 48, 'mergeNsfw: false loads only the 48 root scripts');
+  assert.equal(bare.scripts.length, 49, 'mergeNsfw: false loads only the 49 root scripts');
   assert.equal(bare.missingScripts, undefined, 'the bare root manifest has no absent entries');
   const resolved = readManifest(join(root, 'body-modules.json'));
   const expectedMergedCount = nsfwPackPresent()
-    ? 48 + readManifestFile(join(root, 'body-modules-nsfw.json')).scripts.length
-    : 48;
+    ? 49 + readManifestFile(join(root, 'body-modules-nsfw.json')).scripts.length
+    : 49;
   assert.equal(resolved.scripts.length, expectedMergedCount, 'readManifest merges body-modules-nsfw.json when present');
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-nsfw-manifest-'));
@@ -583,8 +586,9 @@ test('organs directory contains exact total parameter inventory', () => {
   const allParameters = collectAllParameterFiles(join(root, 'organs'));
   // M55：response.parameters.json 随 sexual-response 迁到 dsh-body-nsfw（56 → 55）；
   // M58：energyBalance 新增 energy-balance.parameters.json（55 → 56）；
-  // M61：muscleCondition 新增 condition.parameters.json（56 → 57）。
-  assert.equal(allParameters.length, 57);
+  // M61：muscleCondition 新增 condition.parameters.json（56 → 57）；
+  // M69：immune 新增 fever-drive.parameters.json（57 → 58）。
+  assert.equal(allParameters.length, 58);
 });
 
 test('every organ and compartment directory has a non-empty README.md', () => {

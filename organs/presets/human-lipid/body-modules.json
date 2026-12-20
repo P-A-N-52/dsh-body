@@ -50,6 +50,7 @@
     "../../human-organs/lungs/ventilation.ts",
     "../../human-organs/skin/sweat.ts",
     "../../human-organs/mammary-glands/composition.ts",
+    "../../human-organs/immune/fever-drive.ts",
     "../../human-organs/sexual-response/response.ts",
     "../../human-organs/sexual-response/desire.ts",
     "../../human-organs/liver/bile.ts",

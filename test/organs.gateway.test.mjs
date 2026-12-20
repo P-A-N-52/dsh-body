@@ -9,7 +9,7 @@ import { checkpoint, nsfwPackPartIds, nsfwPackPresent } from '../test-support/ha
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('the root manifest loads all forty-eight body parts', async (t) => {
+test('the root manifest loads all forty-nine body parts', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-organ-'));
   const statePath = join(dir, 'body-state.json');
   writeFileSync(statePath, JSON.stringify({
@@ -46,7 +46,7 @@ test('the root manifest loads all forty-eight body parts', async (t) => {
   assert.equal(Object.hasOwn(capabilities, 'orgasm'), false);
   assert.deepEqual(
     Object.keys(capabilities).sort(),
-    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wardrobe', 'wear_layer'],
+    ['defecate', 'drink', 'eat', 'exercise', 'remove_layer', 'set_environment', 'set_inflammation', 'sleep', 'stop_exercise', 'urinate', 'wake_up', 'wardrobe', 'wear_layer'],
   );
 
   for (const type of ['sex', 'orgasm']) {
@@ -84,6 +84,7 @@ test('the root manifest loads all forty-eight body parts', async (t) => {
     'duodenum',
     'energyBalance',
     'esophagus',
+    'feverDrive',
     'glucose',
     'heart',
     'hypothalamusAdh',

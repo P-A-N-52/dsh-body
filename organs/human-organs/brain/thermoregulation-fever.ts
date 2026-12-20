@@ -2,6 +2,7 @@ export type PublishedThermalInput = {
   readPublished?(id: 'feverDrive' | 'thermoregulation'): Readonly<{
     setpointOffsetC?: unknown;
     feverSetpointOffsetC?: unknown;
+    lutealSetpointOffsetC?: unknown;
   }> | undefined;
 };
 
@@ -11,4 +12,8 @@ export function nonnegativeFeverOffsetC(value: unknown): number {
 
 export function appliedFeverOffsetC(io: PublishedThermalInput): number {
   return nonnegativeFeverOffsetC(io.readPublished?.('thermoregulation')?.feverSetpointOffsetC);
+}
+
+export function appliedLutealOffsetC(io: PublishedThermalInput): number {
+  return nonnegativeFeverOffsetC(io.readPublished?.('thermoregulation')?.lutealSetpointOffsetC);
 }

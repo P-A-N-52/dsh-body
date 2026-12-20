@@ -424,6 +424,9 @@
 | `thermoregulation.zone.neck.bandHalfC` | `1` | `°C` | `design` | 无 | — |
 | `thermoregulation.zone.neck.tauMin` | `12` | `min` | `design` | 无 | — |
 | `thermoregulation.zone.neck.sensitivity` | `1.4` | `1` | `design` | 无 | — |
+| `thermoregulation.lutealSetpointOffsetMaxC` | `0.3` | `°C` | `prior` | 无 | — |
+| `thermoregulation.lutealProgesteroneFloorNmolL` | `2` | `nmol/L` | `design` | 无 | — |
+| `thermoregulation.lutealProgesteroneCeilingNmolL` | `20` | `nmol/L` | `design` | 无 | — |
 
 </details>
 
@@ -503,13 +506,13 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `interoception.ts` | `interoception` | `hunger`、`fullness`、`thirst`、`urinaryUrgency`、`discomfort`、`sexualArousalMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`libidoMm`、`bowelUrgencyMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm`、`hypoglycemiaMm`、`palpitationMm`、`sweatDampMm`、`muscleFatigueMm`、`uterineCrampMm`、`mammaryFullnessMm`、`hedonicCalmMm`；持久化 `muscleFatigueAcuteMm` / `oralThirstReliefFraction`，随口渴提交 `thirstProjectionAtSimulatedSeconds`；可选 `sensations` | 自身上一轮 `sweatDampMm` / `muscleFatigueAcuteMm` / `oralThirstReliefFraction`；轮初 `stomach.deliveredWaterMl` / `lastIntakeAt`、`stomachSensory.mechanical`、`stomachGhrelin.relativeConcentration`、`duodenum.nutrientExposure`、`hypothalamusThirst.thirst`、`bladder.volumeMl`、`uterus.crampMm`、`mammaryGlands.fullnessMm`、`esophagus.chokingMm`、`colon`、`sexualResponse.arousalMm`/`afterglowMm`、`bloodOxygen.oxygenDeficit`、`adrenal.cortisolNmolL`、`autonomic.sympatheticMm`、`pineal.melatoninRelative`、`sleep`、`salivaryGlands.mouthMoistureMm`、`testes.testosteroneRelative`、`ovaries.estradiolPmolL`/`progesteroneNmolL`、`pituitary.prolactinNgMl`、`reward.wantingMm`/`hedonicMm`/`satietyMm`、`thermoregulation.coreTemperatureC`/`setpointC`、`bloodCalcium.mgDl`、`glucose.concentrationMgDl`、`heart.heartRatePerMin`、`blood.systolicMmHg`、`physicalActivity`、`skin.sweatVolumeMl`、`muscleHead`/`muscleTrunk`/`muscleLimbs.glycogenG`、他部位 `discomfortMm` / `sensations`；`getNsfwSexualSetting()` / `getNsfwLactationSetting()`、`io.dt` | `interoception.parameters.json` |
+| `interoception.ts` | `interoception` | `hunger`、`fullness`、`thirst`、`urinaryUrgency`、`discomfort`、`sexualArousalMm`、`dyspneaMm`、`stressMm`、`sleepinessMm`、`dryMouthMm`、`libidoMm`、`bowelUrgencyMm`、`heatMm`、`coldMm`、`hypocalcemiaMm`、`hypercalcemiaMm`、`hypoglycemiaMm`、`palpitationMm`、`sweatDampMm`、`muscleFatigueMm`、`uterineCrampMm`、`mammaryFullnessMm`、`hedonicCalmMm`；持久化 `muscleFatigueAcuteMm` / `oralThirstReliefFraction`，随口渴提交 `thirstProjectionAtSimulatedSeconds`；可选 `sensations` | 自身上一轮 `sweatDampMm` / `muscleFatigueAcuteMm` / `oralThirstReliefFraction`；轮初 `stomach.deliveredWaterMl` / `lastIntakeAt`、`stomachSensory.mechanical`、`stomachGhrelin.relativeConcentration`、`duodenum.nutrientExposure`、`hypothalamusThirst.thirst`、`bladder.volumeMl`、`uterus.crampMm`、`mammaryGlands.fullnessMm`、`esophagus.chokingMm`、`colon`、`sexualResponse.arousalMm`/`afterglowMm`、`bloodOxygen.oxygenDeficit`、`adrenal.cortisolNmolL`、`autonomic.sympatheticMm`、`pineal.melatoninRelative`、`sleep`、`salivaryGlands.mouthMoistureMm`、`testes.testosteroneRelative`、`ovaries.estradiolPmolL`/`progesteroneNmolL`、`pituitary.prolactinNgMl`、`reward.wantingMm`/`hedonicMm`/`satietyMm`、`thermoregulation.coreTemperatureC`/`setpointC`、已发布 `thermoregulation.feverSetpointOffsetC`/`lutealSetpointOffsetC`、`bloodCalcium.mgDl`、`glucose.concentrationMgDl`、`heart.heartRatePerMin`、`blood.systolicMmHg`、`physicalActivity`、`skin.sweatVolumeMl`、`muscleHead`/`muscleTrunk`/`muscleLimbs.glycogenG`、他部位 `discomfortMm` / `sensations`；`getNsfwSexualSetting()` / `getNsfwLactationSetting()`、`io.dt` | `interoception.parameters.json` |
 | `notify.ts` | `brainNotify` | `lastSessionId`、`sessions`（含双轨时间戳/退避步数、`lastInvoluntaryVoidedMl`、`lastOrgasmAtSimMin`、`levels`、`sensations`、`sensationLevels`、`wasSleeping`、`sleepBacklog`） | `interoception`（4 核 + 15 扩展 + 可选 `sensations`）、轮初 `bladder.voidedMl`/`involuntaryVoidedMl`、`colon.defecatedG`、`sleep.sleeping`、`blood.systolicMmHg`、`uterus.crampMm`、`mammaryGlands.fullnessMm`/`ejectedMilkMl`/`lactating`、`sexualResponse.phase`/`lastOrgasmAtSimMin`；`io.actions`（`sessionId` 与缓解动作，含 `express_milk` / `breastfeed`）、`io.boundSessionId`、`io.suppressNotifications`、`io.simulatedSeconds`、`getNsfwSexualSetting()` | `notify.parameters.json` |
 | `sleep.ts` | `sleep` | `sleeping`、`sleepPressureMm`、`sleepDurationMin`、`sleepStage`、`sleepInertiaMm`、`wakeEvent`、`sleepOnsetDriveMm` | 自己的轮初状态；轮初 `pineal.melatoninRelative`、`autonomic.sympatheticMm`、可选 `thermoregulation`（`regionalThermal` 的 hands/feet/chest 皮温与 `heatBalance.vasodilationConductanceKcalMinPerC`，仅热增益开启时参与调制）及危机/不适相关部位；`io.actions` 中的 `sleep` / `wake_up` / 主动唤醒动作；`io.dt` | `sleep.parameters.json` |
 | `autonomic.ts` | `autonomic` | `sympatheticMm`、`parasympatheticMm`、`startleActive` | 自己的轮初状态；`sleep`、`pineal`、`physicalActivity`、`glucose`、`bloodOxygen`、`blood`、`thermoregulation`、`interoception`、`uterus`、`sexualResponse`（含 `afterglowMm` 与经共享 `evaluateSexualRelease`（[`lib/sexual-release.js`](../../../lib/sexual-release.js)）判定的释放）、`reward.hedonicMm`、`pituitary.oxytocinPgMl`、`ovaries`、`testes`、`io.actions`、`io.dt`、`io.simulatedSeconds`、`getNsfwSexualSetting()` | `autonomic.parameters.json` |
 | `hypothalamus-adh.ts` | `hypothalamusAdh` | `relativeConcentration` | `bodyFluid.waterDeficit`；轮初 `blood.bloodVolumeMl`（可选）；`io.wallTimeMs`（昼夜钟点，缺失/non-finite 按关闭）；`io.dt`；不读 `sleep` | `hypothalamus-adh.parameters.json` |
 | `hypothalamus-thirst.ts` | `hypothalamusThirst` | 慢驱动 `thirst` | `bodyFluid.waterVolumeMl`（缺失时读 `waterDeficit`） | `hypothalamus-thirst.parameters.json` |
-| `thermoregulation.ts` | `thermoregulation` | `coreTemperatureC`、`setpointC`、`feverSetpointOffsetC`、`effectiveSetpointC`、`heatBalance` | 轮初核心温、睡眠、氧耗、已付实汗、气候和衣层；本次运行已发布的可选 `feverDrive`；`io.wallTimeMs`、`io.dt` | `thermoregulation.parameters.json` |
+| `thermoregulation.ts` | `thermoregulation` | `coreTemperatureC`、`setpointC`、`feverSetpointOffsetC`、`lutealSetpointOffsetC`、`effectiveSetpointC`、`heatBalance` | 轮初核心温、睡眠、氧耗、已付实汗、气候和衣层；本次运行已发布的 `feverDrive`；轮初 `ovaries.progesteroneNmolL`（可选部位）；`io.wallTimeMs`、`io.dt` | `thermoregulation.parameters.json` |
 | `hypothalamus-endocrine.ts` | `hypothalamusEndocrine` | `trhRelative`、`crhRelative`、`carElapsedMin` | 自己的轮初状态；`thyroid`、`adrenal.cortisolNmolL`（除以 180 归一化）、`thermoregulation`、`glucose`、`physicalActivity`、`autonomic.sympatheticMm`、`sleep`（含 `carLatentMin` 10 min 潜伏起坡）、`reward.hedonicMm` 与 `pituitary.oxytocinPgMl`（非低血糖应激温和缓冲）；`io.wallTimeMs`、`io.dt` | `hypothalamus-endocrine.parameters.json` |
 | `pituitary.ts` | `pituitary` | `tshRelative`、`acthPgMl`、`prolactinNgMl`、`oxytocinPgMl` | 自己的轮初状态；`hypothalamusEndocrine`、`thyroid`、`adrenal.cortisolNmolL`、`mammaryGlands.lactating` / `stimulationMin`（与 `milkMl` 解耦）、`sleep`、`sexualResponse`、`io.actions`、`io.dt`、`io.wallTimeMs`、`io.simulatedSeconds` | `pituitary.parameters.json` |
 | `reward.ts` | `reward` | `wantingMm`、`hedonicMm`、`satietyMm` | 自己的轮初状态；`sexualResponse`（经共享 `evaluateSexualRelease`（[`lib/sexual-release.js`](../../../lib/sexual-release.js)））、`ovaries`、`testes`、`pituitary`、`physicalActivity`、`duodenum`、`stomachGhrelin`、`adrenal.cortisolNmolL`、`interoception.discomfort`、`uterus.crampMm`、`sleep`、`io.actions`、`io.dt`、`io.simulatedSeconds` | `reward.parameters.json` |
@@ -536,8 +539,8 @@
 | `stressMm` | `mm` | 压力的 0–100 mm 代理；结合 `adrenal.cortisolNmolL / 180` 归一化皮质醇与 `autonomic.sympatheticMm`，并受 `hedonicCalmMm × 0.2` 轻度缓冲，不是应激量表、皮质醇浓度或临床压力评估 |
 | `sleepinessMm` | `mm` | 困倦的 0–100 mm 代理；未加载 `sleep` 时保留松果体公式；加载 `sleep` 时结合 `pineal.melatoninRelative`（Process C）、`sleep.sleepOnsetDriveMm`（缺失时回退 `sleep.sleepPressureMm`；默认两者相等）、`sleepInertiaMm` 与清醒期交感/上行唤醒拮抗（`sympatheticMm` / 运动 / 性唤起 / 高皮质醇），非实测睡眠量表 |
 | `dryMouthMm` | `mm` | 口干的 0–100 mm 代理；`salivaryGlands.mouthMoistureMm` 有限时为 `clamp(100 − mouthMoistureMm, 0, 100)`，未加载、缺失或非有限时按 `0`；不是口干量表、口腔黏膜湿度、唾液渗透压或临床干燥症指标 |
-| `heatMm` | `mm` | 越过轮初热阈值的 0–100 mm 工程代理；相对模式热阈值为 `max(体感参考点, 基础设定点) + 正常带上界偏置 + 发热增量`（legacy 模式无带偏置、参照固定 `37`，见下文「个体冷热参考」） |
-| `coldMm` | `mm` | 低于轮初冷阈值的 0–100 mm 工程代理；清醒用体感参考点、睡中用 `min(体感参考点, 基础设定点)`，相对模式各加正常带下界偏置，再加发热增量。不是冷感觉量表或临床低体温分级 |
+| `heatMm` | `mm` | 越过轮初热阈值的 0–100 mm 工程代理；相对模式热阈值为 `max(体感参考点, 基础设定点) + 正常带上界偏置 + 发热增量 + 黄体增量`（两偏移各加一次；legacy 模式无带偏置、参照固定 `37`，见下文「个体冷热参考」） |
+| `coldMm` | `mm` | 低于轮初冷阈值的 0–100 mm 工程代理；清醒用体感参考点、睡中用 `min(体感参考点, 基础设定点)`，相对模式各加正常带下界偏置，再加发热增量与黄体增量（各一次）。不是冷感觉量表或临床低体温分级 |
 | `hypocalcemiaMm` | `mm` | 低钙症状代理 0–100 mm；`clamp(50 × (9.5 − bloodCalcium.mgDl), 0, 100)`（未加载或非有限按 `9.5`，即 `0`），不是麻木/抽搐或临床低钙评分 |
 | `hypercalcemiaMm` | `mm` | 高钙症状代理 0–100 mm；`clamp(50 × (bloodCalcium.mgDl − 9.5), 0, 100)`（未加载或非有限按 `9.5`，即 `0`），不是临床高钙评估 |
 | `hypoglycemiaMm` | `mm` | 低血糖乏力心慌代理 0–100 mm；`glucose.concentrationMgDl` 有限时为 `clamp((75 − concentrationMgDl) × 4, 0, 100)`，未加载或非有限按 `0`；不是血糖测量或临床低血糖分级 |
@@ -592,8 +595,9 @@ sleepinessMm    = sleep 未加载 ? melatoninMm
 dryMouthMm     = salivaryGlands.mouthMoistureMm 有限
   ? clamp(100 − salivaryGlands.mouthMoistureMm, 0, 100)
   : 0                                                       // 未加载、缺失或非有限按 0
-heatMm         = clamp(50 × (轮初核心温 − (max(体感参考点, 轮初基础设定点) + 正常带上界偏置 + 发热增量)), 0, 100)
-coldMm         = clamp(50 × (旧冷阈值 + 正常带下界偏置 + 发热增量 − 轮初核心温), 0, 100)
+heatMm         = clamp(50 × (轮初核心温 − (max(体感参考点, 轮初基础设定点) + 正常带上界偏置 + 发热增量 + 黄体增量)), 0, 100)
+coldMm         = clamp(50 × (旧冷阈值 + 正常带下界偏置 + 发热增量 + 黄体增量 − 轮初核心温), 0, 100)
+# 发热增量与黄体增量分别取本次运行上一成功轮已发布的 feverSetpointOffsetC / lutealSetpointOffsetC，各加一次。
 # 相对模式才有带偏置与本体基线参照；legacy 模式偏置为 0、参照固定 37，见下文「个体冷热参考」。
 hypocalcemiaMm = clamp(50 × (9.5 − finiteOr(bloodCalcium.mgDl, 9.5)), 0, 100)
 hypercalcemiaMm = clamp(50 × (finiteOr(bloodCalcium.mgDl, 9.5) − 9.5), 0, 100)
@@ -766,9 +770,10 @@ next   = current + (1 − exp(−dtMin / timeConstantMin)) × (target − curren
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `coreTemperatureC` | `°C` | 轮末核心温度代理，缺失时按本体静态基线初始化（缺省 37 °C），数值钳位 `[25, 45]` °C；不是皮温、实测核心体温或诊断 |
-| `setpointC` | `°C` | 昼夜/睡眠动态目标：本体静态基线按本地钟点余弦（缺省振幅 ±0.25），睡中再减 0.2；不含发热增量 |
-| `feverSetpointOffsetC` | `°C`（温差） | 本轮采用的可选 `feverDrive.setpointOffsetC`，只读本次运行上一成功轮实际提交的非负有限值，缺省 0 |
-| `effectiveSetpointC` | `°C` | `setpointC + feverSetpointOffsetC`；寒战和舒张使用该点 |
+| `setpointC` | `°C` | 昼夜/睡眠动态目标：本体静态基线按本地钟点余弦（缺省振幅 ±0.25），睡中再减 0.2；永不含发热或黄体偏移 |
+| `feverSetpointOffsetC` | `°C`（温差） | 本轮采用的已启用发热提供者（`feverDrive`）上一成功轮发布的 `setpointOffsetC`，只读在本次运行实际提交的非负有限值，缺省 0 |
+| `lutealSetpointOffsetC` | `°C`（温差） | 轮初由 `ovaries.progesteroneNmolL` 即时计算的黄体偏移：`lutealSetpointOffsetMaxC × clamp((P4 − lutealProgesteroneFloorNmolL) / (lutealProgesteroneCeilingNmolL − lutealProgesteroneFloorNmolL), 0, 1)`；无 `ovaries` 部位、读数缺失/非有限/非正时按 0，无 `phase` 门控，不写回参数 |
+| `effectiveSetpointC` | `°C` | `setpointC + feverSetpointOffsetC + lutealSetpointOffsetC`；寒战和舒张使用该点 |
 | `heatBalance` | 记录 | 最近一次积分的水热观测（无记录时 `null`），不回写水量或其他器官 |
 
 以轮初核心温 `C`、气候 `Ta/RH`、已付汗量 `W`、等效干交换倍率 `D = 1 / (1 + G₀ × ΣR_eff / A)` 和蒸发倍率 `P` 计算（`dtMin = io.dt / 60`）：
@@ -788,11 +793,13 @@ coreTemperatureC = clamp(C + Qnet / heatCapacityKcalPerC, 25, 45)
 
 `psat(T)` 为 Magnus 工程近似 `0.61094 × exp(17.625 × T / (243.04 + T))` kPa（公式奇点以下回退 0，极端温度不作物理外推）。参考面不是皮温。氧耗缺省按体重缩放 `250 mL/min`，汗缺省为 0；蒸发倍率连乘及气候默认见[身体热平衡输入](../../body-inputs/README.md)。干项等温为 0、空气更热时为负。未受限实汗、空层且无舒张（或梯度恰为 12 °C）时沿用旧单轮热账；其余不保证轨迹逐点相等。
 
+黄体偏移三参数：`thermoregulation.lutealSetpointOffsetMaxC = 0.3 °C` 为 `prior`，来源 `SRC-STEPHENSON-1985`（健康有排卵女性静息食管温黄体期较卵泡期平均高 0.3 °C，仅摘要，取作保守锚，非 `validated`）；`lutealProgesteroneFloorNmolL = 2 nmol/L` 与 `lutealProgesteroneCeilingNmolL = 20 nmol/L` 均为 `design`、`source: null`，只是把孕酮浓度线性饱和映射到 0–1 驱动的工程参数。不建黄体期昼夜振幅减弱、低谷延迟或夜间放大、雌激素修饰、phase 门控、排卵障碍/PCOS 个体差异。
+
 `heatBalance` 记录 `dtMin`（min）、`coreTemperatureStartC` / `effectiveSetpointC` / `airTemperatureC`（°C）、`relativeHumidityPct`（%）、`heatCapacityKcalPerC`（kcal/°C）、`dryExchangeMultiplier` / `evaporationMultiplier`（1）、`baseConductanceKcalMinPerC` / `vasodilationConductanceKcalMinPerC`（kcal/(min·°C)）、`vaporPressureDeficitKpa`（kPa）、`paidSweatMl`（轮初，即上轮已付）、`evaporationLimitMl` / `evaporatedSweatMl`（mL/轮）、`metabolicHeatKcal` / `shiveringHeatKcal` / `dryHeatLossKcal` / `evaporativeHeatLossKcal` / `netHeatKcal`（kcal/轮）、`clamped`（是否改动积分结果）。请求和支付仍由该轮的 `skin.sweatRequestMl` / `skin.sweatVolumeMl` 分别观测：第 N 轮请求，N+1 轮扣体液，N+2 轮用其算蒸发，未蒸发不留存也不返还。
 
-体温只采用本次运行上一成功轮由已启用提供者实际提交的偏移；该轮沉默时读 0，普通失败不消耗上一轮的发布，启动补丁不能成为发布。重启首轮（含补算与在途重试）不读旧增量；已有 `heatBalance` 仍是历史记录，不回算。
+发热偏移只采用本次运行上一成功轮由已启用提供者（`feverDrive`）实际提交的 `setpointOffsetC`；该轮沉默时读 0，普通失败不消耗上一轮的发布，启动补丁不能成为发布。重启首轮（含补算与在途重试）不读旧增量；已有 `heatBalance` 仍是历史记录，不回算。`lutealSetpointOffsetC` 每轮由轮初 `ovaries.progesteroneNmolL` 即时重算，不属于发布采用链。
 
-`skin`、`interoception`、`lungsVentilation` 读取**上一成功轮体温已采用的偏移**，在选好旧昼夜/活动阈值后才相加。源停更后体温先回到基线，下游再晚一轮；HPA 和自主冷响应仍读基线。三份主清单都不装发热提供者，没有发热动作、病原体、免疫或诊断。
+`skin`、`interoception`、`lungsVentilation` 读取**上一成功轮体温已采用的发热与黄体两个偏移**，在选好旧昼夜/活动阈值后各加一次（不重复相加，也不读 `effectiveSetpointC`）。源停更后体温先回到基线，下游再晚一轮；HPA 和自主冷响应仍读基线。三份主清单都装 `feverDrive`（`organs/human-organs/immune/fever-drive.ts`），只由显式 `set_inflammation` 动作驱动最小炎症设定点偏移，不建病原体、免疫细胞/细胞因子、退热药或诊断；`set_inflammation` 不加入翻译官动作表，也不从文本或环境推断。黄体通道只由 `progesteroneNmolL` 驱动，不按 `phase` 门控，不建昼夜振幅交互、夜间放大或雌激素修饰；发热×周期仅按设计把两偏移相加。本次不把发热或黄体偏移接入 `heart`、`sleepinessMm`、HPA 或 `autonomic`（证据只有方向、无定量系数）。
 
 ### `hypothalamusThirst`
 

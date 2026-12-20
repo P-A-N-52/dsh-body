@@ -35,6 +35,7 @@ const partIds = [
   'duodenum',
   'energyBalance',
   'esophagus',
+  'feverDrive',
   'glucose',
   'heart',
   'hypothalamusAdh',
@@ -176,7 +177,7 @@ function snapshot(parts) {
 
 test('the root manifest keeps the normal water chain with no DI variant loaded', () => {
   const manifest = JSON.parse(readFileSync(rootManifestPath, 'utf8'));
-  assert.equal(manifest.scripts.length, 48);
+  assert.equal(manifest.scripts.length, 49);
   assert.ok(manifest.scripts.includes(normalAdhPath));
   assert.ok(manifest.scripts.includes(normalKidneyPath));
   assert.ok(manifest.scripts.includes(lungsPath));
@@ -282,6 +283,7 @@ test('a central DI manifest zeroes ADH and produces four mL per minute of urine'
     wardrobe: ['clothing'],
     exercise: ['physicalActivity'],
     stop_exercise: ['physicalActivity'],
+    set_inflammation: ['feverDrive'],
   });
   assert.equal(gateway.submitAction({ id: 'di-sex-403', type: 'sex', intensity: 1, durationMin: 5 }).statusCode, 403);
   assert.equal(gateway.submitAction({ id: 'di-orgasm-403', type: 'orgasm' }).statusCode, 403);
@@ -402,7 +404,7 @@ test('body_act and body_state keep their shapes under a DI manifest', async (t) 
   assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
-    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'wardrobe', 'wear_layer'],
+    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'set_inflammation', 'wardrobe', 'wear_layer'],
   );
   assert.deepEqual(tools.body_act.output.schema.required, ['ok', 'statusCode', 'receipt']);
   assert.deepEqual(tools.body_state.output.schema.required, ['status', 'focus', 'feelings', 'summary']);
