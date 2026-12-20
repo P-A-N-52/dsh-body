@@ -264,16 +264,20 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.equal(first.parts.interoception.libidoMm, 0, 'root manifest has no testes, so libido falls back to 0');
   assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(first.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
-  assert.deepEqual(first.parts.bloodOxygen, {
-    oxygenConsumptionMlMin: 250,
-    oxygenSupplyMlMin: 250,
-    spo2Percent: 97,
-    oxygenDeficit: 0,
-    basalOxygenDemandMlMin: 250,
-    activityOxygenDemandMlMin: 0,
-    digestionOxygenDemandMlMin: 0,
-    basalOxygenModifier: 1,
-  });
+  assert.equal(first.parts.bloodOxygen.oxygenConsumptionMlMin, 250);
+  assert.equal(first.parts.bloodOxygen.oxygenSupplyMlMin, 250);
+  assert.equal(first.parts.bloodOxygen.spo2Percent, 97);
+  assert.equal(first.parts.bloodOxygen.oxygenDeficit, 0);
+  assert.equal(first.parts.bloodOxygen.basalOxygenDemandMlMin, 250);
+  assert.equal(first.parts.bloodOxygen.activityOxygenDemandMlMin, 0);
+  assert.equal(first.parts.bloodOxygen.digestionOxygenDemandMlMin, 0);
+  assert.equal(first.parts.bloodOxygen.basalOxygenModifier, 1);
+  assert.equal(first.parts.bloodOxygen.co2ProductionMlMin, 200);
+  assert.ok(Math.abs(first.parts.bloodOxygen.paco2MmHg - 40) < 1e-4);
+  assert.ok(Math.abs(first.parts.bloodOxygen.paco2DeviationMmHg) < 1e-4);
+  assert.ok(Math.abs(first.parts.bloodOxygen.hco3MmolL - 24) < 1e-5);
+  assert.ok(first.parts.bloodOxygen.co2StoreMl > 0 && first.parts.bloodOxygen.co2StoreMl < 0.01);
+  assert.ok(Number.isFinite(first.parts.bloodOxygen.ph));
   assert.deepEqual(first.parts.lungsVentilation, {
     tidalVolumeMl: 500,
     respiratoryRatePerMin: (250 * 1.4 / 0.058333) / 500,

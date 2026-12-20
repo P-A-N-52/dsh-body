@@ -861,13 +861,31 @@ test('blood oxygen and lung ventilation parameters keep the design defaults', ()
     'bloodOxygen.activityGainMlMin',
     'bloodOxygen.basalMlMin',
     'bloodOxygen.baselineSpo2Percent',
+    'bloodOxygen.carbonicPka',
+    'bloodOxygen.co2BufferMlPerMmHg',
+    'bloodOxygen.co2EliminationRatioAtReferencePaco2',
+    'bloodOxygen.co2SolubilityMmolPerLMmHg',
     'bloodOxygen.digestionGain',
+    'bloodOxygen.hco3RespiratoryBufferGainMmolLPerMmHg',
+    'bloodOxygen.minimumPaco2MmHg',
+    'bloodOxygen.referenceHco3MmolL',
+    'bloodOxygen.referencePaco2MmHg',
+    'bloodOxygen.respiratoryQuotient',
   ]);
   for (const [parameterId, value, unit] of [
     ['bloodOxygen.basalMlMin', 250, 'mL/min'],
     ['bloodOxygen.activityGainMlMin', 1000, 'mL/min'],
     ['bloodOxygen.digestionGain', 0.1, '1'],
     ['bloodOxygen.baselineSpo2Percent', 97, '%'],
+    ['bloodOxygen.respiratoryQuotient', 0.8, '1'],
+    ['bloodOxygen.co2EliminationRatioAtReferencePaco2', 0.8, '1'],
+    ['bloodOxygen.referencePaco2MmHg', 40, 'mmHg'],
+    ['bloodOxygen.co2BufferMlPerMmHg', 400, 'mL/mmHg'],
+    ['bloodOxygen.minimumPaco2MmHg', 1, 'mmHg'],
+    ['bloodOxygen.referenceHco3MmolL', 24, 'mmol/L'],
+    ['bloodOxygen.hco3RespiratoryBufferGainMmolLPerMmHg', 0.1, 'mmol/(L·mmHg)'],
+    ['bloodOxygen.carbonicPka', 6.1, '1'],
+    ['bloodOxygen.co2SolubilityMmolPerLMmHg', 0.03, 'mmol/(L·mmHg)'],
   ]) {
     const parameter = oxygenById[parameterId];
     assert.equal(parameter.value, value, `${parameterId}: value`);
@@ -884,14 +902,20 @@ test('blood oxygen and lung ventilation parameters keep the design defaults', ()
     ventilation.parameters.map((parameter) => [parameter.id, parameter]),
   );
   assert.deepEqual(Object.keys(ventilationById).sort(), [
+    'lungsVentilation.co2VentilationGainMlMinPerMmHg',
     'lungsVentilation.deadSpaceFactor',
     'lungsVentilation.deepSleepFloorFactor',
     'lungsVentilation.exercisePantingFactor',
+    'lungsVentilation.hypopneaTidalVolumeFloorFraction',
+    'lungsVentilation.hypoxiaThresholdSpo2Percent',
+    'lungsVentilation.hypoxicVentilationGainMlMinPerPercent',
     'lungsVentilation.inspiredO2Fraction',
     'lungsVentilation.lightSleepFloorFactor',
+    'lungsVentilation.lowerVentilationFloorFactor',
     'lungsVentilation.maxRatePerMin',
     'lungsVentilation.maxTidalVolumeMl',
     'lungsVentilation.maxVentilationMlMin',
+    'lungsVentilation.minRatePerMin',
     'lungsVentilation.pantingGain',
     'lungsVentilation.restThermalThresholdOffsetC',
     'lungsVentilation.restingRatePerMin',
@@ -920,6 +944,12 @@ test('blood oxygen and lung ventilation parameters keep the design defaults', ()
     ['lungsVentilation.restThermalThresholdOffsetC', 0.8, '°C'],
     ['lungsVentilation.exercisePantingFactor', 0.35, '1'],
     ['lungsVentilation.sympatheticTidalCompressionFactor', 0.25, '1'],
+    ['lungsVentilation.co2VentilationGainMlMinPerMmHg', 500, 'mL/(min·mmHg)'],
+    ['lungsVentilation.hypoxicVentilationGainMlMinPerPercent', 450, 'mL/(min·%)'],
+    ['lungsVentilation.hypoxiaThresholdSpo2Percent', 90, '%'],
+    ['lungsVentilation.lowerVentilationFloorFactor', 0.5, '1'],
+    ['lungsVentilation.minRatePerMin', 6, '1/min'],
+    ['lungsVentilation.hypopneaTidalVolumeFloorFraction', 0.7, '1'],
   ]) {
     const parameter = ventilationById[parameterId];
     assert.equal(parameter.value, value, `${parameterId}: value`);

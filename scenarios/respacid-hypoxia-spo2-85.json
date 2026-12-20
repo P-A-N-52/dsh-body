@@ -1,0 +1,39 @@
+{
+  "id": "respacid-hypoxia-spo2-85",
+  "source": null,
+  "note": "工程回放（test-only/design，非人体验证、非临床预测）：仅以参数覆盖 bloodOxygen.baselineSpo2Percent=85 模拟低氧驱动（hypoxiaThresholdSpo2Percent=90、hypoxicVentilationGainMlMinPerPercent=450），空动作下观察低氧驱动 VE↑ 与随后 CO2 排出↑→PaCO2↓→负 co2Drive 把通气部分拉回的闭环；不建 PaO2/血红蛋白/氧合曲线或高原模型。",
+  "parameters": {
+    "bloodOxygen.baselineSpo2Percent": 85
+  },
+  "baseline": {},
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      5,
+      10,
+      15,
+      30,
+      60,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.co2StoreMl",
+      "bloodOxygen.co2ProductionMlMin",
+      "bloodOxygen.co2EliminationMlMin",
+      "bloodOxygen.paco2MmHg",
+      "bloodOxygen.paco2DeviationMmHg",
+      "bloodOxygen.hco3MmolL",
+      "bloodOxygen.ph",
+      "bloodOxygen.spo2Percent",
+      "lungsVentilation.ventilationMlMin",
+      "lungsVentilation.tidalVolumeMl",
+      "lungsVentilation.respiratoryRatePerMin",
+      "lungsVentilation.alveolarO2MlMin"
+    ]
+  }
+}

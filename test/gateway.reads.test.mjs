@@ -702,6 +702,7 @@ export function heartbeat(io) { io.write({ ...io.read('legacy') }); }
       'sleep.sleeping',
       'sleep.sleepStage',
       'lungsVentilation.alveolarO2CapacityMlMin',
+      'lungsVentilation.alveolarO2MlMin',
       'blood.maxOxygenDeliveryMlPerMin',
     ],
   );
@@ -720,6 +721,13 @@ export function heartbeat(io) { io.write({ ...io.read('legacy') }); }
     'bloodOxygen.activityOxygenDemandMlMin',
     'bloodOxygen.digestionOxygenDemandMlMin',
     'bloodOxygen.basalOxygenModifier',
+    'bloodOxygen.co2StoreMl',
+    'bloodOxygen.co2ProductionMlMin',
+    'bloodOxygen.co2EliminationMlMin',
+    'bloodOxygen.paco2MmHg',
+    'bloodOxygen.paco2DeviationMmHg',
+    'bloodOxygen.hco3MmolL',
+    'bloodOxygen.ph',
     'legacy.value',
   ]);
   assert.doesNotThrow(() => JSON.stringify(schema));
@@ -829,7 +837,15 @@ test('the real blood oxygen script reads the declared fields in declaration orde
     simulatedSeconds: 60,
     write(next) { writes.push(next); },
   });
+  const expectedDemand = parameters['bloodOxygen.basalMlMin']
+    + parameters['bloodOxygen.activityGainMlMin'] * 0.5;
+  const expectedPh = parameters['bloodOxygen.carbonicPka'] + Math.log10(
+    parameters['bloodOxygen.referenceHco3MmolL']
+      / (parameters['bloodOxygen.co2SolubilityMmolPerLMmHg']
+        * parameters['bloodOxygen.referencePaco2MmHg']),
+  );
   assert.deepEqual(seen, [
+    'bloodOxygen',
     'physicalActivity',
     'duodenum',
     'thyroid',
@@ -845,19 +861,25 @@ test('the real blood oxygen script reads the declared fields in declaration orde
     'sleep.sleeping',
     'sleep.sleepStage',
     'lungsVentilation.alveolarO2CapacityMlMin',
+    'lungsVentilation.alveolarO2MlMin',
     'blood.maxOxygenDeliveryMlPerMin',
   ]);
   assert.deepEqual(writes, [{
-    oxygenConsumptionMlMin: parameters['bloodOxygen.basalMlMin']
-      + parameters['bloodOxygen.activityGainMlMin'] * 0.5,
-    oxygenSupplyMlMin: parameters['bloodOxygen.basalMlMin']
-      + parameters['bloodOxygen.activityGainMlMin'] * 0.5,
+    oxygenConsumptionMlMin: expectedDemand,
+    oxygenSupplyMlMin: expectedDemand,
     spo2Percent: parameters['bloodOxygen.baselineSpo2Percent'],
     oxygenDeficit: 0,
     basalOxygenDemandMlMin: parameters['bloodOxygen.basalMlMin'],
     activityOxygenDemandMlMin: parameters['bloodOxygen.activityGainMlMin'] * 0.5,
     digestionOxygenDemandMlMin: 0,
     basalOxygenModifier: 1,
+    co2StoreMl: 0,
+    co2ProductionMlMin: parameters['bloodOxygen.respiratoryQuotient'] * expectedDemand,
+    co2EliminationMlMin: parameters['bloodOxygen.co2EliminationRatioAtReferencePaco2'] * expectedDemand,
+    paco2MmHg: parameters['bloodOxygen.referencePaco2MmHg'],
+    paco2DeviationMmHg: 0,
+    hco3MmolL: parameters['bloodOxygen.referenceHco3MmolL'],
+    ph: expectedPh,
   }]);
 });
 

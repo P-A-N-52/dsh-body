@@ -16,12 +16,13 @@ const parametersUrl = new URL(
   import.meta.url,
 );
 
-function round(bloodOxygen, thermoregulation) {
+function round(bloodOxygen, thermoregulation, extras = {}) {
   const writes = [];
   heartbeat({
     read: (partId) => {
       if (partId === 'bloodOxygen') return bloodOxygen;
       if (partId === 'thermoregulation') return thermoregulation;
+      if (Object.hasOwn(extras, partId)) return extras[partId];
       return undefined;
     },
     write: (next) => { writes.push(next); },
@@ -29,8 +30,13 @@ function round(bloodOxygen, thermoregulation) {
   return { written: writes[writes.length - 1], writes };
 }
 
-function demand(value) {
-  return { oxygenConsumptionMlMin: value };
+function demand(value, chemical = {}) {
+  return {
+    oxygenConsumptionMlMin: value,
+    spo2Percent: 97,
+    paco2DeviationMmHg: 0,
+    ...chemical,
+  };
 }
 
 function assertClose(actual, expected, label, tolerance = 1e-9) {
@@ -111,6 +117,12 @@ test('the ventilation parameters keep expected design defaults and sources', () 
     'lungsVentilation.restThermalThresholdOffsetC': { value: 0.8, unit: '°C', source: 'SRC-TSUJI-2012' },
     'lungsVentilation.exercisePantingFactor': { value: 0.35, unit: '1', source: 'SRC-TSUJI-2012' },
     'lungsVentilation.sympatheticTidalCompressionFactor': { value: 0.25, unit: '1', source: null },
+    'lungsVentilation.co2VentilationGainMlMinPerMmHg': { value: 500, unit: 'mL/(min·mmHg)', source: null },
+    'lungsVentilation.hypoxicVentilationGainMlMinPerPercent': { value: 450, unit: 'mL/(min·%)', source: null },
+    'lungsVentilation.hypoxiaThresholdSpo2Percent': { value: 90, unit: '%', source: null },
+    'lungsVentilation.lowerVentilationFloorFactor': { value: 0.5, unit: '1', source: null },
+    'lungsVentilation.minRatePerMin': { value: 6, unit: '1/min', source: null },
+    'lungsVentilation.hypopneaTidalVolumeFloorFraction': { value: 0.7, unit: '1', source: null },
   };
   assert.deepEqual(
     data.parameters.map((parameter) => parameter.id),
@@ -334,4 +346,163 @@ test('ventilation output is finite and JSON-safe', () => {
   }
 
   assertJsonValue(initialState);
+});
+
+
+test('zero chemical drive preserves the legacy formula point by point', () => {
+  const cases = [
+    ['resting', demand(250)],
+    ['below resting', demand(100)],
+    ['moderate', demand(750)],
+    ['hard', demand(1250)],
+    ['zero', demand(0)],
+  ];
+  for (const [label, reading] of cases) {
+    const withZero = round(reading).written;
+    const legacy = round({
+      oxygenConsumptionMlMin: reading.oxygenConsumptionMlMin,
+      spo2Percent: 97,
+      paco2DeviationMmHg: 0,
+    }).written;
+    assert.deepEqual(withZero, legacy, label);
+    const explicitZero = round(demand(reading.oxygenConsumptionMlMin, { spo2Percent: 90 })).written;
+    assert.deepEqual(explicitZero, legacy, `${label}: threshold SpO2 drives zero`);
+    const aboveThreshold = round(demand(reading.oxygenConsumptionMlMin, { spo2Percent: 100 })).written;
+    assert.deepEqual(aboveThreshold, legacy, `${label}: SpO2 100 drives zero`);
+  }
+});
+
+test('PaCO2 deviation drives signed ventilation and recruits or lowers tidal volume', () => {
+  const base = (250 * deadSpace) / extraction;
+  const high = round(demand(250, { paco2DeviationMmHg: 10 })).written;
+  const expectedHigh = base + 500 * 10;
+  assertClose(high.ventilationMlMin, expectedHigh, 'hypercapnic drive adds gain x deviation');
+  assert.ok(high.tidalVolumeMl > 500 && high.tidalVolumeMl < 2100);
+  assertClose(high.respiratoryRatePerMin, high.ventilationMlMin / high.tidalVolumeMl, 'RR follows VE/VT');
+  assert.ok(high.respiratoryRatePerMin > 12);
+
+  const low = round(demand(250, { paco2DeviationMmHg: -5 })).written;
+  const expectedLow = base - 500 * 5;
+  assertClose(low.ventilationMlMin, expectedLow, 'hypocapnic drive subtracts gain x deviation');
+  const lowRatio = expectedLow / base;
+  const lowFactor = (1 + lowRatio) / 2;
+  assertClose(low.tidalVolumeMl, 500 * lowFactor, 'hypopnea branch lowers tidal volume');
+  assertClose(low.respiratoryRatePerMin, expectedLow / low.tidalVolumeMl, 'hypopnea RR follows VE/VT');
+  assert.ok(low.tidalVolumeMl < 500);
+  assert.ok(low.respiratoryRatePerMin < 12);
+
+  const capped = round(demand(1250, { paco2DeviationMmHg: 120 })).written;
+  assert.equal(capped.ventilationMlMin, 60000);
+  assertClose(capped.respiratoryRatePerMin, 60000 / capped.tidalVolumeMl);
+});
+
+test('hypoxic drive activates only below the SpO2 threshold and scales with desaturation', () => {
+  const base = (250 * deadSpace) / extraction;
+  const hypoxic = round(demand(250, { spo2Percent: 85 })).written;
+  assertClose(hypoxic.ventilationMlMin, base + 450 * (90 - 85), 'SpO2 85 adds 5% x 450');
+  assert.ok(hypoxic.tidalVolumeMl > 500);
+  assert.ok(hypoxic.respiratoryRatePerMin > 12);
+
+  for (const spo2 of [90, 91, 97, 100]) {
+    assertClose(round(demand(250, { spo2Percent: spo2 })).written.ventilationMlMin, base, `SpO2 ${spo2}`);
+  }
+  const severe = round(demand(250, { spo2Percent: 0 })).written;
+  assertClose(severe.ventilationMlMin, base + 450 * 90, 'SpO2 0 keeps finite full drive');
+  const clamped = round(demand(1250, { spo2Percent: 0 })).written;
+  assert.equal(clamped.ventilationMlMin, 60000, 'combined drives clamp at max ventilation');
+
+  const both = round(demand(250, {
+    spo2Percent: 85,
+    paco2DeviationMmHg: 2,
+  })).written;
+  assertClose(
+    both.ventilationMlMin,
+    base + 450 * 5 + 500 * 2,
+    'hypoxic and CO2 drives add together',
+  );
+});
+
+test('lower floor, hypopnea branch floor and sleep floors bound negative drive without NaN', () => {
+  const awakeFloor = round(demand(250, { paco2DeviationMmHg: -40 })).written;
+  assertClose(awakeFloor.ventilationMlMin, 6000 * 0.5, 'awake lower floor is 0.5 x resting floor');
+  const awakeRatio = (6000 * 0.5) / ((250 * deadSpace) / extraction);
+  const awakeFactor = Math.max(0.7, Math.min(1, (1 + awakeRatio) / 2));
+  assertClose(awakeFloor.tidalVolumeMl, 500 * awakeFactor, 'awake hypopnea VT floor');
+  assertClose(awakeFloor.respiratoryRatePerMin, awakeFloor.ventilationMlMin / awakeFloor.tidalVolumeMl);
+
+  const deep = round(demand(100), undefined, {
+    sleep: { sleeping: true, sleepStage: 'deep' },
+  }).written;
+  assertClose(deep.ventilationMlMin, 6000 * 0.82, 'deep sleep demand below floor holds min ventilation');
+  assertClose(deep.tidalVolumeMl, 500, 'deep sleep VT stays resting');
+  assertClose(deep.respiratoryRatePerMin, 9.84, 'deep sleep RR 9.84 via minRatePerMin=6 not old 9.84 clamp');
+
+  const deepLow = round(demand(100, { paco2DeviationMmHg: -100 }), undefined, {
+    sleep: { sleeping: true, sleepStage: 'deep' },
+  }).written;
+  assertClose(deepLow.ventilationMlMin, 6000 * 0.82 * 0.5, 'deep sleep floor scales by factor');
+  assertClose(deepLow.tidalVolumeMl, 500 * 0.75, 'deep sleep hypopnea ratio 0.5 gives factor 0.75');
+  assertClose(deepLow.respiratoryRatePerMin, deepLow.ventilationMlMin / deepLow.tidalVolumeMl);
+  const lowDemandHypopnea = round(demand(1250, { paco2DeviationMmHg: -100 })).written;
+  assertClose(lowDemandHypopnea.ventilationMlMin, 6000 * 0.5, 'awake floor binds for high baseline');
+  assertClose(lowDemandHypopnea.tidalVolumeMl, 500 * 0.7, 'hypopnea VT floor fraction 0.7 binds');
+  assertClose(
+    lowDemandHypopnea.respiratoryRatePerMin,
+    lowDemandHypopnea.ventilationMlMin / lowDemandHypopnea.tidalVolumeMl,
+  );
+
+  const light = round(demand(100, { paco2DeviationMmHg: -100 }), undefined, {
+    sleep: { sleeping: true, sleepStage: 'light' },
+  }).written;
+  assertClose(light.ventilationMlMin, 6000 * 0.9 * 0.5, 'light sleep floor scales by factor');
+
+  const highFloor = round(demand(250, { paco2DeviationMmHg: 1000 })).written;
+  assert.equal(highFloor.ventilationMlMin, 60000, 'positive drive clamps to max ventilation');
+  for (const value of [awakeFloor, deep, deepLow, light, highFloor]) {
+    for (const [field, fieldValue] of Object.entries(value)) {
+      assert.ok(Number.isFinite(fieldValue), `${field} must be finite`);
+    }
+  }
+});
+
+test('a loaded bloodOxygen with invalid chemical fields fails the round without writing', () => {
+  const valid = { oxygenConsumptionMlMin: 250, spo2Percent: 97, paco2DeviationMmHg: 0 };
+  const invalid = [
+    ['missing SpO2', { oxygenConsumptionMlMin: 250, paco2DeviationMmHg: 0 }],
+    ['null SpO2', { ...valid, spo2Percent: null }],
+    ['NaN SpO2', { ...valid, spo2Percent: Number.NaN }],
+    ['infinite SpO2', { ...valid, spo2Percent: Number.POSITIVE_INFINITY }],
+    ['negative infinite SpO2', { ...valid, spo2Percent: Number.NEGATIVE_INFINITY }],
+    ['string SpO2', { ...valid, spo2Percent: '97' }],
+    ['SpO2 below zero', { ...valid, spo2Percent: -0.1 }],
+    ['SpO2 above 100', { ...valid, spo2Percent: 100.1 }],
+    ['missing PaCO2 deviation', { oxygenConsumptionMlMin: 250, spo2Percent: 97 }],
+    ['null PaCO2 deviation', { ...valid, paco2DeviationMmHg: null }],
+    ['NaN PaCO2 deviation', { ...valid, paco2DeviationMmHg: Number.NaN }],
+    ['infinite PaCO2 deviation', { ...valid, paco2DeviationMmHg: Number.POSITIVE_INFINITY }],
+    ['negative infinite PaCO2 deviation', { ...valid, paco2DeviationMmHg: Number.NEGATIVE_INFINITY }],
+    ['string PaCO2 deviation', { ...valid, paco2DeviationMmHg: '0' }],
+    ['array reading', []],
+  ];
+  for (const [label, reading] of invalid) {
+    const writes = [];
+    assert.throws(
+      () => heartbeat({
+        read: (partId) => (partId === 'bloodOxygen' ? reading : undefined),
+        write: (next) => { writes.push(next); },
+      }),
+      Error,
+      label,
+    );
+    assert.equal(writes.length, 0, `${label}: the round must not write`);
+  }
+});
+
+test('a missing bloodOxygen keeps zero chemical drive and legacy fallback demand', () => {
+  for (const reading of [undefined, demand(250), demand(250, { spo2Percent: 97, paco2DeviationMmHg: 0 })]) {
+    const { written } = round(reading);
+    assertClose(written.ventilationMlMin, (250 * deadSpace) / extraction, 'baseline ventilation');
+    assertClose(written.tidalVolumeMl, 500, 'baseline VT');
+    assertClose(written.respiratoryRatePerMin, 12, 'baseline RR', 1e-3);
+  }
 });

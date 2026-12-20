@@ -1,0 +1,39 @@
+{
+  "id": "respacid-co2-hypocapnia-rq05",
+  "source": null,
+  "note": "工程回放（test-only/design，非人体验证、非临床预测）：仅以参数覆盖 bloodOxygen.respiratoryQuotient=0.5 降低 CO2 产生（125 mL/min），空动作下观察 CO2 存储↓（负值允许）→PaCO2↓→通气/潮气量/呼吸频率↓（低通气分支）→HCO3↓/pH↑ 的闭环方向与守恒。RQ=0.5 是工程参数扰动，不是饥饿/酮症或临床酸碱模型。",
+  "parameters": {
+    "bloodOxygen.respiratoryQuotient": 0.5
+  },
+  "baseline": {},
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      5,
+      10,
+      15,
+      30,
+      60,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.co2StoreMl",
+      "bloodOxygen.co2ProductionMlMin",
+      "bloodOxygen.co2EliminationMlMin",
+      "bloodOxygen.paco2MmHg",
+      "bloodOxygen.paco2DeviationMmHg",
+      "bloodOxygen.hco3MmolL",
+      "bloodOxygen.ph",
+      "bloodOxygen.spo2Percent",
+      "lungsVentilation.ventilationMlMin",
+      "lungsVentilation.tidalVolumeMl",
+      "lungsVentilation.respiratoryRatePerMin",
+      "lungsVentilation.alveolarO2MlMin"
+    ]
+  }
+}

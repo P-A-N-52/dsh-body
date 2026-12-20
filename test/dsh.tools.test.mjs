@@ -548,6 +548,12 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
   );
   assert.deepEqual(all.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(all.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
+  const co2EliminationMlMin = 0.8 * (6000 * (0.058333 / 1.4));
+  const co2StoreMl = (0.8 * 250 - co2EliminationMlMin) * 1;
+  const paco2MmHg = 40 + co2StoreMl / 400;
+  const paco2DeviationMmHg = paco2MmHg - 40;
+  const hco3MmolL = 24 + 0.1 * paco2DeviationMmHg;
+  const ph = 6.1 + Math.log10(hco3MmolL / (0.03 * paco2MmHg));
   assert.deepEqual(all.parts.bloodOxygen, {
     oxygenConsumptionMlMin: 250,
     oxygenSupplyMlMin: 250,
@@ -557,6 +563,13 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     activityOxygenDemandMlMin: 0,
     digestionOxygenDemandMlMin: 0,
     basalOxygenModifier: 1,
+    co2StoreMl,
+    co2ProductionMlMin: 200,
+    co2EliminationMlMin,
+    paco2MmHg,
+    paco2DeviationMmHg,
+    hco3MmolL,
+    ph,
   });
   assert.deepEqual(all.parts.lungsVentilation, {
     tidalVolumeMl: 500,

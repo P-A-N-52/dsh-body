@@ -7,7 +7,10 @@
       "unit": "mL/min",
       "value": 250,
       "status": "design",
-      "range": [100, 500],
+      "range": [
+        100,
+        500
+      ],
       "source": null,
       "note": "静息氧耗量级，工程占位；不是人体测量或代谢实测，也不区分体重、性别、年龄或体温。未来由具备氧耗证据的模型替换。range 是工程调参范围"
     },
@@ -16,7 +19,10 @@
       "unit": "mL/min",
       "value": 1000,
       "status": "design",
-      "range": [0, 5000],
+      "range": [
+        0,
+        5000
+      ],
       "source": null,
       "note": "intensity=1 时在基础氧耗上追加的氧耗，工程占位；模型内 relative intensity 不是 MET、%VO2max 或实测强度，不能从任何 MET 表反推。未来由活动—氧耗证据替换。range 是工程调参范围"
     },
@@ -25,7 +31,10 @@
       "unit": "1",
       "value": 0.1,
       "status": "design",
-      "range": [0, 1],
+      "range": [
+        0,
+        1
+      ],
       "source": null,
       "note": "餐后产热占基础氧耗的比例，乘轮初十二指肠营养暴露代理（kcal/min）与基础氧耗；工程占位，不是间接测热法测量，也不表示营养暴露与氧耗的线性关系。未来由餐后产热/消化氧耗证据替换"
     },
@@ -34,9 +43,120 @@
       "unit": "%",
       "value": 97,
       "status": "design",
-      "range": [70, 100],
+      "range": [
+        70,
+        100
+      ],
       "source": null,
       "note": "供氧充足时的血氧饱和度代理基线，工程占位；不是脉搏血氧仪测量、血气分析、氧合曲线或个体基线，不能称 validated。未来由具备血氧证据的模型替换"
+    },
+    {
+      "id": "bloodOxygen.respiratoryQuotient",
+      "unit": "1",
+      "value": 0.8,
+      "status": "design",
+      "range": [
+        0.5,
+        1.2
+      ],
+      "source": null,
+      "note": "CO2 产生量/氧耗量的设计代理（co2ProductionMlMin = RQ × oxygenConsumptionMlMin）；0.8 是混合底物静息参考的工程默认值，不是底物/个体测量，也不与 energyBalance 或脂肪氧化耦合。Cooper 1992 仅作 RQ 底物依赖背景，无静息 0.8 单点值。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.co2EliminationRatioAtReferencePaco2",
+      "unit": "1",
+      "value": 0.8,
+      "status": "design",
+      "range": [
+        0.1,
+        1.5
+      ],
+      "source": null,
+      "note": "参考 PaCO2 下 CO2 排出量相对肺泡通气代理（lungsVentilation.alveolarO2MlMin）的比例；与 RQ 分开标定使参考点 0.8 × 基础需氧等于基础 CO2 产生量。工程设计值，不是人体 CO2 排出或死腔测量。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.referencePaco2MmHg",
+      "unit": "mmHg",
+      "value": 40,
+      "status": "design",
+      "range": [
+        30,
+        50
+      ],
+      "source": null,
+      "note": "动脉血 CO2 分压参考值（海平面健康成人设计参考，无登记人群来源）；仅用于偏差、排出反馈与 HCO3/pH 计算，不能外推高原、年龄、性别、麻醉或疾病。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.co2BufferMlPerMmHg",
+      "unit": "mL/mmHg",
+      "value": 400,
+      "status": "design",
+      "range": [
+        50,
+        5000
+      ],
+      "source": null,
+      "note": "CO2 守恒账的有效缓冲容量/时间尺度设计代理（mL per mmHg）；与 60 s 步长和 PaCO2 通气增益共同决定闭环稳定性（默认 400 时主时间常数约 17 min）。不是人体 CO2 缓冲测量，不能称 validated。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.minimumPaco2MmHg",
+      "unit": "mmHg",
+      "value": 1,
+      "status": "design",
+      "range": [
+        1,
+        20
+      ],
+      "source": null,
+      "note": "PaCO2 读数与排出反馈的下限钳制；只限制读值/反馈，不改写 co2StoreMl 守恒账。设计值，不是生理最低 PaCO2。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.referenceHco3MmolL",
+      "unit": "mmol/L",
+      "value": 24,
+      "status": "design",
+      "range": [
+        18,
+        30
+      ],
+      "source": null,
+      "note": "参考 HCO3 浓度读数设计值（海平面静息参考，无登记人群来源）；只用于急性线性 HCO3 缓冲代理，不建代谢性酸碱、Cl/阴离子间隙或肾代偿。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.hco3RespiratoryBufferGainMmolLPerMmHg",
+      "unit": "mmol/(L·mmHg)",
+      "value": 0.1,
+      "status": "design",
+      "range": [
+        0,
+        0.3
+      ],
+      "source": null,
+      "note": "PaCO2 偏差每 1 mmHg 的血浆 HCO3 线性变化代理；只代表急性非碳酸氢盐缓冲滴定方向（Madias 2010 背景，无定量斜率），不是实测斜率，也不含肾代偿。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.carbonicPka",
+      "unit": "1",
+      "value": 6.1,
+      "status": "design",
+      "range": [
+        5.8,
+        6.4
+      ],
+      "source": null,
+      "note": "Henderson–Hasselbalch 表观 pKa 设计值；固定 37°C 血浆口径，不建温度、离子强度或血红蛋白依赖。range 是工程调参范围"
+    },
+    {
+      "id": "bloodOxygen.co2SolubilityMmolPerLMmHg",
+      "unit": "mmol/(L·mmHg)",
+      "value": 0.03,
+      "status": "design",
+      "range": [
+        0.02,
+        0.04
+      ],
+      "source": null,
+      "note": "CO2 在血浆中的表观溶解度设计值（mmol/(L·mmHg)）；与 pKa 一起形成 pH 读数，不建溶解化学或温度依赖。range 是工程调参范围"
     }
   ]
 }

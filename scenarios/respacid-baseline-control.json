@@ -1,0 +1,37 @@
+{
+  "id": "respacid-baseline-control",
+  "source": null,
+  "note": "工程回放（test-only/design，非人体验证、非临床预测）：默认参数下空动作静息对照，观察 bloodOxygen 的 CO2 产生/排出/守恒存储、PaCO2 偏差、HCO3/pH 最小读数与 lungsVentilation 自动通气。参数为 design 默认值（RQ=0.8、参考 PaCO2=40 mmHg、HCO3=24 mmol/L 等）；所有数值仅作模型行为核对。",
+  "parameters": {},
+  "baseline": {},
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      5,
+      10,
+      15,
+      30,
+      60,
+      120
+    ],
+    "signals": [
+      "bloodOxygen.co2StoreMl",
+      "bloodOxygen.co2ProductionMlMin",
+      "bloodOxygen.co2EliminationMlMin",
+      "bloodOxygen.paco2MmHg",
+      "bloodOxygen.paco2DeviationMmHg",
+      "bloodOxygen.hco3MmolL",
+      "bloodOxygen.ph",
+      "bloodOxygen.spo2Percent",
+      "lungsVentilation.ventilationMlMin",
+      "lungsVentilation.tidalVolumeMl",
+      "lungsVentilation.respiratoryRatePerMin",
+      "lungsVentilation.alveolarO2MlMin"
+    ]
+  }
+}

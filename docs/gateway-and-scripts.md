@@ -94,7 +94,7 @@
 | `bodies.json` | 部署者维护。DSH 插件启动时从插件配置入口的 `statePath` 同目录读取；运行中可通过全量 `reloadBody`（不传 `bodyId` 或 `reloadTopology: true`）或显式开启的 `watch` 重读生效（严禁将运行态 `body-state*.json` 加入文件监听）。文件缺省时沿用单身体模式 | 配置要启动的身体、各自的清单、存档路径、端口与开关默认值；可选 `bodies[id].config` 声明受控配置补丁（`active` / `nsfw` / `nsfwSexual` / `nsfwLactation` / `profile` / `parameters` / `parametersPatch` / `deleteParameters` / `thermalDefaults`），由唯一写入者在临时 Worker 预检通过后停旧备份写回存档再启新（也可经 owner-only `/dsh-body` RPC `updateBodyConfig` 执行，且支持 `parametersPatch` 保留其他个体覆盖）。`sessions` 将会话分配到目标身体，`default` 选择继承插件存档路径和端口的身体。 |
 | `body-state.json`（`statePath`） | Gateway 创建、恢复和更新。用户在停机时编辑受支持的顶层设置 | **一具身体一份存档**。v3 的挂载与基础参数在 `bodyDefinition`，下述存档顶层的 `profile` 和 `parameters` 用于旧流程。存档包含各部位的值、时钟、动作、通知，以及可选个体 `profile`（支持 `weightKg`、`heightCm`、`bodyFatPercent`（0–100，缺失或 `null` 为未知）、`timezoneOffsetMin` 与女性静息泌乳预设 `lactating?: boolean`）、稀疏参数差异 `parameters`、`nsfw` 旧版总开关与可选 `nsfwSexual` / `nsfwLactation` 分类开关及 `boundSessionId` 都在一起。每份清单配独立存档，不要为每个器官或每个脚本再建存档，也不要在同一份存档上切换清单。移除模块或卸载 NSFW 包时，Gateway 在启用启动期间会把当前未挂载的旧部位从 `snapshot.parts` 隔离移入检查点顶层 `retiredParts` 冻结留存（若仅移除某模块，已进入 `retiredParts` 的旧部位不会再被 `io.read(id)`、`io.read()`、`inject`、旧式 `step()`、`GET /state`、会话睡眠视图 `getSessionView` 或宿主 `body_state` /背景上下文读取驱动）。默认遵循「重装可恢复（Strategy A）」：重新挂载同一模块时会从 `retiredParts` 恢复冻结快照并经 `withDefaults` 补齐新增默认键、从 `retiredParts` 移除该键继续运行（若想重装时完全清零旧部位，可在卸载或重编排时经管理面 `updateBodyAssembly(..., { purgeFrozenParts: true })` 清理）；`active: false` 暂停态不重写 `snapshot.parts` 与 `retiredParts`。 |
 | [`package.json`](../package.json) | 项目维护者改，由 Node/npm 使用 | 声明 ESM、Node 版本、测试命令和发布文件，不登记心跳脚本，也不存身体数据。`files` 收录三份主清单，选配脂质清单随 `organs/` 打包，NSFW DLC 清单随独立内容仓部署；[`cordis.patch.yml`](../cordis.patch.yml) 是 DSH 插件装载描述，不是身体 JSON。 |
-| `organs/**/*.parameters.json` 与 `lib/sexual-release.parameters.json` | 模块在 import 时读；标定者改，Gateway 不写 | 器官、隔室、衣层与主仓共享释放判据的默认值、单位、证据状态、范围及来源。`range` 只是建议范围；模块只强制自己声明的硬约束（当前为 `bodyFluid.deficitScaleMl` 必须为正有限数），未消费的个体覆盖只告警。`organs/` 下共 58 份（`sexual-response` 的 8 项 `response.ts` 参数与 `desire.ts` 的 3 项参数随 M55 拆仓归内容仓；M58 新增 `energy-balance.parameters.json`；M61 新增 `condition.parameters.json`；M69 新增 `fever-drive.parameters.json`），另有 1 份 `lib/sexual-release.parameters.json`（`sexualResponse` 释放判据 4 项，由 `lib/sexual-release.js` 与五个消费器官脚本——四个在主仓、`response.ts` 在内容仓——经 `lib/parameters.js` 只读加载）；主仓全库（不含 `experiments/`）共 59 份，`organs/` 下含 3 份仅供 DI 变体使用的参数。各清单的参数文件数见上表；共享参数只计一次，`climate` 无参数文件，`clothing` 有 1 份；`bodyComposition` 只读存档 `profile`，无参数文件，`breastComposition` 使用 mammary-glands 目录 1 份共用参数文件（两个输入缺省 `unset`，值为 `null`）；`energyBalance` 使用同目录 1 份参数文件（仅 `kcalPerMlOxygen = 0.005` 为 `design`，其余 31 项 `unset/null`，含 M89 结构化 resting 3 项与 M92 瘦素代理 3 项）；`muscleCondition` 使用同目录 `condition.parameters.json`（9 项全部 `unset/null/source: null`，默认整段惰性；M90 新增 `recoveryDebtAdaptationPenalty`）；`interoception.parameters.json` 为 54 项（M90 新增 `muscleFatigue.enduranceRelief` / `recoveryDebtProlongation` 两项 `unset/null`，仅显式覆盖时启用；M92 一期新增 `hunger.leptinSuppressionGain` / `fullness.leptinGain` 两项默认 `0` / `design` / `source: null`，非负有限、默认关闭）；`water.parameters.json` 由 2 项扩至 16 项（钠钾池、分室代理与出口浓度/请求的上游参数，仍为同一文件、全部 `design`/`source: null`；`urine-production.parameters.json`、`cortisol.parameters.json`、`heart.parameters.json`、`sweat.parameters.json`、`uterus.parameters.json`、`milk.parameters.json` 同步新增设计参数，未新增参数文件）。M93 将 `autonomic.parameters.json` 由 22 项扩至 32 项（`autonomic.baroreflexGainScale` 为 `unset/null` 总门控，其余 9 项 `design`、`source: null`），`heart.parameters.json` 由 17 项扩至 20 项（`heart.parasympatheticRateGain` 为 `unset/null` 门控，另 2 项 `design`、`source: null`），未新增参数文件。 |
+| `organs/**/*.parameters.json` 与 `lib/sexual-release.parameters.json` | 模块在 import 时读；标定者改，Gateway 不写 | 器官、隔室、衣层与主仓共享释放判据的默认值、单位、证据状态、范围及来源。`range` 只是建议范围；模块只强制自己声明的硬约束（当前为 `bodyFluid.deficitScaleMl`、`bloodOxygen` 的新 CO2/酸碱参数与 `lungsVentilation` 的新化学驱动/低通气参数必须满足各自正数/非负/范围约束；详见各 README），未消费的个体覆盖只告警。`organs/` 下共 58 份（`sexual-response` 的 8 项 `response.ts` 参数与 `desire.ts` 的 3 项参数随 M55 拆仓归内容仓；M58 新增 `energy-balance.parameters.json`；M61 新增 `condition.parameters.json`；M69 新增 `fever-drive.parameters.json`），另有 1 份 `lib/sexual-release.parameters.json`（`sexualResponse` 释放判据 4 项，由 `lib/sexual-release.js` 与五个消费器官脚本——四个在主仓、`response.ts` 在内容仓——经 `lib/parameters.js` 只读加载）；主仓全库（不含 `experiments/`）共 59 份，`organs/` 下含 3 份仅供 DI 变体使用的参数。各清单的参数文件数见上表；共享参数只计一次，`climate` 无参数文件，`clothing` 有 1 份；`bodyComposition` 只读存档 `profile`，无参数文件，`breastComposition` 使用 mammary-glands 目录 1 份共用参数文件（两个输入缺省 `unset`，值为 `null`）；`energyBalance` 使用同目录 1 份参数文件（仅 `kcalPerMlOxygen = 0.005` 为 `design`，其余 31 项 `unset/null`，含 M89 结构化 resting 3 项与 M92 瘦素代理 3 项）；`muscleCondition` 使用同目录 `condition.parameters.json`（9 项全部 `unset/null/source: null`，默认整段惰性；M90 新增 `recoveryDebtAdaptationPenalty`）；`interoception.parameters.json` 为 54 项（M90 新增 `muscleFatigue.enduranceRelief` / `recoveryDebtProlongation` 两项 `unset/null`，仅显式覆盖时启用；M92 一期新增 `hunger.leptinSuppressionGain` / `fullness.leptinGain` 两项默认 `0` / `design` / `source: null`，非负有限、默认关闭）；`water.parameters.json` 由 2 项扩至 16 项（钠钾池、分室代理与出口浓度/请求的上游参数，仍为同一文件、全部 `design`/`source: null`；`urine-production.parameters.json`、`cortisol.parameters.json`、`heart.parameters.json`、`sweat.parameters.json`、`uterus.parameters.json`、`milk.parameters.json` 同步新增设计参数，未新增参数文件）。M93 将 `autonomic.parameters.json` 由 22 项扩至 32 项（`autonomic.baroreflexGainScale` 为 `unset/null` 总门控，其余 9 项 `design`、`source: null`），`heart.parameters.json` 由 17 项扩至 20 项（`heart.parasympatheticRateGain` 为 `unset/null` 门控，另 2 项 `design`、`source: null`），未新增参数文件。 |
 | `action-translations.json` | `action-translator.js` 按身体读写，默认放在该存档的日志目录 | 保存近期动作翻译样例，为后续自然语言翻译提供参考。动作回执查 `body-state.json` 的 `actions`。仅首次入队（202）后写该辅助历史；同 `callId` 的 200 重放不重复写。写入失败只按动作 ID 与错误码输出诊断，不回滚、不改写已提交的 202/200 回执。 |
 | `notification-history.json` | Gateway 日志层在排队、ACK 和收件箱插入时写入 | 查询通知生命周期。待投递通知以 `body-state.json` 的 `notifications` 为准。 |
 | `state-history.jsonl` | Gateway 日志层在状态提交后追加，每行一条 JSON | 保存有界的状态变更记录，当前快照与恢复以 `body-state.json` 为准。 |
@@ -249,7 +249,7 @@ DSH 插件的默认存档是 `$DSH_HOME/dsh-body/body-state.json`（通常是 `~
 | --- | --- |
 | `loadParameters(parametersUrl)` | 返回 `{ [参数 ID]: 值 }`，并应用该身体的稀疏覆盖。读取参数文件时校验 `schemaVersion === 1`、`owner`、参数 ID 和 `status: "unset"` 与 `value: null` 的对应。v3 运行用存档中与该参数文件对应的值。五个温度参考 ID 额外支持下述清单预设及可选边界规则。 |
 | `requireParameter(values, id)` | 返回值；若值为 `null` 或缺失，抛出带参数 ID 的错误。脚本需要的参数还没标定时，应当在这里失败，而不是拿 `0` 继续跑。 |
-| `assertPositiveParameter(id, value, parametersUrl)` | 对**有效值**施加正有限数硬约束；0、负数、`NaN`、`Infinity` 或非数值立即抛错，错误同时给出参数 ID 与来源（个体覆盖或 `parametersUrl` 指向的参数文件）。`range` 仍是建议范围，不由此函数强制。目前只用于 `bodyFluid.deficitScaleMl` 这种分母参数。 |
+| `assertPositiveParameter(id, value, parametersUrl)` | 对**有效值**施加正有限数硬约束；0、负数、`NaN`、`Infinity` 或非数值立即抛错，错误同时给出参数 ID 与来源（个体覆盖或 `parametersUrl` 指向的参数文件）。`range` 仍是建议范围，不由此函数强制。用于 `bodyFluid.deficitScaleMl`、`energyBalance.kcalPerMlOxygen`、`bloodOxygen` 的参考值/缓冲/溶解度/pKa 等分母参数；`lungsVentilation` 新参数在模块导入时以同类有限/非负/区间校验拒绝非法有效值。 |
 | `getOverridesMissingFromParameterFiles()` / `getMountedParameterFiles()` / `parameterSource(id, parametersUrl)` | 仅供装配诊断：列出心跳模块在 **import 时**加载的参数文件中找不到的个体覆盖、实际加载过的参数文件引用，以及某个参数 ID 的有效来源（显式覆盖或给定参数文件）。`getOverridesMissingFromParameterFiles()` 不表示运行时未读取的键。 |
 | `getBodyProfile()` / `hasParameterOverride(id)` / `getNumericParameterOverride(id)` / `scaleByBodyWeight(value, parameterId)` | 返回当前身体 `{ weightKg, heightCm }`、查询是否显式覆盖，并按 `weightKg / 75` 自动缩放体格相关参数（`75 kg` 原值逐位不变；`parameters` 显式覆盖优先于自动缩放）。核心隔室、血液、心脏、血氧、肺通气、体温调节、肝糖原、肾糖异生、肌糖原、下丘脑 ADH 与产尿基线已同步接入，保证不同体重下静息 `37.0 °C` 与空腹 `90.0 mg/dL` 平衡不被拆散。 |
 | `getProfileBodyFatPercent()` | 返回 `profile.bodyFatPercent`（0–100 的质量百分数）或 `null`；`getBodyProfile()` 的返回形状不变。 |
@@ -548,51 +548,70 @@ U_sweat  = clamp(skin.sweatRequestMl, 0, max(0, W_start − U_kidney − U_lung)
 
 ### 血氧池与自动通气（当前模块）
 
-本切片新增 `bloodOxygen` 隔室与 `lungsVentilation` 部位，不新增动作、通知或 `transfer`；两者都不写其他部位。现行清单与硬 transfer 闭包数量见 §2。
+M94 在同一对模块上增加最小 PaCO2/低氧通气闭环与酸碱读数，不新增动作、通知、`transfer`、脚本或参数文件；两者都不写其他部位，清单与硬 transfer 闭包数量不变（见 §2）。
 
 | 部位 / 脚本 | 写什么 | 读什么 | 消费者 |
 | --- | --- | --- | --- |
-| `bloodOxygen` / `organs/human-compartments/blood-oxygen/oxygen.ts` | `oxygenConsumptionMlMin`、`oxygenSupplyMlMin`、`spo2Percent`、`oxygenDeficit`、`basalOxygenDemandMlMin`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin`、`basalOxygenModifier` | 轮初 `physicalActivity`、`duodenum.nutrientExposure`、`lungsVentilation.alveolarO2CapacityMlMin`、`blood.maxOxygenDeliveryMlPerMin`、`thyroid.thyroxineRelative`、`sleep` | `lungsVentilation` 与 `thermoregulation` 读需氧；`blood` 读 `spo2Percent`；`interoception` 读缺口；`energyBalance` 结构化静息模式（默认关闭）只读 `basalOxygenModifier`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin`；`body_state` 读 SpO2/缺口 |
-| `lungsVentilation` / `organs/human-organs/lungs/ventilation.ts` | `tidalVolumeMl`、`respiratoryRatePerMin`、`ventilationMlMin`、`alveolarO2MlMin`、`alveolarO2CapacityMlMin` | 轮初 `bloodOxygen.oxygenConsumptionMlMin`、`thermoregulation`（含已发布 `feverSetpointOffsetC` 与 `lutealSetpointOffsetC`）、`sleep`、`physicalActivity`、`autonomic.sympatheticMm` | `bloodOxygen` 读 `alveolarO2CapacityMlMin` |
-
-八个 `bloodOxygen` 字段都是 `absolute`：旧四项 `oxygenConsumptionMlMin`（`mL/min`，基础 + 活动 + 消化需氧）、`oxygenSupplyMlMin`（`mL/min`，受能力上限约束的供给）、`spo2Percent`（`%`，血氧饱和度代理）、`oxygenDeficit`（`1`，未满足比例）；新四个只读分量 `basalOxygenDemandMlMin`（`mL/min`，基础需氧 = `basalMlMin × basalOxygenModifier`）、`activityOxygenDemandMlMin`（`mL/min`，活动附加需氧）、`digestionOxygenDemandMlMin`（`mL/min`，现有 `digestionGain` 餐后产热代理分量）与 `basalOxygenModifier`（`1`，T4 × 睡眠因子无量纲修正系数，不是氧耗量、不能与三个氧耗分量相加）。五个 `lungsVentilation` 字段也是 `absolute`：`tidalVolumeMl`（`mL`）、`respiratoryRatePerMin`（`1/min`）、`ventilationMlMin`（`mL/min`）、`alveolarO2MlMin`（`mL/min`）与 `alveolarO2CapacityMlMin`（`mL/min`）。
+| `bloodOxygen` / `organs/human-compartments/blood-oxygen/oxygen.ts` | 15 个 `absolute` 字段：旧四项 `oxygenConsumptionMlMin`、`oxygenSupplyMlMin`、`spo2Percent`、`oxygenDeficit`；M89 四分量 `basalOxygenDemandMlMin`、`activityOxygenDemandMlMin`、`digestionOxygenDemandMlMin`、`basalOxygenModifier`；M94 七字段 `co2StoreMl`、`co2ProductionMlMin`、`co2EliminationMlMin`、`paco2MmHg`、`paco2DeviationMmHg`、`hco3MmolL`、`ph` | 轮初 `physicalActivity`、`duodenum.nutrientExposure`、`lungsVentilation.alveolarO2CapacityMlMin` 与 `alveolarO2MlMin`、`blood.maxOxygenDeliveryMlPerMin`、`thyroid.thyroxineRelative`、`sleep`，以及自己上一轮 `co2StoreMl`（`io.read('bloodOxygen')`） | `lungsVentilation` 读 `oxygenConsumptionMlMin`、`spo2Percent`、`paco2DeviationMmHg`；`thermoregulation` 与 `energyBalance` legacy 读 `oxygenConsumptionMlMin`，结构化静息模式（默认关闭）只读 `basalOxygenModifier` / 活动/消化分量；`blood` 读 `spo2Percent`；`interoception` 读缺口；`body_state` 读 SpO2/缺口；`paco2MmHg` / `hco3MmolL` / `ph` 目前仅供 `GET /state` / `gateway.getState()` / 场景观察，无器官模块消费者 |
+| `lungsVentilation` / `organs/human-organs/lungs/ventilation.ts` | 五个 `absolute` 字段：`tidalVolumeMl`、`respiratoryRatePerMin`、`ventilationMlMin`、`alveolarO2MlMin`、`alveolarO2CapacityMlMin` | 轮初 `bloodOxygen.oxygenConsumptionMlMin`、`bloodOxygen.spo2Percent`、`bloodOxygen.paco2DeviationMmHg`、`thermoregulation`（含已发布 `feverSetpointOffsetC` 与 `lutealSetpointOffsetC`）、`sleep`、`physicalActivity`、`autonomic.sympatheticMm` | `bloodOxygen` 读 `alveolarO2CapacityMlMin`（SpO2 上限）与 `alveolarO2MlMin`（CO2 排出肺泡代理） |
 
 ```text
 sleepMetabolicFactor = sleep.sleeping ? (sleepStage === 'deep' ? 0.85 : 0.9) : 1
 basalOxygenModifier = (未加载 thyroid ? 1 : max(0.2, 0.6 + 0.4 × thyroxineRelative)) × sleepMetabolicFactor
 basalOxygenDemandMlMin = basalMlMin × basalOxygenModifier
-activityOxygenDemandMlMin = remainingExerciseMin > 0 ? 1000 × intensity : 0
-digestionOxygenDemandMlMin = 0.1 × nutrientExposure × basalMlMin
+activityOxygenDemandMlMin = remainingExerciseMin > 0 ? activityGainMlMin × intensity : 0
+digestionOxygenDemandMlMin = digestionGain × nutrientExposure × basalMlMin
 demand = basalOxygenDemandMlMin + activityOxygenDemandMlMin + digestionOxygenDemandMlMin
 capacity = min(lungsVentilation.alveolarO2CapacityMlMin, blood.maxOxygenDeliveryMlPerMin)（均未加载时 = demand）
 supply = min(demand, capacity)
 deficit = demand > 0 ? clamp((demand − supply) / demand, 0, 1) : 0
-spo2Percent = 97 × (1 − deficit)
-write 旧四项（oxygenConsumptionMlMin = demand 等）+ 四个只读分量字段
+spo2Percent = baselineSpo2Percent × (1 − deficit)
+
+proxy = 未加载 lungsVentilation ? demand : lungsVentilation.alveolarO2MlMin
+dtMin = (finite non-negative io.dt ? max(0, io.dt) : 60) / 60
+co2Production = respiratoryQuotient × demand
+paco2Prev = max(minimumPaco2MmHg, referencePaco2MmHg + co2StorePrev / co2BufferMlPerMmHg)
+co2Elimination = co2EliminationRatioAtReferencePaco2 × proxy × paco2Prev / referencePaco2MmHg
+co2Store = co2StorePrev + (co2Production − co2Elimination) × dtMin            （不钳制）
+paco2 = max(minimumPaco2MmHg, referencePaco2MmHg + co2Store / co2BufferMlPerMmHg)
+paco2Deviation = paco2 − referencePaco2MmHg                                   （signed）
+hco3 = max(1e-6, referenceHco3MmolL + hco3RespiratoryBufferGainMmolLPerMmHg × paco2Deviation)
+ph = carbonicPka + log10(hco3 / (co2SolubilityMmolPerLMmHg × paco2))
 
 minVentilation = restingVentilationMlMin × sleepFloorFactor   （深睡 0.82、浅睡/REM 0.9，sympatheticMm >= 20 时不压低）
 thermalThresholdC = max(staticReferenceC, setpointC) + (exercising ? 0 : 0.8) + feverSetpointOffsetC + lutealSetpointOffsetC
 pantingMlMin = (exercising ? pantingGain × 0.35 : pantingGain) × max(0, coreTemperatureC − thermalThresholdC)
 sympatheticVent = exercising ? 0 : sympatheticVentilationGain × sympatheticMm
 metabolicVentilation = demand × deadSpaceFactor / inspiredO2Fraction
-ventilationMlMin = clamp(max(minVentilation, metabolicVentilation) + pantingMlMin + sympatheticVent, minVentilation, maxVentilationMlMin)
-tidalVolumeMl = clamp(recruitedHeyPlotTidal(ventilationMlMin) × sympatheticTidalFactor, 0.7 × restingTidalVolumeMl, maxTidalVolumeMl)
-respiratoryRatePerMin = clamp(ventilationMlMin / tidalVolumeMl, restingRatePerMin × sleepFloorFactor, maxRatePerMin)
+co2Drive = co2VentilationGainMlMinPerMmHg × paco2DeviationMmHg（signed）
+hypoxicDrive = hypoxicVentilationGainMlMinPerPercent × max(0, hypoxiaThresholdSpo2Percent − spo2Percent)
+baselineVent = max(minVentilation, metabolicVentilation)
+targetVent = baselineVent + pantingMlMin + sympatheticVent + co2Drive + hypoxicDrive
+lowerVentFloor = minVentilation × lowerVentilationFloorFactor
+ventilationMlMin = clamp(targetVent, lowerVentFloor, maxVentilationMlMin)
+if targetVent < baselineVent:   # 低通气分支；上限截断的高需求仍走 Hey Plot
+  ratio = clamp(ventilationMlMin / max(1, baselineVent), 0, 1)
+  hypopneaFactor = clamp((1 + ratio) / 2, hypopneaTidalVolumeFloorFraction, 1)
+  tidalVolumeMl = clamp(restingVT × hypopneaFactor × sympatheticTidalFactor,
+                        restingVT × hypopneaTidalVolumeFloorFraction, maxTidalVolumeMl)
+else:
+  tidalVolumeMl = clamp(recruitedHeyPlotTidal(ventilationMlMin) × sympatheticTidalFactor,
+                        restingVT × hypopneaTidalVolumeFloorFraction, maxTidalVolumeMl)
+respiratoryRatePerMin = clamp(ventilationMlMin / tidalVolumeMl, minRatePerMin, maxRatePerMin)
 alveolarO2MlMin = ventilationMlMin × inspiredO2Fraction / deadSpaceFactor
 alveolarO2CapacityMlMin = maxVentilationMlMin × inspiredO2Fraction / deadSpaceFactor   （75 kg 约 2500 mL/min）
 ```
 
 - **分量为代数分解。** `basalOxygenDemandMlMin + activityOxygenDemandMlMin + digestionOxygenDemandMlMin = oxygenConsumptionMlMin`（浮点容差 1e-9）；旧四项轨迹与拆分前公式逐点一致。`basalOxygenModifier` 只乘基础项一次，活动/消化不随 T4 或睡眠缩放；它不是 `mL/min`，不能加到氧耗分量上。默认初值为 `basalMlMin / 0 / 0 / 1`。
-
-- 全部参数均为 `design`：`bloodOxygen` 4 项（`source: null`：`basalMlMin = 250`、`activityGainMlMin = 1000`、`digestionGain = 0.1`、`baselineSpo2Percent = 97`）；`lungsVentilation` 共 17 项（静息/上限与睡眠/交感调节参数 13 项 `source: null`，另 4 项动态潮气量与分离热致喘息参数挂文献来源：`maxTidalVolumeMl` 挂 `SRC-LOE-2014`、`tidalScaleVentilationMlMin` 挂 `SRC-NEDER-2003`、`restThermalThresholdOffsetC` 与 `exercisePantingFactor` 挂 `SRC-TSUJI-2012`，详见 `organs/human-organs/lungs/ventilation.parameters.json`）。它们不是个体血气或临床实测；`range` 只是工程调参范围。
-- **T4 缩放基础项。** `thyroid.thyroxineRelative` 只乘基础需氧：T4 = 1 时精确保持 `1.0×`（250 mL/min）、T4 = 0 时为 `0.6×`（150 mL/min）、T4 = 2 时为 `1.4×`（350 mL/min），下限钳位 `0.2×`；活动附加项与消化项仍按 `250` 计。未加载甲状腺时基础项保持 `250`。
+- **CO2 守恒与酸碱最小读数（M94）。** `co2StoreMl` 是唯一累计状态（相对参考存量偏移，mL，可正可负、不钳制）；`co2ProductionMlMin` 按需氧×RQ，`co2EliminationMlMin` 按肺泡通气代理×排出比×上一轮 PaCO2 比例；参考点（store=0、PaCO2=40、默认 RQ 0.8 与 ratio 0.8）产生=排出=基础需氧×0.8。`paco2MmHg`/`paco2DeviationMmHg`/`hco3MmolL`/`ph` 为读数；`ph` 用固定 pKa 6.1 与溶解度 0.03 的 Henderson–Hasselbalch（默认 ≈7.4010）。`hco3MmolL` 只是急性线性缓冲代理（`0.1 mmol/(L·mmHg)`），不建代谢性酸碱、阴离子间隙、Cl、SID/SIG、肾重吸收/排泄或慢性代偿。`co2BufferMlPerMmHg = 400` 与 60 s 步长/`co2VentilationGain = 500` 共同决定闭环主时间常数约 17 min，是设计代理，不是人体 CO2 缓冲测量。
+- **化学闭环与低通气分支（M94）。** `lungsVentilation` 读取并严格校验 `bloodOxygen` 的 `spo2Percent ∈ [0, 100]` 与 signed `paco2DeviationMmHg`；`bloodOxygen` 未加载时两个驱动为 0、需氧回退 250。`co2Drive` 可负，使目标低于基线时启用低通气分支（潮气量按比值收缩到 `hypopneaTidalVolumeFloorFraction` 下限，RR 下限改为固定 `minRatePerMin = 6`）；VE 下限为静息/睡眠下限×`lowerVentilationFloorFactor`；高需求被 `maxVentilationMlMin` 截断时仍走原 Hey Plot。零化学驱动时公式与引入前逐点一致（静息、睡眠、运动、喘息与交感读数保持旧值）；活动/热喘息引起的 CO2 偏差会在后续轮次轻微调整通气（闭环瞬态/回落，报告测量范围见 `scenarios/respacid-*.json` 与 `organs/human-compartments/blood-oxygen/README.md`）。
+- **参数。** `bloodOxygen` 13 项（原 4 项 + M94 9 项，全部 `design`、`source: null`）：`basalMlMin=250`、`activityGainMlMin=1000`、`digestionGain=0.1`、`baselineSpo2Percent=97`、`respiratoryQuotient=0.8`、`co2EliminationRatioAtReferencePaco2=0.8`、`referencePaco2MmHg=40`、`co2BufferMlPerMmHg=400`、`minimumPaco2MmHg=1`、`referenceHco3MmolL=24`、`hco3RespiratoryBufferGainMmolLPerMmHg=0.1`、`carbonicPka=6.1`、`co2SolubilityMmolPerLMmHg=0.03`；加载时对分母/参考量做正有限硬校验，对 RQ/排出比/HCO3 增益做非负有限硬校验。`lungsVentilation` 23 项（原 17 项 + M94 6 项，全部 `design`；4 项挂文献背景来源 `SRC-LOE-2014` / `SRC-NEDER-2003` / `SRC-TSUJI-2012`，其余 `source: null`）：新增 `co2VentilationGainMlMinPerMmHg=500`、`hypoxicVentilationGainMlMinPerPercent=450`、`hypoxiaThresholdSpo2Percent=90`、`lowerVentilationFloorFactor=0.5`、`minRatePerMin=6`、`hypopneaTidalVolumeFloorFraction=0.7`，加载时硬校验非负/区间/正数。全部不是个体血气、人体测量或临床验证；`range` 只是工程调参范围。
+- **T4 缩放与睡眠。** `thyroid.thyroxineRelative` 只乘基础需氧：T4 = 1 时精确保持 `1.0×`（250 mL/min）、T4 = 0 时为 `0.6×`（150 mL/min）、T4 = 2 时为 `1.4×`（350 mL/min），下限钳位 `0.2×`；活动附加项与消化项仍按 `250` 计。未加载甲状腺时基础项保持 `250`。
 - **不是耗空账本。** 每轮按轮初快照重算供需，不保存氧气质量、不累计氧债；`spo2Percent` 与 `oxygenDeficit` 只是代理读数，不是脉搏血氧仪或血气分析。
-- **自动通气。** 呼吸由 `lungsVentilation` 自动调节，`actionTypes = []`；LLM 不提交呼吸、屏气或过度通气动作。SpO2 由需氧与能力上限 `min(alveolarO2CapacityMlMin, maxOxygenDeliveryMlPerMin)` 决定，避免活动首轮假性去饱和；`alveolarO2MlMin` 只作实际通气滞后读数。
-- **触顶。** 默认肺泡氧供给能力上限约为 `60000 × 0.058333 / 1.4 ≈ 2500 mL/min`；需求继续升高或循环上限更低时由 `bloodOxygen` 计算缺口。频率读数在触顶时单独钳到 40 次/min，不再等于 `ventilationMlMin / tidalVolumeMl`。
-- **气促读数。** `interoception` 软读 `oxygenDeficit` 写 `dyspneaMm = clamp(100 × deficit, 0, 100)`；未加载、缺失或非有限按 0。它不进入 `discomfort`，`brainNotify` 不读它，也没有气促通知。
-- **T4 与压力/困倦读数。** 内分泌轴接入后，`interoception` 另软读 `adrenal.cortisolNmolL`（除以 `180 nmol/L` 归一化）与 `autonomic.sympatheticMm` 写 `stressMm`，软读 `pineal.melatoninRelative`、`sleep` 与 `hedonicCalmMm` 写 `sleepinessMm`，详见下文「内分泌轴与松果体」及 [`brain` README](../organs/human-organs/brain/README.md)。
-- **可选部位回退。** 未加载 `bloodOxygen` 时通气按基础需氧 250 mL/min；未加载 `lungsVentilation` 与 `blood` 时血氧池按 `supply = demand`、SpO2 保持基线；已加载但字段缺失、非有限或为负时抛错，本轮不写。旧档只补初值（旧四项与新四分量默认 `250 / 0 / 0 / 1`），不反推历史；根清单同时加载它们。
-- `body_state` / `GET /state` 会返回 `bloodOxygen` 八个字段与 `lungsVentilation` 五个字段；`interoception` 增加 `dyspneaMm`。新四分量只是同一公式的只读分解与无量纲系数，不是血气、脉搏血氧、独立测量或临床气促分级。`thermoregulation` 与 `lungsVentilation` 仍读旧总需氧，未随 `energyBalance` 结构化静息模式联动。本切片只有模块与真实 Gateway 离线测试，未做真实 DSH 会话、独立人体数据或临床验证。
+- **自动通气与触顶。** 呼吸由 `lungsVentilation` 自动调节，`actionTypes = []`；LLM 不提交呼吸、屏气或过度通气动作。SpO2 由需氧与能力上限 `min(alveolarO2CapacityMlMin, maxOxygenDeliveryMlPerMin)` 决定，避免活动首轮假性去饱和；`alveolarO2MlMin` 作为滞后读数与 CO2 排出代理。默认肺泡氧供给能力上限约为 `60000 × 0.058333 / 1.4 ≈ 2500 mL/min`；需求继续升高或循环上限更低时由 `bloodOxygen` 计算缺口。频率读数钳在 `minRatePerMin = 6` 与 `maxRatePerMin = 40` 之间，触顶后不再等于 `ventilationMlMin / tidalVolumeMl`。
+- **气促与其他读数。** `interoception` 软读 `oxygenDeficit` 写 `dyspneaMm = clamp(100 × deficit, 0, 100)`；未加载、缺失或非有限按 0。它不进入 `discomfort`，`brainNotify` 不读它，也没有气促通知；本切片不把 PaCO2/pH/HCO3 接入任何症状/通知。`interoception` 另软读 `adrenal.cortisolNmolL`、`autonomic.sympatheticMm`、`pineal.melatoninRelative`、`sleep` 与 `hedonicCalmMm`，详见下文「内分泌轴与松果体」及 [`brain` README](../organs/human-organs/brain/README.md)。
+- **可选部位回退与旧档。** 未加载 `bloodOxygen` 时通气按基础需氧 250 mL/min 且化学驱动 0；未加载 `lungsVentilation` 与 `blood` 时血氧池按 `supply = demand`、SpO2 保持基线，CO2 排出肺泡代理回退 `demand`；已加载但字段缺失、非有限、为负或越界（`spo2Percent ∉ [0,100]`、`alveolarO2MlMin` 非法、持久化 `co2StoreMl` 非法）时抛错，本轮不写，Gateway 原子回滚。旧档只补初值（旧四项、四分量 `250 / 0 / 0 / 1` 与 M94 七字段 `0 / 200 / 200 / 40 / 0 / 24 / ≈7.4010`），不反推历史；旧档已有 `co2StoreMl` 时保留并按存量继续守恒。根清单同时加载它们。
+- `body_state` / `GET /state` 会返回 `bloodOxygen` 十五个字段与 `lungsVentilation` 五个字段；`interoception` 增加 `dyspneaMm`。本切片不建 PaO2、血红蛋白、氧合曲线/Bohr/2,3-DPG、乳酸/代谢性酸碱/阴离子间隙/Cl/SID、肾 HCO3 重吸收或慢性代偿、CO2 溶解化学、肺力学/气道阻力/解剖死腔/VQ、呼吸动作、K/水盐耦合、高原/临床/个体化，也不让 RQ/CO2 接入 `energyBalance`/脂肪氧化/体温产热或心跳/血压/自主神经（压力反射与副交感下游归其他任务）。新增来源（`SRC-WEIL-1970`、`SRC-DAHAN-1996`、`SRC-BURGESS-1984`、`SRC-XIE-2006`、`SRC-COOPER-1992`、`SRC-MADIAS-2010`、`SRC-BRUSSEE-2021`、`SRC-CIDJUAREZ-2023`）均为摘要级方向/量级背景，登记为 `design`/`source: null`，不是 `validated`。测试见 `test/organs.blood-oxygen.test.mjs`、`test/organs.blood-oxygen-gateway.test.mjs`、`test/organs.lungs-ventilation.test.mjs`、`test/organs.respacid-gateway.test.mjs`、`test/gateway.reads.test.mjs`、`test/parameters.test.mjs` 与 `scenarios/respacid-*.json`；只做离线模块/真实 Gateway 回放，未做真实 DSH 会话、独立人体数据或临床验证。
 
 ### 能量平衡与慢组织骨架（当前模块）
 

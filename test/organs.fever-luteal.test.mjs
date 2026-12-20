@@ -474,7 +474,9 @@ test('skin, interoception and lungs add fever and luteal offsets once each witho
     const outputs = [];
     ventilationHeartbeat({
       read(partId) {
-        if (partId === 'bloodOxygen') return { oxygenConsumptionMlMin: 250 };
+        if (partId === 'bloodOxygen') {
+          return { oxygenConsumptionMlMin: 250, spo2Percent: 97, paco2DeviationMmHg: 0 };
+        }
         if (partId === 'thermoregulation') return { coreTemperatureC: 38.5, setpointC: 37 };
         return undefined;
       },

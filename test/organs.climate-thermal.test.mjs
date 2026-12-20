@@ -425,7 +425,17 @@ test('fever shifts heat and rest panting thresholds without changing the baselin
   assert.ok(a.interoception.heatMm > 0 && a.lungsVentilation.ventilationMlMin > 6001);
   assert.ok(a.skin.sweatRequestMl > 0);
   assert.equal(b.interoception.heatMm, 0);
-  close(b.lungsVentilation.ventilationMlMin, 6000.034285910205, 'metabolic ventilation only');
+  const expectedB = 6000.034285910205 + 500 * adopted.bloodOxygen.paco2DeviationMmHg;
+  close(
+    b.lungsVentilation.ventilationMlMin,
+    expectedB,
+    'metabolic ventilation plus prior-round CO2 feedback after the fever panting pulse',
+    1e-6,
+  );
+  assert.ok(
+    b.lungsVentilation.ventilationMlMin < 6000.034285910205,
+    'prior panting left a small negative PaCO2 deviation that slightly lowers later resting ventilation',
+  );
   assert.equal(b.skin.sweatRequestMl, 0);
 });
 
