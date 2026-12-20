@@ -13,7 +13,7 @@
   - 运行时参数加载加固（[`lib/parameters.js`](../lib/parameters.js)）：`loadParameters()` 运行时拒绝未知 `status`，并拒绝无非空 `source` 的 `prior` / `fitted_dev` / `validated` 参数。
 - **当前证据统计（2026-12-20 仓库实测）：**
   - [`source-index.csv`](../organs/human-organs/references/source-index.csv) 共 267 行（`registered` 157、`candidate` 106、`excluded` 4），其中 `use_status=independent` 为 **0**，`blinding=results_seen` 为 **267**（100%）。
-  - 参数状态统计（独立验证门禁输出，排除外挂 NSFW DLC 符号链接）共 745 项：`design` 632、`policy` 33、`prior` 20、`fitted_dev` 1、`validated` **0**、`unset` 59（旧审计 420 项参数中独立验证为 0 是早期历史统计）。
+  - 参数状态统计（独立验证门禁输出，排除外挂 NSFW DLC 符号链接）共 763 项：`design` 649、`policy` 33、`prior` 20、`fitted_dev` 1、`validated` **0**、`unset` 60（旧审计 420 项参数中独立验证为 0 是早期历史统计）。M100 按 M99 调研口径（卵巢原有 7 项 + 新增 18 项 = 25 项）实际计算：`menstrual-cycle.parameters.json` 确为 25 项（3 `prior` + 21 `design` + 1 `unset`），全库统计由 745 项增至 763 项（`design` 632→649、`unset` 59→60，与新增 17 项 `design` / 1 项 `unset` 自洽）。
   - 因此当前仓库运行独立验证门禁会如实返回 `gateStatus: "blocked"`（`NO_ELIGIBLE_INDEPENDENT_DATASETS`），不伪造任何独立验证成功报告。
 - **尚未实现：**
   - 尚未纳入真正未读结果（`blinding: "unopened"` 或 `"methods_seen"`）且与现有开发集队列不重叠的外部人体研究独立验证数据集。

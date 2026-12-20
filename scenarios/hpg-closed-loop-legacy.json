@@ -1,0 +1,35 @@
+{
+  "id": "hpg-closed-loop-legacy",
+  "source": null,
+  "note": "工程回放（test-only）：不覆盖门控（与显式 null 等价，默认 unset/null 关闭），验证 legacy Stricker 查表分支在排卵前向 LH 峰推进时的旧 9 字段方向（LH/FSH/P4 上行、E2 自前一日高点回落，周期日 16.6→16.7 仍在卵泡期）以及新 4 字段保持 null；不是人体数据、不是默认参数之外的新通路启用或 validated。",
+  "protocol": {
+    "actions": []
+  },
+  "baseline": {
+    "ovaries.cycleDay": 16.6,
+    "ovaries.phase": "follicular",
+    "ovaries.estradiolPmolL": 742.4955029585791,
+    "ovaries.progesteroneNmolL": 2.116627218934916,
+    "ovaries.lhIuL": 33.51337278106517,
+    "ovaries.fshIuL": 10.77769230769233,
+    "ovaries.cycleSuppression": 0,
+    "ovaries.highProlactinDays": 0
+  },
+  "observe": {
+    "atMin": [0, 1, 5, 10, 15, 30, 45, 60, 90, 120, 150, 180],
+    "signals": [
+      "ovaries.cycleDay",
+      "ovaries.phase",
+      "ovaries.estradiolPmolL",
+      "ovaries.progesteroneNmolL",
+      "ovaries.lhIuL",
+      "ovaries.fshIuL",
+      "ovaries.cycleSuppression",
+      "ovaries.highProlactinDays",
+      "ovaries.follicularActivityRelative",
+      "ovaries.lutealActivityRelative",
+      "ovaries.pituitarySensitivityRelative",
+      "ovaries.lutealAgeDays"
+    ]
+  }
+}

@@ -228,19 +228,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "eab8a192abd07a085154447200ecff40d8c4e7f49b0ed35ccefcc55ad2bfe42b",
+        "sourceIndexSha256": "a68eee5d823df30b0aa36cd5eb20bafbbde88c97b9e17b6e95fd64bb095b2feb",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "f0dbc2b0981b5c25aec3a5b407f64332c56b79eece3abd0329fe0715733a321c"
+        "sha256": "138771438b8edccc7cedf97db92e9513f81a2346017e1e20f5ecf759d2aa3942"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "a922c3df4ca3d41d0cbcc1a5102dfdaa94c7f7790ab7909059a2a01c90e8fc49"
+        "runtimeSha256": "eb036cf30de1e97de3456b6084bd9e93aea04ca83808d01dbc3a88aabfb21650"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -485,19 +485,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "eab8a192abd07a085154447200ecff40d8c4e7f49b0ed35ccefcc55ad2bfe42b",
+        "sourceIndexSha256": "a68eee5d823df30b0aa36cd5eb20bafbbde88c97b9e17b6e95fd64bb095b2feb",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "f0dbc2b0981b5c25aec3a5b407f64332c56b79eece3abd0329fe0715733a321c"
+        "sha256": "138771438b8edccc7cedf97db92e9513f81a2346017e1e20f5ecf759d2aa3942"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "a922c3df4ca3d41d0cbcc1a5102dfdaa94c7f7790ab7909059a2a01c90e8fc49"
+        "runtimeSha256": "eb036cf30de1e97de3456b6084bd9e93aea04ca83808d01dbc3a88aabfb21650"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",

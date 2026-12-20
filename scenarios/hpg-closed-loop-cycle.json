@@ -1,0 +1,46 @@
+{
+  "id": "hpg-closed-loop-cycle",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启 ovaries.hpgClosedLoopGainScale=1，并临时覆盖 hpgSensitivityHalfTimeDays=0.05、hpgSurgeSensitivityThreshold=0.05、hpgE2SensitivityGain=2、hpgFollicleRegressionHalfTimeDays=0.1、hpgLutealRiseHalfTimeDays=0.1 以在 120 min 内展示 E2 正反馈→垂体敏感性上升→LH 峰/排卵、排卵后卵泡活性与 E2 回落、黄体活性与 P4 上升及子宫/体温下游方向；所有覆盖均在各自参数声明 range 内，属 test-only 加速参数，不是默认参数、人体证据或 validated，仓库默认门控仍为 unset/null 关闭。",
+  "parameters": {
+    "ovaries.hpgClosedLoopGainScale": 1,
+    "ovaries.hpgSensitivityHalfTimeDays": 0.05,
+    "ovaries.hpgSurgeSensitivityThreshold": 0.05,
+    "ovaries.hpgE2SensitivityGain": 2,
+    "ovaries.hpgFollicleRegressionHalfTimeDays": 0.1,
+    "ovaries.hpgLutealRiseHalfTimeDays": 0.1
+  },
+  "protocol": {
+    "actions": []
+  },
+  "baseline": {
+    "ovaries.cycleDay": 15,
+    "ovaries.phase": "follicular",
+    "ovaries.estradiolPmolL": 900,
+    "ovaries.progesteroneNmolL": 1,
+    "ovaries.lhIuL": 5,
+    "ovaries.fshIuL": 12.82,
+    "ovaries.cycleSuppression": 0,
+    "ovaries.highProlactinDays": 0
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 6, 7, 8, 10, 15, 20, 30, 45, 60, 90, 120],
+    "signals": [
+      "ovaries.cycleDay",
+      "ovaries.phase",
+      "ovaries.estradiolPmolL",
+      "ovaries.progesteroneNmolL",
+      "ovaries.lhIuL",
+      "ovaries.fshIuL",
+      "ovaries.cycleSuppression",
+      "ovaries.highProlactinDays",
+      "ovaries.follicularActivityRelative",
+      "ovaries.lutealActivityRelative",
+      "ovaries.pituitarySensitivityRelative",
+      "ovaries.lutealAgeDays",
+      "uterus.endometriumRelative",
+      "uterus.bleedingRequestMl",
+      "thermoregulation.lutealSetpointOffsetC"
+    ]
+  }
+}
