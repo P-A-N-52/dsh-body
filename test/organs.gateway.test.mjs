@@ -32,8 +32,8 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   const info = await gateway.ready;
 
   const capabilities = await (await fetch(`http://127.0.0.1:${info.port}/capabilities`)).json();
-  assert.deepEqual(capabilities.drink, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance']);
-  assert.deepEqual(capabilities.eat, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'energyBalance']);
+  assert.deepEqual(capabilities.drink, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'bodyFluid', 'energyBalance']);
+  assert.deepEqual(capabilities.eat, ['esophagus', 'stomach', 'stomachGhrelin', 'salivaryGlands', 'bodyFluid', 'energyBalance']);
   assert.deepEqual(capabilities.urinate, ['bladder']);
   assert.deepEqual(capabilities.defecate, ['colon']);
   assert.deepEqual(capabilities.exercise, ['physicalActivity']);
@@ -158,6 +158,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
     strokeVolumeMl: 70,
     cardiacOutputMlMin: 4900,
     maxCardiacOutputMlMin: 16380,
+    anpRelative: 1,
   });
   assert.deepEqual(first.parts.blood, {
     bloodVolumeMl: 5000,
@@ -182,9 +183,10 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.equal(first.parts.bodyFluid.waterVolumeMl, 30000);
   assert.equal(first.parts.bodyFluid.waterDeficit, 0);
   const firstAdhApproach = 1 - Math.exp(-0.1);
+  const firstAdhOsmTerm = 0.15 * (285 - 284.3);
   const firstAdhOffset = 0.5 * Math.cos((2 * Math.PI * (1 / 60 - 3)) / 24);
   assert.ok(
-    Math.abs(first.parts.hypothalamusAdh.relativeConcentration - (1 + firstAdhApproach * firstAdhOffset)) < 1e-12,
+    Math.abs(first.parts.hypothalamusAdh.relativeConcentration - (1 + firstAdhApproach * (firstAdhOsmTerm + firstAdhOffset))) < 1e-12,
   );
   assert.equal(first.parts.hypothalamusThirst.thirst, 0);
   assert.equal(first.parts.kidney.urineProductionRequestMl, 1);
@@ -258,7 +260,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   }
   assert.equal(first.parts.interoception.sexualArousalMm, 0);
   assert.equal(first.parts.interoception.libidoMm, 0, 'root manifest has no testes, so libido falls back to 0');
-  assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(first.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.deepEqual(first.parts.bloodOxygen, {
     oxygenConsumptionMlMin: 250,
@@ -300,7 +302,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.equal(second.parts.hypothalamusThirst.thirst, 0);
   assert.ok(second.parts.interoception.fullness > 0);
   assert.ok(second.parts.interoception.hunger < 50);
-  assert.deepEqual(second.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(second.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(second.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
 });
 

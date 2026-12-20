@@ -6,7 +6,7 @@
   "reasons": [
     {
       "code": "NO_ELIGIBLE_INDEPENDENT_DATASETS",
-      "message": "Repository currently has 0 eligible independent validation datasets (source-index.csv: 158 rows, 0 independent, 158 results_seen; validated parameters: 0)."
+      "message": "Repository currently has 0 eligible independent validation datasets (source-index.csv: 180 rows, 0 independent, 180 results_seen; validated parameters: 0)."
     }
   ],
   "eligibleDatasets": 0,
@@ -14,17 +14,17 @@
   "rejectedDatasets": [],
   "registeredPlans": [],
   "sourceIndexSummary": {
-    "totalRows": 158,
+    "totalRows": 180,
     "independentRows": 0,
-    "resultsSeenRows": 158,
+    "resultsSeenRows": 180,
     "eligibleBlindingRows": 0,
     "parameterStatusCounts": {
-      "design": 514,
+      "design": 581,
       "policy": 33,
       "prior": 20,
       "fitted_dev": 1,
       "validated": 0,
-      "unset": 42
+      "unset": 44
     },
     "validatedParameters": 0
   },
@@ -32,7 +32,7 @@
     "benchmarkIndexPath": "benchmarks/index.json",
     "benchmarkIndexSha256": "639f6cc31d5b4e8bb05607c815c5df10e2ead2fe0d7e719f796555304ff1b4d5",
     "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-    "parameterSetSha256": "712c2c474d21e7417344895b5beee1698c97f4ccc00b7a8de2961766bd687094"
+    "parameterSetSha256": "e32b9dfb5803cb619140d13f191ec7d80e0a57189a8ab4a75072e5e07ecf45eb"
   },
   "evaluation": null,
   "decision": null,

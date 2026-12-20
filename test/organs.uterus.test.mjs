@@ -95,6 +95,8 @@ test('uterus exports the bleeding, cramp, contraction and congestion contract', 
     },
     contractionMm: { unit: 'mm', mode: 'absolute' },
     pelvicCongestionMm: { unit: 'mm', mode: 'absolute' },
+    bleedingSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+    bleedingPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     endometriumRelative: 0.1,
@@ -103,6 +105,8 @@ test('uterus exports the bleeding, cramp, contraction and congestion contract', 
     bleedingMl: 0,
     contractionMm: 0,
     pelvicCongestionMm: 0,
+    bleedingSodiumMmolPerL: 0,
+    bleedingPotassiumMmolPerL: 0,
   });
 
   const { written, writes, transfers } = round();
@@ -113,6 +117,8 @@ test('uterus exports the bleeding, cramp, contraction and congestion contract', 
   assert.equal(written.bleedingMl, 0);
   assert.equal(written.contractionMm, 0);
   assert.equal(written.pelvicCongestionMm, 0);
+  assert.equal(written.bleedingSodiumMmolPerL, 0);
+  assert.equal(written.bleedingPotassiumMmolPerL, 0);
   assertClose(
     written.endometriumRelative,
     0.1 * 2 ** (-1 / 1440 / 2),
@@ -138,6 +144,8 @@ test('the uterus parameters carry cycle, bleeding, endometrium and contraction d
     'uterus.orgasmContractionPeakMm': { value: 68, unit: 'mm', status: 'design', source: 'SRC-BLAICHER-1999' },
     'uterus.contractionHalfTimeMin': { value: 4, unit: 'min', status: 'design', source: null },
     'uterus.congestionHalfTimeMin': { value: 12, unit: 'min', status: 'design', source: null },
+    'uterus.bleedingSodiumMmolPerL': { value: null, unit: 'mmol/L', status: 'unset', source: null },
+    'uterus.bleedingPotassiumMmolPerL': { value: null, unit: 'mmol/L', status: 'unset', source: null },
   };
   assert.deepEqual(Object.keys(byId).sort(), Object.keys(expected).sort());
 

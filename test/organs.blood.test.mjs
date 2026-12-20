@@ -116,6 +116,7 @@ test('the blood parameters are design defaults with the GFR circadian leg regist
     'blood.referenceMaxCardiacOutputMlMin': { value: 16380, unit: 'mL/min', source: null },
     'blood.gfrCircadianAmplitudeRelative': { value: 0.165, unit: '1', source: 'SRC-KOOPMAN-1989' },
     'blood.gfrCircadianPeakHour': { value: 3.0, unit: 'h', source: null },
+    'blood.referencePlasmaVolumeMl': { value: 2500, unit: 'mL', source: null },
   };
   assert.deepEqual(
     data.parameters.map((parameter) => parameter.id),
@@ -569,4 +570,51 @@ test('sleeping GFR output stays finite and JSON-safe at every phase', (t) => {
     assertJsonValue(written);
     assert.deepEqual(JSON.parse(JSON.stringify(written)), written);
   }
+});
+
+test('plasmaVolumeMl takes priority over waterVolumeMl for blood volume coupling', () => {
+  const plasma = round({
+    state: initialState,
+    bodyFluid: { plasmaVolumeMl: 2500, waterVolumeMl: 30000 },
+  }).written;
+  assert.equal(plasma.bloodVolumeMl, 5000);
+
+  const volumeLoss = round({
+    state: initialState,
+    bodyFluid: { plasmaVolumeMl: 1500, waterVolumeMl: 30000 },
+  }).written;
+  assert.equal(volumeLoss.bloodVolumeMl, 3000);
+  assert.equal(volumeLoss.gfrMlMin, 60);
+
+  const lowClamp = round({
+    state: initialState,
+    bodyFluid: { plasmaVolumeMl: 0 },
+  }).written;
+  assert.equal(lowClamp.bloodVolumeMl, 2500);
+
+  const highClamp = round({
+    state: initialState,
+    bodyFluid: { plasmaVolumeMl: 5000 },
+  }).written;
+  assert.equal(highClamp.bloodVolumeMl, 6000);
+
+  for (const bodyFluid of [
+    { plasmaVolumeMl: -1 },
+    { plasmaVolumeMl: Number.NaN },
+    { plasmaVolumeMl: Number.POSITIVE_INFINITY },
+    { plasmaVolumeMl: '2500' },
+    { plasmaVolumeMl: null },
+  ]) {
+    const sink = [];
+    assert.throws(() => round({ state: initialState, bodyFluid, sink }), /bodyFluid/);
+    assert.equal(sink.length, 0);
+  }
+});
+
+test('a bodyFluid object without plasmaVolumeMl keeps the legacy waterVolumeMl coupling', () => {
+  const legacy = round({
+    state: initialState,
+    bodyFluid: { waterVolumeMl: 27000 },
+  }).written;
+  assert.equal(legacy.bloodVolumeMl, 4500);
 });

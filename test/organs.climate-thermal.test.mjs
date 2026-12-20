@@ -487,7 +487,19 @@ test('human-lipid preset settles a paced fat drink alongside the climate, clothi
     manifest: lipidManifestUrl,
     parameters: evaporationFixture,
     parts: {
-      bodyFluid: { waterVolumeMl: 29000 }, skin: { sweatRequestMl: 2 }, kidney: { urineProductionRequestMl: 0 },
+      bodyFluid: {
+        waterVolumeMl: 29000,
+        waterDeficit: 1,
+        sodiumPoolMmol: 1400,
+        potassiumPoolMmol: 3000,
+        ecfWaterMl: 29000 / 3,
+        icfWaterMl: 58000 / 3,
+        plasmaSodiumMmolL: 1400 / (29000 / 3 / 1000),
+        plasmaPotassiumMmolL: 4 * (20000 / (58000 / 3)),
+        plasmaOsmolalityMOsmKg: 8550 / 29,
+        plasmaVolumeMl: 29000 / 12,
+      },
+      skin: { sweatRequestMl: 2 }, kidney: { urineProductionRequestMl: 0 },
     },
   });
   const initial = body.parts();

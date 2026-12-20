@@ -1,0 +1,52 @@
+{
+  "id": "water-sodium-pure-water-deficit",
+  "source": null,
+  "protocol": {
+    "actions": []
+  },
+  "baseline": {
+    "bodyFluid.waterVolumeMl": 27000,
+    "bodyFluid.sodiumPoolMmol": 1400,
+    "bodyFluid.potassiumPoolMmol": 3000,
+    "bodyFluid.ecfWaterMl": 9000,
+    "bodyFluid.icfWaterMl": 18000,
+    "bodyFluid.plasmaSodiumMmolL": 155.55555555555554,
+    "bodyFluid.plasmaPotassiumMmolL": 4.444444444444445,
+    "bodyFluid.plasmaOsmolalityMOsmKg": 316.6666666666667,
+    "bodyFluid.plasmaVolumeMl": 2250
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      10,
+      30,
+      60,
+      120
+    ],
+    "signals": [
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.sodiumIntakeMmol",
+      "bodyFluid.estimatedSodiumIntakeMmol",
+      "bodyFluid.unaccountedSodiumIntakeCount",
+      "bodyFluid.sodiumPoolMmol",
+      "bodyFluid.potassiumPoolMmol",
+      "bodyFluid.plasmaSodiumMmolL",
+      "bodyFluid.plasmaPotassiumMmolL",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "bodyFluid.plasmaVolumeMl",
+      "bodyFluid.ecfWaterMl",
+      "hypothalamusAdh.relativeConcentration",
+      "hypothalamusThirst.thirst",
+      "kidney.reninRelative",
+      "kidney.angiotensinIIRelative",
+      "kidney.urineSodiumRequestMmol",
+      "kidney.urinePotassiumRequestMmol",
+      "kidney.urineOsmolalityRequestMOsmKg",
+      "adrenal.aldosteroneRelative",
+      "heart.anpRelative",
+      "blood.systolicMmHg"
+    ]
+  },
+  "note": "示意纯水丢失（design）：初始体液水 27000 mL 而钠钾池保持参考量 1400/3000 mmol，期望高渗、口渴与 ADH 升高，用于与高盐餐和等渗失水区分；不是实测脱水病例。"
+}

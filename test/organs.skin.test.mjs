@@ -21,6 +21,7 @@ function round({
   state,
   activity,
   thermoregulation,
+  adrenal,
   dt = 60,
   simulatedSeconds = 60,
 } = {}) {
@@ -31,6 +32,7 @@ function round({
       if (partId === 'skin') return state;
       if (partId === 'physicalActivity') return activity;
       if (partId === 'thermoregulation') return thermoregulation;
+      if (partId === 'adrenal') return adrenal;
       return undefined;
     },
     actions: [],
@@ -84,11 +86,23 @@ test('skin exports the sweat request and actual volume contract without actions'
       mode: 'absolute',
       transferIn: ['bodyFluid.waterVolumeMl'],
     },
+    sweatSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+    sweatPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   });
-  assert.deepEqual(initialState, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(initialState, {
+    sweatRequestMl: 0,
+    sweatVolumeMl: 0,
+    sweatSodiumMmolPerL: 44,
+    sweatPotassiumMmolPerL: 5,
+  });
 
   const { written, transfers } = round();
-  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(written, {
+    sweatRequestMl: 0,
+    sweatVolumeMl: 0,
+    sweatSodiumMmolPerL: 44,
+    sweatPotassiumMmolPerL: 5,
+  });
   assert.deepEqual(transfers, []);
 });
 
@@ -122,9 +136,14 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     'skin.heatGain',
     'skin.interthresholdOffsetC',
     'skin.nocturnalDeadbandOffsetC',
+    'skin.sweat.aldosteroneSodiumSensitivity',
     'skin.sweat.ambientGainPerC',
     'skin.sweat.maxRateMlPerMin',
+    'skin.sweat.potassiumMmolPerL',
     'skin.sweat.referenceRateMlPerMin',
+    'skin.sweat.referenceSodiumMmolPerL',
+    'skin.sweat.sodiumMaxMmolPerL',
+    'skin.sweat.sodiumMinMmolPerL',
   ]);
 
   const expected = [
@@ -134,6 +153,11 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     ['skin.heatGain', 5, 'mL/(min·°C)', null],
     ['skin.interthresholdOffsetC', 0.25, '°C', null],
     ['skin.nocturnalDeadbandOffsetC', 0.45, '°C', null],
+    ['skin.sweat.referenceSodiumMmolPerL', 44, 'mmol/L', null],
+    ['skin.sweat.potassiumMmolPerL', 5, 'mmol/L', null],
+    ['skin.sweat.sodiumMinMmolPerL', 10, 'mmol/L', null],
+    ['skin.sweat.sodiumMaxMmolPerL', 90, 'mmol/L', null],
+    ['skin.sweat.aldosteroneSodiumSensitivity', 0.2, '1', null],
   ];
   for (const [parameterId, value, unit, expectedSource] of expected) {
     assert.equal(byId[parameterId].value, value, parameterId);
@@ -149,6 +173,11 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     'skin.heatGain': 5,
     'skin.interthresholdOffsetC': 0.25,
     'skin.nocturnalDeadbandOffsetC': 0.45,
+    'skin.sweat.referenceSodiumMmolPerL': 44,
+    'skin.sweat.potassiumMmolPerL': 5,
+    'skin.sweat.sodiumMinMmolPerL': 10,
+    'skin.sweat.sodiumMaxMmolPerL': 90,
+    'skin.sweat.aldosteroneSodiumSensitivity': 0.2,
   });
 });
 
@@ -255,10 +284,10 @@ test('a missing physicalActivity requests no sweat at 37 C, but sweats when core
   const { written } = round({
     state: { sweatRequestMl: 2, sweatVolumeMl: 1 },
   });
-  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(
     round({ state: {} }).written,
-    { sweatRequestMl: 0, sweatVolumeMl: 0 },
+    { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 },
   );
 
   const hyperthermicRest = round({
@@ -270,7 +299,7 @@ test('a missing physicalActivity requests no sweat at 37 C, but sweats when core
 
 test('25 C and intensity 1 request 0.6 mL in a 60 s round', () => {
   const { written } = round({ activity: active(), dt: 60 });
-  assert.deepEqual(written, { sweatRequestMl: 0.6, sweatVolumeMl: 0 });
+  assert.deepEqual(written, { sweatRequestMl: 0.6, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
 
   const half = round({ activity: active(10, 0.5), dt: 60 }).written;
   assertClose(half.sweatRequestMl, 0.3, 'half intensity');
@@ -346,7 +375,7 @@ test('the request scales with io.dt and not simulatedSeconds', () => {
 
 test('activity with no remaining minutes requests no sweat', () => {
   const { written } = round({ activity: active(0, 1) });
-  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
 });
 
 test('every write resets the actual sweat volume before the transfer', () => {
@@ -400,5 +429,52 @@ test('skin output is finite and JSON-safe for inactive and active rounds', () =>
     }
     assertJsonValue(written);
     assert.deepEqual(JSON.parse(JSON.stringify(written)), written, label);
+  }
+});
+
+test('sweat sodium concentration falls with high aldosterone and clamps at the lower bound; potassium stays fixed', () => {
+  const baseline = round().written;
+  assert.equal(baseline.sweatSodiumMmolPerL, 44);
+  assert.equal(baseline.sweatPotassiumMmolPerL, 5);
+
+  const highAldo = round({ adrenal: { aldosteroneRelative: 2 } }).written;
+  assertClose(highAldo.sweatSodiumMmolPerL, 44 * (1 - 0.2 * 1), 'aldosterone 2');
+  assertClose(highAldo.sweatPotassiumMmolPerL, 5, 'potassium fixed');
+
+  const lowAldo = round({ adrenal: { aldosteroneRelative: 0.5 } }).written;
+  assertClose(lowAldo.sweatSodiumMmolPerL, 44 * (1 - 0.2 * -0.5), 'aldosterone 0.5');
+
+  const clamped = round({ adrenal: { aldosteroneRelative: 10 } }).written;
+  assert.equal(clamped.sweatSodiumMmolPerL, 10);
+
+  const absentField = round({ adrenal: {} }).written;
+  assert.equal(absentField.sweatSodiumMmolPerL, 44);
+});
+
+test('invalid aldosterone input fails the skin round without writing', () => {
+  for (const [label, adrenal] of [
+    ['negative', { aldosteroneRelative: -1 }],
+    ['NaN', { aldosteroneRelative: Number.NaN }],
+    ['string', { aldosteroneRelative: '2' }],
+    ['null part', null],
+    ['array part', []],
+  ]) {
+    const writes = [];
+    assert.throws(
+      () => heartbeat({
+        read: (partId) => {
+          if (partId === 'adrenal') return adrenal;
+          return undefined;
+        },
+        actions: [],
+        dt: 60,
+        simulatedSeconds: 60,
+        write: (next) => { writes.push(next); },
+        transfer: () => {},
+      }),
+      Error,
+      label,
+    );
+    assert.equal(writes.length, 0, `${label}: the round must not write`);
   }
 });

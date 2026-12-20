@@ -38,8 +38,20 @@
  * 昼夜项在既有目标上叠加一个本地时钟相位余弦，仍只用现有一阶滞后、钳位及肾脏消费者。
  * 相位是本地钟表代理，不是实测内源相位；睡眠依赖在 `blood` 的 GFR 睡眠门控腿，本支不读
  * `sleep`、不读睡眠分期，也不按睡眠或尿量比调整 ADH。缺振幅、峰相、显式 null/0 或仿真钟
- * 时关闭；不使用环境照度。不建模渗透压、血压/RAAS、体位、年龄/性别分层、运动或疾病；
- * 不调用 io.notify，也不处理动作。
+ * 时关闭；不使用环境照度。不建模真实渗透压化验/临床阈值、血压/RAAS、体位、年龄/性别分层、
+ * 运动或疾病；不调用 io.notify，也不处理动作。
+ * 新模型双驱动（design，不是实测 AVP 剂量反应）：当 `bodyFluid` 存在且提供
+ * `plasmaOsmolalityMOsmKg` 字段时，不再读 `waterDeficit` 或 `blood`，改用
+ *   osmTerm = max(0, plasmaOsmolalityMOsmKg - osmoticThresholdMOsmKg) × osmoticSlopeRelativePerMOsmKg
+ *   volumeDeficit = 1 - plasmaVolumeMl / referencePlasmaVolumeMl
+ *   volumeTerm = max(0, volumeDeficit - plasmaVolumeThresholdFraction) × volumePlasmaGainRelative
+ *   target = clamp(1 + osmTerm + volumeTerm + circadianTargetOffset(io.wallTimeMs), relativeMinimum, relativeMaximum)
+ * 并保留同一一阶滞后（timeConstantMin）与初值 1。Hughes 2018 的 AVP 阈值 284.3 mOsm/kg 与
+ * Cheuvront 2013 的容量阈值方向只支撑阈值语义，增益/时间常数均为 design；容量项按
+ * max(0, (1 - PV/参考PV) - 阈值) 实现（报告 §3 D3 字面式的笔误已由 tower 裁决更正）。
+ * `plasmaOsmolalityMOsmKg` 存在但非数值、非有限或为负，或 `plasmaVolumeMl` 缺失/非法时抛错
+ * 使本轮不写。旧清单/旧 stub 没有 `plasmaOsmolalityMOsmKg` 字段时完全保留旧的
+ * `waterDeficit + volumeGain × (1 - blood.bloodVolumeMl / 5000)` 分支。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
@@ -63,6 +75,8 @@ type AdhState = {
 
 type BodyFluidReading = {
   waterDeficit?: number;
+  plasmaOsmolalityMOsmKg?: unknown;
+  plasmaVolumeMl?: unknown;
 };
 
 type BloodReading = {
@@ -77,6 +91,14 @@ type IO = {
   readonly wallTimeMs?: number;
   write(next: AdhState): void;
 };
+
+function finiteParameter(id: string, raw: unknown, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
+  }
+  return value;
+}
 
 const parameters = loadParameters(new URL('./hypothalamus-adh.parameters.json', import.meta.url));
 const timeConstantMin = requireParameter(parameters, 'hypothalamusAdh.timeConstantMin');
@@ -99,6 +121,36 @@ if (
 ) {
   throw new Error('hypothalamusAdh.circadianPeakHour must be null or a finite number in [0, 24)');
 }
+
+const osmoticThresholdMOsmKg = finiteParameter(
+  'hypothalamusAdh.osmoticThresholdMOsmKg',
+  parameters['hypothalamusAdh.osmoticThresholdMOsmKg'],
+  284.3,
+);
+const osmoticSlopeRelativePerMOsmKg = finiteParameter(
+  'hypothalamusAdh.osmoticSlopeRelativePerMOsmKg',
+  parameters['hypothalamusAdh.osmoticSlopeRelativePerMOsmKg'],
+  0.15,
+);
+const plasmaVolumeThresholdFraction = finiteParameter(
+  'hypothalamusAdh.plasmaVolumeThresholdFraction',
+  parameters['hypothalamusAdh.plasmaVolumeThresholdFraction'],
+  0.08,
+);
+const volumePlasmaGainRelative = finiteParameter(
+  'hypothalamusAdh.volumePlasmaGainRelative',
+  parameters['hypothalamusAdh.volumePlasmaGainRelative'],
+  2.0,
+);
+const referencePlasmaVolumeRaw = finiteParameter(
+  'hypothalamusAdh.referencePlasmaVolumeMl',
+  parameters['hypothalamusAdh.referencePlasmaVolumeMl'],
+  2500,
+);
+const referencePlasmaVolumeMl = scaleByBodyWeight(
+  referencePlasmaVolumeRaw,
+  'hypothalamusAdh.referencePlasmaVolumeMl',
+);
 
 const REFERENCE_BLOOD_VOLUME_ML =
   getNumericParameterOverride('blood.referenceBloodVolumeMl') ?? scaleByBodyWeight(5000);
@@ -136,15 +188,44 @@ function circadianTargetOffset(wallTimeMs: number | undefined): number {
   return circadianAmplitudeRelative * Math.cos((2 * Math.PI * (clockHour - circadianPeakHour)) / 24);
 }
 
+function readNewDriveTarget(bodyFluid: Readonly<BodyFluidReading>): number {
+  const rawOsmolality = bodyFluid.plasmaOsmolalityMOsmKg;
+  if (typeof rawOsmolality !== 'number' || !Number.isFinite(rawOsmolality) || rawOsmolality < 0) {
+    throw new Error(
+      'hypothalamusAdh: bodyFluid.plasmaOsmolalityMOsmKg must be a finite non-negative number',
+    );
+  }
+  const rawPlasmaVolume = bodyFluid.plasmaVolumeMl;
+  if (typeof rawPlasmaVolume !== 'number' || !Number.isFinite(rawPlasmaVolume) || rawPlasmaVolume < 0) {
+    throw new Error(
+      'hypothalamusAdh: bodyFluid.plasmaVolumeMl must be a finite non-negative number',
+    );
+  }
+  const osmTerm = Math.max(0, rawOsmolality - osmoticThresholdMOsmKg)
+    * osmoticSlopeRelativePerMOsmKg;
+  const volumeDeficit = referencePlasmaVolumeMl > 0
+    ? 1 - rawPlasmaVolume / referencePlasmaVolumeMl
+    : 0;
+  const volumeTerm = Math.max(0, volumeDeficit - plasmaVolumeThresholdFraction)
+    * volumePlasmaGainRelative;
+  return 1 + osmTerm + volumeTerm;
+}
+
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
-  const bloodVolumeMl = readBloodVolumeMl(io.read('blood'));
-  const waterDeficit = io.read('bodyFluid')?.waterDeficit;
+  const bodyFluid = io.read('bodyFluid');
+  let baseTarget: number;
+  if (bodyFluid !== undefined && bodyFluid !== null && bodyFluid.plasmaOsmolalityMOsmKg !== undefined) {
+    baseTarget = readNewDriveTarget(bodyFluid);
+  } else {
+    const bloodVolumeMl = readBloodVolumeMl(io.read('blood'));
+    const waterDeficit = bodyFluid?.waterDeficit;
+    baseTarget = adhTarget(waterDeficit, { deficitGain, relativeMinimum, relativeMaximum })
+      + volumeGain * (1 - bloodVolumeMl / REFERENCE_BLOOD_VOLUME_ML);
+  }
 
   const target = clamp(
-    adhTarget(waterDeficit, { deficitGain, relativeMinimum, relativeMaximum })
-      + volumeGain * (1 - bloodVolumeMl / REFERENCE_BLOOD_VOLUME_ML)
-      + circadianTargetOffset(io.wallTimeMs),
+    baseTarget + circadianTargetOffset(io.wallTimeMs),
     relativeMinimum,
     relativeMaximum,
   );

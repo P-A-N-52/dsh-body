@@ -182,7 +182,7 @@ alveolarO2CapacityMlMin = maxVentilationMlMin × inspiredO2Fraction / deadSpaceF
 
 - 本脚本是 `lungs` 的唯一写者，只读轮初 `physicalActivity` 与 `io.dt`；不读自己的轮初状态，不写活动部位。
 - 不调用 `transfer`，不写 `bodyFluid`、`skin`、`bladder` 或任何其他部位；实际通量只由 `bodyFluid` 发起的 transfer 进入。
-- 真实消费者是 [`bodyFluid`](../../human-compartments/body-water/README.md)：其水账按肾 → 肺 → 汗的工程顺序分配轮初水，读取上一轮 `respiratoryWaterLossRequestMl`，把实际转移加入 `lungs.respiratoryWaterLossMl`。
+- 真实消费者是 [`bodyFluid`](../../human-compartments/body-water/README.md)：其水账按肾 → 肺 → 汗的工程顺序分配轮初水，读取上一轮 `respiratoryWaterLossRequestMl`，把实际转移加入 `lungs.respiratoryWaterLossMl`。在 `bodyFluid` 的出口定义中，肺路的钠/钾来源为 `none`：肺失水只带水、不带电解质，不向 `bodyFluid` 提供浓度或请求字段。
 - 只有实际通量进入水账；请求字段不扣水、不进入水账。实际失水降低 `bodyFluid.waterVolumeMl`，随后由既有 `waterDeficit → hypothalamusThirst → interoception` 链按各自轮初快照读出，但本切片不新增通知、不改变阈值，也不自动饮水。
 - 没有其他器官读取 `lungs` 的两个水量字段，`lungs` 也不产生动作或回执。
 
@@ -253,7 +253,7 @@ alveolarO2CapacityMlMin = maxVentilationMlMin × inspiredO2Fraction / deadSpaceF
 ## 8. 证据与未建模边界
 
 - `lungs` 的唯一参数 `0.3 mL/min` 标 `design`、`source: null`，`lungsVentilation` 的 17 项参数全部 `design`（部分挂靠参考文献机制或量级方向，但单组无性别分层的工程混合模型不称 `validated`）。参数文件的 `range` 只是工程调参范围。
-- `lungs` 只建模**运动相关**呼吸失水：静息不感水分散失仍**未建模**（按 `SRC-MITCHELL-1972` 方程以静息 `VO₂ ≈ 0.25 L/min`、常温室内 `Pa ≈ 10–14 mmHg` 自算的 derived 外推约 `9–10 g/h`，仅为呼吸侧量级参考，不含皮肤不感失水）；环境湿度/风速也未建模；也不建运动类型、METs、核心体温调节、个体差异或疾病。
+- `lungs` 只建模**运动相关**呼吸失水：静息不感水分散失仍**未建模**（按 `SRC-MITCHELL-1972` 方程以静息 `VO₂ ≈ 0.25 L/min`、常温室内 `Pa ≈ 10–14 mmHg` 自算的 derived 外推约 `9–10 g/h`，仅为呼吸侧量级参考，不含皮肤不感失水）；环境湿度/风速也未建模；也不建运动类型、METs、核心体温调节、个体差异或疾病。肺出口按 `bodyFluid` 出口目录声明为只失水不带电解质（`sodium/potassium: none`），电解质来源声明不在本脚本中。
 - `lungsVentilation` 只建模**自动通气、Hey Plot 潮气量招募与肺泡供氧代理**：不建血气分压（PaO2 / PaCO2）、血红蛋白、氧合曲线、心输出量、CO2/酸碱、肺顺应性力学、高原或病理缺氧、通气动作或完整肺模型。`bloodOxygen` 的供需平衡与 `dyspneaMm` 见 [`blood-oxygen`](../../human-compartments/blood-oxygen/README.md) 与 [`brain`](../brain/README.md)。
 - 结肠水回收由 [`colon`](../colon/README.md) 独立建模，不在本目录内。
 - 文献笔记：[`references/notes/hey-1966.md`](references/notes/hey-1966.md)（`SRC-HEY-1966`）、[`references/notes/neder-2003.md`](references/notes/neder-2003.md)（`SRC-NEDER-2003`）、[`references/notes/loe-2014.md`](references/notes/loe-2014.md)（`SRC-LOE-2014`）、[`references/notes/tsuji-2012.md`](references/notes/tsuji-2012.md)（`SRC-TSUJI-2012`）、[`references/notes/mitchell-1972.md`](references/notes/mitchell-1972.md)（`SRC-MITCHELL-1972`）与 [`references/notes/sun-2002.md`](references/notes/sun-2002.md)（`SRC-SUN-2002`，孤儿笔记：目前无参数引用）。离线测试只验证公式、时序、异常、旧档/重启、水质量守恒与 Hey Plot 通气招募；没有真实 DSH 会话或临床验证。

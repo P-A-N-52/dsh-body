@@ -10,10 +10,14 @@
  *   dtMin 不使用；全部按轮初快照计算
  *   referenceCardiacOutputMlMin = 4900（脚本内 design 常量，与 heart 静息 70×70 一致）
  *   cardiacOutputMlMin = heart.cardiacOutputMlMin（heart 未加载时回退 4900）
- *   bloodVolumeMl = bodyFluid 存在时按 clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl / referenceBodyWaterMl, 2500, 6000)
- *                   耦合；referenceBodyWaterMl 默认 scaleByBodyWeight(30000)，个体覆盖
- *                   `bodyFluid.referenceVolumeMl` 时跟随该覆盖值；2500/6000 钳位边界按体重缩放。
- *                   bodyFluid 未加载时原样带出轮初自身状态（缺字段回退 referenceBloodVolumeMl）
+ *   bloodVolumeMl = bodyFluid 存在时优先按 plasmaVolumeMl 耦合：
+ *                   clamp(referenceBloodVolumeMl × bodyFluid.plasmaVolumeMl / referencePlasmaVolumeMl, 2500, 6000)；
+ *                   referencePlasmaVolumeMl 默认 scaleByBodyWeight(2500)。旧清单/旧 stub 缺
+ *                   plasmaVolumeMl 时回退旧公式 clamp(referenceBloodVolumeMl × bodyFluid.waterVolumeMl
+ *                   / referenceBodyWaterMl, 2500, 6000)；referenceBodyWaterMl 默认
+ *                   scaleByBodyWeight(30000)，个体覆盖 `bodyFluid.referenceVolumeMl` 时跟随该覆盖值；
+ *                   2500/6000 钳位边界按体重缩放。bodyFluid 未加载时原样带出轮初自身状态
+ *                   （缺字段回退 referenceBloodVolumeMl）
  *   arterialContent = bloodOxygen.spo2Percent × oxygenContentPerPercentMlPerL
  *   oxygenDeliveryMlMin = cardiacOutputMlMin × arterialContent / 1000（读数）
  *   maxCardiacOutput = heart?.maxCardiacOutputMlMin ?? blood.referenceMaxCardiacOutputMlMin（未加载 heart 时回退）
@@ -40,8 +44,10 @@
  * 不会因上一轮静息心输出而假性去饱和；若 `heart` 未加载或未提供该字段（如孤立 mock），
  * 则回退到 `blood.referenceMaxCardiacOutputMlMin`。
  *
- * `bodyFluid` 存在时 `bloodVolumeMl` 随 `bodyFluid.waterVolumeMl / referenceBodyWaterMl`
- * 比例缩放并钳到 `[2500, 6000] mL`（`design` 血管-体液耦合代理）；`bodyFluid` 未加载时原样带出轮初
+ * `bodyFluid` 存在时 `bloodVolumeMl` 优先随 `plasmaVolumeMl / referencePlasmaVolumeMl`
+ * （否则旧 `waterVolumeMl / referenceBodyWaterMl`）比例缩放并钳到 `[2500, 6000] mL`
+ * （`design` 血管-体液耦合代理）；`plasmaVolumeMl` 字段存在但非数值、非有限或为负时抛错；
+ * `bodyFluid` 未加载时原样带出轮初
  * 自身状态，旧档或缺字段回退到 `referenceBloodVolumeMl`。未加载 `heart` 时心输出按
  * 4900 回退，使静息态血压精确为 `120.0 / 80.0 mmHg`；未加载 `bloodOxygen` 时 SpO2 按
  * 97% 回退（与 `bloodOxygen.baselineSpo2Percent` 的 design 默认值同步，不另立参数）。已加载的
@@ -116,6 +122,7 @@ type BloodOxygenReading = {
 
 type BodyFluidReading = {
   waterVolumeMl?: unknown;
+  plasmaVolumeMl?: unknown;
 };
 
 type AutonomicReading = {
@@ -176,6 +183,20 @@ if (
 const referenceCardiacOutputMlMin = scaleByBodyWeight(4900);
 const referenceBodyWaterMl = getNumericParameterOverride('bodyFluid.referenceVolumeMl')
   ?? scaleByBodyWeight(30000);
+const referencePlasmaVolumeRaw = parameters['blood.referencePlasmaVolumeMl'] ?? 2500;
+if (
+  typeof referencePlasmaVolumeRaw !== 'number'
+  || !Number.isFinite(referencePlasmaVolumeRaw)
+  || referencePlasmaVolumeRaw <= 0
+) {
+  throw new Error(
+    `Parameter blood.referencePlasmaVolumeMl must be a positive finite number; got ${String(referencePlasmaVolumeRaw)}`,
+  );
+}
+const referencePlasmaVolumeMl = scaleByBodyWeight(
+  referencePlasmaVolumeRaw,
+  'blood.referencePlasmaVolumeMl',
+);
 const bloodVolumeRange = { min: scaleByBodyWeight(2500), max: scaleByBodyWeight(6000) };
 const fallbackSpo2Percent = 97;
 const systolicRange = { min: 80, max: 200 };
@@ -234,6 +255,23 @@ function readBloodVolume(
   bodyFluid: Readonly<BodyFluidReading> | undefined,
 ): number {
   if (bodyFluid !== undefined) {
+    if (typeof bodyFluid !== 'object' || bodyFluid === null || Array.isArray(bodyFluid)) {
+      throw new Error('blood: bodyFluid must be an object');
+    }
+    if (bodyFluid.plasmaVolumeMl !== undefined) {
+      const plasmaVolumeMl = requireFinite(
+        bodyFluid.plasmaVolumeMl,
+        'bodyFluid.plasmaVolumeMl',
+      );
+      if (plasmaVolumeMl < 0) {
+        throw new Error('blood: bodyFluid.plasmaVolumeMl must not be negative');
+      }
+      return clamp(
+        referenceBloodVolumeMl * (plasmaVolumeMl / referencePlasmaVolumeMl),
+        bloodVolumeRange.min,
+        bloodVolumeRange.max,
+      );
+    }
     const waterVolumeMl = requireFinite(
       bodyFluid.waterVolumeMl,
       'bodyFluid.waterVolumeMl',

@@ -31,6 +31,8 @@ const EMPTY_STATE = {
   lactoseRequestG: 0,
   lactoseG: 0,
   fullnessMm: 0,
+  milkSodiumMmolPerL: 4.83,
+  milkPotassiumMmolPerL: 13.86,
 };
 
 const LACTATING_STATE = {
@@ -86,6 +88,8 @@ test('mammary glands export the induction, storage and ejection contract', () =>
       transferIn: ['glucose.glucoseMassG'],
     },
     fullnessMm: { unit: 'mm', mode: 'absolute' },
+    milkSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+    milkPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   });
   assertJsonValue(initialState);
 });
@@ -111,6 +115,8 @@ test('mammary parameters keep their evidence statuses and design values', () => 
     'mammaryGlands.engorgementPamrPenaltyPer100Ml': [0.14, '1', 'design', 'SRC-PRIME-2012'],
     'mammaryGlands.letdownOxytocinThresholdPgMl': [5, 'pg/mL', 'design', 'SRC-UVNASMOBERG-2020'],
     'mammaryGlands.fullnessHalfTimeMin': [15, 'min', 'design', null],
+    'mammaryGlands.milkSodiumMmolPerL': [4.83, 'mmol/L', 'design', null],
+    'mammaryGlands.milkPotassiumMmolPerL': [13.86, 'mmol/L', 'design', null],
   };
   assert.deepEqual(Object.keys(byId).sort(), Object.keys(expected).sort());
   for (const [parameterId, [value, unit, status, source]] of Object.entries(expected)) {

@@ -24,7 +24,7 @@ function autonomicAt(sympatheticMm) {
   return { sympatheticMm };
 }
 
-function round({ state, activity, autonomic, sleep, blood, interoception, actions = [], sink = [], parts = {} } = {}) {
+function round({ state, activity, autonomic, sleep, blood, interoception, dt, actions = [], sink = [], parts = {} } = {}) {
   heartbeat({
     read: (partId) => {
       if (partId === 'heart') return state;
@@ -36,6 +36,7 @@ function round({ state, activity, autonomic, sleep, blood, interoception, action
       return parts[partId];
     },
     actions,
+    ...(dt === undefined ? {} : { dt }),
     write: (next) => { sink.push(next); },
   });
   return { written: sink[sink.length - 1], writes: sink };
@@ -57,12 +58,14 @@ test('heart exports the pump contract without actions', () => {
     strokeVolumeMl: { unit: 'mL', mode: 'absolute' },
     cardiacOutputMlMin: { unit: 'mL/min', mode: 'absolute' },
     maxCardiacOutputMlMin: { unit: 'mL/min', mode: 'absolute' },
+    anpRelative: { unit: '1', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     heartRatePerMin: 70,
     strokeVolumeMl: 70,
     cardiacOutputMlMin: 4900,
     maxCardiacOutputMlMin: 16380,
+    anpRelative: 1,
   });
 
   const resting = round({ state: initialState });
@@ -97,6 +100,11 @@ test('the heart parameters are design defaults with no source', () => {
     'heart.remSleepDriveBase': { value: 0.94, unit: '1', source: 'SRC-SOMERS-1993' },
     'heart.minSleepHeartRatePerMin': { value: 42, unit: '1/min' },
     'heart.strokeVolumeGain': { value: 0.2, unit: '1' },
+    'heart.anpPlasmaVolumeGain': { value: 0.5, unit: '1' },
+    'heart.anpTimeConstantMin': { value: 1440, unit: 'min' },
+    'heart.anpMin': { value: 0.2, unit: '1' },
+    'heart.anpMax': { value: 3, unit: '1' },
+    'heart.anpReferencePlasmaVolumeMl': { value: 2500, unit: 'mL' },
   };
   assert.deepEqual(
     data.parameters.map((parameter) => parameter.id),
@@ -389,5 +397,83 @@ test('heart output is finite and JSON-safe', () => {
       assert.ok(Number.isFinite(value));
     }
     assertJsonValue(written);
+  }
+});
+
+test('ANP rises slowly with plasma volume and falls at low volume, with clamps and baseline fallback', () => {
+  const resting = round({ state: initialState }).written;
+  assert.equal(resting.anpRelative, 1);
+
+  const oneDay = round({
+    state: initialState,
+    parts: { bodyFluid: { plasmaVolumeMl: 3000 } },
+    dt: 1440 * 60,
+  }).written;
+  assertClose(oneDay.anpRelative, 1 + (1 - Math.exp(-1)) * (1.1 - 1), 'one-day slow response');
+
+  const minimal = round({
+    state: initialState,
+    parts: { bodyFluid: { plasmaVolumeMl: 3000 } },
+    dt: 1,
+  }).written;
+  assertClose(minimal.anpRelative, 1 + (1 - Math.exp(-(1 / 60) / 1440)) * (1.1 - 1), 'one second is nearly unchanged');
+
+  const lowVolume = round({
+    state: initialState,
+    parts: { bodyFluid: { plasmaVolumeMl: 0 } },
+    dt: 1440 * 60 * 30,
+  }).written;
+  assertClose(lowVolume.anpRelative, 0.5, 'low plasma volume target');
+
+  const clampedHigh = round({
+    state: initialState,
+    parts: { bodyFluid: { plasmaVolumeMl: 30000 } },
+    dt: 1440 * 60 * 30,
+  }).written;
+  assertClose(clampedHigh.anpRelative, 3, 'upper clamp');
+
+  const missingFluid = round({ state: initialState, dt: 1440 * 60 }).written;
+  assertClose(missingFluid.anpRelative, 1, 'missing bodyFluid falls back to reference volume');
+
+  const legacyState = round({
+    state: { heartRatePerMin: 70, strokeVolumeMl: 70, cardiacOutputMlMin: 4900, maxCardiacOutputMlMin: 16380 },
+    parts: { bodyFluid: { plasmaVolumeMl: 3000 } },
+    dt: 1440 * 60 * 30,
+  }).written;
+  assertClose(legacyState.anpRelative, 1.1, 'old state starts at 1');
+});
+
+test('ANP does not advance without dt and fails without writing on invalid plasma volume', () => {
+  const noDt = round({
+    state: { ...initialState, anpRelative: 2 },
+    parts: { bodyFluid: { plasmaVolumeMl: 5000 } },
+  }).written;
+  assert.equal(noDt.anpRelative, 2);
+
+  for (const [label, bodyFluid] of [
+    ['negative', { plasmaVolumeMl: -1 }],
+    ['NaN', { plasmaVolumeMl: Number.NaN }],
+    ['string', { plasmaVolumeMl: '2500' }],
+    ['null bodyFluid', null],
+    ['array bodyFluid', []],
+  ]) {
+    const writes = [];
+    assert.throws(
+      () => {
+        heartbeat({
+          read: (partId) => {
+            if (partId === 'heart') return initialState;
+            if (partId === 'bodyFluid') return bodyFluid;
+            return undefined;
+          },
+          actions: [],
+          dt: 60,
+          write: (next) => { writes.push(next); },
+        });
+      },
+      Error,
+      label,
+    );
+    assert.equal(writes.length, 0, `${label}: the round must not write`);
   }
 });

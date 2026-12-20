@@ -92,8 +92,26 @@ test('a real exercise action builds acute fatigue for the active fraction of the
 });
 
 const manifestPath = fileURLToPath(new URL('../body-modules.json', import.meta.url));
+
+function pureWaterDehydratedBodyFluid(waterVolumeMl, waterDeficit) {
+  const ecfWaterMl = waterVolumeMl * 2850 / 8550;
+  const icfWaterMl = waterVolumeMl * 5700 / 8550;
+  return {
+    waterVolumeMl,
+    waterDeficit,
+    sodiumPoolMmol: 1400,
+    potassiumPoolMmol: 3000,
+    ecfWaterMl,
+    icfWaterMl,
+    plasmaSodiumMmolL: 1400 / (ecfWaterMl / 1000),
+    plasmaPotassiumMmolL: 4 * (20000 / icfWaterMl),
+    plasmaOsmolalityMOsmKg: 8550 / (waterVolumeMl / 1000),
+    plasmaVolumeMl: ecfWaterMl / 4,
+  };
+}
+
 const dehydrated = {
-  bodyFluid: { waterVolumeMl: 28_000, waterDeficit: 1 },
+  bodyFluid: pureWaterDehydratedBodyFluid(28_000, 1),
   hypothalamusThirst: { thirst: 100 },
   interoception: { thirst: 0 }, // Old save: no committed subjective-thirst projection.
 };
@@ -180,7 +198,7 @@ test('equal-dose instant and paced drinks use only each settled slice, including
 
 test('body_state rejects a frozen thirst projection and resumes without stale relief', async (t) => {
   const drinking = await launchThirst(t, { parts: {
-    bodyFluid: { waterVolumeMl: 28_400, waterDeficit: 1 },
+    bodyFluid: pureWaterDehydratedBodyFluid(28_400, 1),
     hypothalamusThirst: { thirst: 30 },
     interoception: { thirst: 100, oralThirstReliefFraction: 0 }, // Pre-stamp save.
   } });

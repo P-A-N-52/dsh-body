@@ -8,6 +8,48 @@ import { resolveFeatures, withExogenousInputs } from '../../../lib/module-featur
 import { createBodyWater } from './water-core.ts';
 import type { BodyWaterIO, WaterOutlet } from './water-core.ts';
 
+const sodiumLossFields = new Set(['urineSodiumMmol', 'sweatSodiumMmol', 'bleedingSodiumMmol', 'milkSodiumMmol']);
+const potassiumLossFields = new Set(['urinePotassiumMmol', 'sweatPotassiumMmol', 'bleedingPotassiumMmol', 'milkPotassiumMmol']);
+
+function assertValidElectrolyteSource(
+  outlet: WaterOutlet,
+  key: 'sodium' | 'potassium',
+  featureId: string,
+  index: number,
+  allowedLossFields: ReadonlySet<string>,
+): void {
+  const source = outlet[key];
+  const lossField = key === 'sodium' ? outlet.sodiumLossField : outlet.potassiumLossField;
+  if (source === undefined) {
+    if (lossField !== undefined) {
+      throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key}LossField requires a ${key} source`);
+    }
+    return;
+  }
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+    throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key} must be an object`);
+  }
+  if (source.kind === 'none') {
+    if (!allowedLossFields) return;
+    if (lossField !== undefined) {
+      throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key}LossField must be omitted when ${key} is none`);
+    }
+    return;
+  }
+  if (source.kind !== 'request' && source.kind !== 'concentration') {
+    throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key}.kind must be "none", "request" or "concentration"`);
+  }
+  if (
+    typeof source.part !== 'string' || !source.part
+    || typeof source.field !== 'string' || !source.field
+  ) {
+    throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key} must declare nonempty part and field`);
+  }
+  if (typeof lossField !== 'string' || !allowedLossFields.has(lossField)) {
+    throw new Error(`bodyFluid feature "${featureId}" outlets[${index}].${key}LossField must be one of ${[...allowedLossFields].join(', ')}`);
+  }
+}
+
 function assertValidOutlets(outlets: readonly WaterOutlet[], featureId: string): void {
   for (let index = 0; index < outlets.length; index++) {
     const outlet = outlets[index];
@@ -19,6 +61,8 @@ function assertValidOutlets(outlets: readonly WaterOutlet[], featureId: string):
     ) {
       throw new Error(`bodyFluid feature "${featureId}" outlets[${index}] must declare nonempty request/target strings`);
     }
+    assertValidElectrolyteSource(outlet, 'sodium', featureId, index, sodiumLossFields);
+    assertValidElectrolyteSource(outlet, 'potassium', featureId, index, potassiumLossFields);
   }
 }
 
@@ -29,24 +73,35 @@ export const waterFeatureCatalog = {
       id: 'base',
       priority: 0,
       always: true as const,
+      actionTypes: ['eat', 'drink'],
       outlets: [
         {
           requestPart: 'kidney',
           requestField: 'urineProductionRequestMl',
           toPart: 'bladder',
           toField: 'volumeMl',
+          sodium: { kind: 'request', part: 'kidney', field: 'urineSodiumRequestMmol' },
+          potassium: { kind: 'request', part: 'kidney', field: 'urinePotassiumRequestMmol' },
+          sodiumLossField: 'urineSodiumMmol',
+          potassiumLossField: 'urinePotassiumMmol',
         },
         {
           requestPart: 'lungs',
           requestField: 'respiratoryWaterLossRequestMl',
           toPart: 'lungs',
           toField: 'respiratoryWaterLossMl',
+          sodium: { kind: 'none' },
+          potassium: { kind: 'none' },
         },
         {
           requestPart: 'skin',
           requestField: 'sweatRequestMl',
           toPart: 'skin',
           toField: 'sweatVolumeMl',
+          sodium: { kind: 'concentration', part: 'skin', field: 'sweatSodiumMmolPerL' },
+          potassium: { kind: 'concentration', part: 'skin', field: 'sweatPotassiumMmolPerL' },
+          sodiumLossField: 'sweatSodiumMmol',
+          potassiumLossField: 'sweatPotassiumMmol',
         },
       ] satisfies readonly WaterOutlet[],
     },
@@ -59,12 +114,20 @@ export const waterFeatureCatalog = {
           requestField: 'bleedingRequestMl',
           toPart: 'uterus',
           toField: 'bleedingMl',
+          sodium: { kind: 'concentration', part: 'uterus', field: 'bleedingSodiumMmolPerL' },
+          potassium: { kind: 'concentration', part: 'uterus', field: 'bleedingPotassiumMmolPerL' },
+          sodiumLossField: 'bleedingSodiumMmol',
+          potassiumLossField: 'bleedingPotassiumMmol',
         },
         {
           requestPart: 'mammaryGlands',
           requestField: 'milkRequestMl',
           toPart: 'mammaryGlands',
           toField: 'milkMl',
+          sodium: { kind: 'concentration', part: 'mammaryGlands', field: 'milkSodiumMmolPerL' },
+          potassium: { kind: 'concentration', part: 'mammaryGlands', field: 'milkPotassiumMmolPerL' },
+          sodiumLossField: 'milkSodiumMmol',
+          potassiumLossField: 'milkPotassiumMmol',
         },
       ] satisfies readonly WaterOutlet[],
     },

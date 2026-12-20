@@ -27,7 +27,15 @@
  * 证据与未验证：全部参数标 `design`；三项睡眠底盘增益（`lightSleepDriveBase` /
  * `deepSleepDriveBase` / `remSleepDriveBase`）带 `source: SRC-SOMERS-1993`（仅借睡眠期心率/交感
  * 下调方向，数值本身是 design，笔记见 heart/references/notes/somers-1993.md），其余参数 `source: null`。
- * 不建模心电、瓣膜、心律、后负荷、运动性高血压或心衰。输出只含四个有限数字段（含 `maxCardiacOutputMlMin`），JSON-safe；无 transfer、动作或通知。
+ * 不建模心电、瓣膜、心律、后负荷、运动性高血压或心衰。输出含四个泵血数字段（含
+ * `maxCardiacOutputMlMin`）与 ANP 相对水平，JSON-safe；无 transfer、动作或通知。
+ *
+ * ANP 相对水平（`anpRelative`，全部 `design`，不是实测 pg/mL）：目标
+ * `clamp(1 + anpPlasmaVolumeGain·(bodyFluid.plasmaVolumeMl / anpReferencePlasmaVolumeMl - 1), anpMin, anpMax)`，
+ * 一阶滞后时间常数 `anpTimeConstantMin`（默认 1440 min，急性等渗负荷下近不变、多日容量扩张渐升）。
+ * `bodyFluid` 未加载或 `plasmaVolumeMl` 缺失时按参考血浆容量（比值 1）；已加载且字段存在但非数值、
+ * 非有限或为负时抛错使本轮不写。旧状态缺 `anpRelative` 时按 1 起步；`io.dt` 缺失按 0（不推进滞后）。
+ * Sagnella 1990/1993、Andersen 1998 等只支撑容量/钠扩张与 ANP 的慢方向，不支撑本增益或时间常数。
  */
 import {
   getNumericParameterOverride,
@@ -92,6 +100,7 @@ type HeartState = {
   strokeVolumeMl: number;
   cardiacOutputMlMin: number;
   maxCardiacOutputMlMin: number;
+  anpRelative: number;
 };
 
 type ActivityReading = {
@@ -113,6 +122,14 @@ type BloodReading = {
 };
 
 const parameters = loadParameters(new URL('./heart.parameters.json', import.meta.url));
+
+function finiteParameter(id: string, raw: unknown, fallback: number): number {
+  const value = raw ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
+  }
+  return value;
+}
 const restingHeartRatePerMin = requireParameter(
   parameters,
   'heart.restingHeartRatePerMin',
@@ -134,6 +151,27 @@ const minSleepHeartRatePerMin = requireParameter(parameters, 'heart.minSleepHear
 const strokeVolumeGain = requireParameter(parameters, 'heart.strokeVolumeGain');
 const referenceBloodVolumeMl = getNumericParameterOverride('blood.referenceBloodVolumeMl')
   ?? scaleByBodyWeight(5000);
+const anpPlasmaVolumeGain = finiteParameter(
+  'heart.anpPlasmaVolumeGain',
+  parameters['heart.anpPlasmaVolumeGain'],
+  0.5,
+);
+const anpTimeConstantMin = finiteParameter(
+  'heart.anpTimeConstantMin',
+  parameters['heart.anpTimeConstantMin'],
+  1440,
+);
+const anpMin = finiteParameter('heart.anpMin', parameters['heart.anpMin'], 0.2);
+const anpMax = finiteParameter('heart.anpMax', parameters['heart.anpMax'], 3);
+const anpReferencePlasmaVolumeRaw = finiteParameter(
+  'heart.anpReferencePlasmaVolumeMl',
+  parameters['heart.anpReferencePlasmaVolumeMl'],
+  2500,
+);
+const anpReferencePlasmaVolumeMl = scaleByBodyWeight(
+  anpReferencePlasmaVolumeRaw,
+  'heart.anpReferencePlasmaVolumeMl',
+);
 const strokeVolumeRange = { min: scaleByBodyWeight(30), max: scaleByBodyWeight(140) };
 const preloadFactorRange = { min: 0.5, max: 1.15 };
 const maxDrive = 1 + Math.max(activityGain, sympatheticDriveGain * 100);
@@ -145,6 +183,7 @@ export const initialState: HeartState = {
   strokeVolumeMl: restingStrokeVolumeMl,
   cardiacOutputMlMin: restingHeartRatePerMin * restingStrokeVolumeMl,
   maxCardiacOutputMlMin,
+  anpRelative: 1,
 };
 
 export const fields = {
@@ -152,10 +191,12 @@ export const fields = {
   strokeVolumeMl: { unit: 'mL', mode: 'absolute' },
   cardiacOutputMlMin: { unit: 'mL/min', mode: 'absolute' },
   maxCardiacOutputMlMin: { unit: 'mL/min', mode: 'absolute' },
+  anpRelative: { unit: '1', mode: 'absolute' },
 };
 
 type IO = {
   read(id: 'heart'): Readonly<HeartState> | undefined;
+  read(id: 'bodyFluid'): Readonly<{ plasmaVolumeMl?: unknown }> | undefined;
   read(id: 'physicalActivity'): Readonly<ActivityReading> | undefined;
   read(id: 'autonomic'): Readonly<AutonomicReading> | undefined;
   read(id: 'sleep'): Readonly<SleepReading & { sleepPressureMm?: unknown; sleepDurationMin?: unknown }> | undefined;
@@ -223,6 +264,27 @@ function readPreloadFactor(blood: Readonly<BloodReading> | undefined): number {
   );
 }
 
+function readPlasmaVolumeMl(bodyFluid: unknown): number {
+  if (bodyFluid === undefined) return anpReferencePlasmaVolumeMl;
+  if (typeof bodyFluid !== 'object' || bodyFluid === null || Array.isArray(bodyFluid)) {
+    throw new Error('heart: bodyFluid must be an object');
+  }
+  const value = (bodyFluid as Record<string, unknown>).plasmaVolumeMl;
+  if (value === undefined) return anpReferencePlasmaVolumeMl;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error('heart: bodyFluid.plasmaVolumeMl must be a finite non-negative number');
+  }
+  return value;
+}
+
+function resolvePrevAnp(state: Readonly<Partial<HeartState>> | undefined): number {
+  if (state === undefined) return 1;
+  const value = state.anpRelative;
+  if (value === undefined) return 1;
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  return 1;
+}
+
 function readSleepStage(sleep: Readonly<SleepReading> | undefined): SleepStage {
   if (sleep?.sleeping !== true) return 'awake';
   if (sleep.sleepStage === 'light' || sleep.sleepStage === 'deep' || sleep.sleepStage === 'rem') {
@@ -236,6 +298,7 @@ export function heartbeat(io: IO): void {
   const sympatheticMm = readSympatheticMm(io.read('autonomic'));
   const preloadFactor = readPreloadFactor(io.read('blood'));
   const sleep = io.read('sleep');
+  const bodyFluid = io.read('bodyFluid');
   const sleeping = sleep?.sleeping === true;
   const sleepStage = readSleepStage(sleep);
 
@@ -293,5 +356,27 @@ export function heartbeat(io: IO): void {
   );
   const cardiacOutputMlMin = heartRatePerMin * strokeVolumeMl;
 
-  io.write({ heartRatePerMin, strokeVolumeMl, cardiacOutputMlMin, maxCardiacOutputMlMin });
+  const plasmaVolumeMl = readPlasmaVolumeMl(bodyFluid);
+  const anpTarget = clamp(
+    1 + anpPlasmaVolumeGain * (
+      anpReferencePlasmaVolumeMl > 0
+        ? plasmaVolumeMl / anpReferencePlasmaVolumeMl - 1
+        : 0
+    ),
+    anpMin,
+    anpMax,
+  );
+  const prevAnp = resolvePrevAnp(io.read('heart'));
+  const dtSeconds = typeof io.dt === 'number' && Number.isFinite(io.dt) ? Math.max(0, io.dt) : 0;
+  const dtMin = dtSeconds / 60;
+  const anpLag = anpTimeConstantMin > 0 ? 1 - Math.exp(-dtMin / anpTimeConstantMin) : 1;
+  const anpRelative = prevAnp + anpLag * (anpTarget - prevAnp);
+
+  io.write({
+    heartRatePerMin,
+    strokeVolumeMl,
+    cardiacOutputMlMin,
+    maxCardiacOutputMlMin,
+    anpRelative,
+  });
 }

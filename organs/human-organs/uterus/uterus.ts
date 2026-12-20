@@ -12,6 +12,12 @@
  * - `contractionMm`：性高潮（同轮或余波）跃升至 `orgasmContractionPeakMm = 68 mm`（SRC-BLAICHER-1999），
  *   哺乳期高催产素脉冲（`oxytocinPgMl > 6`）驱动温和 ~30 mm 宫缩，按 4 min 半衰期消退；
  * - `pelvicCongestionMm`：随性唤起 `0.85 * arousalMm` 上升（4 min），停止后按 12 min 消退。
+ *
+ * 经液钠钾浓度（`design`/`unset`，不是实测经液成分）：参数
+ * `uterus.bleedingSodiumMmolPerL` / `uterus.bleedingPotassiumMmolPerL` 默认 `null`（status `unset`），
+ * 解析为 0 mmol/L，即默认月经失水只扣水（水-only）；显式数值覆盖时 `bodyFluid` 按实际经水量与
+ * 该浓度同轮扣一次钠钾，不建经血成分、血红蛋白或铁丢失。未找到人体经液 Na/K 定量证据，
+ * 因此默认不冒充人体测量。
  */
 import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
@@ -26,6 +32,8 @@ type UterusState = {
   bleedingMl: number;
   contractionMm: number;
   pelvicCongestionMm: number;
+  bleedingSodiumMmolPerL: number;
+  bleedingPotassiumMmolPerL: number;
 };
 
 type SavedUterusState = Partial<UterusState>;
@@ -60,6 +68,24 @@ const orgasmContractionPeakMm = requireParameter(parameters, 'uterus.orgasmContr
 const contractionHalfTimeMin = requireParameter(parameters, 'uterus.contractionHalfTimeMin');
 const congestionHalfTimeMin = requireParameter(parameters, 'uterus.congestionHalfTimeMin');
 
+function optionalConcentrationParameter(id: string, raw: unknown): number | null {
+  const value = raw ?? null;
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`Parameter ${id} must be null or a finite non-negative number; got ${String(value)}`);
+  }
+  return value;
+}
+
+const bleedingSodiumMmolPerL = optionalConcentrationParameter(
+  'uterus.bleedingSodiumMmolPerL',
+  parameters['uterus.bleedingSodiumMmolPerL'],
+);
+const bleedingPotassiumMmolPerL = optionalConcentrationParameter(
+  'uterus.bleedingPotassiumMmolPerL',
+  parameters['uterus.bleedingPotassiumMmolPerL'],
+);
+
 export const initialState: UterusState = {
   endometriumRelative: 0.1,
   crampMm: 0,
@@ -67,6 +93,8 @@ export const initialState: UterusState = {
   bleedingMl: 0,
   contractionMm: 0,
   pelvicCongestionMm: 0,
+  bleedingSodiumMmolPerL: bleedingSodiumMmolPerL ?? 0,
+  bleedingPotassiumMmolPerL: bleedingPotassiumMmolPerL ?? 0,
 };
 
 export const fields = {
@@ -80,6 +108,8 @@ export const fields = {
   },
   contractionMm: { unit: 'mm', mode: 'absolute' },
   pelvicCongestionMm: { unit: 'mm', mode: 'absolute' },
+  bleedingSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+  bleedingPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
 };
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -194,5 +224,7 @@ export function heartbeat(io: IO): void {
     bleedingMl: 0,
     contractionMm,
     pelvicCongestionMm,
+    bleedingSodiumMmolPerL: bleedingSodiumMmolPerL ?? 0,
+    bleedingPotassiumMmolPerL: bleedingPotassiumMmolPerL ?? 0,
   });
 }

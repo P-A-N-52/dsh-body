@@ -172,8 +172,8 @@ test('a 30 minute exercise produces 18 mL of sweat and 9 mL of respiratory water
     }
     if (round === 4) {
       round4Thirst = parts.hypothalamusThirst.thirst;
-      assert.ok(round4Thirst > round2Thirst, `round 4 thirst ${round4Thirst} should exceed ${round2Thirst}`);
-      assert.ok(round4Thirst > 0, `round 4 thirst ${round4Thirst} must be positive`);
+      assert.ok(round4Thirst >= round2Thirst, `round 4 thirst ${round4Thirst} should not fall below ${round2Thirst}`);
+      assert.equal(round4Thirst, 0, 'small water loss stays below the 285.23 mOsm/kg thirst threshold');
     }
     if (round === 5) {
       assert.equal(parts.interoception.thirst, before.hypothalamusThirst.thirst);
@@ -241,12 +241,12 @@ test('without exercise the ten-round trajectory matches the existing golden base
 
   const parts = gateway.getState().parts;
   const expected = {
-    adh: 1.0044629908699707,
-    request: 0.9963193794666958,
-    bodyWater: 29991.006811928368,
-    deficit: 0.015991851951519493,
-    thirst: 0.4106314798558174,
-    bladder: 8.993188071632254,
+    adh: 1.0694202485412052,
+    request: 0.9350662400510105,
+    bodyWater: 29991.295478767694,
+    deficit: 0.015528679336428469,
+    thirst: 0,
+    bladder: 8.704521232308208,
   };
   for (const [actual, want] of [
     [parts.hypothalamusAdh.relativeConcentration, expected.adh],
@@ -270,7 +270,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
 
   const loaded = gateway.getState().parts;
   assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
-  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(loaded.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(loaded.bodyFluid.waterVolumeMl, 29950);
   assert.equal(loaded.bodyFluid.waterDeficit, 0.1);
@@ -279,7 +279,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
   await gateway.tick();
   const after = gateway.getState().parts;
   assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
-  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0 });
+  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(after.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(after.bodyFluid.waterVolumeMl, 29950);
   assert.equal(after.bladder.volumeMl, 50);

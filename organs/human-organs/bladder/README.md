@@ -49,7 +49,7 @@
 | `voluntaryVoidedMl` | `mL` | 本轮由 `urinate` 动作主动排出的量（每轮通量）；没有 `urinate` 时为 0 |
 | `involuntaryVoidedMl` | `mL` | 本轮由过度充盈阈值代理非自主排出的量（每轮通量）；没有触发时为 0 |
 
-`volumeMl` 不是膀胱压力、逼尿肌张力或残余尿诊断值。三个排出字段都不是尿流率；模型不建排尿时长与流率曲线。时间原点：`volumeMl` 是轮末状态；三个排出量只表示本轮从轮初体积结算的排出，不含当轮新转入的尿。水账只累计 `voidedMl` 一次，不能把两个分项再加一遍。
+`volumeMl` 不是膀胱压力、逼尿肌张力或残余尿诊断值。三个排出字段都不是尿流率；模型不建排尿时长与流率曲线。时间原点：`volumeMl` 是轮末状态；三个排出量只表示本轮从轮初体积结算的排出，不含当轮新转入的尿。水账只累计 `voidedMl` 一次，不能把两个分项再加一遍。尿钠/尿钾请求与损失只在 `bodyFluid` 的池和通量字段（`urineSodiumMmol` / `urinePotassiumMmol`）中结算；膀胱只接收水（`bodyFluid.waterVolumeMl` transfer），不持有、不读取也不改变钠钾字段，`volumeMl` 与 `voidedMl` 的语义保持纯水量口径。
 
 ## 3. 方程与参数
 

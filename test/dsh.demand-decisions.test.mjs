@@ -23,7 +23,20 @@ function seed(t) {
   writeFileSync(statePath, JSON.stringify({
     ...checkpoint({
       wallTimeMs: 0,
-      parts: { bodyFluid: { waterVolumeMl: 28400, waterDeficit: 1 } },
+      parts: {
+        bodyFluid: {
+          waterVolumeMl: 28400,
+          waterDeficit: 1,
+          sodiumPoolMmol: 1400,
+          potassiumPoolMmol: 3000,
+          ecfWaterMl: 28400 / 3,
+          icfWaterMl: 56800 / 3,
+          plasmaSodiumMmolL: 1400 / (28400 / 3 / 1000),
+          plasmaPotassiumMmolL: 4 * (20000 / (56800 / 3)),
+          plasmaOsmolalityMOsmKg: 8550 / 28.4,
+          plasmaVolumeMl: 28400 / 12,
+        },
+      },
     }),
     boundSessionId: bound,
   }));

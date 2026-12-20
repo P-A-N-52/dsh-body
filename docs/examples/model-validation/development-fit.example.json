@@ -31,7 +31,7 @@
     "improvedOverBaseline": true
   },
   "baseline": {
-    "replayKey": "7ff0891d2132a89ab96e3952187ebeeacb4758d3e199c63adad18c5d0627a874",
+    "replayKey": "6ec966b1af1d6773b156d26f46f39759acf16c088f8721cc7113dc991fea0674",
     "score": 20.185883026060274,
     "metrics": {
       "nPairs": 6,
@@ -44,7 +44,7 @@
     },
     "versions": {
       "parameters": {
-        "setSha256": "bc81187eb7d743343764d7058b345108575708403d1216d340d85fba3228cb1c",
+        "setSha256": "94eb69f7520d48f9bf07e72277f99045f3c67c2be9cf2993577140f74df1c3a7",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -60,11 +60,11 @@
           },
           {
             "path": "organs/human-compartments/blood/blood.parameters.json",
-            "sha256": "37e4db13b7d76d0003996843acc401785eb290fe4882e9012ba5604d807d9cc6"
+            "sha256": "3ce94f5658484ae26b2d019f34bb8335b6bf5c90065e5d312ea6338fc12fb9cc"
           },
           {
             "path": "organs/human-compartments/body-water/water.parameters.json",
-            "sha256": "7b36fd03e42eed8b95511a71295c5a1430a8471dd67310c05124f534e5b9907f"
+            "sha256": "817db70291fcd4d1e84856474709f0938e33ff41446893f98651f4cfe2be17a7"
           },
           {
             "path": "organs/human-compartments/calcium/calcium.parameters.json",
@@ -80,7 +80,7 @@
           },
           {
             "path": "organs/human-organs/adrenal/cortisol.parameters.json",
-            "sha256": "2cc1ad171f7de26f1b7de47bdc25970b818cf69d6c9b3116cd5e1b1631f5cea0"
+            "sha256": "71740774e064530dd7d52535655a41d84745ee3bd04730a23e69ceed4352fdee"
           },
           {
             "path": "organs/human-organs/bladder/storage.parameters.json",
@@ -92,7 +92,7 @@
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
-            "sha256": "80478ce7d6cdb364013c92a8872ded7c91d3edbac06aed4ba5c630edc0aa5753"
+            "sha256": "edeeaf78bf9ae5c04e49091c5bbdbf3642cdf56858597f86f40eae6d204333cd"
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-endocrine.parameters.json",
@@ -100,7 +100,7 @@
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-thirst.parameters.json",
-            "sha256": "23ebd2ffb435f05e1170c1bcaf8f16b761644abceab941a0926472d1c3299e58"
+            "sha256": "543802461d95de0143eff5f6842ee93fbccf805494ce5ccc1c60ec06269954bb"
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
@@ -140,7 +140,7 @@
           },
           {
             "path": "organs/human-organs/heart/heart.parameters.json",
-            "sha256": "6ad55aca8f2e8ea5f8b277677802231ec650bcda7fe9272eeb17a6d0dd0f111f"
+            "sha256": "5543333a9aa6156c446438b914457c675f51cf426f32c0a3ee71437656264ee0"
           },
           {
             "path": "organs/human-organs/immune/fever-drive.parameters.json",
@@ -156,7 +156,7 @@
           },
           {
             "path": "organs/human-organs/kidney/urine-production.parameters.json",
-            "sha256": "479b47000e849553c3ae6b46ed3c6005b32228dc8d84d0095781b548bd0bc3f7"
+            "sha256": "3a93be2a5d490755dacd665633be85e52d369b9f7628f083740076dde2fb0351"
           },
           {
             "path": "organs/human-organs/liver/glycogen.parameters.json",
@@ -200,7 +200,7 @@
           },
           {
             "path": "organs/human-organs/skin/sweat.parameters.json",
-            "sha256": "5e06d570ecdf9b72045b60c44c6736c3cb8a96b473da2728c974973b4e578dc0"
+            "sha256": "7553ba38a1a33306190e2e2c53de57432d839b7c85958433956de2c57bc168b6"
           },
           {
             "path": "organs/human-organs/small-intestine/water-absorption.parameters.json",
@@ -228,19 +228,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "9d8897c75c87bdeae3ce3951949ec8ba4b147341ae670a26735888941df5b448",
+        "sourceIndexSha256": "79b6b2ffa3eb521d35720ad49b67e103dd46a776a880c562849df6f055252ff8",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "c749d1373b923d72971f5d1df851a9ba41774120b08316587a527eeec27bc5f4"
+        "sha256": "d8ec09829bed60df5fe54f3aa3c30cfdab8afebb4d550e5835678a7846ab5c4e"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "879e0657ec3027f315b88c5c00859d2235262006d7d58ef8b64d07bf16a3c45d"
+        "runtimeSha256": "5ee6b29c1dda8025d77686174c9193f25947e72608368e9eaed5c12d34fa6079"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -252,7 +252,7 @@
       }
     },
     "controls": {
-      "initialStateSha256": "f4afc446893e570a5dedf02aee3a58d29abd9a5a0781108d209d2a2066adca83",
+      "initialStateSha256": "23ddb6b5b4a71e54dc618cf4184a5d1b28ad81651e9061429770ca9009c23214",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -261,11 +261,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "f1f9333407d047242c1f78a7370d54949dd642398994be9d6ba6b23284ba5a93"
+      "controlSha256": "e0d3b9c110d3cc670ca5da58795bf9c2bef4e53869d094b0e30fe800fffd5b37"
     }
   },
   "best": {
-    "replayKey": "4944a7133b564c871f989ba0debf6e3f72bd59bb564dff1d148db82c8f0a2f1c",
+    "replayKey": "73dc51ed447624f6785d434d06db5a25be9d4fe736e76a8014bf1cc07e486d3d",
     "score": 4.749549929689045,
     "metrics": {
       "nPairs": 6,
@@ -298,7 +298,7 @@
     ],
     "versions": {
       "parameters": {
-        "setSha256": "bc81187eb7d743343764d7058b345108575708403d1216d340d85fba3228cb1c",
+        "setSha256": "94eb69f7520d48f9bf07e72277f99045f3c67c2be9cf2993577140f74df1c3a7",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -314,11 +314,11 @@
           },
           {
             "path": "organs/human-compartments/blood/blood.parameters.json",
-            "sha256": "37e4db13b7d76d0003996843acc401785eb290fe4882e9012ba5604d807d9cc6"
+            "sha256": "3ce94f5658484ae26b2d019f34bb8335b6bf5c90065e5d312ea6338fc12fb9cc"
           },
           {
             "path": "organs/human-compartments/body-water/water.parameters.json",
-            "sha256": "7b36fd03e42eed8b95511a71295c5a1430a8471dd67310c05124f534e5b9907f"
+            "sha256": "817db70291fcd4d1e84856474709f0938e33ff41446893f98651f4cfe2be17a7"
           },
           {
             "path": "organs/human-compartments/calcium/calcium.parameters.json",
@@ -334,7 +334,7 @@
           },
           {
             "path": "organs/human-organs/adrenal/cortisol.parameters.json",
-            "sha256": "2cc1ad171f7de26f1b7de47bdc25970b818cf69d6c9b3116cd5e1b1631f5cea0"
+            "sha256": "71740774e064530dd7d52535655a41d84745ee3bd04730a23e69ceed4352fdee"
           },
           {
             "path": "organs/human-organs/bladder/storage.parameters.json",
@@ -346,7 +346,7 @@
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-adh.parameters.json",
-            "sha256": "80478ce7d6cdb364013c92a8872ded7c91d3edbac06aed4ba5c630edc0aa5753"
+            "sha256": "edeeaf78bf9ae5c04e49091c5bbdbf3642cdf56858597f86f40eae6d204333cd"
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-endocrine.parameters.json",
@@ -354,7 +354,7 @@
           },
           {
             "path": "organs/human-organs/brain/hypothalamus-thirst.parameters.json",
-            "sha256": "23ebd2ffb435f05e1170c1bcaf8f16b761644abceab941a0926472d1c3299e58"
+            "sha256": "543802461d95de0143eff5f6842ee93fbccf805494ce5ccc1c60ec06269954bb"
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
@@ -394,7 +394,7 @@
           },
           {
             "path": "organs/human-organs/heart/heart.parameters.json",
-            "sha256": "6ad55aca8f2e8ea5f8b277677802231ec650bcda7fe9272eeb17a6d0dd0f111f"
+            "sha256": "5543333a9aa6156c446438b914457c675f51cf426f32c0a3ee71437656264ee0"
           },
           {
             "path": "organs/human-organs/immune/fever-drive.parameters.json",
@@ -410,7 +410,7 @@
           },
           {
             "path": "organs/human-organs/kidney/urine-production.parameters.json",
-            "sha256": "479b47000e849553c3ae6b46ed3c6005b32228dc8d84d0095781b548bd0bc3f7"
+            "sha256": "3a93be2a5d490755dacd665633be85e52d369b9f7628f083740076dde2fb0351"
           },
           {
             "path": "organs/human-organs/liver/glycogen.parameters.json",
@@ -454,7 +454,7 @@
           },
           {
             "path": "organs/human-organs/skin/sweat.parameters.json",
-            "sha256": "5e06d570ecdf9b72045b60c44c6736c3cb8a96b473da2728c974973b4e578dc0"
+            "sha256": "7553ba38a1a33306190e2e2c53de57432d839b7c85958433956de2c57bc168b6"
           },
           {
             "path": "organs/human-organs/small-intestine/water-absorption.parameters.json",
@@ -485,19 +485,19 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "9d8897c75c87bdeae3ce3951949ec8ba4b147341ae670a26735888941df5b448",
+        "sourceIndexSha256": "79b6b2ffa3eb521d35720ad49b67e103dd46a776a880c562849df6f055252ff8",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "c749d1373b923d72971f5d1df851a9ba41774120b08316587a527eeec27bc5f4"
+        "sha256": "d8ec09829bed60df5fe54f3aa3c30cfdab8afebb4d550e5835678a7846ab5c4e"
       },
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "879e0657ec3027f315b88c5c00859d2235262006d7d58ef8b64d07bf16a3c45d"
+        "runtimeSha256": "5ee6b29c1dda8025d77686174c9193f25947e72608368e9eaed5c12d34fa6079"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -509,7 +509,7 @@
       }
     },
     "controls": {
-      "initialStateSha256": "f4afc446893e570a5dedf02aee3a58d29abd9a5a0781108d209d2a2066adca83",
+      "initialStateSha256": "23ddb6b5b4a71e54dc618cf4184a5d1b28ad81651e9061429770ca9009c23214",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -518,7 +518,7 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "f1f9333407d047242c1f78a7370d54949dd642398994be9d6ba6b23284ba5a93"
+      "controlSha256": "e0d3b9c110d3cc670ca5da58795bf9c2bef4e53869d094b0e30fe800fffd5b37"
     },
     "series": [
       {
@@ -623,7 +623,7 @@
       "round": 0,
       "parameterId": null,
       "overrides": {},
-      "replayKey": "7ff0891d2132a89ab96e3952187ebeeacb4758d3e199c63adad18c5d0627a874",
+      "replayKey": "6ec966b1af1d6773b156d26f46f39759acf16c088f8721cc7113dc991fea0674",
       "score": 20.185883026060274,
       "metrics": {
         "nPairs": 6,
@@ -642,7 +642,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 15
       },
-      "replayKey": "168e229aa7dd6af2778db2f7dcb95b190980da865895d9178fdcf695f1f2c1c2",
+      "replayKey": "9d5282ca0ddc9b8a1d6fa078f6fbcad84f5f57570093a68f2388ac7ef8fe2fce",
       "score": 10.716408735008528,
       "metrics": {
         "nPairs": 6,
@@ -661,7 +661,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 25
       },
-      "replayKey": "60e46a00a397ab9cce8dee7d75109d5707d98205d1eeee8e6a945819c9cfb883",
+      "replayKey": "792131005df696f43bb61f89a70fbca177c57e6b5426bac84e6ea7996a7320b5",
       "score": 13.84582947921757,
       "metrics": {
         "nPairs": 6,
@@ -680,7 +680,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 35
       },
-      "replayKey": "a688aa7aa38ea187cd4895fcc608cfdd663ca7933e4b0855cf9d847df6da2ccd",
+      "replayKey": "c36a41eb4a25a0f056736419853e2a4ca6ccd02175a8c4d06f41cc3c630b6a7f",
       "score": 17.299964680010206,
       "metrics": {
         "nPairs": 6,
@@ -699,7 +699,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 55
       },
-      "replayKey": "a647bffeb5253f586664b9794ce2c899314bb185ebb4d0ec75b3fe262ab2ff95",
+      "replayKey": "878d0141482535f5dcc440168904a5e2cc2adc070ec83a37d0da65ce627c47c2",
       "score": 24.62927047974305,
       "metrics": {
         "nPairs": 6,
@@ -719,7 +719,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "4944a7133b564c871f989ba0debf6e3f72bd59bb564dff1d148db82c8f0a2f1c",
+      "replayKey": "73dc51ed447624f6785d434d06db5a25be9d4fe736e76a8014bf1cc07e486d3d",
       "score": 4.749549929689045,
       "metrics": {
         "nPairs": 6,
@@ -739,7 +739,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 3
       },
-      "replayKey": "2aeae71498cc4841f868ad80af681a7523c2427284f08517fe6f2ad6e43f6211",
+      "replayKey": "a31ae054e043897ade96b910baff3cfbad7ae795672da10844966b50b40bc5d5",
       "score": 5.686166044332347,
       "metrics": {
         "nPairs": 6,
@@ -759,7 +759,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 6
       },
-      "replayKey": "2c928946f3a4ac680515b7bfeefa748f5bbb1d2da096ff37232ab013fadfda8b",
+      "replayKey": "690a03fc3c9426884d67b5d58799d71c67bab220f5e6264f22eb26efcfd9ad27",
       "score": 7.580156375028723,
       "metrics": {
         "nPairs": 6,
@@ -779,7 +779,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 15
       },
-      "replayKey": "86d036c85b4d80ba3888ad49f8c8ce2e2d6df8424d32f76717080bfb7cc01e00",
+      "replayKey": "7850a5521b2ef2229c2756545422e4187d4fd1a1a864cba51545d9c08193bcfb",
       "score": 14.998326228308574,
       "metrics": {
         "nPairs": 6,
@@ -799,7 +799,7 @@
         "interoception.fullness.mechanicalGain": 25,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "0c5f8aa2980b64ae70aa6099dd2169879f452cd478a732796df877e0fdf0716c",
+      "replayKey": "c1d65572452b002707ae60a5d9a2d3b1c6c3cfa45f042dbc54dcbb86535b4943",
       "score": 5.523600799071162,
       "metrics": {
         "nPairs": 6,
@@ -819,7 +819,7 @@
         "interoception.fullness.mechanicalGain": 35,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "aa30d5eb25ecde19db93d959bddc14e1c01f3ec1e3e6ce2cdd2ac303a4cf1560",
+      "replayKey": "bc875c2cca36b61c692bfa7baf03f6da22b61e2d84138a68fc40377e14ea19d3",
       "score": 8.317350131539314,
       "metrics": {
         "nPairs": 6,
@@ -838,7 +838,7 @@
       "overrides": {
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "3f7295f6b9f633127d7f1464a53bb8fff73c3c94b1c5f071d54189f2f109d341",
+      "replayKey": "c0be8e3176b74acee2b53d2a36114bf4c561c156aa77f069e9473dacffbeab9c",
       "score": 11.055699868921668,
       "metrics": {
         "nPairs": 6,
@@ -858,7 +858,7 @@
         "interoception.fullness.mechanicalGain": 55,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "4004e43ea54048a7437555c0bd94a1f9d66705f7ecec1798ad1673585fddea75",
+      "replayKey": "596c0f1c4e7d6bf23718b687a2f39cd3645d75c77494721273273597b5f30095",
       "score": 15.448728962847827,
       "metrics": {
         "nPairs": 6,

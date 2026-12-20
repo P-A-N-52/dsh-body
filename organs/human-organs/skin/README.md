@@ -2,9 +2,9 @@
 
 **功能标签：** 皮肤（出汗请求与汗液通量薄切片）。
 
-`skin` 位于 `organs/human-organs/skin/sweat.ts`，只持有两个 mL 字段：按轮初活动、`climate.airTemperatureC` 和核心温度算出下一轮出汗请求，以及记录本轮由 `bodyFluid` 实际转入的汗液。它不持有体液水、不调用 `transfer`，也不模拟皮肤分区、皮肤温度、湿润度、蒸发残余或汗液电解质。汗液只以 mL 表示，不换算成 METs、热量、心率或代谢率。
+`skin` 位于 `organs/human-organs/skin/sweat.ts`，持有 4 个字段：按轮初活动、`climate.airTemperatureC` 和核心温度算出下一轮出汗请求并记录本轮由 `bodyFluid` 实际转入的汗液（两个 mL 字段），另写本轮汗液钠/钾浓度读数（`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL`，供 `bodyFluid` 同轮扣电解质）。它不持有体液水、不调用 `transfer`，也不模拟皮肤分区、皮肤温度、湿润度、蒸发残余或真实汗腺电解质动力学；汗液电解质只按设计的浓度读数乘以实际汗量由 `bodyFluid` 从体液池扣减。汗液只以 mL 表示，不换算成 METs、热量、心率或代谢率。
 
-实现状态：脚本与参数文件在 `organs/human-organs/skin/`，模块定向测试见 [`test/organs.skin.test.mjs`](../../../test/organs.skin.test.mjs)。根清单与 `bodyFluid` 三出口已接入；当前根清单为 45 个部位、40 份唯一参数文件，女性清单 48 个部位、43 份，男性清单 47 个部位、42 份。端到端水账测试见 [`test/organs.sweat-gateway.test.mjs`](../../../test/organs.sweat-gateway.test.mjs)，体温—出汗集成测试见 [`test/organs.thermoregulation-gateway.test.mjs`](../../../test/organs.thermoregulation-gateway.test.mjs)。完整 `npm test` 结果以当前 HEAD 为准。尚未做真实 DSH 会话、独立人体出汗数据或临床验证。
+实现状态：脚本与参数文件在 `organs/human-organs/skin/`，模块定向测试见 [`test/organs.skin.test.mjs`](../../../test/organs.skin.test.mjs)。根清单与 `bodyFluid` 三出口已接入；当前根清单为 45 个部位、40 份唯一参数文件，女性清单 48 个部位、43 份，男性清单 47 个部位、42 份。端到端水账测试见 [`test/organs.sweat-gateway.test.mjs`](../../../test/organs.sweat-gateway.test.mjs)，体温—出汗集成测试见 [`test/organs.thermoregulation-gateway.test.mjs`](../../../test/organs/thermoregulation-gateway.test.mjs)。完整 `npm test` 结果以当前 HEAD 为准。尚未做真实 DSH 会话、独立人体出汗数据或临床验证。钠钾浓度新增 5 项参数全部 `design`、`source: null`；方向/中央锚点笔记只支撑定性方向。
 
 **清单依赖（transfer 配对校验）。** `sweatVolumeMl` 声明 `transferIn: ["bodyFluid.waterVolumeMl"]`；`bodyFluid.waterVolumeMl` 同时声明 `transferOut: ["bladder.volumeMl", "lungs.respiratoryWaterLossMl", "skin.sweatVolumeMl"]`。完整硬 transfer 闭包为根与男性清单 15 个部位（`stomach/hydration.ts`、`smallIntestine`、`colon`、`bodyFluid`、`bladder`、`glucose`、`liver`、`kidneyGlucose`、`kidneyGluconeogenesis`、`muscleGlucose`、`muscleHead`、`muscleTrunk`、`muscleLimbs`、`skin`、`lungs`），女性清单另加 `uterus` 与 `mammaryGlands` 共 17 个部位。缺任一个都会在 `createFieldRegistry` 启动校验时报字段配对错误；不能用一个未加载的槽位或“先欠着”的请求绕过。`physicalActivity` 只是 `skin`、`lungs`、`muscleGlucose` 等的普通轮初读取，不是 transfer 配对依赖；根清单仍包含它，以提供 `exercise` 能力。
 
@@ -35,6 +35,11 @@
 | `skin.heatGain` | `5` | `mL/(min·°C)` | `design` | `weightKg / 75` | — |
 | `skin.interthresholdOffsetC` | `0.25` | `°C` | `design` | 无 | — |
 | `skin.nocturnalDeadbandOffsetC` | `0.45` | `°C` | `design` | 无 | — |
+| `skin.sweat.referenceSodiumMmolPerL` | `44` | `mmol/L` | `design` | 无 | — |
+| `skin.sweat.potassiumMmolPerL` | `5` | `mmol/L` | `design` | 无 | — |
+| `skin.sweat.sodiumMinMmolPerL` | `10` | `mmol/L` | `design` | 无 | — |
+| `skin.sweat.sodiumMaxMmolPerL` | `90` | `mmol/L` | `design` | 无 | — |
+| `skin.sweat.aldosteroneSodiumSensitivity` | `0.2` | `1` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -42,22 +47,25 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl` | 轮初活动、温湿输入中的 `climate.airTemperatureC`（缺省 25°C）、核心温度/基线与本次运行已采用的发热增量、黄体增量；`io.dt` | `sweat.parameters.json` |
+| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl`、`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL` | 轮初活动、温湿输入中的 `climate.airTemperatureC`（缺省 25°C）、核心温度/基线与本次运行已采用的发热增量、黄体增量；轮初 `adrenal.aldosteroneRelative`（可选，汗钠调节）；`io.dt` | `sweat.parameters.json` |
 
 - `actionTypes = []`；无动作、无通知、无直接 `transfer`。
 - 参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是工程默认值，不做运行中热切换。
-- `bodyFluid` 读请求、支付实汗；`thermoregulation` 下一轮只用已支付的汗液，按当轮轮初湿度和衣层限定蒸发。`skin` 不读写体液量；未蒸发的那部分水不补回、不追加冷却、不留待下一轮。
+- `bodyFluid` 读请求与两个浓度字段，支付实汗并扣汗钠/汗钾；`thermoregulation` 下一轮只用已支付的汗液，按当轮轮初湿度和衣层限定蒸发。`skin` 不读写体液量；未蒸发的那部分水不补回、不追加冷却、不留待下一轮。
+- `adrenal` 是可选部位：未加载或 `aldosteroneRelative` 缺失时按 1（基线）；已加载且字段存在但非数值、非有限或为负时抛错，本轮不写状态。
 
 ## 2. 字段与单位
 
-两个字段都是 `absolute`，初值均为 0。
+四个字段都是 `absolute`；初值 `sweatRequestMl = 0`、`sweatVolumeMl = 0`、`sweatSodiumMmolPerL = 44 mmol/L`、`sweatPotassiumMmolPerL = 5 mmol/L`（浓度初值与参数默认值一致）。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
 | `sweatRequestMl` | `mL` | 按轮初活动和环境参数计算的**下一轮**出汗请求量；不是已出汗量、累计汗量或出汗率，也不直接进入水账 |
 | `sweatVolumeMl` | `mL` | 本轮实际接收的汗液通量；每轮写出的完整下一状态先把它置 0，只有 transfer 才加入；不是请求量、皮肤含水量或皮肤湿度 |
+| `sweatSodiumMmolPerL` | `mmol/L` | 本轮汗液钠浓度读数（`design`，默认 44，随 `adrenal.aldosteroneRelative` 在 `[10, 90]` 内有界调节）；供 `bodyFluid` 按实际汗量同轮扣钠，不是实测个体汗液成分或临床指标 |
+| `sweatPotassiumMmolPerL` | `mmol/L` | 本轮汗液钾浓度读数（`design`，固定默认 5，作为 2–8 mmol/L 范围中点）；供 `bodyFluid` 按实际汗量同轮扣钾，不随醛固酮变化 |
 
-时间原点：`sweatRequestMl` 在本轮轮末写出，表示下一轮请求；`bodyFluid` 下一轮才读取它。`sweatVolumeMl` 表示本轮 transfer 结算后的实际通量，下一轮会被重新归 0。`sweatVolumeMl` 是离开体液、经皮肤到外部环境的通量，不是留在皮肤里的水量。请求与实际可以不同：体液不足时实际会被 `bodyFluid` 钳到可用水量，但请求字段仍保留原计算值。
+时间原点：`sweatRequestMl` 在本轮轮末写出，表示下一轮请求；`bodyFluid` 下一轮才读取它。两个浓度字段由本轮轮初 `adrenal.aldosteroneRelative` 计算并写入，供下一轮 `bodyFluid` 读取（一轮滞后，与请求同轮写入）；缺失或无醛固酮上游时取 `adrenal` 缺失回退 1 / 参数初值。`sweatVolumeMl` 表示本轮 transfer 结算后的实际通量，下一轮会被重新归 0。`sweatVolumeMl` 是离开体液、经皮肤到外部环境的通量，不是留在皮肤里的水量。请求与实际可以不同：体液不足时实际会被 `bodyFluid` 钳到可用水量，但请求字段仍保留原计算值。
 
 ## 3. 方程、纯函数与参数
 
@@ -73,13 +81,16 @@ thermalRate        = heatGain × max(0, C − thermalThresholdC)
 rate               = min(maxRateMlPerMin, max(0, exerciseRate + thermalRate))
 sweatRequestMl     = rate × dtMin
 write.sweatVolumeMl = 0
+sweatSodiumMmolPerL = clamp(referenceSodiumMmolPerL × (1 − aldosteroneSodiumSensitivity × (adrenal.aldosteroneRelative − 1)),
+                            sodiumMinMmolPerL, sodiumMaxMmolPerL)
+sweatPotassiumMmolPerL = potassiumMmolPerL
 ```
 
 核心温度采用**运动与静息（含阈间死区）区分的热致出汗**：非运动静息与运动停止后的压力反射卸荷期（`SRC-KENNY-2008` 支撑运动后非热性抑汗机制方向），热汗阈值相对动态 `setpointC` 增加 `skin.interthresholdOffsetC = 0.25 °C`（动态目标低于静态参照 `S` 时改用 `skin.nocturnalDeadbandOffsetC = 0.45 °C`）。运动用 `max(S, setpointC)`；空气舒适带与核心正常带不改变这些分支、蒸发或实际汗液支付。速率与上限依旧按体重缩放。`thermoregulation` 已加载但 `coreTemperatureC` 缺失或非有限时抛错，本轮不写状态。
 
 `R = 0` 且未越过 `thermalThresholdC`（或未加载 `thermoregulation`）时请求为 0；`I = 0` 的合法活动且未越阈时请求也为 0。温度因子在 0 处截断；上限只作用于总速率（默认 75 kg 为 15 mL/min，随体重缩放），请求量仍按 `dtMin` 缩放。
 
-同目录参数（共 6 项 `design`；参考速率、上限和热汗增益按体重缩放）：
+同目录参数（共 11 项 `design`；参考速率、上限和热汗增益按体重缩放）：
 
 | 参数 ID | 默认值 | 单位 | 状态 | 来源与说明 |
 | --- | ---: | --- | --- | --- |
@@ -89,8 +100,13 @@ write.sweatVolumeMl = 0
 | `skin.heatGain` | 5 | `mL/(min·°C)` | `design` | `source: null`；越过热汗阈值后每升高 1°C 叠加的热致出汗率增益（按体重缩放） |
 | `skin.interthresholdOffsetC` | 0.25 | `°C` | `design` | `source: null`（工程占位；阈间带数值出处 Tayefeh 1998 未登记，`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向）：非运动静息态相对动态设定点的热汗死区偏置 |
 | `skin.nocturnalDeadbandOffsetC` | 0.45 | `°C` | `design` | `source: null`（工程占位；凌晨阈间带加宽出处 Tayefeh 1998 未登记）：`setpointC < S`（相对模式 `S = B`，legacy `S = 37 °C`）时静息死区展宽 |
+| `skin.sweat.referenceSodiumMmolPerL` | 44 | `mmol/L` | `design` | `source: null`；汗钠中央锚点参考（Kaptein 2016 报告汗钠 44±17 mEq/L，仅方向/量级，不支撑个体值） |
+| `skin.sweat.potassiumMmolPerL` | 5 | `mmol/L` | `design` | `source: null`；汗钾固定浓度，位于 Baker-Wolfe 2020 综述 2–8 mmol/L 范围中点 |
+| `skin.sweat.sodiumMinMmolPerL` | 10 | `mmol/L` | `design` | `source: null`；汗钠钳位下限（参考 Baker-Wolfe 2020 综述范围） |
+| `skin.sweat.sodiumMaxMmolPerL` | 90 | `mmol/L` | `design` | `source: null`；汗钠钳位上限（参考 Baker-Wolfe 2020 综述范围） |
+| `skin.sweat.aldosteroneSodiumSensitivity` | 0.2 | `1` | `design` | `source: null`；醛固酮相对水平每偏离 1 的汗钠相对调节增益（方向 Kaptein/Allsopp/Kirby/Braconnier，非拟合值） |
 
-参数全部标为 `design`，没有独立人体验证；`range` 只是工程调参范围。25 °C 仍是出汗温度因子的参考温度，原 `skin.sweat.ambientTemperatureC` 仅供旧档缺气温时迁移，不再是运行参数。
+参数全部标为 `design`，没有独立人体验证；`range` 只是工程调参范围。25 °C 仍是出汗温度因子的参考温度，原 `skin.sweat.ambientTemperatureC` 仅供旧档缺气温时迁移，不再是运行参数。汗钠/汗钾浓度只供 `bodyFluid` 按实际汗量同轮扣电解质，不改变出汗请求或水账体积。
 
 纯函数 `sweatRequestMl` 只按上式计算请求，不读写状态。心跳从轮初快照传入气温、核心温和静态参照 `S`；先按静态参照选档再加轮初已采用的 `feverSetpointOffsetC` 与 `lutealSetpointOffsetC`（两偏移各加一次，不切基线档；仅本次运行已采用的发布，缺省 0）。空气湿度与衣层不直接改出汗曲线，详见[实汗与蒸发分账](../brain/README.md#thermoregulation)。
 
@@ -132,7 +148,8 @@ transfer bodyFluid → skin: U_sweat
 - 肾脏请求先支付，肺请求其次，汗液只能使用扣除前两路后的剩余轮初水；三路合计不超过 `W_start`，不会因为分别钳位而重复支付。顺序只是 `policy`，不是人体排泄优先级证据。
 - 小肠同轮新流入在 write 之后才加入体液，不能支付本轮尿、肺失水或汗；先 write 后 transfer，结算顺序固定。
 - `skin.sweatVolumeMl` 只由 transfer 增加；实际汗液不会反过来改写 `sweatRequestMl`，请求仍保持本轮计算值。肺失水同理，只进入 `lungs.respiratoryWaterLossMl`，不改写肺请求。
-- 直接调用 `bodyFluid` 模块时，缺失、负数、非有限或非数值的汗液请求按 0 处理；肺请求异常同样按 0 处理。完整清单仍要求 `skin` 与 `lungs` 在场，不能用 0 掩盖缺部位。
+- 直接调用 `bodyFluid` 模块时，缺失、负数、非有限或非数值的汗液请求按 0 处理；肺请求异常同样按 0 处理；汗浓度字段缺失或非法时该路电解质扣减按 0（纯水汗）处理。完整清单仍要求 `skin` 与 `lungs` 在场，不能用 0 掩盖缺部位。
+- `bodyFluid` 在支付 `U_sweat` 的同轮按本轮浓度字段（`skin.sweatSodiumMmolPerL` / `skin.sweatPotassiumMmolPerL`）从体液钠池/钾池扣减汗钠/汗钾，实际损失写入 `bodyFluid.sweatSodiumMmol` / `sweatPotassiumMmol` 并从池中扣减；不足时按可用池截断，不回头改水量转移。
 
 水账在既有恒等式上增加结肠残渣水、实际肺失水和汗液项：
 
@@ -151,7 +168,7 @@ transfer bodyFluid → skin: U_sweat
 
 ## 6. 旧档、缺失与异常
 
-- **旧档：** 启动时只补 `physicalActivity = { remainingExerciseMin: 0, intensity: 0 }`、`skin = { sweatRequestMl: 0, sweatVolumeMl: 0 }` 与 `lungs = { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 }`，不反推历史活动、历史出汗或历史呼吸失水；既有 `bodyFluid`、`bladder` 等状态不被重置。
+- **旧档：** 启动时只补 `physicalActivity = { remainingExerciseMin: 0, intensity: 0 }`、`skin = { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 }`（旧档缺浓度字段时按参数默认/`initialState` 补齐）与 `lungs = { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 }`，不反推历史活动、历史出汗或历史呼吸失水；既有 `bodyFluid`、`bladder` 等状态不被重置。
 - **重启：** 保留活动剩余时间/强度、皮肤已提交状态和肺已提交状态；`sweatRequestMl` 每轮按轮初活动重算，`sweatVolumeMl` 每轮先归 0，不按历史轮数补算。已发生的汗液已在体液中扣除，重启不会重复扣水；肺的实际失水同样每轮归 0，不会重复累计。
 - **没有 `physicalActivity`：** `skin` 与 `lungs` 都按“无活动”请求 0；根清单包含该部位，以提供 `exercise` 能力。自定义清单缺少它时不会因 transfer 配对失败，但也不会有活动状态。
 - **已加载 `physicalActivity` 但字段异常：** 缺失、非有限、`remainingExerciseMin < 0`、`intensity < 0` 或 `intensity > 1` 时，`skin` 抛错且本轮不 write，不用固定值掩盖；同一异常也会使 `lungs` 失败。合法的 `remainingExerciseMin = 0` 与 `intensity = 0` 是有效状态，不是异常；`R = 0` 的合法活动请求 0。
@@ -160,7 +177,7 @@ transfer bodyFluid → skin: U_sweat
 
 ## 7. 证据与未建模边界
 
-- 六项参数全部标为 `design`、`source: null`（`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向；死区偏置的具体数值为无登记来源的工程占位——Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，方向相反，不构成死区展宽的证据），没有独立人体验证；参数含义详见 §3。文献笔记见 [`references/notes/gagnon-2011.md`](references/notes/gagnon-2011.md)、[`references/notes/kenny-2008.md`](references/notes/kenny-2008.md)、[`references/notes/cramer-2019.md`](references/notes/cramer-2019.md)、[`references/notes/candas-1979.md`](references/notes/candas-1979.md) 与 [`references/notes/alber-wallerstrom-1985.md`](references/notes/alber-wallerstrom-1985.md)；[`references/notes/gagge-1967.md`](references/notes/gagge-1967.md) 与 [`references/notes/fukazawa-2009.md`](references/notes/fukazawa-2009.md) 供 `interoception.sweatDampMm` 对标。
-- `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区、汗液电解质或疾病。
+- 十一项参数全部标为 `design`、`source: null`（`SRC-KENNY-2008` 仅支撑停运后非热抑汗机制方向；死区偏置的具体数值为无登记来源的工程占位——Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，方向相反，不构成死区展宽的证据；汗钠/汗钾的新增方向笔记见下），没有独立人体验证；参数含义详见 §3。文献笔记见 [`references/notes/gagnon-2011.md`](references/notes/gagnon-2011.md)、[`references/notes/kenny-2008.md`](references/notes/kenny-2008.md)、[`references/notes/cramer-2019.md`](references/notes/cramer-2019.md)、[`references/notes/candas-1979.md`](references/notes/candas-1979.md) 与 [`references/notes/alber-wallerstrom-1985.md`](references/notes/alber-wallerstrom-1985.md)；[`references/notes/gagge-1967.md`](references/notes/gagge-1967.md) 与 [`references/notes/fukazawa-2009.md`](references/notes/fukazawa-2009.md) 供 `interoception.sweatDampMm` 对标。2026-12-20 新登记的汗液电解质方向笔记：[`references/notes/kaptein-2016.md`](references/notes/kaptein-2016.md)（`SRC-KAPTEIN-2016`，成人患者体液钠文献 107 篇，汗钠 44±17 mEq/L 仅作中央锚点，不是 107 名受试者）、[`references/notes/baker-wolfe-2020.md`](references/notes/baker-wolfe-2020.md)（`SRC-BAKER-WOLFE-2020`，小汗腺汗液成分机制综述，仅范围方向）、[`references/notes/kirby-1986.md`](references/notes/kirby-1986.md)（`SRC-KIRBY-1986`，运动与热习服后血浆醛固酮/汗钠）、[`references/notes/allsopp-1998.md`](references/notes/allsopp-1998.md)（`SRC-ALLSOPP-1998`，钠平衡对汗钠与血浆醛固酮的影响，n=25）、[`references/notes/braconnier-2020.md`](references/notes/braconnier-2020.md)（`SRC-BRACONNIER-2020`，短期膳食钠变化与汗钠/肌钠，n=38、汗钠亚组 18）；它们只支撑中央锚点、范围与醛固酮升高→汗钠降低方向，不支持本增益、上下限或个体值。
+- `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）。汗液电解质只以 `sweatSodiumMmolPerL` / `sweatPotassiumMmolPerL` 浓度读数乘以实际汗量由 `bodyFluid` 同轮扣减，不建汗腺离子通道、真实汗液电解质动力学、热习服或个体浓度差异；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区或疾病。
 - 不声称真实 DSH 会话验收或临床验证；离线算例不能外推为人体出汗测量或临床结论。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §4–§8；活动侧见 [`physicalActivity`](../skeletal-muscle/README.md)；肺侧见 [`lungs`](../lungs/README.md)；共享来源登记簿见 [`source-index.csv`](../references/source-index.csv)（本切片未新增来源行）。

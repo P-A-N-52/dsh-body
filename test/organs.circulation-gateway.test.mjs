@@ -124,6 +124,7 @@ test('exercise raises heart rate, cardiac output and oxygen delivery while SpO2 
     strokeVolumeMl: 70,
     cardiacOutputMlMin: 4900,
     maxCardiacOutputMlMin: 16380,
+    anpRelative: 1,
   });
   assert.equal(resting.blood.systolicMmHg, 120);
   assert.equal(resting.blood.diastolicMmHg, 80);
@@ -155,7 +156,20 @@ test('exercise raises heart rate, cardiac output and oxygen delivery while SpO2 
 test('a low blood volume lowers GFR and urine while raising ADH', async (t) => {
   const normalBody = createBody(t);
   const lowBody = createBody(t, {
-    parts: { bodyFluid: { waterVolumeMl: 18000, waterDeficit: 0.4 } },
+    parts: {
+      bodyFluid: {
+        waterVolumeMl: 18000,
+        waterDeficit: 0.4,
+        sodiumPoolMmol: 800,
+        potassiumPoolMmol: 1800,
+        ecfWaterMl: 6000,
+        icfWaterMl: 12000,
+        plasmaSodiumMmolL: 800 / 6,
+        plasmaPotassiumMmolL: 4,
+        plasmaOsmolalityMOsmKg: 285,
+        plasmaVolumeMl: 1500,
+      },
+    },
   });
   const normal = await normalBody.start();
   const low = await lowBody.start();

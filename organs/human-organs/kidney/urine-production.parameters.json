@@ -37,6 +37,240 @@
       "range": [1, 10],
       "source": null,
       "note": "相对产尿速率上钳；工程上限，不是水利尿峰值或自由水清除率"
+    },
+    {
+      "id": "kidney.renin.volumeGain",
+      "unit": "1",
+      "value": 1.0,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "ECF 水相对参考比例每偏离 1 对肾素相对水平目标的线性增益；工程假设，不是实测肾素曲线"
+    },
+    {
+      "id": "kidney.renin.sodiumGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "血浆钠相对偏差（(Na-参考)/参考）对肾素相对水平目标的线性增益；只固定钠低则肾素高的方向，不是 Graudal 或 Rasmussen 的拟合"
+    },
+    {
+      "id": "kidney.renin.anpGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "ANP 相对水平偏离 1 对肾素相对水平的抑制增益；方向性工程假设，不是实测 ANP–肾素斜率"
+    },
+    {
+      "id": "kidney.renin.timeConstantMin",
+      "unit": "min",
+      "value": 60,
+      "status": "design",
+      "range": [10, 240],
+      "source": null,
+      "note": "肾素相对水平的一阶滞后时间常数；工程假设，不是任何多日或急性研究的拟合"
+    },
+    {
+      "id": "kidney.renin.min",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [0.01, 1],
+      "source": null,
+      "note": "肾素相对水平目标的下钳；工程有界代理，不是抑制率测量"
+    },
+    {
+      "id": "kidney.renin.max",
+      "unit": "1",
+      "value": 5,
+      "status": "design",
+      "range": [1, 10],
+      "source": null,
+      "note": "肾素相对水平目标的上钳；工程有界代理，不是临床肾素上限"
+    },
+    {
+      "id": "kidney.angiotensinII.reninGain",
+      "unit": "1",
+      "value": 0.8,
+      "status": "design",
+      "range": [0, 3],
+      "source": null,
+      "note": "肾素相对水平偏离 1 对血管紧张素 II 相对水平目标的线性增益；Rasmussen 支持 PRA–AngII 线性同向，但本值不是其斜率"
+    },
+    {
+      "id": "kidney.angiotensinII.timeConstantMin",
+      "unit": "min",
+      "value": 10,
+      "status": "design",
+      "range": [1, 60],
+      "source": null,
+      "note": "血管紧张素 II 相对水平的一阶滞后时间常数；工程假设"
+    },
+    {
+      "id": "kidney.angiotensinII.min",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [0.01, 1],
+      "source": null,
+      "note": "血管紧张素 II 相对水平目标的下钳；工程有界代理"
+    },
+    {
+      "id": "kidney.angiotensinII.max",
+      "unit": "1",
+      "value": 5,
+      "status": "design",
+      "range": [1, 10],
+      "source": null,
+      "note": "血管紧张素 II 相对水平目标的上钳；工程有界代理"
+    },
+    {
+      "id": "kidney.urineOsm.referenceMOsmKg",
+      "unit": "mOsm/kg",
+      "value": 600,
+      "status": "design",
+      "range": [300, 900],
+      "source": null,
+      "note": "ADH 相对水平为 1 时的尿渗透压请求参考；工程假设，不是实测尿渗均值"
+    },
+    {
+      "id": "kidney.urineOsm.adhGainMOsmKg",
+      "unit": "mOsm/kg",
+      "value": 600,
+      "status": "design",
+      "range": [0, 1200],
+      "source": null,
+      "note": "ADH 相对水平每偏离 1 对尿渗透压请求的线性增益；只固定 ADH 高则尿浓的方向，不是 Ota/Andersen 拟合"
+    },
+    {
+      "id": "kidney.urineOsm.minMOsmKg",
+      "unit": "mOsm/kg",
+      "value": 50,
+      "status": "design",
+      "range": [30, 300],
+      "source": null,
+      "note": "尿渗透压请求下钳；工程有界代理，不是最低可测尿渗"
+    },
+    {
+      "id": "kidney.urineOsm.maxMOsmKg",
+      "unit": "mOsm/kg",
+      "value": 1200,
+      "status": "design",
+      "range": [600, 1500],
+      "source": null,
+      "note": "尿渗透压请求上钳；对照 Bech 2017 最大尿渗数量级背景与 Mutter/Hui 边界，不是实测最大浓缩值"
+    },
+    {
+      "id": "kidney.urineSodium.referenceExcretionMmolPerDay",
+      "unit": "mmol/day",
+      "value": 20,
+      "status": "design",
+      "range": [5, 100],
+      "source": null,
+      "note": "尿钠基线排泄量（因子 1 时）；工程基线，不是实测人群平均摄入或排泄"
+    },
+    {
+      "id": "kidney.urineSodium.plasmaSodiumGainPerMmolL",
+      "unit": "1/(mmol/L)",
+      "value": 0.2,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "血浆钠每偏离参考 1 mmol/L 对尿钠排泄因子的线性增益；工程假设，不是 Andersen/Graudal 拟合"
+    },
+    {
+      "id": "kidney.urineSodium.ecfVolumeGain",
+      "unit": "1",
+      "value": 20,
+      "status": "design",
+      "range": [0, 60],
+      "source": null,
+      "note": "ECF 水相对参考比例每偏离 1 对尿钠排泄因子的线性增益；工程假设，用来表达容量扩张利钠/低容量保钠的方向"
+    },
+    {
+      "id": "kidney.urineSodium.angiotensinIIRetentionGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "血管紧张素 II 相对水平偏离 1 对尿钠因子的保留增益；Rasmussen 支持 AngII 撤退介导利钠，本值不是其斜率"
+    },
+    {
+      "id": "kidney.urineSodium.aldosteroneRetentionGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "醛固酮相对水平偏离 1 对尿钠因子的保留增益；Tsilosani/Rogacz 只支撑方向，本值不是拟合"
+    },
+    {
+      "id": "kidney.urineSodium.anpNatriuresisGain",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "ANP 相对水平偏离 1 对尿钠因子的利钠增益（主代理批准 0.2）；Sagnella 等只支撑多日高钠时 ANP↑ 的方向，本值不是拟合"
+    },
+    {
+      "id": "kidney.urineSodium.minFactor",
+      "unit": "1",
+      "value": 0,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "尿钠排泄因子下钳；工程有界代理，允许强保留时请求趋近 0"
+    },
+    {
+      "id": "kidney.urineSodium.maxFactor",
+      "unit": "1",
+      "value": 10,
+      "status": "design",
+      "range": [1, 20],
+      "source": null,
+      "note": "尿钠排泄因子上钳；工程有界代理，不是最大排钠能力"
+    },
+    {
+      "id": "kidney.urinePotassium.referenceExcretionMmolPerDay",
+      "unit": "mmol/day",
+      "value": 67.5,
+      "status": "design",
+      "range": [20, 120],
+      "source": null,
+      "note": "尿钾基线排泄量（因子 1 时），与体液的固定钾维持摄入量同量级；工程假设，不是实测摄入或排泄"
+    },
+    {
+      "id": "kidney.urinePotassium.aldosteroneKaliuresisGain",
+      "unit": "1",
+      "value": 0.5,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "醛固酮相对水平偏离 1 对尿钾排泄因子的排钾增益；Rogacz/Tsilosani 只支撑方向，本值不是拟合"
+    },
+    {
+      "id": "kidney.urinePotassium.minFactor",
+      "unit": "1",
+      "value": 0,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "尿钾排泄因子下钳；工程有界代理"
+    },
+    {
+      "id": "kidney.urinePotassium.maxFactor",
+      "unit": "1",
+      "value": 5,
+      "status": "design",
+      "range": [1, 10],
+      "source": null,
+      "note": "尿钾排泄因子上钳；工程有界代理"
     }
   ]
 }

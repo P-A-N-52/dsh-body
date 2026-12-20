@@ -128,6 +128,8 @@ test('the female manifest pays menses and milk into the water ledger', async (t)
     lactoseRequestG: 0,
     lactoseG: 0,
     fullnessMm: 0,
+    milkSodiumMmolPerL: 4.83,
+    milkPotassiumMmolPerL: 13.86,
   });
   assert.deepEqual(booted.bloodOxygen, {
     oxygenConsumptionMlMin: 250,
@@ -151,6 +153,8 @@ test('the female manifest pays menses and milk into the water ledger', async (t)
     bleedingMl: 0,
     contractionMm: 0,
     pelvicCongestionMm: 0,
+    bleedingSodiumMmolPerL: 0,
+    bleedingPotassiumMmolPerL: 0,
   });
 
   const accumulator = emptyAccumulator();

@@ -7,7 +7,10 @@
       "unit": "mL/min",
       "value": 0.6,
       "status": "design",
-      "range": [0, 2],
+      "range": [
+        0,
+        2
+      ],
       "source": null,
       "note": "25°C、intensity=1 时的工程参考出汗率，不是实测人体出汗率、METs、热量或最大出汗能力；未来由活动/体温模型替换"
     },
@@ -16,7 +19,10 @@
       "unit": "1/°C",
       "value": 0.04,
       "status": "design",
-      "range": [0, 0.2],
+      "range": [
+        0,
+        0.2
+      ],
       "source": null,
       "note": "环境温度每偏离 25°C 1°C 的工程线性斜率，不是体温调节或环境—出汗证据；温度因子在 0 处截断"
     },
@@ -25,7 +31,10 @@
       "unit": "mL/min",
       "value": 15,
       "status": "design",
-      "range": [0, 35],
+      "range": [
+        0,
+        35
+      ],
       "source": null,
       "note": "工程出汗率上限，不是人体最大出汗率或任何实测上限；上限只作用于速率，请求量仍按 dt 缩放"
     },
@@ -34,7 +43,10 @@
       "unit": "mL/(min·°C)",
       "value": 5,
       "status": "design",
-      "range": [0, 20],
+      "range": [
+        0,
+        20
+      ],
       "source": null,
       "note": "核心温度越过热汗阈值后每升高 1°C 叠加的热致出汗率增益（按体重缩放）；工程假设，不是实测体温—出汗斜率"
     },
@@ -43,7 +55,10 @@
       "unit": "°C",
       "value": 0.25,
       "status": "design",
-      "range": [0, 1],
+      "range": [
+        0,
+        1
+      ],
       "source": null,
       "note": "工程假定/占位（未登记文献：Tayefeh 1998 日间 0.2 °C 阈间带；SRC-KENNY-2008 停运后压力反射非热抑汗仅支撑运动后关停机制方向）：非运动静息态相对动态设定点增加的热汗死区偏置。Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，不支持本参数"
     },
@@ -52,9 +67,72 @@
       "unit": "°C",
       "value": 0.45,
       "status": "design",
-      "range": [0, 1.5],
+      "range": [
+        0,
+        1.5
+      ],
       "source": null,
       "note": "工程假定/占位（未登记文献：Tayefeh 1998 凌晨 03:00 阈间带加宽 2 倍）：动态设定点低于静态参照时静息出汗死区展宽。Wenger 1976 记载的是夜间出汗/血管舒张阈值整体下移而非阈间带加宽，方向相反，不支持本参数"
+    },
+    {
+      "id": "skin.sweat.referenceSodiumMmolPerL",
+      "unit": "mmol/L",
+      "value": 44,
+      "status": "design",
+      "range": [
+        10,
+        90
+      ],
+      "source": null,
+      "note": "汗钠浓度中央锚点（Kaptein 2016 系统综述 44±17 mEq/L 的方向性引用；design，不是个体/热适应通用值或拟合）"
+    },
+    {
+      "id": "skin.sweat.potassiumMmolPerL",
+      "unit": "mmol/L",
+      "value": 5,
+      "status": "design",
+      "range": [
+        2,
+        8
+      ],
+      "source": null,
+      "note": "汗钾固定设计值（Baker-Wolfe 2020 汗钾范围 2–8 mmol/L 的中点；design，不随醛固酮调节）"
+    },
+    {
+      "id": "skin.sweat.sodiumMinMmolPerL",
+      "unit": "mmol/L",
+      "value": 10,
+      "status": "design",
+      "range": [
+        0,
+        44
+      ],
+      "source": null,
+      "note": "汗钠浓度下钳（Baker-Wolfe 2020 范围下限 10 mmol/L）；工程有界代理"
+    },
+    {
+      "id": "skin.sweat.sodiumMaxMmolPerL",
+      "unit": "mmol/L",
+      "value": 90,
+      "status": "design",
+      "range": [
+        44,
+        150
+      ],
+      "source": null,
+      "note": "汗钠浓度上钳（Baker-Wolfe 2020 范围上限 90 mmol/L）；工程有界代理"
+    },
+    {
+      "id": "skin.sweat.aldosteroneSodiumSensitivity",
+      "unit": "1",
+      "value": 0.2,
+      "status": "design",
+      "range": [
+        0,
+        1
+      ],
+      "source": null,
+      "note": "醛固酮相对水平每偏离 1 对汗钠浓度的线性降低增益；Kirby 1986/Allsopp 1998/Braconnier 2020 只支撑方向，本值不是拟合"
     }
   ]
 }
