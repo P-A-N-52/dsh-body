@@ -922,7 +922,7 @@ export function heartbeat(io: IO): void {
       -adaptiveThermogenesisMaxDownFraction,
       adaptiveThermogenesisMaxUpFraction,
     );
-    adaptiveThermogenesisKcal = expenditureEnergyKcal * fraction;
+    adaptiveThermogenesisKcal = expenditureEnergyKcal * fraction + 0;
   }
   const totalExpenditureEnergyKcal = Math.max(
     0,

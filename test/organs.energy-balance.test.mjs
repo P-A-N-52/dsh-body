@@ -1378,6 +1378,45 @@ test('adaptive thermogenesis is a grouped parameter-gated expenditure adjustment
   assertClose(unknownRound.totalExpenditureEnergyKcal, rawExpenditure, 'unknown slow mass change keeps total raw');
 });
 
+test('adaptive thermogenesis normalizes negative zero at zero clamp and zero expenditure boundaries', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const rawExpenditure = 250 * 0.005;
+
+  const zeroMaxDown = await importModule({
+    ...ADAPTIVE_PARAMS,
+    'energyBalance.adaptiveThermogenesisMaxDownFraction': 0,
+  }, profile);
+  const clamped = runRound(zeroMaxDown.heartbeat, {
+    state: { ...zeroMaxDown.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(Object.is(clamped.adaptiveThermogenesisKcal, 0), true, 'maxDown 0 with deficit yields +0');
+  assert.equal(Object.is(clamped.adaptiveThermogenesisKcal, -0), false, 'maxDown 0 with deficit is not -0');
+  assertClose(clamped.expenditureEnergyKcal, rawExpenditure, 'zero clamp keeps raw expenditure');
+  assertClose(clamped.totalExpenditureEnergyKcal, rawExpenditure, 'zero clamp total equals raw expenditure');
+  assertClose(clamped.netEnergyKcal, 500 - rawExpenditure, 'zero clamp net');
+  assertClose(clamped.cumulativeEnergyBalanceKcal, 500 - rawExpenditure, 'zero clamp cumulative');
+  assertClose(clamped.unallocatedEnergyKcal, 500 - rawExpenditure, 'zero clamp unallocated');
+  assertJsonValue(clamped);
+
+  const enabled = await importModule(ADAPTIVE_PARAMS, profile);
+  const zeroExpenditure = runRound(enabled.heartbeat, {
+    state: { ...enabled.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 0 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(Object.is(zeroExpenditure.adaptiveThermogenesisKcal, 0), true, 'zero expenditure with negative fraction yields +0');
+  assert.equal(Object.is(zeroExpenditure.adaptiveThermogenesisKcal, -0), false, 'zero expenditure with negative fraction is not -0');
+  assert.equal(zeroExpenditure.expenditureEnergyKcal, 0, 'zero expenditure raw');
+  assert.equal(zeroExpenditure.totalExpenditureEnergyKcal, 0, 'zero expenditure total');
+  assertClose(zeroExpenditure.netEnergyKcal, 500, 'zero expenditure net');
+  assertClose(zeroExpenditure.cumulativeEnergyBalanceKcal, 500, 'zero expenditure cumulative');
+  assertClose(zeroExpenditure.unallocatedEnergyKcal, 500, 'zero expenditure unallocated');
+  assertJsonValue(zeroExpenditure);
+});
+
 test('adaptive thermogenesis conserves net unallocated energy, stays out of fat oxidation, and is not leptin-driven', async (t) => {
   t.after(() => setWorkerParameterConfig({}));
   const profile = { weightKg: 75, bodyFatPercent: 20 };

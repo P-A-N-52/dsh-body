@@ -407,27 +407,21 @@ export function loadInteroceptionParams(): InteroceptionParams {
     0,
     100,
   );
-  const energyToneLeptinGain = requireNonNegativeParameter(
-    'interoception.energyTone.leptinGain',
-  );
+  const energyToneLeptinGain = requireNonNegativeParameter('interoception.energyTone.leptinGain');
   const thermalSeekingColdOnsetMm = requireFiniteInRange(
     'interoception.thermalSeeking.coldOnsetMm',
     requireParameter(parameters, 'interoception.thermalSeeking.coldOnsetMm'),
     0,
     100,
   );
-  const thermalSeekingColdGain = requireNonNegativeParameter(
-    'interoception.thermalSeeking.coldGain',
-  );
+  const thermalSeekingColdGain = requireNonNegativeParameter('interoception.thermalSeeking.coldGain');
   const thermalSeekingHeatOnsetMm = requireFiniteInRange(
     'interoception.thermalSeeking.heatOnsetMm',
     requireParameter(parameters, 'interoception.thermalSeeking.heatOnsetMm'),
     0,
     100,
   );
-  const thermalSeekingHeatGain = requireNonNegativeParameter(
-    'interoception.thermalSeeking.heatGain',
-  );
+  const thermalSeekingHeatGain = requireNonNegativeParameter('interoception.thermalSeeking.heatGain');
   if (fullnessIncretinGain > 0 && delayedSatietyGainMm > 0 && fullnessDelayedSatietyGain > 0) {
     throw new Error(
       'interoception.fullness.incretinGain, interoception.delayedSatiety.gainMm and '

@@ -73,7 +73,7 @@
  *   默认 0 关闭时与旧公式逐位一致）。方向候选仅摘要级（`SRC-CONSIDINE-1996`、
  *   `SRC-MAFFEI-1995`、`SRC-FAROOQI-2002`、`SRC-ROSENBAUM-2008`、`SRC-FAROOQI-2007` 等，
  *   已登记为 candidate/exploratory），无人体 mm/1 剂量-响应证据；不得称 validated。
- *   心态精力/冷热寻求（M76/M95 三期，design）：`energyToneMm = clamp(energyTone.baselineMm +
+ *   心态精力/冷热寻求（M76/M96 三期，design）：`energyToneMm = clamp(energyTone.baselineMm +
  *   energyTone.leptinGain × ΔL, 0, 100)`（默认基线 50、增益 0 恒 50；L 缺失/null/非法按 ΔL=0），
  *   只作主观精力体感代理，不是能耗、血糖或睡眠测量；`warmthSeekingMm = clamp(
  *   thermalSeeking.coldGain × max(0, coldMm − thermalSeeking.coldOnsetMm), 0, 100)`、

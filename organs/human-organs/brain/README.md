@@ -202,11 +202,11 @@
 | `interoception.mealTermination.onsetMm` | `30` | `mm` | `design` | 无 | — |
 | `interoception.mealTermination.gain` | `1` | `mm/mm` | `design` | 无 | — |
 | `interoception.energyTone.baselineMm` | `50` | `mm` | `design` | 无 | — |
-| `interoception.energyTone.leptinGain` | `0` | `mm/1` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.energyTone.leptinGain` | `0` | `mm/1` | `design` | 无 | — |
 | `interoception.thermalSeeking.coldOnsetMm` | `20` | `mm` | `design` | 无 | — |
-| `interoception.thermalSeeking.coldGain` | `1` | `mm/mm` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.thermalSeeking.coldGain` | `1` | `mm/mm` | `design` | 无 | — |
 | `interoception.thermalSeeking.heatOnsetMm` | `20` | `mm` | `design` | 无 | — |
-| `interoception.thermalSeeking.heatGain` | `1` | `mm/mm` | `design` | 无 | 只登记；无读取，不作有效覆盖。 |
+| `interoception.thermalSeeking.heatGain` | `1` | `mm/mm` | `design` | 无 | — |
 
 </details>
 
