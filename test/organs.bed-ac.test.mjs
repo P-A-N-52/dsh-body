@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { startGateway } from '../gateway.js';
 import { heartbeatSeconds, readManifest } from '../gateway/config.js';
 import { applyHeartbeatResult, createFieldRegistry } from '../gateway/operations.js';
 import { createBodyRunner } from '../gateway/runner.js';
@@ -13,9 +11,8 @@ import {
   getFullBedAcExposureSpecs,
 } from '../lib/bed-ac.js';
 import { summarizeGarmentInstance } from '../lib/wardrobe.js';
-import { createBodyTools } from '../tools.js';
 import { RACCUGLIA_DESIGN_SCENARIO_INPUTS, sweatConservationErrorG } from '../tools/verify-raccuglia-2018-clothing.mjs';
-import { checkpoint, makeTempDir } from '../test-support/harness.mjs';
+import { checkpoint, startRealBody } from '../test-support/harness.mjs';
 
 const now = Date.parse('2026-12-09T22:00:00+08:00');
 const fullManifest = fileURLToPath(new URL('../body-modules.json', import.meta.url));
@@ -27,36 +24,7 @@ function fakeExec(overrides = {}) {
   };
 }
 
-async function startBody(t, { seed = null, requireBinding = false } = {}) {
-  const dir = makeTempDir();
-  const statePath = join(dir, 'body-state.json');
-  if (seed) {
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, JSON.stringify(seed));
-  }
-  for (const method of ['log', 'error', 'warn']) {
-    try {
-      t.mock.method(console, method, () => {});
-    } catch {
-      // Already mocked in this test.
-    }
-  }
-  const gateway = startGateway({
-    manifestPath: fullManifest,
-    statePath,
-    port: 0,
-    autoTick: false,
-    requireBinding,
-    now: () => now,
-  });
-  t.after(async () => {
-    await gateway.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await gateway.ready;
-  const tools = createBodyTools(gateway, { defaultNsfw: false });
-  return { dir, statePath, gateway, tools };
-}
+const startBody = (t, options = {}) => startRealBody(t, { now: () => now, ...options });
 
 function assertBodyStateValid(tools, res) {
   const schema = tools.body_state.output.schema;

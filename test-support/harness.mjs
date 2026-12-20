@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
+import { createBodyTools } from '../tools.js';
 
 /**
  * NSFW 包（body-modules 清单同目录的 DLC 清单 + sexual-response 器官）当前是否在场。
@@ -108,6 +109,83 @@ export function rawRequest(base, {
 
 export function makeTempDir() {
   return mkdtempSync(join(tmpdir(), 'dsh-body-'));
+}
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const realManifestSource = join(repoRoot, 'body-modules.json');
+
+function silenceConsole(t, logs) {
+  for (const method of ['log', 'error', 'warn']) {
+    try {
+      t.mock.method(console, method, (...args) => logs?.push(args.join(' ')));
+    } catch {
+      // A second gateway in the same test may already have mocked this method.
+    }
+  }
+}
+
+/**
+ * 用仓库真实 body-modules.json（复制到临时目录，可覆写清单顶层键）启动一具身体，
+ * 统一临时目录、端口 0、日志捕获、t.after 里的 gateway.stop 与目录清理。
+ * seed 原样落盘后再启动；返回 body tools 供测试直接声明场景与断言。
+ * 启动失败、时钟注入或日志语义本身就是被测对象的用例不使用本助手。
+ */
+export async function startRealBody(t, {
+  seed = null,
+  now = () => 0,
+  catchUpMinutes = undefined,
+  requireBinding = false,
+  autoTick = false,
+  manifestSource = realManifestSource,
+  manifestOverrides = {},
+  gatewayOptions = {},
+  toolsOptions = { defaultNsfw: false },
+} = {}) {
+  const root = makeTempDir();
+  const manifestPath = copyManifest(root, manifestSource);
+  if (catchUpMinutes !== undefined || Object.keys(manifestOverrides).length > 0) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (catchUpMinutes !== undefined) manifest.catchUpMinutes = catchUpMinutes;
+    Object.assign(manifest, manifestOverrides);
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  }
+
+  const statePath = join(root, 'state', 'body-state.json');
+  if (seed) {
+    mkdirSync(dirname(statePath), { recursive: true });
+    writeFileSync(statePath, JSON.stringify(seed));
+  }
+
+  const logs = [];
+  silenceConsole(t, logs);
+
+  const gateway = startGateway({
+    manifestPath,
+    statePath,
+    port: 0,
+    autoTick,
+    requireBinding,
+    now,
+    ...gatewayOptions,
+  });
+
+  t.after(async () => {
+    await gateway.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  await gateway.ready;
+  const tools = createBodyTools(gateway, toolsOptions);
+  return {
+    root,
+    dir: root,
+    manifestPath,
+    statePath,
+    gateway,
+    tools,
+    logs,
+    state: () => JSON.parse(readFileSync(statePath, 'utf8')),
+  };
 }
 
 export async function until(check, { timeout = 4000, interval = 10 } = {}) {
