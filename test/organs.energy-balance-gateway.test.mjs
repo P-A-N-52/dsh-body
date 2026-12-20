@@ -99,6 +99,8 @@ test('default root Gateway records intake and expenditure without inventing slow
     estimatedIntakeEnergyKcal: 0,
     unaccountedIntakeCount: 0,
     expenditureEnergyKcal: 0,
+    adaptiveThermogenesisKcal: null,
+    totalExpenditureEnergyKcal: 0,
     netEnergyKcal: 0,
     cumulativeEnergyBalanceKcal: 0,
     unallocatedEnergyKcal: 0,
@@ -140,6 +142,8 @@ test('default root Gateway records intake and expenditure without inventing slow
   assert.equal(energy1.unaccountedIntakeCount, 1);
   const expenditure1 = startOxygen * 0.005 * 1;
   assertClose(energy1.expenditureEnergyKcal, expenditure1, 'round 1 expenditure');
+  assert.equal(energy1.adaptiveThermogenesisKcal, null, 'adaptive thermogenesis disabled by default');
+  assertClose(energy1.totalExpenditureEnergyKcal, expenditure1, 'round 1 total equals raw expenditure');
   assertClose(energy1.netEnergyKcal, 800 - expenditure1, 'round 1 net');
   assertClose(energy1.cumulativeEnergyBalanceKcal, 800 - expenditure1, 'round 1 cumulative');
   assertClose(energy1.unallocatedEnergyKcal, 800 - expenditure1, 'round 1 unallocated');
@@ -166,6 +170,8 @@ test('default root Gateway records intake and expenditure without inventing slow
   assert.equal(energy2.unaccountedIntakeCount, 0);
   const expenditure2 = round1.parts.bloodOxygen.oxygenConsumptionMlMin * 0.005 * 1;
   assertClose(energy2.expenditureEnergyKcal, expenditure2, 'round 2 expenditure');
+  assert.equal(energy2.adaptiveThermogenesisKcal, null, 'adaptive thermogenesis stays disabled');
+  assertClose(energy2.totalExpenditureEnergyKcal, expenditure2, 'round 2 total equals raw expenditure');
   assertClose(energy2.netEnergyKcal, -expenditure2, 'round 2 net');
   assertClose(
     energy2.cumulativeEnergyBalanceKcal,
@@ -218,6 +224,8 @@ test('legacy archive backfills energyBalance, durations count once, and restart 
   assert.equal(start.parts.energyBalance.slowBodyMassKg, 75);
   assert.equal(start.parts.energyBalance.slowMassChangeKg, 0);
   assert.equal(start.parts.energyBalance.leptinRelative, null);
+  assert.equal(start.parts.energyBalance.adaptiveThermogenesisKcal, null);
+  assert.equal(start.parts.energyBalance.totalExpenditureEnergyKcal, 0);
   assert.equal(start.parts.bodyFluid.waterVolumeMl, 28750);
   assert.equal(start.parts.glucose.glucoseMassG, 12);
   assert.equal(start.parts.glucose.concentrationMgDl, 85);
@@ -229,6 +237,8 @@ test('legacy archive backfills energyBalance, durations count once, and restart 
   assert.equal(energy1.unaccountedIntakeCount, 0);
   const expenditure1 = start.parts.bloodOxygen.oxygenConsumptionMlMin * 0.005 * 1;
   assertClose(energy1.expenditureEnergyKcal, expenditure1, 'legacy first expenditure');
+  assert.equal(energy1.adaptiveThermogenesisKcal, null);
+  assertClose(energy1.totalExpenditureEnergyKcal, expenditure1, 'legacy first total equals raw expenditure');
   assertClose(energy1.cumulativeEnergyBalanceKcal, 600 - expenditure1, 'legacy first cumulative');
   assert.equal(energy1.slowFatMassKg, 15);
   assert.equal(energy1.slowMassChangeKg, 0);
@@ -1092,4 +1102,87 @@ test('leptin proxy in the real Gateway rolls back an invalid round atomically', 
   assert.equal(saved.snapshot.parts.energyBalance.leptinRelative, null, 'failed leptin proxy not committed');
   assert.equal(app.gateway.getReceipt('bad-leptin-meal').status, 'queued');
   await app.gateway.stop();
+});
+
+const ADAPTIVE_PARAMS = {
+  'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02,
+  'energyBalance.adaptiveThermogenesisUpGainPerKg': 0.01,
+  'energyBalance.adaptiveThermogenesisMaxDownFraction': 0.25,
+  'energyBalance.adaptiveThermogenesisMaxUpFraction': 0.2,
+};
+
+test('adaptive thermogenesis in the real Gateway adjusts total expenditure from round-start slow mass change and survives restart', async (t) => {
+  const profile = { weightKg: 75, bodyFatPercent: 20, timezoneOffsetMin: 0 };
+  const app = await boot(t, {
+    seed: seedBody({
+      profile,
+      parts: { energyBalance: { slowMassChangeKg: -4 } },
+      parameters: ADAPTIVE_PARAMS,
+    }),
+  });
+  const start = app.gateway.getState();
+  const startEnergy = start.parts.energyBalance;
+  assert.equal(startEnergy.slowFatMassKg, 15);
+  assert.equal(startEnergy.slowLeanMassKg, 60);
+  assert.equal(startEnergy.slowMassChangeKg, -4);
+  assert.equal(startEnergy.adaptiveThermogenesisKcal, null, 'initial state stays null');
+  assert.equal(startEnergy.totalExpenditureEnergyKcal, 0);
+
+  const raw1 = start.parts.bloodOxygen.oxygenConsumptionMlMin * 0.005;
+  const round1 = await tick(app);
+  const energy1 = round1.parts.energyBalance;
+  const expectedAdaptive = raw1 * -(0.02 * 4);
+  assertClose(energy1.expenditureEnergyKcal, raw1, 'round 1 raw expenditure');
+  assertClose(energy1.adaptiveThermogenesisKcal, expectedAdaptive, 'round 1 adaptive uses seeded slow mass change');
+  assertClose(energy1.totalExpenditureEnergyKcal, raw1 + expectedAdaptive, 'round 1 total expenditure');
+  assertClose(energy1.netEnergyKcal, -energy1.totalExpenditureEnergyKcal, 'round 1 net uses total expenditure');
+  assertClose(energy1.cumulativeEnergyBalanceKcal, energy1.netEnergyKcal, 'round 1 cumulative');
+  assertClose(energy1.unallocatedEnergyKcal, energy1.netEnergyKcal, 'round 1 unallocated follows net');
+  assertJsonValue(energy1);
+
+  const saved = JSON.parse(readFileSync(app.statePath, 'utf8'));
+  await app.gateway.stop();
+  const restarted = await boot(t, { statePath: app.statePath });
+  assert.deepEqual(restarted.gateway.getState().parts.energyBalance, saved.snapshot.parts.energyBalance);
+  const round2 = await tick(restarted);
+  const energy2 = round2.parts.energyBalance;
+  const raw2 = saved.snapshot.parts.bloodOxygen.oxygenConsumptionMlMin * 0.005;
+  assertClose(energy2.expenditureEnergyKcal, raw2, 'restarted raw expenditure');
+  assertClose(energy2.adaptiveThermogenesisKcal, raw2 * -(0.02 * 4), 'restarted adaptive stays negative');
+  assertClose(energy2.totalExpenditureEnergyKcal, raw2 + energy2.adaptiveThermogenesisKcal, 'restarted total');
+  assertJsonValue(energy2);
+
+  const legacy = {
+    ...checkpoint({ wallTimeMs: 0, simulatedSeconds: 0, parts: {}, profile }),
+    parameters: ADAPTIVE_PARAMS,
+  };
+  const legacyApp = await boot(t, { seed: legacy });
+  const legacyStart = legacyApp.gateway.getState().parts.energyBalance;
+  assert.equal(legacyStart.slowMassChangeKg, 0);
+  assert.equal(legacyStart.adaptiveThermogenesisKcal, null);
+  assert.equal(legacyStart.totalExpenditureEnergyKcal, 0);
+  const legacyRound = (await tick(legacyApp)).parts.energyBalance;
+  assert.equal(legacyRound.adaptiveThermogenesisKcal, 0, 'legacy archive hydrates zero delta and yields zero adjustment');
+  assertClose(legacyRound.totalExpenditureEnergyKcal, legacyRound.expenditureEnergyKcal, 'legacy total equals raw');
+});
+
+test('adaptive thermogenesis Gateway boot rejects a partial parameter group', async (t) => {
+  const app = await launch(t, {
+    seed: seedBody({
+      profile: { weightKg: 75, bodyFatPercent: 20, timezoneOffsetMin: 0 },
+      parameters: { 'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02 },
+    }),
+    expectReadyReject: true,
+    heartbeatIntervalMs: roundMs,
+    autoTick: false,
+    gatewayOptions: {
+      manifestPath: rootManifestPath,
+      legacyStatePath: null,
+      now: () => 0,
+    },
+  });
+  assert.match(
+    String(app.readyError?.message),
+    /Parameter group energyBalance\.adaptiveThermogenesis adaptiveThermogenesisKcal must be entirely unset or fully configured/,
+  );
 });

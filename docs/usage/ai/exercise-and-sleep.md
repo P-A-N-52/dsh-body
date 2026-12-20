@@ -51,7 +51,8 @@
 - **入队回执**：`body_act` 返回 `ok: true`、`statusCode: 202` 与 `receipt`（`status: "queued"`）。这只代表动作已排队，**尚未开始或停止运动、也尚未入睡或转醒**。
 - **确认生效**：等待后续轮次结算后，调用 `body_state` 观察变化：
   - 查看活动状态：`body_state({ focus: "activity" })`
-  - 查看肌肉疲乏与出汗冷热：`body_state({ focus: "fatigue" })`、`body_state({ focus: "temperature" })`
+  - 查看肌肉疲乏与出汗冷热：`body_state({ focus: "fatigue" })`、`body_state({ focus: "temperature" })`（冷热寻求 `warmthSeekingMm`/`coolingSeekingMm` 越 `20/60 mm` 时还会追加零数字添衣/寻凉动机句，默认中性不出现，不自动穿衣、调温或触发通知）
+  - 查看精力基调：`body_state({ focus: "metabolism" })`（`energyToneMm` 偏离 40–60 中性带时追加零数字精力句，默认中性不出现，不自动行动或通知）
   - 查看力量、耐力与恢复感：`body_state({ focus: "condition" })`（未启用或未偏离基线时返回中性描述）
   - 查看体型变化感：`body_state({ focus: "body" })`（未知或无明显变化时返回中性描述）
   - 查看睡眠与困倦：`body_state({ focus: "sleep" })`（睡眠中 `status` 会变为 `"sleeping"`）

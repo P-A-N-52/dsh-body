@@ -52,6 +52,23 @@ const LEPTIN_PARAMS = {
   'energyBalance.leptinMaxRelative': 2.5,
 };
 
+const ADAPTIVE_PARAMS = {
+  'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02,
+  'energyBalance.adaptiveThermogenesisUpGainPerKg': 0.01,
+  'energyBalance.adaptiveThermogenesisMaxDownFraction': 0.3,
+  'energyBalance.adaptiveThermogenesisMaxUpFraction': 0.25,
+};
+
+function expectedAdaptiveFraction(
+  deltaKg,
+  { down = 0.02, up = 0.01, maxDown = 0.3, maxUp = 0.25 } = {},
+) {
+  return Math.min(
+    maxUp,
+    Math.max(-maxDown, up * Math.max(0, deltaKg) - down * Math.max(0, -deltaKg)),
+  );
+}
+
 function expectedLeptin(slowFatMassKg, { reference = 16, gain = 0.75, max = 2.5 } = {}) {
   return Math.min(max, Math.max(0, 1 + gain * (slowFatMassKg / reference - 1)));
 }
@@ -187,6 +204,8 @@ test('energyBalance exports the compartment contract and default unconfigured st
     estimatedIntakeEnergyKcal: 0,
     unaccountedIntakeCount: 0,
     expenditureEnergyKcal: 0,
+    adaptiveThermogenesisKcal: null,
+    totalExpenditureEnergyKcal: 0,
     netEnergyKcal: 0,
     cumulativeEnergyBalanceKcal: 0,
     unallocatedEnergyKcal: 0,
@@ -235,6 +254,8 @@ test('energyBalance exports the compartment contract and default unconfigured st
   assert.equal(written.estimatedIntakeEnergyKcal, 0);
   assert.equal(written.unaccountedIntakeCount, 1);
   assertClose(written.expenditureEnergyKcal, 250 * 0.005 * 1, 'expenditure');
+  assert.equal(written.adaptiveThermogenesisKcal, null, 'adaptive thermogenesis disabled is null');
+  assertClose(written.totalExpenditureEnergyKcal, written.expenditureEnergyKcal, 'total equals raw expenditure when disabled');
   assertClose(written.netEnergyKcal, 500 - 1.25, 'net');
   assertClose(written.cumulativeEnergyBalanceKcal, 498.75, 'cumulative');
   assertClose(written.unallocatedEnergyKcal, 498.75, 'unallocated');
@@ -990,9 +1011,15 @@ test('old frozen parameter files without resting or leptin keys fall back to leg
     'energyBalance.leptinReferenceFatKg',
     'energyBalance.leptinAdiposityGain',
     'energyBalance.leptinMaxRelative',
+    'energyBalance.adaptiveThermogenesisDownGainPerKg',
+    'energyBalance.adaptiveThermogenesisUpGainPerKg',
+    'energyBalance.adaptiveThermogenesisMaxDownFraction',
+    'energyBalance.adaptiveThermogenesisMaxUpFraction',
   ]) {
     assert.equal(Object.hasOwn(oldValues, key), true, `${key} present before simulating old v3 file`);
-    assert.equal(oldValues[key], null, `${key} defaults null`);
+    if (key.startsWith('energyBalance.leptin')) {
+      assert.equal(oldValues[key], null, `${key} defaults null`);
+    }
     delete oldValues[key];
     assert.equal(Object.hasOwn(oldValues, key), false, `${key} removed for old v3 file`);
   }
@@ -1009,6 +1036,8 @@ test('old frozen parameter files without resting or leptin keys fall back to leg
   assert.equal(written.activityEnergyKcal, null);
   assert.equal(written.digestionEnergyKcal, null);
   assert.equal(written.leptinRelative, null, 'missing frozen leptin keys fall back to null');
+  assert.equal(written.adaptiveThermogenesisKcal, null, 'missing frozen adaptive keys fall back to disabled');
+  assertClose(written.totalExpenditureEnergyKcal, written.expenditureEnergyKcal, 'missing frozen adaptive keys keep total raw');
   assertJsonValue(written);
 });
 
@@ -1241,6 +1270,298 @@ test('leptin proxy enabled round fails atomically when a legacy upstream reading
   ]) {
     expectRoundThrows(module.heartbeat, {
       state: module.initialState,
+      bloodOxygen,
+      actions: [eatKnown(500)],
+    }, label);
+  }
+});
+
+test('adaptive thermogenesis is a grouped parameter-gated expenditure adjustment with bidirectional clamp and ledger conservation', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const rawExpenditure = 250 * 0.005;
+
+  const disabled = await importModule({}, profile);
+  const disabledWritten = runRound(disabled.heartbeat, {
+    state: disabled.initialState,
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(disabledWritten.adaptiveThermogenesisKcal, null, 'disabled adaptive is null');
+  assertClose(disabledWritten.totalExpenditureEnergyKcal, rawExpenditure, 'disabled total equals raw expenditure');
+  assertClose(disabledWritten.netEnergyKcal, 500 - rawExpenditure, 'disabled net unchanged');
+  assertClose(disabledWritten.cumulativeEnergyBalanceKcal, 500 - rawExpenditure, 'disabled cumulative unchanged');
+  assertJsonValue(disabledWritten);
+
+  const enabled = await importModule(ADAPTIVE_PARAMS, profile);
+  assert.equal(enabled.initialState.adaptiveThermogenesisKcal, null);
+  assert.equal(enabled.initialState.totalExpenditureEnergyKcal, 0);
+  for (const [label, deltaKg, expectedFraction] of [
+    ['zero change', 0, 0],
+    ['surplus', 4, expectedAdaptiveFraction(4)],
+    ['deficit', -4, expectedAdaptiveFraction(-4)],
+    ['positive clamp', 100, expectedAdaptiveFraction(100)],
+    ['negative clamp', -100, expectedAdaptiveFraction(-100)],
+  ]) {
+    const written = runRound(enabled.heartbeat, {
+      state: { ...enabled.initialState, slowMassChangeKg: deltaKg },
+      bloodOxygen: { oxygenConsumptionMlMin: 250 },
+      actions: [eatKnown(500)],
+    }).written;
+    const expectedAdaptive = rawExpenditure * expectedFraction;
+    assertClose(written.expenditureEnergyKcal, rawExpenditure, `${label}: raw expenditure unchanged`);
+    assertClose(written.adaptiveThermogenesisKcal, expectedAdaptive, `${label}: adaptive`);
+    assertClose(written.totalExpenditureEnergyKcal, rawExpenditure + expectedAdaptive, `${label}: total`);
+    assertClose(written.netEnergyKcal, 500 - (rawExpenditure + expectedAdaptive), `${label}: net`);
+    assertClose(written.cumulativeEnergyBalanceKcal, written.netEnergyKcal, `${label}: cumulative`);
+    assertClose(written.unallocatedEnergyKcal, written.netEnergyKcal, `${label}: unallocated`);
+    assert.equal(written.slowMassChangeKg, deltaKg, `${label}: slow mass change untouched when conversion is off`);
+    assertJsonValue(written);
+  }
+  const surplus = runRound(enabled.heartbeat, {
+    state: { ...enabled.initialState, slowMassChangeKg: 4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  const deficit = runRound(enabled.heartbeat, {
+    state: { ...enabled.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  assert.ok(surplus.adaptiveThermogenesisKcal > 0, 'positive change raises expenditure');
+  assert.ok(deficit.adaptiveThermogenesisKcal < 0, 'negative change lowers expenditure');
+  assert.ok(surplus.totalExpenditureEnergyKcal > rawExpenditure);
+  assert.ok(deficit.totalExpenditureEnergyKcal < rawExpenditure);
+
+  const clampedZeroTotal = await importModule({
+    ...ADAPTIVE_PARAMS,
+    'energyBalance.adaptiveThermogenesisDownGainPerKg': 10,
+    'energyBalance.adaptiveThermogenesisMaxDownFraction': 1,
+  }, profile);
+  const zeroTotal = runRound(clampedZeroTotal.heartbeat, {
+    state: { ...clampedZeroTotal.initialState, slowMassChangeKg: -1 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assertClose(zeroTotal.adaptiveThermogenesisKcal, -rawExpenditure, 'maxDown fraction 1 caps at -1');
+  assert.equal(zeroTotal.totalExpenditureEnergyKcal, 0, 'total clamps at zero');
+  assertClose(zeroTotal.netEnergyKcal, 500, 'net uses clamped total');
+  assertClose(zeroTotal.cumulativeEnergyBalanceKcal, 500, 'cumulative uses clamped net');
+  assertJsonValue(zeroTotal);
+
+  const zeroGains = await importModule({
+    'energyBalance.adaptiveThermogenesisDownGainPerKg': 0,
+    'energyBalance.adaptiveThermogenesisUpGainPerKg': 0,
+    'energyBalance.adaptiveThermogenesisMaxDownFraction': 0.5,
+    'energyBalance.adaptiveThermogenesisMaxUpFraction': 0.5,
+  }, profile);
+  const zeroGainRound = runRound(zeroGains.heartbeat, {
+    state: { ...zeroGains.initialState, slowMassChangeKg: 50 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  assert.equal(zeroGainRound.adaptiveThermogenesisKcal, 0, 'zero gains enabled yield zero adjustment');
+  assertClose(zeroGainRound.totalExpenditureEnergyKcal, rawExpenditure, 'zero gains keep total raw');
+
+  for (const slowMassChangeKg of [null, '4', Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const written = runRound(enabled.heartbeat, {
+      state: { ...enabled.initialState, slowMassChangeKg },
+      bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    }).written;
+    assert.equal(written.adaptiveThermogenesisKcal, null, `invalid delta ${String(slowMassChangeKg)} -> null`);
+    assertClose(written.totalExpenditureEnergyKcal, rawExpenditure, `invalid delta ${String(slowMassChangeKg)} keeps total raw`);
+  }
+  const unknownProfile = await importModule(ADAPTIVE_PARAMS, { weightKg: 75, bodyFatPercent: null });
+  assert.equal(unknownProfile.initialState.slowMassChangeKg, null);
+  const unknownRound = runRound(unknownProfile.heartbeat, {
+    state: unknownProfile.initialState,
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  assert.equal(unknownRound.adaptiveThermogenesisKcal, null, 'unknown slow mass change keeps adaptive null');
+  assertClose(unknownRound.totalExpenditureEnergyKcal, rawExpenditure, 'unknown slow mass change keeps total raw');
+});
+
+test('adaptive thermogenesis normalizes negative zero at zero clamp and zero expenditure boundaries', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+  const rawExpenditure = 250 * 0.005;
+
+  const zeroMaxDown = await importModule({
+    ...ADAPTIVE_PARAMS,
+    'energyBalance.adaptiveThermogenesisMaxDownFraction': 0,
+  }, profile);
+  const clamped = runRound(zeroMaxDown.heartbeat, {
+    state: { ...zeroMaxDown.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(Object.is(clamped.adaptiveThermogenesisKcal, 0), true, 'maxDown 0 with deficit yields +0');
+  assert.equal(Object.is(clamped.adaptiveThermogenesisKcal, -0), false, 'maxDown 0 with deficit is not -0');
+  assertClose(clamped.expenditureEnergyKcal, rawExpenditure, 'zero clamp keeps raw expenditure');
+  assertClose(clamped.totalExpenditureEnergyKcal, rawExpenditure, 'zero clamp total equals raw expenditure');
+  assertClose(clamped.netEnergyKcal, 500 - rawExpenditure, 'zero clamp net');
+  assertClose(clamped.cumulativeEnergyBalanceKcal, 500 - rawExpenditure, 'zero clamp cumulative');
+  assertClose(clamped.unallocatedEnergyKcal, 500 - rawExpenditure, 'zero clamp unallocated');
+  assertJsonValue(clamped);
+
+  const enabled = await importModule(ADAPTIVE_PARAMS, profile);
+  const zeroExpenditure = runRound(enabled.heartbeat, {
+    state: { ...enabled.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 0 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(Object.is(zeroExpenditure.adaptiveThermogenesisKcal, 0), true, 'zero expenditure with negative fraction yields +0');
+  assert.equal(Object.is(zeroExpenditure.adaptiveThermogenesisKcal, -0), false, 'zero expenditure with negative fraction is not -0');
+  assert.equal(zeroExpenditure.expenditureEnergyKcal, 0, 'zero expenditure raw');
+  assert.equal(zeroExpenditure.totalExpenditureEnergyKcal, 0, 'zero expenditure total');
+  assertClose(zeroExpenditure.netEnergyKcal, 500, 'zero expenditure net');
+  assertClose(zeroExpenditure.cumulativeEnergyBalanceKcal, 500, 'zero expenditure cumulative');
+  assertClose(zeroExpenditure.unallocatedEnergyKcal, 500, 'zero expenditure unallocated');
+  assertJsonValue(zeroExpenditure);
+});
+
+test('adaptive thermogenesis conserves net unallocated energy, stays out of fat oxidation, and is not leptin-driven', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const profile = { weightKg: 75, bodyFatPercent: 20 };
+
+  const slow = await importModule({ ...SLOW_PARAMS, ...ADAPTIVE_PARAMS }, profile);
+  const first = runRound(slow.heartbeat, {
+    state: slow.initialState,
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.equal(first.adaptiveThermogenesisKcal, 0, 'round 1 uses initial slowMassChangeKg 0');
+  assert.ok(first.slowMassChangeKg > 0, 'round 1 allocates slow mass and changes slowMassChangeKg');
+  const second = runRound(slow.heartbeat, {
+    state: first,
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  const expectedSecondAdaptive = second.expenditureEnergyKcal * expectedAdaptiveFraction(first.slowMassChangeKg);
+  assertClose(second.adaptiveThermogenesisKcal, expectedSecondAdaptive, 'round 2 uses prior committed slowMassChangeKg');
+  assertClose(
+    second.totalExpenditureEnergyKcal,
+    second.expenditureEnergyKcal + second.adaptiveThermogenesisKcal,
+    'net uses total expenditure',
+  );
+  assertClose(second.netEnergyKcal, -second.totalExpenditureEnergyKcal, 'deficit net uses total expenditure');
+  const allocatedKcal = (second.slowFatMassKg - first.slowFatMassKg) * SLOW_PARAMS['energyBalance.kcalPerKgFatMass']
+    + (second.slowLeanMassKg - first.slowLeanMassKg) * SLOW_PARAMS['energyBalance.kcalPerKgLeanMass'];
+  assertClose(
+    second.unallocatedEnergyKcal,
+    second.netEnergyKcal - allocatedKcal,
+    'unallocated = net − allocated with adaptive total',
+  );
+  assertClose(
+    second.unallocatedEnergyKcal + allocatedKcal,
+    second.netEnergyKcal,
+    'net conservation holds with adaptive total',
+  );
+  assertClose(
+    second.slowMassChangeKg,
+    first.slowMassChangeKg
+      + (second.slowFatMassKg - first.slowFatMassKg)
+      + (second.slowLeanMassKg - first.slowLeanMassKg),
+    'slow mass change accumulates under the net-driven allocation',
+  );
+  assertJsonValue(second);
+
+  const fatOx = await importModule({ ...FAT_OX_PARAMS, ...ADAPTIVE_PARAMS }, profile);
+  const oxDeficit = runRound(fatOx.heartbeat, {
+    state: { ...fatOx.initialState, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  const oxSurplus = runRound(fatOx.heartbeat, {
+    state: { ...fatOx.initialState, slowMassChangeKg: 4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+    actions: [eatKnown(500)],
+  }).written;
+  assert.ok(oxDeficit.adaptiveThermogenesisKcal < 0 && oxSurplus.adaptiveThermogenesisKcal > 0);
+  for (const field of [
+    'expenditureEnergyKcal',
+    'fatOxidationKcal',
+    'fatOxidationShare',
+    'substrateUnassignedKcal',
+    'fatOxidizedG',
+    'rqProxy',
+  ]) {
+    assertClose(oxDeficit[field], oxSurplus[field], `${field} unchanged by adaptive thermogenesis`);
+  }
+  assertClose(
+    oxDeficit.fatOxidationKcal + oxDeficit.substrateUnassignedKcal,
+    oxDeficit.expenditureEnergyKcal,
+    'fat oxidation ledger decomposes raw expenditure only',
+  );
+  assertClose(
+    oxDeficit.totalExpenditureEnergyKcal,
+    oxDeficit.expenditureEnergyKcal + oxDeficit.adaptiveThermogenesisKcal,
+    'adaptive sits outside the substrate split',
+  );
+  assert.ok(oxDeficit.netEnergyKcal > oxSurplus.netEnergyKcal, 'negative adaptive raises net relative to positive');
+
+  const leptinAdaptive = await importModule({ ...LEPTIN_PARAMS, ...ADAPTIVE_PARAMS }, profile);
+  const lowFat = runRound(leptinAdaptive.heartbeat, {
+    state: { ...leptinAdaptive.initialState, slowFatMassKg: 5, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  const highFat = runRound(leptinAdaptive.heartbeat, {
+    state: { ...leptinAdaptive.initialState, slowFatMassKg: 40, slowMassChangeKg: -4 },
+    bloodOxygen: { oxygenConsumptionMlMin: 250 },
+  }).written;
+  assert.ok(lowFat.leptinRelative < highFat.leptinRelative, 'leptin proxy differs with slow fat mass');
+  assertClose(lowFat.adaptiveThermogenesisKcal, highFat.adaptiveThermogenesisKcal, 'adaptive does not read leptin');
+  assertClose(lowFat.totalExpenditureEnergyKcal, highFat.totalExpenditureEnergyKcal);
+  assertClose(lowFat.netEnergyKcal, highFat.netEnergyKcal);
+  assertJsonValue(lowFat);
+});
+
+test('adaptive thermogenesis parameters require all four or none and reject invalid bounds', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const partials = [
+    ['only down gain', { 'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02 }],
+    ['only up gain', { 'energyBalance.adaptiveThermogenesisUpGainPerKg': 0.01 }],
+    ['only max down', { 'energyBalance.adaptiveThermogenesisMaxDownFraction': 0.3 }],
+    ['only max up', { 'energyBalance.adaptiveThermogenesisMaxUpFraction': 0.25 }],
+    ['down and up only', {
+      'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02,
+      'energyBalance.adaptiveThermogenesisUpGainPerKg': 0.01,
+    }],
+    ['three configured', {
+      'energyBalance.adaptiveThermogenesisDownGainPerKg': 0.02,
+      'energyBalance.adaptiveThermogenesisUpGainPerKg': 0.01,
+      'energyBalance.adaptiveThermogenesisMaxDownFraction': 0.3,
+    }],
+  ];
+  for (const [label, overrides] of partials) {
+    await assert.rejects(
+      importModule(overrides),
+      /Parameter group energyBalance\.adaptiveThermogenesis adaptiveThermogenesisKcal must be entirely unset or fully configured/,
+      label,
+    );
+  }
+  const invalid = [
+    ['negative down gain', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisDownGainPerKg': -0.01 }, /adaptiveThermogenesisDownGainPerKg/],
+    ['negative up gain', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisUpGainPerKg': -0.01 }, /adaptiveThermogenesisUpGainPerKg/],
+    ['negative max down', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisMaxDownFraction': -0.01 }, /adaptiveThermogenesisMaxDownFraction/],
+    ['max down above one', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisMaxDownFraction': 1.01 }, /adaptiveThermogenesisMaxDownFraction/],
+    ['negative max up', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisMaxUpFraction': -0.01 }, /adaptiveThermogenesisMaxUpFraction/],
+    ['max up above one', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisMaxUpFraction': 1.01 }, /adaptiveThermogenesisMaxUpFraction/],
+    ['string down gain', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisDownGainPerKg': '0.02' }, /adaptiveThermogenesisDownGainPerKg/],
+    ['NaN up gain', { ...ADAPTIVE_PARAMS, 'energyBalance.adaptiveThermogenesisUpGainPerKg': Number.NaN }, /adaptiveThermogenesisUpGainPerKg/],
+  ];
+  for (const [label, overrides, pattern] of invalid) {
+    await assert.rejects(importModule(overrides), pattern, label);
+  }
+  await importModule(ADAPTIVE_PARAMS);
+});
+
+test('adaptive thermogenesis enabled round fails atomically when a legacy upstream reading is invalid', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule(ADAPTIVE_PARAMS, { weightKg: 75, bodyFatPercent: 20 });
+  for (const [label, bloodOxygen] of [
+    ['negative oxygen', { oxygenConsumptionMlMin: -1 }],
+    ['missing oxygen', {}],
+    ['null oxygen part', null],
+  ]) {
+    expectRoundThrows(module.heartbeat, {
+      state: { ...module.initialState, slowMassChangeKg: -4 },
       bloodOxygen,
       actions: [eatKnown(500)],
     }, label);

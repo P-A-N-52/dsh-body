@@ -56,7 +56,7 @@
 | `receipt` | `object` | 受理回执。`status: "queued"` **只表示已排队，尚未生效**；`status: "applied"` 表示已在结算轮次完成处理。复合吃喝拆成多条时附 `receipts` 列表。 |
 | `tasteFeedback` | `string`（可选） | 吃喝经自然语言翻译时附带的无数字中文味道与口感反馈，可直接自然融入表达。 |
 
-> **如何确认生效**：入队后等待下一轮结算，再用 `body_state({ focus: "thirst" })` 或 `body_state({ focus: "hunger" })` 查看口渴、饥饿或饱胀感的变化。食用后若 `interoception.mealTerminationDriveMm` 达阈值，`body_state` 的 `hunger` 区还会出现零数字的延迟饱足/停筷定性提示（仅体感文案，不自动停餐、不调用 `body_act`、不产生通知；是否停止进食由会话自行决定）。
+> **如何确认生效**：入队后等待下一轮结算，再用 `body_state({ focus: "thirst" })` 或 `body_state({ focus: "hunger" })` 查看口渴、饥饿或饱胀感的变化。食用后若 `interoception.mealTerminationDriveMm` 达阈值，`body_state` 的 `hunger` 区还会出现零数字的延迟饱足/停筷定性提示（仅体感文案，不自动停餐、不调用 `body_act`、不产生通知；是否停止进食由会话自行决定）。若 `interoception.energyToneMm` 偏离 40–60 中性带，`body_state({ focus: "metabolism" })` 会追加零数字精力提示（默认中性不出现，仅作体感，不自动进食、不调用 `body_act`、不触发通知）。
 
 ## 4. 常见错误码
 

@@ -154,7 +154,16 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.ok(Number.isFinite(first.parts.interoception.fullness));
   assert.equal(first.parts.interoception.delayedSatietyMm, 0);
   assert.equal(first.parts.interoception.mealTerminationDriveMm, 0);
+  assert.equal(first.parts.interoception.energyToneMm, 50);
+  assert.equal(first.parts.interoception.warmthSeekingMm, 0);
+  assert.equal(first.parts.interoception.coolingSeekingMm, 0);
   assert.equal(first.parts.energyBalance.leptinRelative, null, 'old archive without energyBalance initializes leptinRelative null');
+  assert.equal(first.parts.energyBalance.adaptiveThermogenesisKcal, null);
+  assert.equal(
+    first.parts.energyBalance.totalExpenditureEnergyKcal,
+    first.parts.energyBalance.expenditureEnergyKcal,
+    'default total expenditure equals raw expenditure',
+  );
   assert.equal(first.parts.interoception.thirst, 0);
   assert.ok(Number.isFinite(first.parts.interoception.urinaryUrgency));
   assert.deepEqual(first.parts.heart, {
@@ -314,6 +323,14 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   assert.equal(second.parts.hypothalamusThirst.thirst, 0);
   assert.ok(second.parts.interoception.fullness > 0);
   assert.ok(second.parts.interoception.hunger < 50);
+  assert.equal(second.parts.interoception.energyToneMm, 50);
+  assert.equal(second.parts.interoception.warmthSeekingMm, 0);
+  assert.equal(second.parts.interoception.coolingSeekingMm, 0);
+  assert.equal(second.parts.energyBalance.adaptiveThermogenesisKcal, null);
+  assert.equal(
+    second.parts.energyBalance.totalExpenditureEnergyKcal,
+    second.parts.energyBalance.expenditureEnergyKcal,
+  );
   assert.deepEqual(second.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
   assert.deepEqual(second.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
 });

@@ -31,7 +31,7 @@
     "improvedOverBaseline": true
   },
   "baseline": {
-    "replayKey": "25605fd7a92e6760f64efa3967c4a2ad8b32669e522dfe08037f78ec510e7438",
+    "replayKey": "c1fe11195272a86ef79f8c2612ac34ab932f2d4127fc6b5164480ab11ea0c946",
     "score": 20.185883026060274,
     "metrics": {
       "nPairs": 6,
@@ -44,7 +44,7 @@
     },
     "versions": {
       "parameters": {
-        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
+        "setSha256": "6d24a91ffd664bf55c86d31093bebdac5609fc4d1e61d3d0cf36b6ae7fa75426",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -72,7 +72,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "eabccaba4bd9a52d554cfee733d1994e382300d0bde5ceec9545f3960df047f7"
+            "sha256": "c123f6f5f2637def6ff6ca14dc71acacc482670b601a2cde48855392e3cc86f1"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -104,7 +104,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
+            "sha256": "a34027a5af0c368acb540d09ac838f7867ab27666bfe7d12e032152590f4c75e"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -240,7 +240,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
+        "runtimeSha256": "24e9387a83cd721195e45bf9648b28c289a1232c2263a8dadb66aee77f13033c"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -252,7 +252,7 @@
       }
     },
     "controls": {
-      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
+      "initialStateSha256": "c0a6a7205bd3d81fe5d1286747132874bde2a7c8cca8f56464acf53f5b9e5efe",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -261,11 +261,11 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
+      "controlSha256": "a63c3eaa08a50dd862c516374132501063ec3284cd6e8a297aed0596124cdaf3"
     }
   },
   "best": {
-    "replayKey": "79c1ac8b40cee985248a0f62584e5a2024832edc2bf5af559bd8c0ec26dc3924",
+    "replayKey": "7e998a42ba322d66c419a2bbe7a5fb82a7423de16030d88b1629b2ed4059d304",
     "score": 4.749549929689045,
     "metrics": {
       "nPairs": 6,
@@ -298,7 +298,7 @@
     ],
     "versions": {
       "parameters": {
-        "setSha256": "17df59efd884b75b7e62fed4140722fe822ee0fa9b787d04d40b47994b153454",
+        "setSha256": "6d24a91ffd664bf55c86d31093bebdac5609fc4d1e61d3d0cf36b6ae7fa75426",
         "files": [
           {
             "path": "lib/sexual-release.parameters.json",
@@ -326,7 +326,7 @@
           },
           {
             "path": "organs/human-compartments/energy-balance/energy-balance.parameters.json",
-            "sha256": "eabccaba4bd9a52d554cfee733d1994e382300d0bde5ceec9545f3960df047f7"
+            "sha256": "c123f6f5f2637def6ff6ca14dc71acacc482670b601a2cde48855392e3cc86f1"
           },
           {
             "path": "organs/human-compartments/glucose/glucose.parameters.json",
@@ -358,7 +358,7 @@
           },
           {
             "path": "organs/human-organs/brain/interoception.parameters.json",
-            "sha256": "65e08556c70e4a6ca510cd6c6ef1acf359d1cdb13f9adedc26ee3ed3f2ace589"
+            "sha256": "a34027a5af0c368acb540d09ac838f7867ab27666bfe7d12e032152590f4c75e"
           },
           {
             "path": "organs/human-organs/brain/notify.parameters.json",
@@ -497,7 +497,7 @@
       "code": {
         "manifestPath": "body-modules.json",
         "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
-        "runtimeSha256": "f90be2775170730c51668a11eb22ff49f5eff3856eb781b9c57c6519b1c242c3"
+        "runtimeSha256": "24e9387a83cd721195e45bf9648b28c289a1232c2263a8dadb66aee77f13033c"
       },
       "scenario": {
         "path": "scenarios/m1-liquid-meal-levine-355.json",
@@ -509,7 +509,7 @@
       }
     },
     "controls": {
-      "initialStateSha256": "2fb16dea9d4c90ae8afd1106069e48bfa837f0a2bed8b5c0f07f587c3e835b65",
+      "initialStateSha256": "c0a6a7205bd3d81fe5d1286747132874bde2a7c8cca8f56464acf53f5b9e5efe",
       "actionsSha256": "92bf9a08f3e72ab24c6692f73a099d1cd65266d0ba49de9472d9f78a9496c1f0",
       "startWallTimeMs": 0,
       "timezoneOffsetMin": null,
@@ -518,7 +518,7 @@
       "actionLagRounds": 1,
       "manifestSha256": "1e2a84ae5042d818797da1dc78c1ca593ae8ae59e6d3d45f50946e24a34618f6",
       "scenarioSha256": "6e4fdf00e165393cee60cc37a7422944ce1d38b67337073a3e2a6f61953175ac",
-      "controlSha256": "b48cf247d38967c8d771beb0e88cf38ad1b441aca3160e929554fac28e15fecd"
+      "controlSha256": "a63c3eaa08a50dd862c516374132501063ec3284cd6e8a297aed0596124cdaf3"
     },
     "series": [
       {
@@ -623,7 +623,7 @@
       "round": 0,
       "parameterId": null,
       "overrides": {},
-      "replayKey": "25605fd7a92e6760f64efa3967c4a2ad8b32669e522dfe08037f78ec510e7438",
+      "replayKey": "c1fe11195272a86ef79f8c2612ac34ab932f2d4127fc6b5164480ab11ea0c946",
       "score": 20.185883026060274,
       "metrics": {
         "nPairs": 6,
@@ -642,7 +642,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 15
       },
-      "replayKey": "12155122a90aa4eb25b47d2660e9bef8f7390917cae588cbc93a48cc04f48308",
+      "replayKey": "255335503a8bc968660222781f8923623b9fe57afb6e4c3899c0a4bb2575b123",
       "score": 10.716408735008528,
       "metrics": {
         "nPairs": 6,
@@ -661,7 +661,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 25
       },
-      "replayKey": "89e3e8858feab5facbf5835eff88559cd7357a2b9fb20a17ae39a8c33bfaa7f1",
+      "replayKey": "3a36a3725d0671be987b19ff1b0c817534501dcfa3f229e7e88d943dae38c061",
       "score": 13.84582947921757,
       "metrics": {
         "nPairs": 6,
@@ -680,7 +680,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 35
       },
-      "replayKey": "c8b297d8dd2eca57858002f417be84a35e4d1d92272f2b8814a1f9b1ea06cc4a",
+      "replayKey": "d7c86594bbeb68732064f6bf75972346ba70fda636bda85fd1ea21513c3f0c6f",
       "score": 17.299964680010206,
       "metrics": {
         "nPairs": 6,
@@ -699,7 +699,7 @@
       "overrides": {
         "interoception.fullness.mechanicalGain": 55
       },
-      "replayKey": "57980f3a564b4625807fcd1c48d79022d73292860eb630e61406d0b5b123112e",
+      "replayKey": "2c75c84b387158f3c8e00e825b18728d1d36dcf6634d7dba30c267295062ef4c",
       "score": 24.62927047974305,
       "metrics": {
         "nPairs": 6,
@@ -719,7 +719,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "79c1ac8b40cee985248a0f62584e5a2024832edc2bf5af559bd8c0ec26dc3924",
+      "replayKey": "7e998a42ba322d66c419a2bbe7a5fb82a7423de16030d88b1629b2ed4059d304",
       "score": 4.749549929689045,
       "metrics": {
         "nPairs": 6,
@@ -739,7 +739,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 3
       },
-      "replayKey": "6d1c84e93410fbdcc1d13203a5849a9757168d4de19af09bb0f67165b38e7b50",
+      "replayKey": "bc4d02b8edfb925dfc96fb100de15e4ff2f7d3108da60674b32b55f83f7ccfde",
       "score": 5.686166044332347,
       "metrics": {
         "nPairs": 6,
@@ -759,7 +759,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 6
       },
-      "replayKey": "a432fd5244a64ad044d458b39cd258a51641b863f3f4d9d9f8b38a488bef1f8d",
+      "replayKey": "e8563d48abb8ab3e790bcf6d3a6594890f6d21ec0de7ff8d71fbf27844d67682",
       "score": 7.580156375028723,
       "metrics": {
         "nPairs": 6,
@@ -779,7 +779,7 @@
         "interoception.fullness.mechanicalGain": 15,
         "interoception.fullness.nutrientGain": 15
       },
-      "replayKey": "67efa38ea41e430bf131fb3e9b63ea3d1c06b9e157b8a168e04c33498f8f8c9c",
+      "replayKey": "87b213b9d3e3dddeec0d080c5c34737973a41d571173090f9aea007c23f0806c",
       "score": 14.998326228308574,
       "metrics": {
         "nPairs": 6,
@@ -799,7 +799,7 @@
         "interoception.fullness.mechanicalGain": 25,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "e89fe96a024ebd408158c622fa2f6f136877348e2a0754d9600fdabc52d2c6a6",
+      "replayKey": "6d867e854cf3030871926bd519262e4d04983b872857041ef862044ca884f955",
       "score": 5.523600799071162,
       "metrics": {
         "nPairs": 6,
@@ -819,7 +819,7 @@
         "interoception.fullness.mechanicalGain": 35,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "ea60d22331779b97cdad402f7502491c43a1dc9c76a550413fcc1097f984c932",
+      "replayKey": "620d428377fe2f8d3d76981ac09438d1c09b478e0ccb1f579ab278393fef4d20",
       "score": 8.317350131539314,
       "metrics": {
         "nPairs": 6,
@@ -838,7 +838,7 @@
       "overrides": {
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "e65f99aee5768fe39ae083f0b496f3ae1ec088a94a4d4de64cfc14c6cde1b804",
+      "replayKey": "2bca9d735cfd27b0ed2cdfa3a4597d94d62fc6879841e49e9c7732d6c609c951",
       "score": 11.055699868921668,
       "metrics": {
         "nPairs": 6,
@@ -858,7 +858,7 @@
         "interoception.fullness.mechanicalGain": 55,
         "interoception.fullness.nutrientGain": 0
       },
-      "replayKey": "b7123b745e376077f5945bb746c480a986e60b3fd2c13565e70f4bce1a15dae8",
+      "replayKey": "9875090b2e60588126abe7052a5fc626aa6f26dd1aa77fa70e7d326e07fecc85",
       "score": 15.448728962847827,
       "metrics": {
         "nPairs": 6,

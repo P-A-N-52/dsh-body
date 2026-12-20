@@ -73,7 +73,15 @@
  *   默认 0 关闭时与旧公式逐位一致）。方向候选仅摘要级（`SRC-CONSIDINE-1996`、
  *   `SRC-MAFFEI-1995`、`SRC-FAROOQI-2002`、`SRC-ROSENBAUM-2008`、`SRC-FAROOQI-2007` 等，
  *   已登记为 candidate/exploratory），无人体 mm/1 剂量-响应证据；不得称 validated。
- *   不实现第三阶段（适应性产热、energyTone、冷热寻求）字段；不写回 energyBalance/reward 或自动进食。
+ *   心态精力/冷热寻求（M76/M96 三期，design）：`energyToneMm = clamp(energyTone.baselineMm +
+ *   energyTone.leptinGain × ΔL, 0, 100)`（默认基线 50、增益 0 恒 50；L 缺失/null/非法按 ΔL=0），
+ *   只作主观精力体感代理，不是能耗、血糖或睡眠测量；`warmthSeekingMm = clamp(
+ *   thermalSeeking.coldGain × max(0, coldMm − thermalSeeking.coldOnsetMm), 0, 100)`、
+ *   `coolingSeekingMm = clamp(thermalSeeking.heatGain × max(0, heatMm − thermalSeeking.heatOnsetMm),
+ *   0, 100)`（默认 onset 20、gain 1）在既有 heatMm/coldMm 之后同轮映射，继承 fever/luteal 偏移，
+ *   不改 heatMm/coldMm、thermoregulation/核心温、衣物或气候，不写 `sensations`/`discomfort`/通知，
+ *   不自动行为。六项参数均 design、source: null，基准/阈值与增益无人体测量依据（方向见
+ *   `SRC-SCHLADER-2010`、`SRC-KINGMA-2014`、`SRC-VALENZA-2024`），不是 validated。
  * - 延迟饱腹与餐终止驱动（M76/M95 二期，design，默认关闭）：轮初读
  *   `duodenum.nutrientExposure`（kcal/min，缺失/非法按 0），目标
  *   `target = clamp(delayedSatiety.gainMm × (D / referenceExposureKcalPerMin), 0, 100)`，
@@ -124,6 +132,7 @@ export const initialState: InteroceptionState = {
   fullness: params.fullnessBaseline,
   delayedSatietyMm: 0,
   mealTerminationDriveMm: 0,
+  energyToneMm: params.energyToneBaselineMm,
   thirst: params.thirstFallbackMm,
   oralThirstReliefFraction: null,
   thirstProjectionAtSimulatedSeconds: null,
@@ -140,6 +149,8 @@ export const initialState: InteroceptionState = {
   bowelUrgencyMm: 0,
   heatMm: 0,
   coldMm: 0,
+  warmthSeekingMm: 0,
+  coolingSeekingMm: 0,
   hypocalcemiaMm: 0,
   hypercalcemiaMm: 0,
   hypoglycemiaMm: 0,
@@ -157,6 +168,7 @@ export const fields = {
   fullness: { unit: 'mm', mode: 'absolute' },
   delayedSatietyMm: { unit: 'mm', mode: 'absolute' },
   mealTerminationDriveMm: { unit: 'mm', mode: 'absolute' },
+  energyToneMm: { unit: 'mm', mode: 'absolute' },
   thirst: { unit: 'mm', mode: 'absolute' },
   oralThirstReliefFraction: { unit: '1', mode: 'absolute' },
   thirstProjectionAtSimulatedSeconds: { unit: 's', mode: 'absolute' },
@@ -173,6 +185,8 @@ export const fields = {
   bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
   heatMm: { unit: 'mm', mode: 'absolute' },
   coldMm: { unit: 'mm', mode: 'absolute' },
+  warmthSeekingMm: { unit: 'mm', mode: 'absolute' },
+  coolingSeekingMm: { unit: 'mm', mode: 'absolute' },
   hypocalcemiaMm: { unit: 'mm', mode: 'absolute' },
   hypercalcemiaMm: { unit: 'mm', mode: 'absolute' },
   hypoglycemiaMm: { unit: 'mm', mode: 'absolute' },

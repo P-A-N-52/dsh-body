@@ -263,6 +263,40 @@
       "status": "unset",
       "source": null,
       "note": "M92 一期 leptinRelative 的 clamp 上界；须 > 0，与另两项成组配置；仅工程限幅，无人体阈值证据，保持 unset"
+    },
+    {
+      "id": "energyBalance.adaptiveThermogenesisDownGainPerKg",
+      "unit": "1/kg",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "M76 第三阶段适应性产热下调增益：Δkg = 轮初 slowMassChangeKg，frac 含 −本项 × max(0, −Δkg)；须 >= 0，与另外三项成组配置（全 null 关闭，部分配置加载期抛错），旧 v3 冻结参数缺键按 null。方向候选为摘要级（Leibel 1995、Heilbronn 2006、Rosenbaum & Leibel 2010：减重后支出下调、增重后上调），无人体固定系数或时间常数，保持 unset；不由 leptin 驱动，不拆 REE/TEF/NREE/EPOC/寒战/肌效率/SNS/T3"
+    },
+    {
+      "id": "energyBalance.adaptiveThermogenesisUpGainPerKg",
+      "unit": "1/kg",
+      "value": null,
+      "status": "unset",
+      "source": null,
+      "note": "M76 第三阶段适应性产热上调增益：frac 含 本项 × max(0, Δkg)；须 >= 0，与另外三项成组配置（全 null 关闭，部分配置加载期抛错）。方向同组候选（增重后支出上调：Leibel 1995、Heilbronn 2006、Rosenbaum & Leibel 2010），无人体系数证据，保持 unset"
+    },
+    {
+      "id": "energyBalance.adaptiveThermogenesisMaxDownFraction",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "M76 第三阶段适应性产热 frac 的下调钳位 −maxDown（0–1）；须在 [0, 1]，与另外三项成组配置；仅工程限幅，无人体阈值证据，保持 unset"
+    },
+    {
+      "id": "energyBalance.adaptiveThermogenesisMaxUpFraction",
+      "unit": "1",
+      "value": null,
+      "status": "unset",
+      "range": [0, 1],
+      "source": null,
+      "note": "M76 第三阶段适应性产热 frac 的上调钳位 +maxUp（0–1）；须在 [0, 1]，与另外三项成组配置；仅工程限幅，无人体阈值证据，保持 unset"
     }
   ]
 }

@@ -23,6 +23,7 @@ export type InteroceptionState = {
   fullness: number;
   delayedSatietyMm: number;
   mealTerminationDriveMm: number;
+  energyToneMm: number;
   thirst: number;
   oralThirstReliefFraction: number | null;
   thirstProjectionAtSimulatedSeconds: number | null;
@@ -39,6 +40,8 @@ export type InteroceptionState = {
   bowelUrgencyMm: number;
   heatMm: number;
   coldMm: number;
+  warmthSeekingMm: number;
+  coolingSeekingMm: number;
   hypocalcemiaMm: number;
   hypercalcemiaMm: number;
   hypoglycemiaMm: number;
@@ -287,6 +290,12 @@ export type InteroceptionParams = Readonly<{
   fullnessDelayedSatietyGain: number;
   mealTerminationOnsetMm: number;
   mealTerminationGain: number;
+  energyToneBaselineMm: number;
+  energyToneLeptinGain: number;
+  thermalSeekingColdOnsetMm: number;
+  thermalSeekingColdGain: number;
+  thermalSeekingHeatOnsetMm: number;
+  thermalSeekingHeatGain: number;
   thirstFallbackMm: number;
   oralReliefHalfTimeMin: number;
   oralReliefHalfDoseMl: number;
@@ -392,6 +401,27 @@ export function loadInteroceptionParams(): InteroceptionParams {
     100,
   );
   const mealTerminationGain = requireNonNegativeParameter('interoception.mealTermination.gain');
+  const energyToneBaselineMm = requireFiniteInRange(
+    'interoception.energyTone.baselineMm',
+    requireParameter(parameters, 'interoception.energyTone.baselineMm'),
+    0,
+    100,
+  );
+  const energyToneLeptinGain = requireNonNegativeParameter('interoception.energyTone.leptinGain');
+  const thermalSeekingColdOnsetMm = requireFiniteInRange(
+    'interoception.thermalSeeking.coldOnsetMm',
+    requireParameter(parameters, 'interoception.thermalSeeking.coldOnsetMm'),
+    0,
+    100,
+  );
+  const thermalSeekingColdGain = requireNonNegativeParameter('interoception.thermalSeeking.coldGain');
+  const thermalSeekingHeatOnsetMm = requireFiniteInRange(
+    'interoception.thermalSeeking.heatOnsetMm',
+    requireParameter(parameters, 'interoception.thermalSeeking.heatOnsetMm'),
+    0,
+    100,
+  );
+  const thermalSeekingHeatGain = requireNonNegativeParameter('interoception.thermalSeeking.heatGain');
   if (fullnessIncretinGain > 0 && delayedSatietyGainMm > 0 && fullnessDelayedSatietyGain > 0) {
     throw new Error(
       'interoception.fullness.incretinGain, interoception.delayedSatiety.gainMm and '
@@ -424,6 +454,12 @@ export function loadInteroceptionParams(): InteroceptionParams {
     fullnessDelayedSatietyGain,
     mealTerminationOnsetMm,
     mealTerminationGain,
+    energyToneBaselineMm,
+    energyToneLeptinGain,
+    thermalSeekingColdOnsetMm,
+    thermalSeekingColdGain,
+    thermalSeekingHeatOnsetMm,
+    thermalSeekingHeatGain,
     thirstFallbackMm: requireParameter(parameters, 'interoception.thirst.fallbackMm'),
     oralReliefHalfTimeMin: requirePositiveParameter('interoception.thirst.oralReliefHalfTimeMin'),
     oralReliefHalfDoseMl: requirePositiveParameter('interoception.thirst.oralReliefHalfDoseMl'),

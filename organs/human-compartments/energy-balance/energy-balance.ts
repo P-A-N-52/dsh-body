@@ -31,8 +31,28 @@
  *     只经 digestionEnergyKcal 计一次（TEF 代理，不再另加）；thermoregulation.metabolicHeatKcal
  *     与支出同源同值，本模块不改热账；无 EPOC/寒战项，bloodOxygen 供氧/SpO2 不因此改变。
  *     bloodOxygen 未加载时分量按 fallback（activity=0、digestion=0、modifier=1）。
- *   netEnergyKcal = intakeEnergyKcal − expenditureEnergyKcal
+ *   netEnergyKcal = intakeEnergyKcal − totalExpenditureEnergyKcal
  *   cumulativeEnergyBalanceKcal = prev + netEnergyKcal
+ *
+ * 适应性产热（M76 第三阶段，参数门控；仅调总支出，不拆底物）：
+ *   四个参数 adaptiveThermogenesisDownGainPerKg (>= 0)、adaptiveThermogenesisUpGainPerKg (>= 0)、
+ *   adaptiveThermogenesisMaxDownFraction ([0, 1])、adaptiveThermogenesisMaxUpFraction ([0, 1])
+ *   必须全 null（关闭，默认）或全非 null；部分配置在 import 期抛错。旧 v3 冻结参数文件
+ *   缺这些键时按 null（parameters[id] ?? null），不抛错。
+ *   启用且轮初 slowMassChangeKg 为有限数字（含 0 与负数）时：
+ *     frac = clamp(upGain × max(0, Δkg) − downGain × max(0, −Δkg), −maxDown, +maxUp)
+ *     adaptiveThermogenesisKcal = expenditureEnergyKcal × frac
+ *   否则 adaptiveThermogenesisKcal = null（不写 0 冒充）。未启用或 Δkg 缺失/非法时
+ *   totalExpenditureEnergyKcal = expenditureEnergyKcal；启用时
+ *   totalExpenditureEnergyKcal = max(0, expenditureEnergyKcal + adaptiveThermogenesisKcal)。
+ *   netEnergyKcal 改用 totalExpenditureEnergyKcal；累计、慢组织分配与 unallocatedEnergyKcal
+ *   仍按 netEnergyKcal。脂肪氧化分解子账仍只分解原始 expenditureEnergyKcal（不把 adaptive
+ *   当作底物分配/不二次扣减）；不由 leptin 驱动（防与慢脂肪代理双计），不拆 REE/TEF/NREE/
+ *   EPOC/寒战/肌效率/SNS/PNS/T3 各项，也不回写 thermoregulation 或 profile。
+ *   Δkg 取轮初已提交状态，避免与同轮慢组织分配（依赖 net）形成环；非 null 的启用状态下
+ *   同轮新 slowMassChangeKg 从下一轮起进入 adaptive。方向证据仅为摘要级候选
+ *   （Leibel 1995、Heilbronn 2006、Rosenbaum & Leibel 2010，见 references/notes），
+ *   四参数默认全 null/unset，不是人体固定系数或 validated。
  *
  * 慢组织骨架（M51，仅当 8 项转换/分配/速率参数全部非 null 且初始 profile.bodyFatPercent 已知）：
  *   slowFatMassKg / slowLeanMassKg 初始来自 profile.weightKg 与 profile.bodyFatPercent
@@ -85,14 +105,15 @@
  *   反推，不改变慢组织分配、脂肪氧化、净能量或累计账。它不是实测 leptin ng/mL、不是
  *   瘦素抵抗模型；方向候选证据（未登记为参数默认）见 references/notes 的
  *   SRC-MAFFEI-1995、SRC-CONSIDINE-1996、SRC-FAROOQI-2002、SRC-ROSENBAUM-2008。
- *   第二/三阶段（延迟饱腹、餐终止驱动、餐食奖赏增益、适应性产热、energyTone、冷热寻求）
- *   尚未建模；不新增动作、transfer 或通知。
+ *   长期食欲/延迟饱腹/餐食奖赏增益/energyTone/冷热寻求由 interoception 与 reward 的默认
+ *   关闭参数消费，不在本模块建模；GH/IGF-1/FFA/蛋白池未建模（仅证据登记）；不新增动作、
+ *   transfer 或通知。
  *
  * 参数与证据：除 kcalPerMlOxygen=0.005（design，与 thermoregulation.metabolicFactor 同量，
- * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率、脂肪氧化驱动/RQ、结构化 resting 与本
- * 代理三参数默认均为 null/unset、source null；仓内没有可支撑这些数值的人体登记来源，
- * 未配置时既有轨迹不变。读取新参数用 parameters[id] ?? null，兼容旧 v3 冻结参数文件
- * 缺键（按 null → 关闭）。不得把 test-only 覆盖或模型回放称为 validated。
+ * 固定 RQ≈0.96 上端）外，所有字段换算/分配/速率、脂肪氧化驱动/RQ、结构化 resting、本瘦素
+ * 代理三参数与适应性产热四参数默认均为 null/unset、source null；仓内没有可支撑这些数值的
+ * 人体登记来源，未配置时既有轨迹不变。读取新参数用 parameters[id] ?? null，兼容旧 v3 冻结
+ * 参数文件缺键（按 null → 关闭）。不得把 test-only 覆盖或模型回放称为 validated。
  *
  * 上游读取全部为轮初快照；只有已配置的驱动组才会读取对应可选部位。可选部位未加载按“无该项”
  * 中性处理；已加载但字段缺失、非有限或超范围时抛错使本轮整批失败（不部分写入）。写出的全部
@@ -120,6 +141,8 @@ type EnergyBalanceState = {
   estimatedIntakeEnergyKcal: number;
   unaccountedIntakeCount: number;
   expenditureEnergyKcal: number;
+  adaptiveThermogenesisKcal: number | null;
+  totalExpenditureEnergyKcal: number;
   netEnergyKcal: number;
   cumulativeEnergyBalanceKcal: number;
   unallocatedEnergyKcal: number;
@@ -260,6 +283,26 @@ const leptinMaxRelative = optionalParameter(
   'energyBalance.leptinMaxRelative',
   parameters['energyBalance.leptinMaxRelative'] ?? null,
   { min: 0, exclusiveMin: true },
+);
+const adaptiveThermogenesisDownGainPerKg = optionalParameter(
+  'energyBalance.adaptiveThermogenesisDownGainPerKg',
+  parameters['energyBalance.adaptiveThermogenesisDownGainPerKg'] ?? null,
+  { min: 0 },
+);
+const adaptiveThermogenesisUpGainPerKg = optionalParameter(
+  'energyBalance.adaptiveThermogenesisUpGainPerKg',
+  parameters['energyBalance.adaptiveThermogenesisUpGainPerKg'] ?? null,
+  { min: 0 },
+);
+const adaptiveThermogenesisMaxDownFraction = optionalParameter(
+  'energyBalance.adaptiveThermogenesisMaxDownFraction',
+  parameters['energyBalance.adaptiveThermogenesisMaxDownFraction'] ?? null,
+  { min: 0, max: 1 },
+);
+const adaptiveThermogenesisMaxUpFraction = optionalParameter(
+  'energyBalance.adaptiveThermogenesisMaxUpFraction',
+  parameters['energyBalance.adaptiveThermogenesisMaxUpFraction'] ?? null,
+  { min: 0, max: 1 },
 );
 
 const kcalPerKgFatMass = optionalParameter(
@@ -413,6 +456,16 @@ const leptinGroupEnabled = assertCompleteGroup('leptin', 'leptinRelative', [
   leptinAdiposityGain,
   leptinMaxRelative,
 ]);
+const adaptiveThermogenesisGroupEnabled = assertCompleteGroup(
+  'adaptiveThermogenesis',
+  'adaptiveThermogenesisKcal',
+  [
+    adaptiveThermogenesisDownGainPerKg,
+    adaptiveThermogenesisUpGainPerKg,
+    adaptiveThermogenesisMaxDownFraction,
+    adaptiveThermogenesisMaxUpFraction,
+  ],
+);
 
 let activityGroupEnabled = false;
 let fastingGroupEnabled = false;
@@ -501,6 +554,8 @@ export const initialState: EnergyBalanceState = {
   estimatedIntakeEnergyKcal: 0,
   unaccountedIntakeCount: 0,
   expenditureEnergyKcal: 0,
+  adaptiveThermogenesisKcal: null,
+  totalExpenditureEnergyKcal: 0,
   netEnergyKcal: 0,
   cumulativeEnergyBalanceKcal: 0,
   unallocatedEnergyKcal: 0,
@@ -525,6 +580,8 @@ export const fields = {
   estimatedIntakeEnergyKcal: { unit: 'kcal', mode: 'absolute' },
   unaccountedIntakeCount: { unit: '1', mode: 'absolute' },
   expenditureEnergyKcal: { unit: 'kcal', mode: 'absolute' },
+  adaptiveThermogenesisKcal: { unit: 'kcal', mode: 'absolute' },
+  totalExpenditureEnergyKcal: { unit: 'kcal', mode: 'absolute' },
   netEnergyKcal: { unit: 'kcal', mode: 'absolute' },
   cumulativeEnergyBalanceKcal: { unit: 'kcal', mode: 'absolute' },
   unallocatedEnergyKcal: { unit: 'kcal', mode: 'absolute' },
@@ -842,7 +899,36 @@ export function heartbeat(io: IO): void {
     const oxygenConsumptionMlMin = readBloodOxygen(io.read('bloodOxygen'));
     expenditureEnergyKcal = oxygenConsumptionMlMin * kcalPerMlOxygen * dtMin;
   }
-  const netEnergyKcal = intakeEnergyKcal - expenditureEnergyKcal;
+
+  // 适应性产热只按轮初已提交的 slowMassChangeKg 调节总支出；同轮慢组织分配依赖 net，
+  // 因此不读同轮新 slowMassChangeKg，避免环。启用但 Δkg 缺失/非法时写 null（不冒充 0）。
+  const inputSlowMassChangeKg = state.slowMassChangeKg === undefined
+    ? initialState.slowMassChangeKg
+    : state.slowMassChangeKg;
+  let adaptiveThermogenesisKcal: number | null = null;
+  if (
+    adaptiveThermogenesisGroupEnabled
+    && adaptiveThermogenesisDownGainPerKg !== null
+    && adaptiveThermogenesisUpGainPerKg !== null
+    && adaptiveThermogenesisMaxDownFraction !== null
+    && adaptiveThermogenesisMaxUpFraction !== null
+    && typeof inputSlowMassChangeKg === 'number'
+    && Number.isFinite(inputSlowMassChangeKg)
+  ) {
+    const upTerm = adaptiveThermogenesisUpGainPerKg * Math.max(0, inputSlowMassChangeKg);
+    const downTerm = adaptiveThermogenesisDownGainPerKg * Math.max(0, -inputSlowMassChangeKg);
+    const fraction = clamp(
+      upTerm - downTerm,
+      -adaptiveThermogenesisMaxDownFraction,
+      adaptiveThermogenesisMaxUpFraction,
+    );
+    adaptiveThermogenesisKcal = expenditureEnergyKcal * fraction + 0;
+  }
+  const totalExpenditureEnergyKcal = Math.max(
+    0,
+    expenditureEnergyKcal + (adaptiveThermogenesisKcal ?? 0),
+  );
+  const netEnergyKcal = intakeEnergyKcal - totalExpenditureEnergyKcal;
   const cumulativeEnergyBalanceKcal = numberOr(state.cumulativeEnergyBalanceKcal, 0)
     + netEnergyKcal;
 
@@ -1055,6 +1141,8 @@ export function heartbeat(io: IO): void {
     estimatedIntakeEnergyKcal,
     unaccountedIntakeCount,
     expenditureEnergyKcal,
+    adaptiveThermogenesisKcal,
+    totalExpenditureEnergyKcal,
     netEnergyKcal,
     cumulativeEnergyBalanceKcal,
     unallocatedEnergyKcal,

@@ -15,6 +15,7 @@ const BASELINE = {
   fullness: 0,
   delayedSatietyMm: 0,
   mealTerminationDriveMm: 0,
+  energyToneMm: 50,
   thirst: 0,
   oralThirstReliefFraction: 0,
   thirstProjectionAtSimulatedSeconds: 60,
@@ -31,6 +32,8 @@ const BASELINE = {
   bowelUrgencyMm: 0,
   heatMm: 0,
   coldMm: 0,
+  warmthSeekingMm: 0,
+  coolingSeekingMm: 0,
   hypocalcemiaMm: 0,
   hypercalcemiaMm: 0,
   hypoglycemiaMm: 0,
@@ -91,6 +94,9 @@ function round(inputs = {}, beat = heartbeat) {
     dt: inputs.dt ?? 60,
     simulatedSeconds: inputs.simulatedSeconds ?? 60,
     write: (next) => { written = next; },
+    ...(inputs.published === undefined ? {} : {
+      readPublished: (partId) => inputs.published?.[partId],
+    }),
   });
   return written;
 }
@@ -110,6 +116,7 @@ test('interoception exports the organ module contract', () => {
     fullness: { unit: 'mm', mode: 'absolute' },
     delayedSatietyMm: { unit: 'mm', mode: 'absolute' },
     mealTerminationDriveMm: { unit: 'mm', mode: 'absolute' },
+    energyToneMm: { unit: 'mm', mode: 'absolute' },
     thirst: { unit: 'mm', mode: 'absolute' },
     oralThirstReliefFraction: { unit: '1', mode: 'absolute' },
     thirstProjectionAtSimulatedSeconds: { unit: 's', mode: 'absolute' },
@@ -126,6 +133,8 @@ test('interoception exports the organ module contract', () => {
     bowelUrgencyMm: { unit: 'mm', mode: 'absolute' },
     heatMm: { unit: 'mm', mode: 'absolute' },
     coldMm: { unit: 'mm', mode: 'absolute' },
+    warmthSeekingMm: { unit: 'mm', mode: 'absolute' },
+    coolingSeekingMm: { unit: 'mm', mode: 'absolute' },
     hypocalcemiaMm: { unit: 'mm', mode: 'absolute' },
     hypercalcemiaMm: { unit: 'mm', mode: 'absolute' },
     hypoglycemiaMm: { unit: 'mm', mode: 'absolute' },
@@ -673,8 +682,9 @@ test('heat and cold are readouts: discomfort and other readings stay point-ident
   assert.equal(cold.coldMm, 100);
   assert.equal(hot.discomfort, baseline.discomfort);
   assert.equal(cold.discomfort, baseline.discomfort);
-  assert.deepEqual({ ...hot, heatMm: 0, coldMm: 0 }, baseline);
-  assert.deepEqual({ ...cold, heatMm: 0, coldMm: 0 }, baseline);
+  assert.ok(hot.coolingSeekingMm > 0 && cold.warmthSeekingMm > 0);
+  assert.deepEqual({ ...hot, heatMm: 0, coldMm: 0, coolingSeekingMm: 0 }, baseline);
+  assert.deepEqual({ ...cold, heatMm: 0, coldMm: 0, warmthSeekingMm: 0 }, baseline);
 });
 
 test('memoryless readouts stay independent of previous interoception while sweatDampMm and muscleFatigueMm decay', () => {
@@ -2195,5 +2205,234 @@ test('meal termination drive applies onset, gain, clamp, and non-finite fallback
     const next = round({ interoception: { delayedSatietyMm }, dt: 60 }, gainModule.heartbeat);
     assert.equal(next.delayedSatietyMm, 0);
     assert.equal(next.mealTerminationDriveMm, 0);
+  }
+});
+
+test('phase-3 energy tone and thermal seeking default neutral with design parameter entries', () => {
+  assert.deepEqual(fields.energyToneMm, { unit: 'mm', mode: 'absolute' });
+  assert.deepEqual(fields.warmthSeekingMm, { unit: 'mm', mode: 'absolute' });
+  assert.deepEqual(fields.coolingSeekingMm, { unit: 'mm', mode: 'absolute' });
+  assert.equal(initialState.energyToneMm, 50);
+  assert.equal(initialState.warmthSeekingMm, 0);
+  assert.equal(initialState.coolingSeekingMm, 0);
+  assert.equal(round().energyToneMm, 50);
+  assert.equal(round().warmthSeekingMm, 0);
+  assert.equal(round().coolingSeekingMm, 0);
+  assert.deepEqual(round({ interoception: {} }), BASELINE, 'old saved state without phase-3 keys stays neutral');
+  assert.deepEqual(
+    round({ interoception: { energyToneMm: 3, warmthSeekingMm: 90, coolingSeekingMm: 90 } }),
+    BASELINE,
+    'previous phase-3 readings do not feed back',
+  );
+
+  const expected = {
+    'interoception.energyTone.baselineMm': { unit: 'mm', value: 50, range: [0, 100] },
+    'interoception.energyTone.leptinGain': { unit: 'mm/1', value: 0 },
+    'interoception.thermalSeeking.coldOnsetMm': { unit: 'mm', value: 20, range: [0, 100] },
+    'interoception.thermalSeeking.coldGain': { unit: 'mm/mm', value: 1 },
+    'interoception.thermalSeeking.heatOnsetMm': { unit: 'mm', value: 20, range: [0, 100] },
+    'interoception.thermalSeeking.heatGain': { unit: 'mm/mm', value: 1 },
+  };
+  for (const [id, spec] of Object.entries(expected)) {
+    const entry = parameterFile.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} declared`);
+    assert.equal(entry.value, spec.value, `${id} value`);
+    assert.equal(entry.status, 'design', `${id} design`);
+    assert.equal(entry.source, null, `${id} no source`);
+    assert.equal(entry.unit, spec.unit, `${id} unit`);
+    if (spec.range !== undefined) assert.deepEqual(entry.range, spec.range, `${id} range`);
+    assert.equal(parameterValues[id], spec.value, `${id} loads`);
+  }
+});
+
+test('energyToneMm follows baseline and optional leptinRelative gain with clamp and invalid L fallback', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.energyTone.baselineMm': 70,
+      'interoception.energyTone.leptinGain': 20,
+    },
+  });
+  const tuned = await import('../organs/human-organs/brain/interoception.ts?energy-tone-tuned');
+
+  assert.equal(round({}, tuned.heartbeat).energyToneMm, 70, 'missing L keeps baseline');
+  assert.equal(round({ energyBalance: { leptinRelative: 1 } }, tuned.heartbeat).energyToneMm, 70, 'L=1 neutral');
+  assertClose(round({ energyBalance: { leptinRelative: 2 } }, tuned.heartbeat).energyToneMm, 90, 'high L raises energy tone');
+  assertClose(round({ energyBalance: { leptinRelative: 1.5 } }, tuned.heartbeat).energyToneMm, 80, 'moderate high L');
+  assertClose(round({ energyBalance: { leptinRelative: 0.5 } }, tuned.heartbeat).energyToneMm, 60, 'low L lowers energy tone');
+  assert.equal(round({ energyBalance: { leptinRelative: 3 } }, tuned.heartbeat).energyToneMm, 100, 'upper clamp');
+  assert.equal(round({ energyBalance: { leptinRelative: 0 } }, tuned.heartbeat).energyToneMm, 50, 'lower direction');
+  for (const energyBalance of [
+    undefined,
+    null,
+    {},
+    { leptinRelative: null },
+    { leptinRelative: '2' },
+    { leptinRelative: Number.NaN },
+    { leptinRelative: Number.POSITIVE_INFINITY },
+    { leptinRelative: -0.5 },
+  ]) {
+    assert.equal(
+      round({ energyBalance }, tuned.heartbeat).energyToneMm,
+      70,
+      `invalid/missing L stays baseline for ${JSON.stringify(energyBalance)}`,
+    );
+  }
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.energyTone.baselineMm': 10,
+      'interoception.energyTone.leptinGain': 100,
+    },
+  });
+  const clamped = await import('../organs/human-organs/brain/interoception.ts?energy-tone-clamp');
+  assert.equal(round({ energyBalance: { leptinRelative: 3 } }, clamped.heartbeat).energyToneMm, 100, 'clamps at 100');
+  assert.equal(round({ energyBalance: { leptinRelative: 0 } }, clamped.heartbeat).energyToneMm, 0, 'clamps at 0');
+
+  const input = {
+    ghrelin: { relativeConcentration: 0.5 },
+    sensory: { mechanical: 0.4, overfullnessMm: 10 },
+    nutrient: { nutrientExposure: 4 },
+    energyBalance: { leptinRelative: 2 },
+  };
+  const withTone = round(input, tuned.heartbeat);
+  const legacy = round(input);
+  assert.equal(withTone.hunger, legacy.hunger, 'energyTone gain does not alter hunger');
+  assert.equal(withTone.fullness, legacy.fullness, 'energyTone gain does not alter fullness');
+  assert.equal(withTone.discomfort, legacy.discomfort, 'energyTone gain does not alter discomfort');
+  assert.equal('sensations' in withTone, false, 'energyTone adds no extensible sensations');
+  assert.deepEqual(JSON.parse(JSON.stringify(withTone)), withTone, 'energyTone state is JSON-safe');
+});
+
+test('thermal seeking follows heat/cold above onset, clamps, honors zero gain, and inherits offsets', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+
+  const neutral = round({ thermoregulation: { coreTemperatureC: 37 } });
+  assert.equal(neutral.heatMm, 0);
+  assert.equal(neutral.coldMm, 0);
+  assert.equal(neutral.warmthSeekingMm, 0);
+  assert.equal(neutral.coolingSeekingMm, 0);
+
+  const cold = round({ thermoregulation: { coreTemperatureC: 35.5 } });
+  assert.equal(cold.coldMm, 75);
+  assert.equal(cold.heatMm, 0);
+  assert.equal(cold.warmthSeekingMm, 55, 'warmth seeking = coldGain * (coldMm - onset)');
+  assert.equal(cold.coolingSeekingMm, 0);
+  assert.equal(cold.discomfort, 0, 'cold seeking does not add discomfort');
+
+  const hot = round({ thermoregulation: { coreTemperatureC: 38.5 } });
+  assert.equal(hot.heatMm, 75);
+  assert.equal(hot.coldMm, 0);
+  assert.equal(hot.warmthSeekingMm, 0);
+  assert.equal(hot.coolingSeekingMm, 55, 'cooling seeking = heatGain * (heatMm - onset)');
+  assert.equal(hot.discomfort, 0, 'heat seeking does not add discomfort');
+
+  assertClose(round({ thermoregulation: { coreTemperatureC: 36.6 } }).warmthSeekingMm, 0, 'coldMm at onset 20 gives zero');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 36.59 } }).warmthSeekingMm, 0.5, 'just above cold onset');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 37.4 } }).coolingSeekingMm, 0, 'heatMm at onset 20 gives zero');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 37.41 } }).coolingSeekingMm, 0.5, 'just above heat onset');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 35 } }).warmthSeekingMm, 80, 'coldMm 100 gives seeking 80');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 39 } }).coolingSeekingMm, 80, 'heatMm 100 gives seeking 80');
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.thermalSeeking.coldOnsetMm': 0,
+      'interoception.thermalSeeking.coldGain': 2,
+      'interoception.thermalSeeking.heatOnsetMm': 0,
+      'interoception.thermalSeeking.heatGain': 2,
+    },
+  });
+  const steep = await import('../organs/human-organs/brain/interoception.ts?thermal-seeking-steep');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 35.5 } }, steep.heartbeat).warmthSeekingMm, 100, 'clamps warmth at 100');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 38.5 } }, steep.heartbeat).coolingSeekingMm, 100, 'clamps cooling at 100');
+  assertClose(round({ thermoregulation: { coreTemperatureC: 37.5 } }, steep.heartbeat).coolingSeekingMm, 50, 'onset 0 gain 2');
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.thermalSeeking.coldGain': 0,
+      'interoception.thermalSeeking.heatGain': 0,
+    },
+  });
+  const zeroGain = await import('../organs/human-organs/brain/interoception.ts?thermal-seeking-zero-gain');
+  const coldZero = round({ thermoregulation: { coreTemperatureC: 35.5 } }, zeroGain.heartbeat);
+  const hotZero = round({ thermoregulation: { coreTemperatureC: 38.5 } }, zeroGain.heartbeat);
+  assert.equal(coldZero.coldMm, 75, 'zero gain leaves coldMm unchanged');
+  assert.equal(hotZero.heatMm, 75, 'zero gain leaves heatMm unchanged');
+  assert.equal(coldZero.warmthSeekingMm, 0, 'zero cold gain disables seeking');
+  assert.equal(hotZero.coolingSeekingMm, 0, 'zero heat gain disables seeking');
+  assert.deepEqual(
+    { ...coldZero, warmthSeekingMm: 55 },
+    cold,
+    'seeking gain does not alter any other readout',
+  );
+  assert.deepEqual(
+    { ...hotZero, coolingSeekingMm: 55 },
+    hot,
+    'seeking gain does not alter any other readout',
+  );
+
+  setWorkerParameterConfig({});
+  const plainHot = round({ thermoregulation: { coreTemperatureC: 38 } });
+  assertClose(plainHot.heatMm, 50, 'baseline heat readout');
+  assertClose(plainHot.coolingSeekingMm, 30, 'baseline cooling seeking');
+  const withFever = round({
+    thermoregulation: { coreTemperatureC: 38 },
+    published: { thermoregulation: { feverSetpointOffsetC: 0.5 } },
+  });
+  assertClose(withFever.heatMm, 25, 'fever offset lowers heat readout');
+  assertClose(withFever.coolingSeekingMm, 5, 'seeking inherits fever offset');
+  const withLuteal = round({
+    thermoregulation: { coreTemperatureC: 38 },
+    published: { thermoregulation: { lutealSetpointOffsetC: 0.5 } },
+  });
+  assertClose(withLuteal.heatMm, 25, 'luteal offset lowers heat readout');
+  assertClose(withLuteal.coolingSeekingMm, 5, 'seeking inherits luteal offset');
+  const withBoth = round({
+    thermoregulation: { coreTemperatureC: 38 },
+    published: { thermoregulation: { feverSetpointOffsetC: 0.5, lutealSetpointOffsetC: 0.25 } },
+  });
+  assertClose(withBoth.heatMm, 12.5, 'fever and luteal offsets add');
+  assertClose(withBoth.coolingSeekingMm, 0, 'seeking stays zero below onset');
+  const withColdFever = round({
+    thermoregulation: { coreTemperatureC: 36 },
+    published: { thermoregulation: { feverSetpointOffsetC: 0.5 } },
+  });
+  assertClose(withColdFever.coldMm, 75, 'fever offset raises cold readout');
+  assertClose(withColdFever.warmthSeekingMm, 55, 'warmth seeking inherits offset');
+  for (const offset of [-0.5, Number.NaN, '0.5']) {
+    assert.deepEqual(
+      round({
+        thermoregulation: { coreTemperatureC: 38 },
+        published: { thermoregulation: { feverSetpointOffsetC: offset } },
+      }),
+      plainHot,
+      `invalid fever offset ${String(offset)} counts as zero`,
+    );
+  }
+});
+
+test('phase-3 interoception parameters reject invalid values', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  const cases = [
+    ['interoception.energyTone.baselineMm', -0.01, /finite number in \[0, 100\]/],
+    ['interoception.energyTone.baselineMm', 100.01, /finite number in \[0, 100\]/],
+    ['interoception.energyTone.leptinGain', -0.01, /finite non-negative number/],
+    ['interoception.thermalSeeking.coldOnsetMm', -1, /finite number in \[0, 100\]/],
+    ['interoception.thermalSeeking.coldOnsetMm', 101, /finite number in \[0, 100\]/],
+    ['interoception.thermalSeeking.coldGain', -0.1, /finite non-negative number/],
+    ['interoception.thermalSeeking.heatOnsetMm', -1, /finite number in \[0, 100\]/],
+    ['interoception.thermalSeeking.heatOnsetMm', 101, /finite number in \[0, 100\]/],
+    ['interoception.thermalSeeking.heatGain', -0.1, /finite non-negative number/],
+  ];
+  let index = 0;
+  for (const [paramId, value, pattern] of cases) {
+    setWorkerParameterConfig({ parameters: { [paramId]: value } });
+    index += 1;
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?phase3-bad-${index}`),
+      (error) => error.message.includes(paramId) && pattern.test(error.message),
+      `${paramId}=${String(value)} rejected`,
+    );
   }
 });
