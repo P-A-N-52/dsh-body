@@ -228,14 +228,14 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "79b6b2ffa3eb521d35720ad49b67e103dd46a776a880c562849df6f055252ff8",
+        "sourceIndexSha256": "eab8a192abd07a085154447200ecff40d8c4e7f49b0ed35ccefcc55ad2bfe42b",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "d8ec09829bed60df5fe54f3aa3c30cfdab8afebb4d550e5835678a7846ab5c4e"
+        "sha256": "f0dbc2b0981b5c25aec3a5b407f64332c56b79eece3abd0329fe0715733a321c"
       },
       "code": {
         "manifestPath": "body-modules.json",
@@ -485,14 +485,14 @@
       },
       "evidence": {
         "sourceIndexPath": "organs/human-organs/references/source-index.csv",
-        "sourceIndexSha256": "79b6b2ffa3eb521d35720ad49b67e103dd46a776a880c562849df6f055252ff8",
+        "sourceIndexSha256": "eab8a192abd07a085154447200ecff40d8c4e7f49b0ed35ccefcc55ad2bfe42b",
         "notes": [
           {
             "path": "organs/human-organs/stomach/references/notes/levine-2015.md",
             "sha256": "87584ebf95683fdf8735d4858981c4fd5e1e1280871fa26aabe19e6ca0a53c98"
           }
         ],
-        "sha256": "d8ec09829bed60df5fe54f3aa3c30cfdab8afebb4d550e5835678a7846ab5c4e"
+        "sha256": "f0dbc2b0981b5c25aec3a5b407f64332c56b79eece3abd0329fe0715733a321c"
       },
       "code": {
         "manifestPath": "body-modules.json",
