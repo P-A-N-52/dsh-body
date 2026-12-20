@@ -8,7 +8,9 @@ const testFile = resolve(repoRoot, 'test/gateway.sqlite-lock-compat.test.mjs');
 const usage = [
   '用法: node tools/verify-sqlite-lock-compat.mjs [选项]',
   '',
-  '在指定 Node 可执行文件上运行 SQLite 存档锁兼容测试 (test/gateway.sqlite-lock-compat.test.mjs)。',
+  '在指定 Node 可执行文件上运行 SQLite 存档锁兼容测试 (test/gateway.sqlite-lock-compat.test.mjs)，',
+  '覆盖并发首启竞争（首次创建/已有空文件/已初始化 sidecar）、已持锁等待延迟与占用报告、',
+  '释放后接管及非 BUSY 错误原样传播。',
   '默认仅运行当前 Node，不联网。',
   '',
   '选项:',
