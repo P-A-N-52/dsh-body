@@ -308,6 +308,7 @@ test('a central DI manifest zeroes ADH and produces four mL per minute of urine'
     urinate: ['bladder'],
     sleep: ['sleep'],
     wake_up: ['sleep'],
+    set_posture: ['autonomic'],
     set_environment: ['climate'],
     wear_layer: ['clothing'],
     remove_layer: ['clothing'],
@@ -435,7 +436,7 @@ test('body_act and body_state keep their shapes under a DI manifest', async (t) 
   assert.deepEqual(Object.keys(tools).sort(), ['body_act', 'body_bind', 'body_intake', 'body_state']);
   assert.deepEqual(
     tools.body_act.parameters.properties.type.enum,
-    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'set_inflammation', 'wardrobe', 'wear_layer'],
+    ['drink', 'eat', 'urinate', 'defecate', 'exercise', 'stop_exercise', 'sleep', 'wake_up', 'remove_layer', 'set_environment', 'set_inflammation', 'set_posture', 'wardrobe', 'wear_layer'],
   );
   assert.deepEqual(tools.body_act.output.schema.required, ['ok', 'statusCode', 'receipt']);
   assert.deepEqual(tools.body_state.output.schema.required, ['status', 'focus', 'feelings', 'summary']);

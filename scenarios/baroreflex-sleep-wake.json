@@ -1,0 +1,60 @@
+{
+  "id": "baroreflex-sleep-wake",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启双门控，仓库默认仍为 unset/null 关闭；不是默认参数、不是人体证据或 validated。23:00 起入睡（atMin 0），atMin 80 显式 wake_up；覆盖浅睡/深睡/REM 与醒来后 30 min。睡眠期心率底盘不消费副交感（防双计），醒来当轮副交感交接避免残留高副交感引起心动过缓/伪低血压。",
+  "startTime": "2026-12-20T23:00:00+08:00",
+  "timezone": "+08:00",
+  "parameters": {
+    "autonomic.baroreflexGainScale": 1,
+    "heart.parasympatheticRateGain": 0.01
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "sleep-night",
+        "type": "sleep"
+      },
+      {
+        "atMin": 80,
+        "id": "wake-morning",
+        "type": "wake_up"
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [
+      0,
+      1,
+      2,
+      10,
+      30,
+      45,
+      60,
+      70,
+      75,
+      80,
+      81,
+      82,
+      83,
+      85,
+      90,
+      100,
+      110
+    ],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "autonomic.parasympatheticMm",
+      "autonomic.posture",
+      "heart.heartRatePerMin",
+      "heart.strokeVolumeMl",
+      "heart.cardiacOutputMlMin",
+      "blood.systolicMmHg",
+      "blood.diastolicMmHg",
+      "bodyFluid.plasmaVolumeMl",
+      "sleep.sleeping",
+      "sleep.sleepStage",
+      "sleep.wakeEvent"
+    ]
+  }
+}

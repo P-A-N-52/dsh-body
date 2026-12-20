@@ -1,0 +1,45 @@
+{
+  "id": "baroreflex-volume-deficit",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启双门控，仓库默认仍为 unset/null 关闭；不是默认参数、不是人体证据或 validated。示意等渗总容量相对亏缺约 10%（水/钠/钾池等比例下调、Posm 约 285 mOsm/kg、初始 PV 2250 mL），用于只取容量亏缺作为压力反射传入；不采用高渗纯水亏缺基线，以免口渴→不适→交感疼痛驱动混入闭环读数。M70 水钠/ADH/口渴/尿量输出在门控开与关之间应逐位一致。",
+  "parameters": {
+    "autonomic.baroreflexGainScale": 1,
+    "heart.parasympatheticRateGain": 0.01
+  },
+  "baseline": {
+    "bodyFluid.waterVolumeMl": 27000,
+    "bodyFluid.sodiumPoolMmol": 1250,
+    "bodyFluid.potassiumPoolMmol": 2700,
+    "bodyFluid.ecfWaterMl": 9000,
+    "bodyFluid.icfWaterMl": 18000,
+    "bodyFluid.plasmaSodiumMmolL": 138.88888888888889,
+    "bodyFluid.plasmaPotassiumMmolL": 4.0,
+    "bodyFluid.plasmaOsmolalityMOsmKg": 285,
+    "bodyFluid.plasmaVolumeMl": 2250
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 30, 60],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "autonomic.parasympatheticMm",
+      "autonomic.posture",
+      "heart.heartRatePerMin",
+      "heart.strokeVolumeMl",
+      "heart.cardiacOutputMlMin",
+      "heart.anpRelative",
+      "blood.systolicMmHg",
+      "blood.diastolicMmHg",
+      "blood.bloodVolumeMl",
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.plasmaVolumeMl",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "bodyFluid.plasmaSodiumMmolL",
+      "hypothalamusAdh.relativeConcentration",
+      "hypothalamusThirst.thirst",
+      "kidney.urineProductionRequestMl"
+    ]
+  }
+}

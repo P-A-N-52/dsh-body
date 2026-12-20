@@ -1,0 +1,45 @@
+{
+  "id": "baroreflex-volume-load",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启双门控，仓库默认仍为 unset/null 关闭；不是默认参数、不是人体证据或 validated。示意合成等渗高容量基线（水 32000 mL、钠池 1700 mmol、钾池 3000 mmol，初始 PV 3000 mL），用于观察容量负荷经压力反射降低交感/升高副交感、经心率与前负荷缓冲血压升幅；M70 水钠/ADH/口渴/尿量输出在门控开与关之间应逐位一致。",
+  "parameters": {
+    "autonomic.baroreflexGainScale": 1,
+    "heart.parasympatheticRateGain": 0.01
+  },
+  "baseline": {
+    "bodyFluid.waterVolumeMl": 32000,
+    "bodyFluid.sodiumPoolMmol": 1700,
+    "bodyFluid.potassiumPoolMmol": 3000,
+    "bodyFluid.ecfWaterMl": 12000,
+    "bodyFluid.icfWaterMl": 20000,
+    "bodyFluid.plasmaSodiumMmolL": 141.6667,
+    "bodyFluid.plasmaPotassiumMmolL": 4.0,
+    "bodyFluid.plasmaOsmolalityMOsmKg": 285,
+    "bodyFluid.plasmaVolumeMl": 3000
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 30, 60],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "autonomic.parasympatheticMm",
+      "autonomic.posture",
+      "heart.heartRatePerMin",
+      "heart.strokeVolumeMl",
+      "heart.cardiacOutputMlMin",
+      "heart.anpRelative",
+      "blood.systolicMmHg",
+      "blood.diastolicMmHg",
+      "blood.bloodVolumeMl",
+      "bodyFluid.waterVolumeMl",
+      "bodyFluid.plasmaVolumeMl",
+      "bodyFluid.plasmaOsmolalityMOsmKg",
+      "bodyFluid.plasmaSodiumMmolL",
+      "hypothalamusAdh.relativeConcentration",
+      "hypothalamusThirst.thirst",
+      "kidney.urineProductionRequestMl"
+    ]
+  }
+}

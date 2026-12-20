@@ -60,6 +60,8 @@
 
 **不跟着乘的量：** [葡萄糖隔室](../../organs/human-compartments/glucose/glucose-core.ts#L131-L155)的 `glucose.baselineConcentrationMgDl` 仍是 `90 mg/dL`，改变的是按分布容积换出的基础质量，不保证动态浓度轨迹相同；[提醒](../../organs/human-organs/brain/notify.parameters.json)的 `brainNotify.hunger.marked = 65 mm` 是 `policy` 感受代理阈值；[肝](../../organs/human-organs/liver/glycogen.ts#L125-L143)的 `liver.insulinSensitivity = 0.5` 是无量纲的 `design` 响应增益，不是测得的组织敏感度。这些默认不应由体脂率、器官大小或性别自动改写。
 
+**M93 循环短闭环输入与默认值（`design`/`unset`，默认关闭）：** `autonomic.posture` 是显式动作/状态输入（由 `set_posture` 更新 `'supine'` / `'sitting'` / `'standing'` 枚举，初值与旧档缺失为 `null`），不是 `profile` 字段，不得从体型、性别、床、衣层或活动自动推断。`autonomic.baroreflexGainScale` 与 `heart.parasympatheticRateGain` 两个总门控默认 `null` / `unset` 关闭，其余新增 11 项参数（autonomic 9 项、heart 2 项）为 `design` / `source: null`，只在显式覆盖时启用，均不是人体测量或 `validated`。`autonomic.baroreflexReferencePlasmaVolumeMl` 与既有参考容量一样按 `weightKg / 75` 缩放（显式覆盖不重复缩放）；其余 baroreflex 增益/偏移、`heart.parasympatheticReferenceMm = 20` 与 `heart.minAwakeHeartRatePerMin = 45 /min` 不随体重、体脂或性别自动改写。`bodyFluid.plasmaVolumeMl` 由 `bodyFluid` 单写者提供，不因体位或压力反射改写。
+
 ## 公开方法学：支持到哪里
 
 1. [Deurenberg、Weststrate、Seidell，1991，*Br J Nutr*，pp. 105–106，DOI 10.1079/BJN19910073](https://doi.org/10.1079/BJN19910073)。整组 1,229 名健康志愿者（7–83 岁，非全为成人），水下称重获体密度，再估体脂；论文所称成人组（≥16 岁）以 BMI、年龄和研究所用的性别编码为自变量回归，`R² = 0.79`、估计标准误 `4.1 个体脂百分点`，肥胖受试者的体脂略被高估。这是样本中的回归误差，不是每个人的误差上限，既不能视作实测，也不跨年龄、体型或人群照搬；不做项目默认。

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadParameters } from '../lib/parameters.js';
+import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 import { assertJsonValue } from '../json-safe.js';
 import {
   actionTypes,
@@ -15,6 +15,14 @@ const parametersUrl = new URL(
   '../organs/human-organs/heart/heart.parameters.json',
   import.meta.url,
 );
+const moduleUrl = new URL('../organs/human-organs/heart/heart.ts', import.meta.url);
+let moduleSequence = 0;
+
+async function importModule(parameters = {}, options = {}) {
+  moduleSequence += 1;
+  setWorkerParameterConfig({ parameters, ...options });
+  return import(`${moduleUrl.href}?case=${moduleSequence}`);
+}
 
 function activityAt(intensity, remainingExerciseMin = 10) {
   return { remainingExerciseMin, intensity };
@@ -24,8 +32,8 @@ function autonomicAt(sympatheticMm) {
   return { sympatheticMm };
 }
 
-function round({ state, activity, autonomic, sleep, blood, interoception, dt, actions = [], sink = [], parts = {} } = {}) {
-  heartbeat({
+function round({ state, activity, autonomic, sleep, blood, interoception, dt, actions = [], sink = [], parts = {}, beat = heartbeat } = {}) {
+  beat({
     read: (partId) => {
       if (partId === 'heart') return state;
       if (partId === 'physicalActivity') return activity;
@@ -82,7 +90,7 @@ test('heart exports the pump contract without actions', () => {
   assert.equal(resting.written.maxCardiacOutputMlMin, 16380);
 });
 
-test('the heart parameters are design defaults with no source', () => {
+test('the heart parameters keep design defaults, unset parasympathetic gate and no unexpected sources', () => {
   const data = JSON.parse(readFileSync(parametersUrl, 'utf8'));
   assert.equal(data.schemaVersion, 1);
   assert.equal(data.owner, 'heart');
@@ -105,18 +113,21 @@ test('the heart parameters are design defaults with no source', () => {
     'heart.anpMin': { value: 0.2, unit: '1' },
     'heart.anpMax': { value: 3, unit: '1' },
     'heart.anpReferencePlasmaVolumeMl': { value: 2500, unit: 'mL' },
+    'heart.parasympatheticRateGain': { value: null, unit: '1/mm', status: 'unset' },
+    'heart.parasympatheticReferenceMm': { value: 20, unit: 'mm' },
+    'heart.minAwakeHeartRatePerMin': { value: 45, unit: '1/min' },
   };
   assert.deepEqual(
     data.parameters.map((parameter) => parameter.id),
     Object.keys(expected),
   );
 
-  for (const [parameterId, { value, unit, source = null }] of Object.entries(expected)) {
+  for (const [parameterId, { value, unit, source = null, status = 'design' }] of Object.entries(expected)) {
     const parameter = data.parameters.find((entry) => entry.id === parameterId);
     assert.ok(parameter, `${parameterId} must be declared`);
     assert.equal(parameter.value, value, `${parameterId}: value`);
     assert.equal(parameter.unit, unit, `${parameterId}: unit`);
-    assert.equal(parameter.status, 'design', `${parameterId}: status`);
+    assert.equal(parameter.status, status, `${parameterId}: status`);
     assert.equal(parameter.source, source, `${parameterId}: source`);
   }
 
@@ -476,4 +487,213 @@ test('ANP does not advance without dt and fails without writing on invalid plasm
     );
     assert.equal(writes.length, 0, `${label}: the round must not write`);
   }
+});
+
+test('heart parasympathetic gate null keeps legacy behaviour and never reads parasympatheticMm', () => {
+  for (const parasympatheticMm of [100, Number.NaN, -1, '30', null]) {
+    const { written } = round({
+      state: initialState,
+      autonomic: { sympatheticMm: 0, parasympatheticMm },
+    });
+    assert.equal(written.heartRatePerMin, 70, `gate null ignores parasympatheticMm=${String(parasympatheticMm)}`);
+    assert.equal(written.strokeVolumeMl, 70);
+    assert.equal(written.cardiacOutputMlMin, 4900);
+  }
+  const active = round({
+    state: initialState,
+    activity: activityAt(1),
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+  assertClose(active.heartRatePerMin, 175, 'gate null keeps legacy exercise HR');
+});
+
+test('heart parasympathetic gate applies one-sided awake braking with minAwake clamp and leaves SV/ANP untouched', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule({ 'heart.parasympatheticRateGain': 0.01 });
+  const beat = module.heartbeat;
+  const atPara = (parasympatheticMm, extra = {}) => round({
+    beat,
+    state: initialState,
+    autonomic: { sympatheticMm: 0, parasympatheticMm },
+    ...extra,
+  }).written;
+
+  assertClose(atPara(20).heartRatePerMin, 70, 'at reference no braking');
+  assertClose(
+    round({ beat, state: initialState, autonomic: { sympatheticMm: 0 } }).written.heartRatePerMin,
+    70,
+    'missing parasympatheticMm falls back to reference',
+  );
+  assertClose(round({ beat, state: initialState }).written.heartRatePerMin, 70, 'missing autonomic falls back to reference');
+
+  const twentyFive = atPara(25);
+  assertClose(twentyFive.heartRatePerMin, 66.5, 'para 25 -> factor 0.95');
+  const thirty = atPara(30);
+  assertClose(thirty.heartRatePerMin, 63, 'para 30 -> factor 0.9');
+  assertClose(thirty.strokeVolumeMl, 70, 'SV untouched by parasympathetic braking');
+  assertClose(thirty.cardiacOutputMlMin, 63 * 70, 'CO follows HR x SV');
+  assertClose(atPara(30, { dt: 1440 * 60 }).anpRelative, 1, 'ANP untouched');
+
+  const hundred = atPara(100);
+  assertClose(hundred.heartRatePerMin, 45, 'factor clamps to 0.2 then minAwake 45 binds');
+  assertClose(hundred.cardiacOutputMlMin, 45 * 70, 'CO uses bounded HR');
+  const hundredFifty = atPara(150);
+  assertClose(hundredFifty.heartRatePerMin, 45, 'factor never below 0.2');
+
+  const exerciseBrake = round({
+    beat,
+    state: initialState,
+    activity: activityAt(1),
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 30 },
+  }).written;
+  const exerciseReference = round({
+    beat,
+    state: initialState,
+    activity: activityAt(1),
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 20 },
+  }).written;
+  assertClose(exerciseBrake.heartRatePerMin, 70 * 2.5 * 0.9, 'awake exercise HR gets factor 0.9');
+  assertClose(exerciseBrake.strokeVolumeMl, 91, 'exercise SV unchanged');
+  assertClose(exerciseBrake.strokeVolumeMl, exerciseReference.strokeVolumeMl, 'SV matches reference para');
+
+  const sympathetic = round({
+    beat,
+    state: initialState,
+    autonomic: { sympatheticMm: 85, parasympatheticMm: 30 },
+  }).written;
+  assertClose(sympathetic.heartRatePerMin, 70 * (1 + 0.012 * 85) * 0.9, 'sympathetic drive times para factor');
+  assertClose(sympathetic.strokeVolumeMl, 70 * (1 + 0.2 * (0.012 * 85)), 'sympathetic SV unchanged');
+  assertJsonValue(thirty);
+  assertJsonValue(sympathetic);
+});
+
+test('heart parasympathetic gate skips sleep, sleep-entry and wake rounds while preserving startle', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule({ 'heart.parasympatheticRateGain': 0.01 });
+  const beat = module.heartbeat;
+  const atSleep = (sleep, actions = []) => round({
+    beat,
+    state: initialState,
+    sleep,
+    actions,
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+
+  const deep = atSleep({ sleeping: true, sleepStage: 'deep' });
+  assertClose(deep.heartRatePerMin, 54.6, 'deep sleep HR untouched by para');
+  assertClose(deep.strokeVolumeMl, 70 * (1 + 0.2 * (0.78 - 1)), 'deep sleep SV');
+  assertClose(atSleep({ sleeping: true, sleepStage: 'light' }).heartRatePerMin, 60.2, 'light sleep HR');
+  assertClose(atSleep({ sleeping: true, sleepStage: 'rem' }).heartRatePerMin, 65.8, 'REM sleep HR');
+
+  const sleepEntry = atSleep({ sleeping: false, sleepStage: 'awake' }, [{ type: 'sleep' }]);
+  assertClose(sleepEntry.heartRatePerMin, 60.2, 'same-round sleep entry skips para braking');
+
+  const wakeRound = atSleep({ sleeping: true, sleepStage: 'deep' }, [{ type: 'wake_up' }]);
+  assert.equal(wakeRound.heartRatePerMin, 70, 'wake round has round-start sleeping true and skips braking');
+
+  const awakeAfterWake = round({
+    beat,
+    state: initialState,
+    sleep: { sleeping: false, sleepStage: 'awake' },
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+  assert.equal(awakeAfterWake.heartRatePerMin, 45, 'next awake round applies brake down to minAwake');
+
+  const startled = atSleep({ sleeping: true, sleepStage: 'deep' }, [{ type: 'wake_up', startle: true }]);
+  assertClose(startled.heartRatePerMin, 70 * (1 + 0.012 * 85), 'startle floor preserved with gate open');
+  const legacyStartled = round({
+    state: initialState,
+    sleep: { sleeping: true, sleepStage: 'deep' },
+    actions: [{ type: 'wake_up', startle: true }],
+    autonomic: autonomicAt(0),
+  }).written;
+  assertClose(startled.heartRatePerMin, legacyStartled.heartRatePerMin, 'startle equals legacy');
+
+  const sleepingInvalidPara = round({
+    beat,
+    state: initialState,
+    sleep: { sleeping: true, sleepStage: 'deep' },
+    autonomic: { sympatheticMm: 0, parasympatheticMm: Number.NaN },
+  }).written;
+  assertClose(sleepingInvalidPara.heartRatePerMin, 54.6, 'sleeping round does not read parasympatheticMm');
+});
+
+test('heart parasympathetic gate rejects invalid parasympatheticMm awake without writing', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  const module = await importModule({ 'heart.parasympatheticRateGain': 0.01 });
+  for (const [label, parasympatheticMm] of [
+    ['NaN', Number.NaN],
+    ['infinity', Number.POSITIVE_INFINITY],
+    ['negative', -1],
+    ['string', '30'],
+    ['null', null],
+  ]) {
+    const sink = [];
+    assert.throws(
+      () => round({
+        beat: module.heartbeat,
+        state: initialState,
+        autonomic: { sympatheticMm: 0, parasympatheticMm },
+        sink,
+      }),
+      /parasympatheticMm/,
+      label,
+    );
+    assert.equal(sink.length, 0, `${label}: no write`);
+  }
+});
+
+test('heart parasympathetic parameter validation rejects bad overrides and old frozen files stay legacy', async (t) => {
+  t.after(() => setWorkerParameterConfig({}));
+  for (const bad of [-1, Number.NaN, '0.01', true]) {
+    await assert.rejects(
+      importModule({ 'heart.parasympatheticRateGain': bad }),
+      /heart\.parasympatheticRateGain/,
+      `gain ${String(bad)}`,
+    );
+  }
+  await assert.rejects(
+    importModule({ 'heart.parasympatheticReferenceMm': Number.NaN }),
+    /heart\.parasympatheticReferenceMm/,
+  );
+  await assert.rejects(
+    importModule({ 'heart.minAwakeHeartRatePerMin': '45' }),
+    /heart\.minAwakeHeartRatePerMin/,
+  );
+
+  const zeroGain = await importModule({ 'heart.parasympatheticRateGain': 0 });
+  const zero = round({
+    beat: zeroGain.heartbeat,
+    state: initialState,
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+  assert.equal(zero.heartRatePerMin, 70, 'gain 0 keeps factor 1');
+
+  const file = JSON.parse(readFileSync(parametersUrl, 'utf8'));
+  const newIds = new Set([
+    'heart.parasympatheticRateGain',
+    'heart.parasympatheticReferenceMm',
+    'heart.minAwakeHeartRatePerMin',
+  ]);
+  const oldValues = Object.fromEntries(
+    file.parameters
+      .filter((parameter) => !newIds.has(parameter.id))
+      .map((parameter) => [parameter.id, parameter.value]),
+  );
+  assert.equal(Object.hasOwn(oldValues, 'heart.parasympatheticRateGain'), false);
+  const oldModule = await importModule(
+    { 'heart.parasympatheticRateGain': 0.01 },
+    { parameterFiles: { 'organs/human-organs/heart/heart.parameters.json': oldValues } },
+  );
+  const oldRound = round({
+    beat: oldModule.heartbeat,
+    state: initialState,
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+  assert.equal(oldRound.heartRatePerMin, 70, 'old frozen file lacking gate key stays closed legacy');
+  const currentLegacy = round({
+    state: initialState,
+    autonomic: { sympatheticMm: 0, parasympatheticMm: 100 },
+  }).written;
+  assert.deepEqual(oldRound, currentLegacy);
 });

@@ -419,6 +419,9 @@ test('heart, blood and thermoregulation parameters keep expected design defaults
       'heart.anpMin': [0.2, '1'],
       'heart.anpMax': [3, '1'],
       'heart.anpReferencePlasmaVolumeMl': [2500, 'mL'],
+      'heart.parasympatheticRateGain': [null, '1/mm'],
+      'heart.parasympatheticReferenceMm': [20, 'mm'],
+      'heart.minAwakeHeartRatePerMin': [45, '1/min'],
     },
     'organs/human-compartments/blood/blood.parameters.json': {
       'blood.referenceBloodVolumeMl': [5000, 'mL'],

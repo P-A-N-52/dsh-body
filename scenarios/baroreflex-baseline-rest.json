@@ -1,0 +1,27 @@
+{
+  "id": "baroreflex-baseline-rest",
+  "source": null,
+  "note": "工程回放（test-only）：顶层 parameters 显式开启 autonomic.baroreflexGainScale=1 与 heart.parasympatheticRateGain=0.01，仓库默认仍为 unset/null 关闭；不是默认参数、不是人体证据或 validated。静息基线观察压力反射闭环在无负荷时保持 legacy 静息值（前两分钟逐位一致；之后仅因呼吸道/皮肤持续失水使 PV 略降而出现 <0.1 mm 的生理响应）。",
+  "parameters": {
+    "autonomic.baroreflexGainScale": 1,
+    "heart.parasympatheticRateGain": 0.01
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 5, 10, 30],
+    "signals": [
+      "autonomic.sympatheticMm",
+      "autonomic.parasympatheticMm",
+      "autonomic.posture",
+      "heart.heartRatePerMin",
+      "heart.strokeVolumeMl",
+      "heart.cardiacOutputMlMin",
+      "blood.systolicMmHg",
+      "blood.diastolicMmHg",
+      "blood.bloodVolumeMl",
+      "bodyFluid.plasmaVolumeMl"
+    ]
+  }
+}
