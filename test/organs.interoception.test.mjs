@@ -13,6 +13,8 @@ import { loadParameters, setWorkerParameterConfig } from '../lib/parameters.js';
 const BASELINE = {
   hunger: 50,
   fullness: 0,
+  delayedSatietyMm: 0,
+  mealTerminationDriveMm: 0,
   thirst: 0,
   oralThirstReliefFraction: 0,
   thirstProjectionAtSimulatedSeconds: 60,
@@ -80,6 +82,7 @@ function round(inputs = {}, beat = heartbeat) {
     muscleLimbs: inputs.muscleLimbs,
     muscleCondition: inputs.muscleCondition,
     energyBalance: inputs.energyBalance,
+    smallIntestine: inputs.smallIntestine,
   };
   let written;
   beat({
@@ -105,6 +108,8 @@ test('interoception exports the organ module contract', () => {
   assert.deepEqual(fields, {
     hunger: { unit: 'mm', mode: 'absolute' },
     fullness: { unit: 'mm', mode: 'absolute' },
+    delayedSatietyMm: { unit: 'mm', mode: 'absolute' },
+    mealTerminationDriveMm: { unit: 'mm', mode: 'absolute' },
     thirst: { unit: 'mm', mode: 'absolute' },
     oralThirstReliefFraction: { unit: '1', mode: 'absolute' },
     thirstProjectionAtSimulatedSeconds: { unit: 's', mode: 'absolute' },
@@ -1886,4 +1891,309 @@ test('interoception leptin modulation parameters default to 0 design and reject 
   setWorkerParameterConfig({ parameters: { 'interoception.hunger.leptinSuppressionGain': 0 } });
   const zeroModule = await import('../organs/human-organs/brain/interoception.ts?leptin-zero-explicit');
   assert.deepEqual(round({ ghrelin: { relativeConcentration: 0.5 }, energyBalance: { leptinRelative: 2 } }, zeroModule.heartbeat), round({ ghrelin: { relativeConcentration: 0.5 } }), 'explicit zero gain stays neutral');
+});
+
+const DELAYED_SATIETY_ENABLED_PARAMS = Object.freeze({
+  'interoception.delayedSatiety.gainMm': 80,
+  'interoception.delayedSatiety.referenceExposureKcalPerMin': 8,
+  'interoception.delayedSatiety.attackHalfTimeMin': 30,
+  'interoception.delayedSatiety.releaseHalfTimeMin': 90,
+  'interoception.delayedSatiety.fullnessGain': 0.8,
+  'interoception.mealTermination.onsetMm': 20,
+  'interoception.mealTermination.gain': 1,
+});
+
+test('delayed satiety and meal termination stay zero by default across exposure inputs', () => {
+  for (const duodenum of [
+    undefined,
+    null,
+    {},
+    { nutrientExposure: 0 },
+    { nutrientExposure: 8 },
+    { nutrientExposure: 1000 },
+    { nutrientExposure: '8' },
+    { nutrientExposure: Number.NaN },
+    { nutrientExposure: Number.POSITIVE_INFINITY },
+    { nutrientExposure: -4 },
+  ]) {
+    const next = round({ duodenum });
+    assert.equal(next.delayedSatietyMm, 0, `default gainMm neutral for ${JSON.stringify(duodenum)}`);
+    assert.equal(next.mealTerminationDriveMm, 0, `default mealTermination neutral for ${JSON.stringify(duodenum)}`);
+    assert.ok(Number.isFinite(next.hunger) && Number.isFinite(next.fullness));
+  }
+  assert.deepEqual(round({ duodenum: { nutrientExposure: 4 } }), {
+    ...BASELINE,
+    hunger: 30,
+    fullness: 40,
+  }, 'default gains keep the legacy nutrient formula bitwise');
+
+  // A saved delayed state decays toward the zero default target using the release half-time.
+  const decayed = round({ interoception: { delayedSatietyMm: 45 }, dt: 60 });
+  assertClose(decayed.delayedSatietyMm, 45 * Math.pow(0.5, 1 / 90), 'default gainMm releases saved state');
+  assertClose(
+    decayed.mealTerminationDriveMm,
+    Math.max(0, decayed.delayedSatietyMm - 30),
+    'default onset 30 / gain 1 map drive',
+  );
+
+  const held = round({ interoception: { delayedSatietyMm: 40 }, duodenum: { nutrientExposure: 8 }, dt: 0 });
+  assert.equal(held.delayedSatietyMm, 40, 'dtMin <= 0 holds saved delayed state');
+  assertClose(held.mealTerminationDriveMm, 10, 'dtMin <= 0 maps drive from held state');
+});
+
+test('enabled delayed satiety uses attack/release half-times, clamps targets, and drives fullness and meal termination', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  setWorkerParameterConfig({ parameters: DELAYED_SATIETY_ENABLED_PARAMS });
+  const enabled = await import('../organs/human-organs/brain/interoception.ts?delayed-satiety-enabled');
+  const attack = (prev, target, dtMin) => target + (prev - target) * Math.pow(0.5, dtMin / 30);
+  const release = (prev, target, dtMin) => target + (prev - target) * Math.pow(0.5, dtMin / 90);
+
+  const first = round({ duodenum: { nutrientExposure: 8 }, dt: 60 }, enabled.heartbeat);
+  const expectedFirst = attack(0, 80, 1);
+  assertClose(first.delayedSatietyMm, expectedFirst, 'attack approach from zero');
+  assert.equal(first.mealTerminationDriveMm, 0, 'below onset keeps drive at zero');
+  assertClose(first.hunger, 10, 'delayed satiety does not alter hunger');
+  assertClose(first.fullness, 80 + 0.8 * expectedFirst, 'fullness adds fullnessGain * delayedSatietyMm');
+
+  let prevDelayed = 0;
+  let sawOnset = null;
+  let sawOver60 = null;
+  for (let minute = 1; minute <= 90; minute += 1) {
+    const next = round({
+      interoception: { delayedSatietyMm: prevDelayed },
+      duodenum: { nutrientExposure: 8 },
+      dt: 60,
+    }, enabled.heartbeat);
+    const expected = attack(prevDelayed, 80, 1);
+    assertClose(next.delayedSatietyMm, expected, `attack minute ${minute}`);
+    assertClose(
+      next.mealTerminationDriveMm,
+      Math.min(100, Math.max(0, next.delayedSatietyMm - 20) * 1),
+      `drive minute ${minute}`,
+    );
+    if (next.mealTerminationDriveMm > 0 && sawOnset === null) {
+      sawOnset = { minute, delayed: next.delayedSatietyMm, drive: next.mealTerminationDriveMm };
+    }
+    if (next.delayedSatietyMm > 60 && sawOver60 === null) {
+      sawOver60 = { minute, delayed: next.delayedSatietyMm, drive: next.mealTerminationDriveMm };
+    }
+    prevDelayed = next.delayedSatietyMm;
+  }
+  assert.ok(sawOnset && sawOnset.minute > 12, 'drive activates only after delayed satiety crosses onset');
+  assert.ok(sawOver60, 'delayed satiety approaches target and exceeds 60 mm');
+  assertClose(sawOver60.drive, sawOver60.delayed - 20, 'drive above onset scales linearly with delayed satiety');
+
+  const releasing = round({
+    interoception: { delayedSatietyMm: 60 },
+    duodenum: { nutrientExposure: 0 },
+    dt: 60,
+  }, enabled.heartbeat);
+  assertClose(releasing.delayedSatietyMm, release(60, 0, 1), 'target below prev uses release half-time');
+  assertClose(
+    releasing.mealTerminationDriveMm,
+    Math.max(0, releasing.delayedSatietyMm - 20),
+    'release keeps same drive mapping',
+  );
+
+  const clampedTarget = round({ duodenum: { nutrientExposure: 1000 }, dt: 60 }, enabled.heartbeat);
+  assertClose(clampedTarget.delayedSatietyMm, attack(0, 100, 1), 'target clamps at 100 mm');
+
+  for (const nutrientExposure of [undefined, null, '8', Number.NaN, Number.POSITIVE_INFINITY, -8]) {
+    const next = round({
+      interoception: { delayedSatietyMm: 30 },
+      duodenum: { nutrientExposure },
+      dt: 60,
+    }, enabled.heartbeat);
+    assertClose(next.delayedSatietyMm, release(30, 0, 1), `invalid exposure counts as zero for ${String(nutrientExposure)}`);
+    assertClose(next.mealTerminationDriveMm, Math.max(0, next.delayedSatietyMm - 20), 'drive uses released value');
+  }
+  assertClose(
+    round({ interoception: { delayedSatietyMm: 30 }, dt: 60 }, enabled.heartbeat).delayedSatietyMm,
+    release(30, 0, 1),
+    'absent duodenum counts as zero target',
+  );
+
+  for (const dt of [0, -60]) {
+    const held = round({
+      interoception: { delayedSatietyMm: 40 },
+      duodenum: { nutrientExposure: 8 },
+      dt,
+    }, enabled.heartbeat);
+    assert.equal(held.delayedSatietyMm, 40, `dt ${dt} holds delayed state`);
+    assertClose(held.mealTerminationDriveMm, 20, `dt ${dt} maps drive from held state`);
+  }
+
+  const withoutSmallIntestine = round({ duodenum: { nutrientExposure: 8 } }, enabled.heartbeat);
+  const withSmallIntestine = round({
+    duodenum: { nutrientExposure: 8 },
+    smallIntestine: { incretinRelative: 4 },
+  }, enabled.heartbeat);
+  assert.deepEqual(withSmallIntestine, withoutSmallIntestine, 'smallIntestine.incretinRelative is not read');
+  assert.equal('sensations' in withSmallIntestine, false, 'new readings do not add extensible sensations');
+  assert.deepEqual(JSON.parse(JSON.stringify(withSmallIntestine)), withSmallIntestine, 'state is JSON-safe');
+  assert.ok(Number.isFinite(withSmallIntestine.delayedSatietyMm));
+  assert.ok(Number.isFinite(withSmallIntestine.mealTerminationDriveMm));
+});
+
+test('delayed satiety fullness gain is opt-in and isolated from hunger and delayed state', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  const shared = {
+    'interoception.delayedSatiety.gainMm': 80,
+    'interoception.delayedSatiety.referenceExposureKcalPerMin': 8,
+    'interoception.delayedSatiety.attackHalfTimeMin': 30,
+    'interoception.delayedSatiety.releaseHalfTimeMin': 90,
+    'interoception.mealTermination.onsetMm': 20,
+    'interoception.mealTermination.gain': 1,
+  };
+  setWorkerParameterConfig({ parameters: shared });
+  const off = await import('../organs/human-organs/brain/interoception.ts?delayed-fullness-off');
+  setWorkerParameterConfig({
+    parameters: { ...shared, 'interoception.delayedSatiety.fullnessGain': 0.8 },
+  });
+  const on = await import('../organs/human-organs/brain/interoception.ts?delayed-fullness-on');
+  const inputs = { duodenum: { nutrientExposure: 8 }, dt: 60 };
+  const offNext = round(inputs, off.heartbeat);
+  const onNext = round(inputs, on.heartbeat);
+  assertClose(onNext.delayedSatietyMm, offNext.delayedSatietyMm, 'fullnessGain does not alter delayed state');
+  assertClose(onNext.mealTerminationDriveMm, offNext.mealTerminationDriveMm, 'fullnessGain does not alter drive');
+  assert.equal(onNext.hunger, offNext.hunger, 'hunger is untouched');
+  assertClose(offNext.fullness, 80, 'fullnessGain default 0 keeps nutrient-only fullness');
+  assertClose(
+    onNext.fullness - offNext.fullness,
+    0.8 * onNext.delayedSatietyMm,
+    'fullness adds fullnessGain * delayedSatietyMm',
+  );
+});
+
+test('delayed satiety and meal termination parameters validate ranges and guard M50 double-counting', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  setWorkerParameterConfig({});
+  const cases = [
+    ['interoception.delayedSatiety.gainMm', -0.01, /finite non-negative number/],
+    ['interoception.delayedSatiety.referenceExposureKcalPerMin', 0, /finite positive number/],
+    ['interoception.delayedSatiety.referenceExposureKcalPerMin', -1, /finite positive number/],
+    ['interoception.delayedSatiety.attackHalfTimeMin', 0, /finite positive number/],
+    ['interoception.delayedSatiety.attackHalfTimeMin', -5, /finite positive number/],
+    ['interoception.delayedSatiety.releaseHalfTimeMin', 0, /finite positive number/],
+    ['interoception.delayedSatiety.fullnessGain', -0.01, /finite number in \[0, 2\]/],
+    ['interoception.delayedSatiety.fullnessGain', 2.01, /finite number in \[0, 2\]/],
+    ['interoception.mealTermination.onsetMm', -1, /finite number in \[0, 100\]/],
+    ['interoception.mealTermination.onsetMm', 101, /finite number in \[0, 100\]/],
+    ['interoception.mealTermination.gain', -0.01, /finite non-negative number/],
+  ];
+  let index = 0;
+  for (const [paramId, value, pattern] of cases) {
+    setWorkerParameterConfig({ parameters: { [paramId]: value } });
+    index += 1;
+    await assert.rejects(
+      import(`../organs/human-organs/brain/interoception.ts?delayed-bad-${index}`),
+      (error) => error.message.includes(paramId) && pattern.test(error.message),
+      `${paramId}=${value} rejected`,
+    );
+  }
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.fullness.incretinGain': 6,
+      'interoception.delayedSatiety.gainMm': 80,
+      'interoception.delayedSatiety.fullnessGain': 0.8,
+    },
+  });
+  await assert.rejects(
+    import('../organs/human-organs/brain/interoception.ts?delayed-guard-triple'),
+    /interoception\.fullness\.incretinGain.*interoception\.delayedSatiety\.gainMm.*interoception\.delayedSatiety\.fullnessGain.*double-count/,
+  );
+
+  const allowed = [
+    ['incretin-plus-delay-state', {
+      'interoception.fullness.incretinGain': 6,
+      'interoception.delayedSatiety.gainMm': 80,
+      'interoception.delayedSatiety.fullnessGain': 0,
+    }],
+    ['incretin-plus-null-delay', {
+      'interoception.fullness.incretinGain': 6,
+      'interoception.delayedSatiety.gainMm': 0,
+      'interoception.delayedSatiety.fullnessGain': 0.8,
+    }],
+    ['incretin-zero', {
+      'interoception.fullness.incretinGain': 0,
+      'interoception.delayedSatiety.gainMm': 80,
+      'interoception.delayedSatiety.fullnessGain': 0.8,
+    }],
+  ];
+  for (const [label, parameters] of allowed) {
+    setWorkerParameterConfig({ parameters });
+    const mod = await import(`../organs/human-organs/brain/interoception.ts?delayed-guard-${label}`);
+    const next = round({ duodenum: { nutrientExposure: 8 } }, mod.heartbeat);
+    assert.ok(Number.isFinite(next.delayedSatietyMm) && Number.isFinite(next.fullness));
+    if (label === 'incretin-plus-delay-state') {
+      assert.ok(next.delayedSatietyMm > 0);
+      assertClose(next.fullness, 80 + (6 * 8) / (8 + 8), 'direct incretin term without delayed fullness term');
+    } else if (label === 'incretin-plus-null-delay') {
+      assert.equal(next.delayedSatietyMm, 0, 'zero gainMm keeps delayed satiety at zero');
+      assertClose(next.fullness, 83, 'direct incretin term remains active');
+    } else {
+      assert.ok(next.delayedSatietyMm > 0);
+      assertClose(next.fullness, 80 + 0.8 * next.delayedSatietyMm, 'delayed fullness term active without incretin');
+    }
+  }
+});
+
+test('meal termination drive applies onset, gain, clamp, and non-finite fallbacks', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.mealTermination.onsetMm': 10,
+      'interoception.mealTermination.gain': 5,
+    },
+  });
+  const gainModule = await import('../organs/human-organs/brain/interoception.ts?meal-termination-gain');
+  const held = (delayedSatietyMm) => round({
+    interoception: { delayedSatietyMm },
+    dt: 0,
+  }, gainModule.heartbeat);
+  assert.equal(held(5).mealTerminationDriveMm, 0);
+  assert.equal(held(10).mealTerminationDriveMm, 0);
+  assertClose(held(12).mealTerminationDriveMm, 10);
+  assertClose(held(30).mealTerminationDriveMm, 100, 'clamps at 100');
+  assert.equal(held(80).mealTerminationDriveMm, 100, 'stays clamped at 100');
+  assert.equal(held(150).delayedSatietyMm, 100, 'previous delayed state clamps at 100');
+  assert.equal(held(150).mealTerminationDriveMm, 100);
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.mealTermination.onsetMm': 10,
+      'interoception.mealTermination.gain': 0,
+    },
+  });
+  const zeroGain = await import('../organs/human-organs/brain/interoception.ts?meal-termination-zero-gain');
+  assert.equal(round({
+    interoception: { delayedSatietyMm: 80 },
+    dt: 0,
+  }, zeroGain.heartbeat).mealTerminationDriveMm, 0, 'zero gain disables drive above onset');
+
+  setWorkerParameterConfig({
+    parameters: {
+      'interoception.mealTermination.onsetMm': 100,
+      'interoception.mealTermination.gain': 1,
+    },
+  });
+  const highOnset = await import('../organs/human-organs/brain/interoception.ts?meal-termination-onset-100');
+  assert.equal(round({
+    interoception: { delayedSatietyMm: 100 },
+    dt: 0,
+  }, highOnset.heartbeat).mealTerminationDriveMm, 0, 'max(0, delayed - onset) is zero at equality');
+
+  for (const delayedSatietyMm of [
+    undefined,
+    null,
+    '40',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]) {
+    const next = round({ interoception: { delayedSatietyMm }, dt: 60 }, gainModule.heartbeat);
+    assert.equal(next.delayedSatietyMm, 0);
+    assert.equal(next.mealTerminationDriveMm, 0);
+  }
 });

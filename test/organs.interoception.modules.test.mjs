@@ -44,6 +44,8 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.equal(interoception.id, 'interoception');
   assert.deepEqual(interoception.actionTypes, []);
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
+  assert.equal(interoception.initialState.delayedSatietyMm, 0);
+  assert.equal(interoception.initialState.mealTerminationDriveMm, 0);
   assert.equal(interoception.reads.scan, true);
   assert.equal(interoception.reads.fields.length, 46);
   assert.deepEqual(interoception.reads.fields.slice(-3), [
@@ -251,6 +253,59 @@ test('interoception-params rejects non-positive override with original parameter
   );
 });
 
+
+test('meal-termination delayed-satiety scenario is a test-only direction replay with default-off control', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const raw = JSON.parse(readFileSync(join(root, 'scenarios/meal-termination-delayed.json'), 'utf8'));
+  validateScenarioStrict(raw);
+  assert.equal(raw.id, 'meal-termination-delayed');
+  assert.equal(raw.source, null);
+  assert.match(raw.note, /test-only/i, 'note marks test-only');
+  assert.match(raw.note, /design/i, 'note marks design');
+  assert.match(raw.note, /非人体/, 'note marks non-human');
+  assert.match(raw.note, /validated/i, 'note mentions not validated');
+
+  const run = (extraArgs) => JSON.parse(execFileSync(
+    process.execPath,
+    ['tools/replay.mjs', '--manifest', 'body-modules.json', ...extraArgs, 'scenarios/meal-termination-delayed.json'],
+    { cwd: root, encoding: 'utf8' },
+  ));
+  const enabled = run([]);
+  const control = run(['--parameters', JSON.stringify({ 'interoception.delayedSatiety.gainMm': 0 })]);
+  assert.equal(enabled.scenario, 'meal-termination-delayed');
+  assert.equal(enabled.actionLagRounds, 1);
+  assert.equal(enabled.observations.length, raw.observe.atMin.length);
+  assert.equal(control.observations.length, enabled.observations.length);
+
+  let sawDrive = false;
+  let sawRelease = false;
+  let previousDelayed = 0;
+  for (let index = 0; index < enabled.observations.length; index += 1) {
+    const on = enabled.observations[index];
+    const off = control.observations[index];
+    assert.equal(on.simMin, raw.observe.atMin[index]);
+    assert.equal(off.simMin, on.simMin);
+    assert.equal(off['interoception.delayedSatietyMm'], 0, `min ${on.simMin}: gainMm=0 keeps delayed at zero`);
+    assert.equal(off['interoception.mealTerminationDriveMm'], 0, `min ${on.simMin}: gainMm=0 keeps drive at zero`);
+    assert.equal(on['duodenum.nutrientExposure'], off['duodenum.nutrientExposure']);
+    assert.equal(on['interoception.hunger'], off['interoception.hunger'], `min ${on.simMin}: hunger unaffected by delayed satiety`);
+    for (const signal of ['interoception.delayedSatietyMm', 'interoception.mealTerminationDriveMm']) {
+      assert.ok(Number.isFinite(on[signal]) && on[signal] >= 0 && on[signal] <= 100, `min ${on.simMin}: ${signal} in range`);
+    }
+    const delayed = on['interoception.delayedSatietyMm'];
+    const drive = on['interoception.mealTerminationDriveMm'];
+    assert.ok(Math.abs(drive - Math.min(100, Math.max(0, delayed - 20) * 1)) < 1e-9, `min ${on.simMin}: drive formula and clamp`);
+    if (drive > 0) sawDrive = true;
+    if (delayed < previousDelayed) sawRelease = true;
+    assert.ok(on['interoception.fullness'] >= off['interoception.fullness'], `min ${on.simMin}: delayed fullness term is non-negative`);
+    if (on.simMin > 0) {
+      assert.ok(on['interoception.fullness'] > off['interoception.fullness'], `min ${on.simMin}: delayed fullness term adds to fullness`);
+    }
+    previousDelayed = delayed;
+  }
+  assert.ok(sawDrive, 'scenario crosses mealTermination onset 20 mm');
+  assert.ok(sawRelease, 'scenario shows release after the peak');
+});
 
 test('leptin phase-1 scenarios are test-only direction replays with explicit design parameters and default control', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');

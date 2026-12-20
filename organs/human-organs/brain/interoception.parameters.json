@@ -485,6 +485,69 @@
       "status": "design",
       "source": null,
       "note": "M92 一期可选慢反馈调制：fullness 加 本项 × (L − 1)，L = 轮初可选 energyBalance.leptinRelative（缺失/null/非有限/负数按调制项 0）；须 >= 0，0 即关闭（默认 0，与旧公式逐位一致）。方向候选仅摘要级（高 leptin→fullness 升、减重后相对低 leptin→fullness 降：SRC-CONSIDINE-1996、SRC-FAROOQI-2007、SRC-ROSENBAUM-2008）；无人体 mm/1 剂量-响应证据，纯工程开关，不是 validated"
+    },
+    {
+      "id": "interoception.delayedSatiety.gainMm",
+      "unit": "mm",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "M95 二期延迟饱腹目标增益：轮初 D = duodenum.nutrientExposure（kcal/min，缺失/非法按 0），target = clamp(本项 × (D / referenceExposureKcalPerMin), 0, 100)，按上轮自身 delayedSatietyMm 一阶趋近；默认 0 关闭并保持旧轨迹逐位不变。无 GLP-1/PYY/CCK 激素浓度或餐后峰时证据，纯工程开关；不读/写 smallIntestine.incretinRelative、激素池或胃排空。与 fullness.incretinGain > 0 且 delayedSatiety.fullnessGain > 0 同时开启时加载期抛错防同源暴露双计；不是 validated"
+    },
+    {
+      "id": "interoception.delayedSatiety.referenceExposureKcalPerMin",
+      "unit": "kcal/min",
+      "value": 8,
+      "status": "design",
+      "source": null,
+      "range": [0.1, 50],
+      "note": "延迟饱腹目标的参考营养暴露；8 kcal/min 与 reward.ts mealDrive 及 M50 incretinHalfSaturation 的工程尺度一致，不是人体剂量-响应标定"
+    },
+    {
+      "id": "interoception.delayedSatiety.attackHalfTimeMin",
+      "unit": "min",
+      "value": 30,
+      "status": "design",
+      "source": null,
+      "range": [1, 240],
+      "note": "target 高于当前 delayedSatietyMm 时的一阶趋近半时；无 GLP-1/PYY/CCK 餐后峰时人体证据，design 占位"
+    },
+    {
+      "id": "interoception.delayedSatiety.releaseHalfTimeMin",
+      "unit": "min",
+      "value": 90,
+      "status": "design",
+      "source": null,
+      "range": [1, 240],
+      "note": "target 不高于当前 delayedSatietyMm 时的一阶回落半时；无人体时程证据，design 占位"
+    },
+    {
+      "id": "interoception.delayedSatiety.fullnessGain",
+      "unit": "mm/mm",
+      "value": 0,
+      "status": "design",
+      "source": null,
+      "range": [0, 2],
+      "note": "M95 二期可选：fullness 加 本项 × delayedSatietyMm（默认 0 关闭，与旧公式逐位一致）；须有限且在 [0, 2]。与 fullness.incretinGain > 0 且 delayedSatiety.gainMm > 0 同时开启时加载期抛错（同源暴露双计防护）；不是 validated"
+    },
+    {
+      "id": "interoception.mealTermination.onsetMm",
+      "unit": "mm",
+      "value": 30,
+      "status": "design",
+      "source": null,
+      "range": [0, 100],
+      "note": "mealTerminationDriveMm = clamp(max(0, delayedSatietyMm − 本项) × gain, 0, 100) 的起效阈值；须有限且在 [0, 100]；design 工程占位，不是人体进餐终止阈值"
+    },
+    {
+      "id": "interoception.mealTermination.gain",
+      "unit": "mm/mm",
+      "value": 1,
+      "status": "design",
+      "source": null,
+      "range": [0, 10],
+      "note": "mealTerminationDriveMm 斜率；须有限且 >= 0，输出钳 [0, 100]；仅作体感读数与 body_state hunger 区 >20/>60 mm 零数字文案，不自动停餐、不调用 body_act、不发通知；design 占位，不是 validated"
     }
   ]
 }

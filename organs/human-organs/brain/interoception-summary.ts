@@ -99,6 +99,8 @@ export function buildNextInteroceptionState(
   return {
     hunger: base.hunger,
     fullness: base.fullness,
+    delayedSatietyMm: base.delayedSatietyMm,
+    mealTerminationDriveMm: base.mealTerminationDriveMm,
     thirst: base.thirst,
     oralThirstReliefFraction: base.oralThirstReliefFraction,
     thirstProjectionAtSimulatedSeconds: isFiniteNumber(simulatedSeconds) ? simulatedSeconds : null,

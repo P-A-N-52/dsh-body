@@ -1,0 +1,35 @@
+{
+  "id": "meal-termination-delayed",
+  "source": null,
+  "note": "Test-only 方向回放（design 工程参数，非人体证据、非仓库默认、非 validated）：合成基线 duodenum.nutrientExposure=10 kcal/min（test-only，高于参考暴露 8 以便越过 mealTermination onset 20 mm；非人体测量），显式临时覆盖 delayedSatiety 五项与 mealTermination 两项测试参数，观察 delayedSatietyMm 经 attack/release 一阶趋近与回落、mealTerminationDriveMm 按 onset/gain 起算、fullness 增加延迟饱腹项而 hunger 不变；不建 GLP-1/PYY/CCK 激素状态、不读 smallIntestine.incretinRelative、不自动停餐、无通知。",
+  "profile": {
+    "weightKg": 75,
+    "heightCm": 170,
+    "timezoneOffsetMin": 0
+  },
+  "parameters": {
+    "interoception.delayedSatiety.gainMm": 80,
+    "interoception.delayedSatiety.referenceExposureKcalPerMin": 8,
+    "interoception.delayedSatiety.attackHalfTimeMin": 30,
+    "interoception.delayedSatiety.releaseHalfTimeMin": 90,
+    "interoception.delayedSatiety.fullnessGain": 0.8,
+    "interoception.mealTermination.onsetMm": 20,
+    "interoception.mealTermination.gain": 1
+  },
+  "baseline": {
+    "duodenum.nutrientExposure": 10
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 15, 30, 60, 90, 120, 180],
+    "signals": [
+      "interoception.delayedSatietyMm",
+      "interoception.mealTerminationDriveMm",
+      "interoception.fullness",
+      "interoception.hunger",
+      "duodenum.nutrientExposure"
+    ]
+  }
+}

@@ -18,6 +18,8 @@
 
 > `body`（别名 `weight`、`bodyweight`、`shape`、`build`、`bodycomposition`、`energyBalance`、`体型`、`体重`、`胖瘦`）与 `condition`（别名 `fitness`、`training`、`recovery`、`endurance`、`muscleCondition`）仅在显式指定 `focus`/`part` 时返回，不进入 `all` 全局摘要或每轮背景上下文。两者只按方向给出零数字定性描述（体型变化感、力量/耐力与恢复感），未启用、未知或未偏离基线时返回中性句，不输出任何数值、单位或指数。
 
+`hunger` 区除饥饿/饱胀感外，还会在 `interoception.mealTerminationDriveMm > 20 mm` 时追加“吃着吃着渐渐有些够了，筷子慢下来，心里觉得差不多可以收一收。”、`> 60 mm` 时追加“已经明显吃够了，再往嘴里送有点勉强，只想着就此停筷。”的零数字定性句；默认驱动为 0 时不出现，仅作体感提示，不自动停餐、不触发通知或动作，也不写入 `discomfort` 或 `sensations`。
+
 ### 返回字段含义
 
 | 字段 | 类型 | 含义 |

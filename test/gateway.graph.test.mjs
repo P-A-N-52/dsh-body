@@ -205,7 +205,7 @@ test('real 48-module Gateway serves GET /graph with observed cycles/diffs, block
   const beforeGraph = gateway.getGraph();
   assert.equal(beforeGraph.loaded, true);
   assert.equal(beforeGraph.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
-  assert.equal(beforeGraph.summary.declaredReadsModuleCount, 6);
+  assert.equal(beforeGraph.summary.declaredReadsModuleCount, 7);
 
   const adaptationReads = beforeGraph.edges.reads
     .filter((edge) => edge.fromPart === 'interoception' && edge.toPart === 'muscleCondition')
@@ -267,6 +267,35 @@ test('real 48-module Gateway serves GET /graph with observed cycles/diffs, block
     false,
     'energyBalance must not read interoception (no reverse edge)',
   );
+  const rewardLeptinReads = beforeGraph.edges.reads
+    .filter((edge) => edge.fromPart === 'reward' && edge.toPart === 'energyBalance')
+    .map((edge) => ({
+      field: edge.toField,
+      optionalPart: edge.optionalPart,
+      optionalField: edge.optionalField,
+      required: edge.required,
+      hasFallback: edge.hasFallback,
+      unit: edge.unit,
+      source: edge.source,
+      targetMounted: edge.targetMounted,
+    }));
+  assert.deepEqual(rewardLeptinReads, [
+    {
+      field: 'leptinRelative',
+      optionalPart: true,
+      optionalField: true,
+      required: false,
+      hasFallback: true,
+      unit: '1',
+      source: 'declared',
+      targetMounted: true,
+    },
+  ]);
+  assert.equal(
+    beforeGraph.edges.reads.some((edge) => edge.fromPart === 'energyBalance' && edge.toPart === 'reward'),
+    false,
+    'energyBalance must not read reward (no reverse edge)',
+  );
   assert.equal(beforeGraph.summary.transferEdgeCount, 19);
   assert.equal(beforeGraph.generatedFrom.observedRounds, 0);
   assert.equal(beforeGraph.diagnostics.observedDiff.available, false);
@@ -315,7 +344,7 @@ test('real 48-module Gateway serves GET /graph with observed cycles/diffs, block
   const staticFromSchema = buildStaticGraphFromSchema(schema);
   assert.equal(staticFromSchema.summary.mountedNodeCount, readManifest(rootManifestPath).scripts.length);
   assert.equal(staticFromSchema.summary.transferEdgeCount, 19);
-  assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 6);
+  assert.equal(staticFromSchema.summary.declaredReadsModuleCount, 7);
 });
 
 test('graph updates automatically when adding a custom module, handles self-reads safely, and ignores rolled-back failed batches', async (t) => {

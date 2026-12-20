@@ -23,6 +23,7 @@ function round({
   interoception,
   uterus,
   sleep,
+  energyBalance,
   actions = [],
   dt = 60,
   simulatedSeconds = 60,
@@ -43,6 +44,7 @@ function round({
         interoception,
         uterus,
         sleep,
+        energyBalance,
       };
       return parts[partId];
     },
@@ -353,4 +355,157 @@ test('dsh-4g0: foodCraving activates deterministically under sustained hunger ev
   });
   assert.equal(asleep.foodCraving.active, false);
   assert.equal(asleep.sensations, undefined);
+});
+
+test('default zero leptin meal gains keep energyBalance.leptinRelative neutral across valid and invalid inputs', () => {
+  const baseline = round();
+  assert.deepEqual(round({ energyBalance: { leptinRelative: 2 } }), baseline);
+  assert.deepEqual(round({ energyBalance: { leptinRelative: 0 } }), baseline);
+  const fed = round({ duodenum: { nutrientExposure: 8 } });
+  assert.deepEqual(round({ duodenum: { nutrientExposure: 8 }, energyBalance: { leptinRelative: 2.75 } }), fed);
+  for (const energyBalance of [
+    undefined,
+    null,
+    {},
+    { leptinRelative: null },
+    { leptinRelative: 0 },
+    { leptinRelative: 0.25 },
+    { leptinRelative: 1 },
+    { leptinRelative: 2 },
+    { leptinRelative: 2.75 },
+    { leptinRelative: '2' },
+    { leptinRelative: Number.NaN },
+    { leptinRelative: Number.POSITIVE_INFINITY },
+    { leptinRelative: Number.NEGATIVE_INFINITY },
+    { leptinRelative: -1 },
+  ]) {
+    const neutral = round({ duodenum: { nutrientExposure: 8 }, energyBalance });
+    assert.deepEqual(neutral, fed, `default gains stay neutral for ${String(energyBalance?.leptinRelative ?? energyBalance)}`);
+  }
+  const high = round({ duodenum: { nutrientExposure: 8 }, energyBalance: { leptinRelative: 2 } });
+  assertAllNumbersFinite(high);
+  assertJsonValue(high);
+});
+
+test('leptin meal gains modulate satiety and hedonic targets with clamping and no direct wanting term', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  const roundWith = (mod, {
+    state = mod.initialState,
+    energyBalance,
+    duodenum,
+    dt = 60,
+    simulatedSeconds = 60,
+  } = {}) => {
+    let written;
+    mod.heartbeat({
+      read: (partId) => {
+        const parts = { reward: state, energyBalance, duodenum };
+        return parts[partId];
+      },
+      actions: [],
+      dt,
+      simulatedSeconds,
+      write: (next) => { written = next; },
+    });
+    return written;
+  };
+  const meal = { duodenum: { nutrientExposure: 8 } };
+
+  setWorkerParameterConfig({
+    parameters: {
+      'reward.leptinMealSatietyGainMm': 20,
+      'reward.leptinMealHedonicSuppressionGainMm': 15,
+    },
+  });
+  const mod = await import('../organs/human-organs/brain/reward.ts?leptin-meal-gains');
+  const neutral = roundWith(mod, meal);
+  assert.deepEqual(neutral, round(meal), 'nonzero-gain module at L=1 reproduces the default trajectory');
+  assert.deepEqual(roundWith(mod, { ...meal, energyBalance: { leptinRelative: 1 } }), neutral, 'L=1 is neutral');
+
+  const high = roundWith(mod, { ...meal, energyBalance: { leptinRelative: 2 } });
+  const highSatiety = 48 * (1 - 2 ** (-1 / 40));
+  const highHedonic = 18 + (15 - 18) * 2 ** (-1 / 25);
+  assertClose(high.satietyMm, highSatiety, 'L=2 raises effective meal satiety gain from 28 to 48');
+  assertClose(high.hedonicMm, highHedonic, 'L=2 lowers effective meal hedonic gain from 18 to 3');
+  const highWantingTarget = 25 - 0.55 * highSatiety;
+  assertClose(
+    high.wantingMm,
+    highWantingTarget + (25 - highWantingTarget) * 2 ** (-1 / 8),
+    'wanting follows satiety without a direct leptin term',
+  );
+
+  const low = roundWith(mod, { ...meal, energyBalance: { leptinRelative: 0.5 } });
+  const lowSatiety = 18 * (1 - 2 ** (-1 / 40));
+  const lowHedonic = 40.5 + (15 - 40.5) * 2 ** (-1 / 25);
+  assertClose(low.satietyMm, lowSatiety, 'L=0.5 lowers effective meal satiety gain from 28 to 18');
+  assertClose(low.hedonicMm, lowHedonic, 'L=0.5 raises effective meal hedonic gain from 18 to 25.5');
+  assert.ok(high.satietyMm > neutral.satietyMm && neutral.satietyMm > low.satietyMm);
+  assert.ok(high.hedonicMm < neutral.hedonicMm && neutral.hedonicMm < low.hedonicMm);
+  assert.ok(high.wantingMm < neutral.wantingMm && neutral.wantingMm < low.wantingMm);
+  assertAllNumbersFinite(high);
+  assertAllNumbersFinite(low);
+  assertJsonValue(high);
+  assertJsonValue(low);
+
+  for (const energyBalance of [
+    undefined,
+    null,
+    {},
+    { leptinRelative: null },
+    { leptinRelative: '2' },
+    { leptinRelative: Number.NaN },
+    { leptinRelative: Number.POSITIVE_INFINITY },
+    { leptinRelative: Number.NEGATIVE_INFINITY },
+    { leptinRelative: -1 },
+  ]) {
+    assert.deepEqual(
+      roundWith(mod, { ...meal, energyBalance }),
+      neutral,
+      `missing or invalid leptin stays neutral for ${String(energyBalance?.leptinRelative ?? energyBalance)}`,
+    );
+  }
+
+  const fasting = roundWith(mod, { energyBalance: { leptinRelative: 2 } });
+  assert.deepEqual(fasting, roundWith(mod), 'no duodenum exposure leaves high leptin without a meal effect');
+  assert.equal(fasting.satietyMm, 0);
+  assert.equal(fasting.hedonicMm, 15);
+  const zeroMeal = roundWith(mod, { duodenum: { nutrientExposure: 0 }, energyBalance: { leptinRelative: 2 } });
+  assert.deepEqual(zeroMeal, roundWith(mod, { duodenum: { nutrientExposure: 0 } }));
+
+  setWorkerParameterConfig({
+    parameters: {
+      'reward.leptinMealSatietyGainMm': 40,
+      'reward.leptinMealHedonicSuppressionGainMm': 15,
+    },
+  });
+  const lowClamp = await import('../organs/human-organs/brain/reward.ts?leptin-meal-gains-low-clamp');
+  const zeroSatiety = roundWith(lowClamp, { ...meal, energyBalance: { leptinRelative: 0 } });
+  assert.equal(zeroSatiety.satietyMm, 0, 'negative effective satiety gain clamps to 0');
+  assertClose(zeroSatiety.hedonicMm, 48 + (15 - 48) * 2 ** (-1 / 25), 'L=0 raises hedonic target independently');
+
+  setWorkerParameterConfig({
+    parameters: {
+      'reward.leptinMealSatietyGainMm': 20,
+      'reward.leptinMealHedonicSuppressionGainMm': 60,
+    },
+  });
+  const highClamp = await import('../organs/human-organs/brain/reward.ts?leptin-meal-gains-high-clamp');
+  const zeroHedonic = roundWith(highClamp, { ...meal, energyBalance: { leptinRelative: 20 } });
+  assert.equal(zeroHedonic.hedonicMm, 15, 'negative effective hedonic gain clamps to 0');
+  assertClose(zeroHedonic.satietyMm, 100 * (1 - 2 ** (-1 / 40)), 'satiety target clamps at 100');
+});
+
+test('reward rejects negative leptin meal gain overrides with the parameter id', async (t) => {
+  t.after(() => setWorkerParameterConfig());
+  for (const [parameterId, tag] of [
+    ['reward.leptinMealSatietyGainMm', 'satiety'],
+    ['reward.leptinMealHedonicSuppressionGainMm', 'hedonic'],
+  ]) {
+    setWorkerParameterConfig({ parameters: { [parameterId]: -1 } });
+    await assert.rejects(
+      import(`../organs/human-organs/brain/reward.ts?leptin-negative-${tag}`),
+      new RegExp(`${parameterId.replaceAll('.', '\\.')}.*finite non-negative number`),
+      parameterId,
+    );
+  }
 });

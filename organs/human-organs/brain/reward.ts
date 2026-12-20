@@ -9,6 +9,8 @@
  *   `SRC-UVNASMOBERG-2020`、进食营养暴露、中等强度运动，温和缓冲 `hypothalamusEndocrine` 应激与
  *   `interoception.stressMm`，增强 `autonomic` 副交感放松）；
  * - `satietyMm`：享乐饱足抑制（响应高潮与高催乳素 `SRC-KRUGER-2003` 及十二指肠餐后营养暴露）；
+ *   可选轮初瘦素代理 `energyBalance.leptinRelative`（M95 二期）经两个默认 `0` / `design` 增益
+ *   调制餐食饱和/愉悦目标，不新增直接 leptin→wanting 项，不改 `mealDrive`、胃饥饿素或胰岛素；
  * - `foodCraving`：明显持续饥饿期间偶发产生的具体高热量食物渴望（`SRC-GOLDSTONE-2009` 见
  *   `references/notes/goldstone-2009.md` 与 `SRC-REENTS-2020` 见 `references/notes/reents-2020.md` 支撑
  *   空腹偏向高热量食物且饱腹/进食后迅速消退的方向；具体阈值、持续时长、冷却期、强度与偏好权重均
@@ -76,6 +78,7 @@ type IO = {
   read(id: 'duodenum'): Readonly<{ nutrientExposure?: unknown }> | undefined;
   read(id: 'stomachGhrelin'): Readonly<{ relativeConcentration?: unknown }> | undefined;
   read(id: 'adrenal'): Readonly<{ cortisolNmolL?: unknown }> | undefined;
+  read(id: 'energyBalance'): Readonly<{ leptinRelative?: unknown }> | null | undefined;
   read(id: 'interoception'): Readonly<Record<string, unknown>> | undefined;
   read(id: 'bladder' | 'colon' | 'blood' | 'mammaryGlands'): Readonly<Record<string, unknown>> | undefined;
   read(id: 'uterus'): Readonly<Record<string, unknown>> | undefined;
@@ -133,6 +136,17 @@ const cravingPeakIntensityMm = requireParameter(PARAMS, 'reward.cravingPeakInten
 const cravingFavoriteWeight = requireParameter(PARAMS, 'reward.cravingFavoriteWeight');
 const cravingFamiliarWeight = requireParameter(PARAMS, 'reward.cravingFamiliarWeight');
 
+function requireNonNegativeParameter(parameterId: string): number {
+  const value = requireParameter(PARAMS, parameterId);
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`Parameter ${parameterId} must be a finite non-negative number`);
+  }
+  return value;
+}
+
+const leptinMealSatietyGainMm = requireNonNegativeParameter('reward.leptinMealSatietyGainMm');
+const leptinMealHedonicSuppressionGainMm = requireNonNegativeParameter('reward.leptinMealHedonicSuppressionGainMm');
+
 const REFERENCE_CORTISOL_NMOL_L = 180;
 const MAX_RECENT_FOOD_IDS = 12;
 
@@ -164,6 +178,12 @@ export const fields = {
   hedonicMm: { unit: 'mm', mode: 'absolute' },
   satietyMm: { unit: 'mm', mode: 'absolute' },
   foodCraving: { unit: 'record', mode: 'absolute' },
+};
+
+export const reads = {
+  fields: [
+    { source: 'energyBalance.leptinRelative', unit: '1', optionalPart: true, optionalField: true, fallback: null },
+  ],
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -401,18 +421,33 @@ export function heartbeat(io: IO): void {
     ? clamp((prolactinNgMl - 12) * 1.5, 0, 45)
     : 0;
 
+  const rawLeptinRelative = io.read('energyBalance')?.leptinRelative;
+  const leptinDelta = typeof rawLeptinRelative === 'number'
+    && Number.isFinite(rawLeptinRelative)
+    && rawLeptinRelative >= 0
+    ? rawLeptinRelative - 1
+    : 0;
+  const effectiveMealHedonicGainMm = Math.max(
+    0,
+    mealHedonicGainMm - leptinMealHedonicSuppressionGainMm * leptinDelta,
+  );
+  const effectiveMealSatietyGainMm = Math.max(
+    0,
+    mealSatietyGainMm + leptinMealSatietyGainMm * leptinDelta,
+  );
+
   const hedonicTarget = sleeping
     ? basalHedonicMm
     : clamp(
       basalHedonicMm
-        + mealHedonicGainMm * mealDrive
+        + effectiveMealHedonicGainMm * mealDrive
         + exerciseHedonicGainMm * moderateExerciseDrive
         + oxytocinBonus
         - 0.5 * stressPenalty,
       0,
       100,
     );
-  const satietyTarget = clamp(mealSatietyGainMm * mealDrive + prlSatietyHold, 0, 100);
+  const satietyTarget = clamp(effectiveMealSatietyGainMm * mealDrive + prlSatietyHold, 0, 100);
 
   const hedonicMm = releasedThisRound
     ? clamp(Math.max(prevHedonic, basalHedonicMm + orgasmHedonicBoostMm), 0, 100)

@@ -22,6 +22,7 @@ const real = (path) => join(root, path);
 const glucosePath = real('organs/human-compartments/glucose/glucose.ts');
 const femaleGlucosePath = real('organs/human-compartments/glucose/glucose.female.ts');
 const interoceptionPath = real('organs/human-organs/brain/interoception.ts');
+const rewardPath = real('organs/human-organs/brain/reward.ts');
 const activityPath = real('organs/human-organs/skeletal-muscle/activity.ts');
 const oxygenPath = real('organs/human-compartments/blood-oxygen/oxygen.ts');
 
@@ -617,6 +618,133 @@ test('interoception validates optional energyBalance.leptinRelative reads and fa
   assert.deepEqual(await validGateway.tick(), { ran: true, failed: false });
   assert.equal(validGateway.getState().parts.interoception.hunger, 40, 'L=2 lowers hunger with gain 10');
   assert.equal(validGateway.getState().parts.interoception.fullness, 12, 'L=2 raises fullness with gain 12');
+});
+
+test('reward validates optional energyBalance.leptinRelative reads and stays neutral when absent or missing', async (t) => {
+  const app = fixture(t);
+
+  const absentCreation = writeCreation(app.dir, 'reward-absent-energy-balance', [scriptPath(app.dir, rewardPath)]);
+  const absentState = join(app.dir, 'reward-absent-energy-balance-state.json');
+  await createBody({ creationPath: absentCreation, statePath: absentState });
+  const absentGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: absentState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await absentGateway.ready;
+  assert.deepEqual(await absentGateway.tick(), { ran: true, failed: false });
+  const absentReward = absentGateway.getState().parts.reward;
+  assert.ok(Number.isFinite(absentReward.wantingMm));
+  assert.ok(Number.isFinite(absentReward.hedonicMm));
+  assert.ok(Number.isFinite(absentReward.satietyMm));
+  const declared = absentGateway.getSchema().reads.declared
+    .filter((entry) => entry.consumer === 'reward' && entry.source === 'energyBalance.leptinRelative');
+  assert.deepEqual(declared, [{
+    consumer: 'reward',
+    source: 'energyBalance.leptinRelative',
+    unit: '1',
+    timing: 'round-start',
+    optionalPart: true,
+    optionalField: true,
+    fallback: null,
+    validation: 'assembly',
+  }]);
+
+  const writeStub = (name, id, fields, initialState) => {
+    const file = join(app.dir, name);
+    writeFileSync(file, noopStub({ id, initialState, fields }));
+    return file;
+  };
+  const writeEnergyBalance = (name, fields, initialState) => writeStub(name, 'energyBalance', fields, initialState);
+  const duodenumExposure = () => writeStub('duodenum-exposure.mjs', 'duodenum', {
+    nutrientExposure: { unit: 'kcal/min', mode: 'absolute' },
+  }, { nutrientExposure: 8 });
+
+  const wrongUnit = writeEnergyBalance('reward-energy-balance-wrong-unit.mjs', {
+    leptinRelative: { unit: 'mm', mode: 'absolute' },
+  }, { leptinRelative: 1 });
+  await rejectReadContract(createBody({
+    creationPath: writeCreation(app.dir, 'reward-wrong-unit-energy-balance', [
+      scriptPath(app.dir, wrongUnit),
+      scriptPath(app.dir, rewardPath),
+    ]),
+    statePath: join(app.dir, 'reward-wrong-unit-energy-balance-state.json'),
+  }), { part: 'energyBalance', field: 'leptinRelative' });
+
+  // optionalField allows a mounted energyBalance without the field; the reader treats it as neutral.
+  const missingField = writeEnergyBalance('reward-energy-balance-missing-field.mjs', {
+    other: { unit: '1', mode: 'absolute' },
+  }, { other: 0 });
+  const missingState = join(app.dir, 'reward-missing-field-energy-balance-state.json');
+  await createBody({
+    creationPath: writeCreation(app.dir, 'reward-missing-field-energy-balance', [
+      scriptPath(app.dir, missingField),
+      scriptPath(app.dir, rewardPath),
+    ]),
+    statePath: missingState,
+  });
+  const missingGateway = app.track(startGateway({
+    manifestPath: null,
+    statePath: missingState,
+    port: 0,
+    autoTick: false,
+    now: () => 0,
+  }));
+  await missingGateway.ready;
+  assert.deepEqual(await missingGateway.tick(), { ran: true, failed: false });
+  const missingReward = missingGateway.getState().parts.reward;
+  assert.equal(missingReward.wantingMm, 25);
+  assert.equal(missingReward.hedonicMm, 15);
+  assert.equal(missingReward.satietyMm, 0);
+
+  const runWithLeptin = async (name, leptinRelative) => {
+    const energyBalance = writeEnergyBalance(`${name}-energy-balance.mjs`, {
+      leptinRelative: { unit: '1', mode: 'absolute' },
+    }, { leptinRelative });
+    const creationPath = join(app.dir, `${name}.json`);
+    writeJson(creationPath, {
+      schemaVersion: 1,
+      scripts: [scriptPath(app.dir, energyBalance), scriptPath(app.dir, duodenumExposure()), scriptPath(app.dir, rewardPath)],
+      parameters: {
+        'reward.leptinMealSatietyGainMm': 20,
+        'reward.leptinMealHedonicSuppressionGainMm': 15,
+      },
+    });
+    const statePath = join(app.dir, `${name}-state.json`);
+    await createBody({ creationPath, statePath });
+    const gateway = app.track(startGateway({
+      manifestPath: null,
+      statePath,
+      port: 0,
+      autoTick: false,
+      now: () => 0,
+    }));
+    await gateway.ready;
+    assert.deepEqual(await gateway.tick(), { ran: true, failed: false });
+    return gateway.getState().parts.reward;
+  };
+
+  const highLeptin = await runWithLeptin('reward-high-leptin', 2);
+  const expectedHighSatiety = 48 * (1 - 2 ** (-1 / 40));
+  const expectedHighHedonic = 18 + (15 - 18) * 2 ** (-1 / 25);
+  assert.ok(Math.abs(highLeptin.satietyMm - expectedHighSatiety) < 1e-12, 'L=2 raises meal satiety target by 20');
+  assert.ok(Math.abs(highLeptin.hedonicMm - expectedHighHedonic) < 1e-12, 'L=2 lowers meal hedonic target by 15');
+  const highWantingTarget = Math.max(0, 25 - 0.55 * expectedHighSatiety);
+  assert.ok(
+    Math.abs(highLeptin.wantingMm - (highWantingTarget + (25 - highWantingTarget) * 2 ** (-1 / 8))) < 1e-12,
+    'wanting follows updated satiety without a direct leptin term',
+  );
+
+  const lowLeptin = await runWithLeptin('reward-low-leptin', 0);
+  const expectedLowSatiety = 8 * (1 - 2 ** (-1 / 40));
+  const expectedLowHedonic = 48 + (15 - 48) * 2 ** (-1 / 25);
+  assert.ok(Math.abs(lowLeptin.satietyMm - expectedLowSatiety) < 1e-12, 'L=0 lowers meal satiety target by 20');
+  assert.ok(Math.abs(lowLeptin.hedonicMm - expectedLowHedonic) < 1e-12, 'L=0 raises meal hedonic target by 15');
+  assert.ok(highLeptin.satietyMm > lowLeptin.satietyMm);
+  assert.ok(highLeptin.hedonicMm < lowLeptin.hedonicMm);
+  assert.ok(highLeptin.wantingMm < lowLeptin.wantingMm);
 });
 
 test('schema projects declared consumers, read timing and fields without declared consumers', async (t) => {
