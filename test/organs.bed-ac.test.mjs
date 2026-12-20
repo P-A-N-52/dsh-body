@@ -616,11 +616,11 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.equal(lightSpec.receipt.parameters.properties.lux.minimum, 0);
   assert.equal(lightSpec.receipt.example.arguments.op, 'set_light');
 
-  // 2. wardrobe full list must disclose ALL consumable ops (management 9 + shower/skin 4 + role-facing reads 4).
+  // 2. wardrobe full list must disclose ALL consumable ops (management 9 + shower/skin 4 + role-facing reads 5).
   const EXPECTED_WARDROBE_OPS = [
     'seed_starter', 'add', 'wear', 'remove', 'hang', 'move', 'wash', 'dry_garment', 'configure_moisture',
     'start_shower', 'end_shower', 'wipe_skin', 'rinse_skin',
-    'inspect', 'look', 'touch', 'smell',
+    'inspect', 'look', 'touch', 'smell', 'self_touch',
   ];
   const wardrobeListed = await act({ type: 'wardrobe', op: 'describe' }, 'disc-wardrobe-list');
   assert.equal(wardrobeListed.ok, true);
@@ -671,13 +671,21 @@ test('progressive disclosure covers every consumable set_environment and wardrob
   assert.deepEqual(removeSpec.parameters.properties.targetLocation.enum, ['stored', 'laundry', 'drying']);
   assert.ok(/washed_wet/.test(removeSpec.summary));
 
-  // Role-facing reads: look/touch/smell are disclosed as read-only with instanceId/zone contracts;
+  // Role-facing reads: look/touch/smell/self_touch are disclosed as read-only with instanceId/zone contracts;
   // inspect exposes the opt-in includeCatalog expansion and no longer leaks management readouts in its summary.
-  for (const name of ['inspect', 'look', 'touch', 'smell']) {
+  for (const name of ['inspect', 'look', 'touch', 'smell', 'self_touch']) {
     const desc = await act({ type: 'wardrobe', op: 'describe', name }, `disc-w-${name}`);
     assert.equal(desc.ok, true, `wardrobe op "${name}" must be discoverable`);
     assert.equal(desc.receipt.readOnly, true, `wardrobe op "${name}" must be read-only`);
   }
+  const selfTouchSpec = await act({ type: 'wardrobe', op: 'describe', name: 'self_touch' }, 'disc-w-self_touch-detail');
+  assert.deepEqual(selfTouchSpec.receipt.parameters.required, ['type', 'op', 'zone']);
+  assert.deepEqual(selfTouchSpec.receipt.parameters.properties.zone.enum, [
+    'chest', 'abdomen', 'upperBack', 'lowerBack', 'shouldersArms', 'hipsThighs', 'lowerLegs',
+    'head', 'face', 'neck', 'hands', 'feet',
+  ]);
+  assert.equal(selfTouchSpec.receipt.example.arguments.op, 'self_touch');
+  assert.equal(selfTouchSpec.receipt.summary.includes('全身'), true, 'self_touch summary must disclose whole-body proxy labeling');
   const inspectSpec = await act({ type: 'wardrobe', op: 'describe', name: 'inspect' }, 'disc-w-inspect-detail');
   assert.ok(inspectSpec.receipt.parameters.properties.includeCatalog, 'inspect must disclose opt-in includeCatalog');
   assert.equal(inspectSpec.receipt.summary.includes('zoneWaterG'), false, 'inspect summary must not point at objective ledger keys');
