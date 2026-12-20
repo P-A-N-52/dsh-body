@@ -42,7 +42,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl` | 轮初活动、温湿输入中的 `climate.airTemperatureC`（缺省 25°C）、核心温度/基线与本次运行已采用的发热增量；`io.dt` | `sweat.parameters.json` |
+| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl` | 轮初活动、温湿输入中的 `climate.airTemperatureC`（缺省 25°C）、核心温度/基线与本次运行已采用的发热增量、黄体增量；`io.dt` | `sweat.parameters.json` |
 
 - `actionTypes = []`；无动作、无通知、无直接 `transfer`。
 - 参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是工程默认值，不做运行中热切换。
@@ -68,7 +68,7 @@ temperatureFactor  = max(0, 1 + 0.04 × (T − 25))
 exercising         = R > 0 && I > 0
 exerciseRate       = exercising ? referenceRateMlPerMin × I × temperatureFactor : 0
 deadbandC          = exercising ? 0 : (setpointC < S ? nocturnalDeadbandOffsetC : interthresholdOffsetC)
-thermalThresholdC  = (exercising ? max(S, setpointC) : setpointC + deadbandC) + feverSetpointOffsetC
+thermalThresholdC  = (exercising ? max(S, setpointC) : setpointC + deadbandC) + feverSetpointOffsetC + lutealSetpointOffsetC
 thermalRate        = heatGain × max(0, C − thermalThresholdC)
 rate               = min(maxRateMlPerMin, max(0, exerciseRate + thermalRate))
 sweatRequestMl     = rate × dtMin
@@ -92,7 +92,7 @@ write.sweatVolumeMl = 0
 
 参数全部标为 `design`，没有独立人体验证；`range` 只是工程调参范围。25 °C 仍是出汗温度因子的参考温度，原 `skin.sweat.ambientTemperatureC` 仅供旧档缺气温时迁移，不再是运行参数。
 
-纯函数 `sweatRequestMl` 只按上式计算请求，不读写状态。心跳从轮初快照传入气温、核心温和静态参照 `S`；先按静态参照选档再加轮初 `feverSetpointOffsetC`（仅本次运行已采用的发布，缺省 0）。空气湿度与衣层不直接改出汗曲线，详见[实汗与蒸发分账](../brain/README.md#thermoregulation)。
+纯函数 `sweatRequestMl` 只按上式计算请求，不读写状态。心跳从轮初快照传入气温、核心温和静态参照 `S`；先按静态参照选档再加轮初已采用的 `feverSetpointOffsetC` 与 `lutealSetpointOffsetC`（两偏移各加一次，不切基线档；仅本次运行已采用的发布，缺省 0）。空气湿度与衣层不直接改出汗曲线，详见[实汗与蒸发分账](../brain/README.md#thermoregulation)。
 
 ## 4. 默认时序：第 1 轮活动、第 2 轮请求、第 3 轮实际
 

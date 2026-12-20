@@ -41,7 +41,7 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.equal(interoception.initialState.hunger, params.hungerBaseline);
   assert.equal(interoception.reads.scan, true);
   assert.equal(interoception.reads.fields.length, 43);
-  assert.equal(interoception.reads.published.length, 2);
+  assert.equal(interoception.reads.published.length, 3);
 });
 
 test('interoception submodules compute base channels, discomfort aggregation, and secondary channels consistently', (t) => {

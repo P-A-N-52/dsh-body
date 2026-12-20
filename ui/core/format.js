@@ -453,7 +453,7 @@ export function collectActiveDrivers(overview, sensations = [], { hideSensitive 
 
   const thermo = parts.thermoregulation;
   if (isPlainObject(thermo)) {
-    const fever = typeof thermo.feverOffsetC === 'number' ? thermo.feverOffsetC : 0;
+    const fever = typeof thermo.feverSetpointOffsetC === 'number' ? thermo.feverSetpointOffsetC : 0;
     const core = typeof thermo.coreTemperatureC === 'number' ? thermo.coreTemperatureC : null;
     const setp = typeof thermo.effectiveSetpointC === 'number' ? thermo.effectiveSetpointC : 37.0;
     if (fever >= 0.25) {

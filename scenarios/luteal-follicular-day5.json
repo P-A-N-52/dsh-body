@@ -1,0 +1,29 @@
+{
+  "id": "luteal-follicular-day5",
+  "source": null,
+  "note": "工程回放（非人体验证）：女性清单卵泡期对照，cycleDay=5、progesteroneNmolL=0.64（与周期模型第 5 天一致，baseline 只活到 simMin 0）。与 luteal-luteal-day23 对照展示 thermoregulation 由轮初 P4 计算的 lutealSetpointOffsetC 在下游 coldMm/heatMm/汗请求/通气阈值的方向差异；无 phase 门控。",
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "ovaries.cycleDay": 5,
+    "ovaries.progesteroneNmolL": 0.64,
+    "ovaries.phase": "follicular",
+    "thermoregulation.coreTemperatureC": 37
+  },
+  "protocol": {
+    "actions": []
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 3, 30, 60],
+    "signals": [
+      "thermoregulation.lutealSetpointOffsetC",
+      "thermoregulation.effectiveSetpointC",
+      "thermoregulation.coreTemperatureC",
+      "interoception.coldMm",
+      "interoception.heatMm",
+      "skin.sweatRequestMl",
+      "lungsVentilation.ventilationMlMin"
+    ]
+  }
+}

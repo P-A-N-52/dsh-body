@@ -92,13 +92,23 @@ test('skin exports the sweat request and actual volume contract without actions'
   assert.deepEqual(transfers, []);
 });
 
-test('fever adds to the selected nocturnal sweat threshold without switching to the daytime band', () => {
+test('fever and luteal offsets add to the selected nocturnal sweat threshold without switching to the daytime band', () => {
   const input = {
     remainingExerciseMin: 0, intensity: 0, dtMin: 1, ambientTemperatureC: 25,
     coreTemperatureC: 38.04, setpointC: 36.7,
   };
   assertClose(sweatRequestMl(input), 4.45, 'old threshold remains 37.15 °C');
   assert.equal(sweatRequestMl({ ...input, feverSetpointOffsetC: 1 }), 0); // threshold 38.15, not 37.95
+  assert.equal(sweatRequestMl({ ...input, lutealSetpointOffsetC: 1 }), 0); // luteal alone shifts the same nocturnal band
+  assert.equal(sweatRequestMl({ ...input, feverSetpointOffsetC: 0.5, lutealSetpointOffsetC: 0.5 }), 0);
+  // Combined offsets apply once each: old nocturnal threshold 37.15 + 0.25 + 0.25 = 37.65.
+  assertClose(
+    sweatRequestMl({
+      ...input, coreTemperatureC: 38.15, feverSetpointOffsetC: 0.25, lutealSetpointOffsetC: 0.25,
+    }),
+    2.5,
+    'fever and luteal offsets add once each without switching bands',
+  );
 });
 
 test('skin sweat parameters are design defaults with no measurements', () => {

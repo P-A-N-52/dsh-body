@@ -173,12 +173,12 @@ async function startBody(t, { manifestPath, parts = {}, defaultNsfw = false } = 
   return gateway;
 }
 
-test('without the NSFW pack the gateway boots silently with 48 parts and no sex/orgasm handler', async (t) => {
+test('without the NSFW pack the gateway boots silently with 49 parts and no sex/orgasm handler', async (t) => {
   const { manifestPath } = makeManifestDir(t, { manifestPath: rootManifestPath, includeNsfwPack: false });
   const gateway = await startBody(t, { manifestPath });
 
   const parts = Object.keys(gateway.getState().parts).sort();
-  assert.equal(parts.length, 48, 'the no-pack mode boots only the main manifest');
+  assert.equal(parts.length, 49, 'the no-pack mode boots only the main manifest');
   assert.equal(parts.includes('sexualResponse'), false, 'sexualResponse must not be loaded without the pack');
 
   assert.deepEqual(gateway.getCapabilities().sex, undefined);
@@ -247,7 +247,7 @@ test('installing the pack next to the manifest loads the two NSFW parts', async 
   const gateway = await startBody(t, { manifestPath, defaultNsfw: true, parts: { sexualResponse: arousalState(80) } });
 
   const parts = Object.keys(gateway.getState().parts).sort();
-  assert.equal(parts.length, 50);
+  assert.equal(parts.length, 51);
   assert.ok(parts.includes('sexualResponse'), 'sexualResponse must load with the pack');
   assert.ok(parts.includes('sexualDesire'), 'sexualDesire must load with the pack');
 
@@ -288,10 +288,10 @@ test('installing the pack next to the manifest loads the two NSFW parts', async 
   assert.equal(afterSex.sexualResponse.sexIntensity, 1);
 });
 
-test('female and male manifests follow the same DLC split: 51/50 alone, 53/52 with the pack', async (t) => {
+test('female and male manifests follow the same DLC split: 52/51 alone, 54/53 with the pack', async (t) => {
   for (const [manifestPath, aloneCount, packedCount] of [
-    [femaleManifestPath, 51, 53],
-    [maleManifestPath, 50, 52],
+    [femaleManifestPath, 52, 54],
+    [maleManifestPath, 51, 53],
   ]) {
     const { manifestPath: packedDirManifest } = makeManifestDir(t, { manifestPath, includeNsfwPack: true });
     const packed = await startBody(t, { manifestPath: packedDirManifest });

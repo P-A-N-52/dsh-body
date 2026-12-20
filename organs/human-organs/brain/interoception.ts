@@ -153,8 +153,9 @@ export const fields = {
 };
 
 // 读取契约（试点）：只声明跨部位读取。轮初字段、上次发布、长期配置、io 函数依赖与
-// 全快照扫描分开列出，避免把时效混在一起。上次发布实际包含 sexualDesire.cueDesireMm
-// 与 thermoregulation.feverSetpointOffsetC（发热设定点偏移，°C）。所有来源都是可选部位；
+// 全快照扫描分开列出，避免把时效混在一起。上次发布实际包含 sexualDesire.cueDesireMm、
+// thermoregulation.feverSetpointOffsetC（发热设定点偏移，°C）与
+// thermoregulation.lutealSetpointOffsetC（黄体期设定点偏移，°C）；冷热感对两项各加一次。所有来源都是可选部位；
 // 部位缺席时沿用脚本内的软读默认值，已加载但字段缺失或单位不符拒绝装配。可选包
 // （NSFW 的 sexualResponse / sexualDesire）未安装时这些来源按缺席处理。
 export const reads = {
@@ -206,6 +207,7 @@ export const reads = {
   published: [
     { source: 'sexualDesire.cueDesireMm', unit: 'mm', optionalPart: true, fallback: 0 },
     { source: 'thermoregulation.feverSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
+    { source: 'thermoregulation.lutealSetpointOffsetC', unit: '°C', optionalPart: true, fallback: 0 },
   ],
   config: ['thermalProfile', 'nsfwSexual', 'nsfwLactation', 'parameterOverride'],
   functions: ['getThermalProfile'],

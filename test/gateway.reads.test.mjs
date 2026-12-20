@@ -375,7 +375,7 @@ test('an optional source may be absent while a mounted source is still validated
     absentSchema.reads.declared
       .filter((entry) => entry.timing === 'last-published')
       .map((entry) => entry.source),
-    ['sexualDesire.cueDesireMm', 'thermoregulation.feverSetpointOffsetC'],
+    ['sexualDesire.cueDesireMm', 'thermoregulation.feverSetpointOffsetC', 'thermoregulation.lutealSetpointOffsetC'],
   );
 
   writeFileSync(join(app.dir, 'blood-oxygen-wrong.mjs'), noopStub({
@@ -858,6 +858,12 @@ test('interoception declares configuration, function, scan and last-published re
       optionalPart: true,
       fallback: 0,
     },
+    {
+      source: 'thermoregulation.lutealSetpointOffsetC',
+      unit: '°C',
+      optionalPart: true,
+      fallback: 0,
+    },
   ]);
 });
 
@@ -891,6 +897,10 @@ test('interoception reads every declared published source with the real io', () 
             get feverSetpointOffsetC() {
               publishedReads.push('thermoregulation.feverSetpointOffsetC');
               return 0.5;
+            },
+            get lutealSetpointOffsetC() {
+              publishedReads.push('thermoregulation.lutealSetpointOffsetC');
+              return 0.3;
             },
           };
         }

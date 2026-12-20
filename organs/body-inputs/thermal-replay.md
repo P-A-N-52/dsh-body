@@ -2,7 +2,7 @@
 
 ## 工程回放（不是人体验证）
 
-M31 交付版本的 `test/organs.climate*.test.mjs` 使用 `test-support/harness.mjs` 启动真实 Gateway、临时独立存档、端口 0、关闭自动心跳。热对照用根清单（75 kg / 170 cm 兼容默认，UTC+0，时钟从固定 12:00 起，每轮 60 s）；发热对照只增加测试提供者／故障桩，不替换体液或热模型。以下成对用例令昼夜振幅为 0 以隔离热项，均从清醒相同初态起步。未列覆盖采用默认；温湿和穿脱经动作队列提交。复跑 `node --test test/organs.climate*.test.mjs` 打印关键热账和误差，`npm test` 验收全部测试。
+M31 交付版本的 `test/organs.climate*.test.mjs` 使用 `test-support/harness.mjs` 启动真实 Gateway、临时独立存档、端口 0、关闭自动心跳。热对照用根清单（75 kg / 170 cm 兼容默认，UTC+0，时钟从固定 12:00 起，每轮 60 s）；发热对照只增加测试提供者／故障桩，不替换体液或热模型。主清单现已加载真实最小发热驱动 `feverDrive`（`organs/human-organs/immune/fever-drive.ts`，显式 `set_inflammation` 动作）；历史发热对照仍用故障桩测发布/沉默/失败边界。M69 另增三个工程演示场景（`scenarios/fever-inflammation-pulse.json`、`scenarios/luteal-follicular-day5.json`、`scenarios/luteal-luteal-day23.json`），用 `tools/replay.mjs --manifest` 展示显式发热脉冲与黄体 P4 偏移的通道时序和下游方向，均属工程回放、非人体预测或验证；完整 Gateway 守恒与恢复由 `test/organs.fever-luteal*.test.mjs` 覆盖。以下成对用例令昼夜振幅为 0 以隔离热项，均从清醒相同初态起步。未列覆盖采用默认；温湿和穿脱经动作队列提交。复跑 `node --test test/organs.climate*.test.mjs` 打印关键热账和误差，`npm test` 验收全部测试。
 
 | 场景、读数窗口 | 预期 | 实测（仿真；通过） |
 | --- | --- | --- |

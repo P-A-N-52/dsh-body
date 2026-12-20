@@ -29,6 +29,7 @@ const partIds = [
   'duodenum',
   'energyBalance',
   'esophagus',
+  'feverDrive',
   'glucose',
   'heart',
   'hypothalamusAdh',

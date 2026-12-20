@@ -1,0 +1,39 @@
+{
+  "id": "fever-inflammation-pulse",
+  "source": null,
+  "note": "工程回放（非人体验证、非临床预测）：根清单下的最小炎症发热驱动演示。显式 set_inflammation 动作 severity=1、durationMin=180 min，展示 provider 先发布 setpointOffsetC、thermoregulation 下一轮采用、skin/interoception/lungsVentilation 再晚一轮读已发布偏移的方向，以及到期后按 decay 半时回落；不接心率、困倦、HPA 或自主神经。",
+  "parameters": {
+    "thermoregulation.circadianAmplitudeC": 0
+  },
+  "baseline": {
+    "thermoregulation.coreTemperatureC": 37
+  },
+  "protocol": {
+    "actions": [
+      {
+        "atMin": 0,
+        "id": "fever-1",
+        "type": "set_inflammation",
+        "severity": 1,
+        "durationMin": 180
+      }
+    ]
+  },
+  "observe": {
+    "atMin": [0, 1, 2, 3, 30, 60, 120, 180, 181, 210, 240, 300, 360],
+    "signals": [
+      "feverDrive.inflammationSeverity",
+      "feverDrive.inflammationRemainingMin",
+      "feverDrive.pyrogenicDrive",
+      "feverDrive.setpointOffsetC",
+      "thermoregulation.setpointC",
+      "thermoregulation.feverSetpointOffsetC",
+      "thermoregulation.effectiveSetpointC",
+      "thermoregulation.coreTemperatureC",
+      "interoception.coldMm",
+      "interoception.heatMm",
+      "skin.sweatRequestMl",
+      "lungsVentilation.ventilationMlMin"
+    ]
+  }
+}

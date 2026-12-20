@@ -5,17 +5,22 @@
  * `sweatVolumeMl` 归 0，实际汗液只由 transferIn 增加。
  *
  * `climate.airTemperatureC` 改变轮初活动请求的温度因子（缺省 25°C）。热致请求先依据活动与
- * 原昼夜/睡眠设定点选阈值，再加本次运行已采用的发热增量；阈值的静态参照是本体基线
- * `baselineCoreC`（不再固定 37 °C），夜间死区按动态目标是否低于本体基线选择，空气舒适带
- * 不进入出汗请求。湿度与衣层限制的是体温脚本的蒸发量，不改本脚本的请求曲线。不建皮温、
- * 湿润度或蒸发残余。参数见 `sweat.parameters.json`（全部 `design`、`source: null`）。
+ * 原昼夜/睡眠设定点选阈值，再加本次运行已采用的发热增量与黄体增量各一次；阈值的静态参照是
+ * 本体基线 `baselineCoreC`（不再固定 37 °C），夜间死区按动态目标是否低于本体基线选择（不切
+ * 基线档），空气舒适带不进入出汗请求。湿度与衣层限制的是体温脚本的蒸发量，不改本脚本的
+ * 请求曲线。不建皮温、湿润度或蒸发残余。参数见 `sweat.parameters.json`（全部 `design`、
+ * `source: null`）。
  * 注意：Wenger 1976（`SRC-WENGER-1976`）记载的是夜间出汗与血管舒张阈值随调定点整体
  * **下移**（-0.57/-0.63 °C），不是阈间带加宽，不支持本脚本的死区偏置取值；两项死区
  * 偏置均为无登记来源的工程占位。
  */
 import { getThermalProfile, loadParameters, requireParameter, scaleByBodyWeight } from '../../../lib/parameters.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
-import { appliedFeverOffsetC, type PublishedThermalInput } from '../brain/thermoregulation-fever.ts';
+import {
+  appliedFeverOffsetC,
+  appliedLutealOffsetC,
+  type PublishedThermalInput,
+} from '../brain/thermoregulation-fever.ts';
 
 export const id = 'skin';
 export const actionTypes: string[] = [];
@@ -89,6 +94,7 @@ type SweatRequestInput = {
   coreTemperatureC?: number;
   setpointC?: number;
   feverSetpointOffsetC?: number;
+  lutealSetpointOffsetC?: number;
 };
 
 export function sweatRequestMl({
@@ -101,6 +107,7 @@ export function sweatRequestMl({
   coreTemperatureC = coreBandRelative ? baselineCoreC : thermoregulationSetpointC,
   setpointC = coreBandRelative ? baselineCoreC : thermoregulationSetpointC,
   feverSetpointOffsetC = 0,
+  lutealSetpointOffsetC = 0,
 }: SweatRequestInput): number {
   const temperatureFactor = Math.max(0, 1 + ambientGainPerC * (temperatureC - referenceTemperatureC));
   const exercising = remainingExerciseMin > 0 && intensity > 0;
@@ -115,7 +122,7 @@ export function sweatRequestMl({
     : (setpointC < staticReferenceC ? nocturnalDeadbandOffsetC : interthresholdOffsetC);
   const thermalThresholdC = (exercising
     ? Math.max(staticReferenceC, setpointC)
-    : setpointC + deadbandC) + feverSetpointOffsetC;
+    : setpointC + deadbandC) + feverSetpointOffsetC + lutealSetpointOffsetC;
   const thermalRateMlPerMin = heatGain * Math.max(0, coreTemperatureC - thermalThresholdC);
   const rateMlPerMin = Math.min(maxRateMlPerMin, exerciseRateMlPerMin + thermalRateMlPerMin);
   return dtMin > 0 ? rateMlPerMin * dtMin : 0;
@@ -171,6 +178,7 @@ export function heartbeat(io: IO): void {
     coreTemperatureC,
     setpointC,
     feverSetpointOffsetC: appliedFeverOffsetC(io),
+    lutealSetpointOffsetC: appliedLutealOffsetC(io),
   });
 
   io.write({ sweatRequestMl: requestMl, sweatVolumeMl: 0 });

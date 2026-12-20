@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "owner": "feverDrive",
+  "parameters": [
+    {
+      "id": "feverDrive.maxSetpointOffsetC",
+      "unit": "°C",
+      "value": 1.5,
+      "status": "design",
+      "range": [0.5, 3],
+      "source": "SRC-HARMON-2021",
+      "note": "炎症发热归一化驱动 1 时的最大调定点上移；人内毒素血症对照（发热）组 3 h 平均峰值 38.7±0.3 °C（Harmon 2021，n=6，2 ng/kg 静脉内毒素）与安慰剂组 4 h 峰值 38.5±0.2 °C（Pernerstorfer 1999，4 ng/kg）均未报告基线核心温，1.5 是从约 37 °C 的工程偏移，不是临床发热分级；design"
+    },
+    {
+      "id": "feverDrive.riseHalfTimeMin",
+      "unit": "min",
+      "value": 45,
+      "status": "design",
+      "range": [15, 180],
+      "source": null,
+      "note": "目标高于当前驱动时的升温半时；人内毒素发热峰值约 3–4 h 仅支撑小时级方向，45 min 为工程选择、非拟合，无独立来源；design"
+    },
+    {
+      "id": "feverDrive.decayHalfTimeMin",
+      "unit": "min",
+      "value": 90,
+      "status": "design",
+      "range": [30, 360],
+      "source": null,
+      "note": "目标不高于当前驱动时的退热半时；未找到人体内源退热定量半时，Lenhardt 1996 仅有退热期血管舒张/出汗方向，90 min 为占位（placeholder）；design"
+    }
+  ]
+}

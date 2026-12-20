@@ -9,9 +9,17 @@
  * 数值本身为 design。这不是量热法复刻：参考面温度、传导系数与衣层倍率均为 design。
  *
  * `thermoregulation.setpointC` 配置静态正常基线，可经清单预设与个体参数覆盖；正常核心带与
- * 空气舒适带不进入热账。轮末写出的 `setpointC` 是含昼夜/睡眠调整的动态目标，不含发热；
- * `feverSetpointOffsetC` 是当轮从 `feverDrive` 一次采用的有效偏移，`effectiveSetpointC`
- * 为动态目标加该偏移；发热不写回参数配置。
+ * 空气舒适带不进入热账。轮末写出的 `setpointC` 是含昼夜/睡眠调整的动态目标，永不含发热或
+ * 黄体偏移；`feverSetpointOffsetC` 是当轮从 `feverDrive` 一次采用的有效偏移，
+ * `lutealSetpointOffsetC` 由轮初 `ovaries.progesteroneNmolL` 经自身三参数即时计算（可选部位，
+ * 无卵巢/非有限/负值按 0，无 phase 门控），`effectiveSetpointC = setpointC +
+ * feverSetpointOffsetC + lutealSetpointOffsetC`；两偏移均不写回参数配置。
+ * 黄体期证据：SRC-STEPHENSON-1985（健康有排卵女性 n=4，静息食管温黄体期较卵泡期平均高
+ * 0.3 °C，仅摘要；支撑清醒静息保守锚）与 SRC-BAKER-2020 / SRC-HESSEMER-1985 /
+ * SRC-STACHENFELD-2000 / SRC-CAGNACCI-1996 / SRC-ECOCHARD-2022 / SRC-SHILAIH-2018
+ * （见 `organs/human-organs/ovaries/references/notes/`，范围 0.3–0.7 °C 与孕酮单调/饱和方向）；
+ * 参数 `lutealSetpointOffsetMaxC = 0.3 °C` 为 `prior`，孕酮 floor/ceiling 为 `design`，
+ * 均非 `validated`。
  *
  * 分区体感（design）：`regionalThermal` 按 12 个分区（七个皮肤分区 + 头、面、颈、手、足）
  * 输出皮温代理与方向分开的 coldMm/heatMm（0–100），详见 lib/regional-thermal.js。
@@ -26,7 +34,9 @@
  * 暴露秒数（需成对的空气舒适带，缺带为 null）、核心温起止/趋势与相对正常带的偏离；
  * 转暖后仍下降、转凉后仍升温照实记录。参数证据见同目录
  * `thermoregulation.parameters.json`；昼夜振幅与睡眠下调为工程假设，不建皮肤分区真实
- * 组织温度、寒战肌肉做功、临床发热或低温症；分区体感不能称 validated。
+ * 组织温度、寒战肌肉做功、临床发热或低温症、黄体期昼夜振幅减弱/低谷延迟/夜间放大或
+ * 雌激素修饰；HPA 与自主神经冷响应仍只读 `setpointC` 基线，本次不接发热/黄体偏移，
+ * 也不接心率/困倦；分区体感不能称 validated。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
@@ -135,6 +145,7 @@ type ThermoregulationState = {
   coreTemperatureC: number;
   setpointC: number;
   feverSetpointOffsetC: number;
+  lutealSetpointOffsetC: number;
   effectiveSetpointC: number;
   heatBalance: HeatBalance | null;
   regionalThermal: Record<string, ZoneThermal> | null;
@@ -168,6 +179,7 @@ type IO = PublishedThermalInput & {
   read(id: 'climate'): Readonly<ClimateSnapshot> | undefined;
   read(id: 'clothing'): Readonly<ClothingSnapshot> | undefined;
   read(id: 'physicalActivity'): Readonly<{ intensity?: unknown; remainingExerciseMin?: unknown }> | undefined;
+  read(id: 'ovaries'): Readonly<{ progesteroneNmolL?: unknown; phase?: unknown }> | undefined;
   readonly dt: number;
   readonly simulatedSeconds?: number;
   readonly wallTimeMs?: number;
@@ -207,6 +219,19 @@ const maxVasodilationKcalMin = Math.max(0, scaleByBodyWeight(
   requireParameter(parameters, 'thermoregulation.maxVasodilationKcalMin'),
   'thermoregulation.maxVasodilationKcalMin',
 ));
+const lutealSetpointOffsetMaxC = requireParameter(parameters, 'thermoregulation.lutealSetpointOffsetMaxC');
+const lutealProgesteroneFloorNmolL = requireParameter(parameters, 'thermoregulation.lutealProgesteroneFloorNmolL');
+const lutealProgesteroneCeilingNmolL = requireParameter(parameters, 'thermoregulation.lutealProgesteroneCeilingNmolL');
+if (typeof lutealSetpointOffsetMaxC !== 'number' || !Number.isFinite(lutealSetpointOffsetMaxC) || lutealSetpointOffsetMaxC < 0) {
+  throw new RangeError('thermoregulation.lutealSetpointOffsetMaxC must be a finite non-negative number');
+}
+if (typeof lutealProgesteroneFloorNmolL !== 'number' || !Number.isFinite(lutealProgesteroneFloorNmolL) || lutealProgesteroneFloorNmolL < 0) {
+  throw new RangeError('thermoregulation.lutealProgesteroneFloorNmolL must be a finite non-negative number');
+}
+if (typeof lutealProgesteroneCeilingNmolL !== 'number' || !Number.isFinite(lutealProgesteroneCeilingNmolL)
+  || lutealProgesteroneCeilingNmolL <= lutealProgesteroneFloorNmolL) {
+  throw new RangeError('thermoregulation.lutealProgesteroneCeilingNmolL must be a finite number greater than lutealProgesteroneFloorNmolL');
+}
 
 const fallbackBasalOxygenConsumptionMlMin =
   getNumericParameterOverride('bloodOxygen.basalMlMin') ?? scaleByBodyWeight(250);
@@ -385,6 +410,7 @@ export const initialState: ThermoregulationState = {
   coreTemperatureC: setpointC,
   setpointC,
   feverSetpointOffsetC: 0,
+  lutealSetpointOffsetC: 0,
   effectiveSetpointC: setpointC,
   heatBalance: null,
   regionalThermal: null,
@@ -395,6 +421,7 @@ export const fields = {
   coreTemperatureC: { unit: '°C', mode: 'absolute' },
   setpointC: { unit: '°C', mode: 'absolute' },
   feverSetpointOffsetC: { unit: '°C', mode: 'absolute' },
+  lutealSetpointOffsetC: { unit: '°C', mode: 'absolute' },
   effectiveSetpointC: { unit: '°C', mode: 'absolute' },
   heatBalance: { unit: 'record', mode: 'absolute' },
   regionalThermal: { unit: 'record', mode: 'absolute' },
@@ -443,7 +470,18 @@ export function heartbeat(io: IO): void {
     ? previous.coreTemperatureC : setpointC;
   const baseline = baselineSetpointC(io.wallTimeMs, io.read('sleep')?.sleeping === true);
   const feverSetpointOffsetC = nonnegativeFeverOffsetC(io.readPublished?.('feverDrive')?.setpointOffsetC);
-  const effectiveSetpointC = baseline + feverSetpointOffsetC;
+  const progesteroneNmolL = io.read('ovaries')?.progesteroneNmolL;
+  const safeProgesteroneNmolL = typeof progesteroneNmolL === 'number'
+    && Number.isFinite(progesteroneNmolL) && progesteroneNmolL > 0
+    ? progesteroneNmolL : 0;
+  const lutealDrive = clamp(
+    (safeProgesteroneNmolL - lutealProgesteroneFloorNmolL)
+      / (lutealProgesteroneCeilingNmolL - lutealProgesteroneFloorNmolL),
+    0,
+    1,
+  );
+  const lutealSetpointOffsetC = lutealSetpointOffsetMaxC * lutealDrive;
+  const effectiveSetpointC = baseline + feverSetpointOffsetC + lutealSetpointOffsetC;
 
   const climate = io.read('climate');
   const airTemperatureC = typeof climate?.airTemperatureC === 'number' && Number.isFinite(climate.airTemperatureC)
@@ -618,6 +656,7 @@ export function heartbeat(io: IO): void {
     coreTemperatureC,
     setpointC: baseline,
     feverSetpointOffsetC,
+    lutealSetpointOffsetC,
     effectiveSetpointC,
     heatBalance: {
       dtMin,

@@ -17,10 +17,11 @@ const parametersUrl = new URL(
 );
 const parameterFile = JSON.parse(readFileSync(parametersUrl, 'utf8'));
 
-function round({ state, bloodOxygen, skin, sleep, climate, wallTimeMs, dt = 60, writes = [] } = {}) {
+function round({ state, bloodOxygen, skin, sleep, climate, ovaries, wallTimeMs, dt = 60, writes = [] } = {}) {
   heartbeat({
     read: (partId) => {
       if (partId === 'thermoregulation') return state;
+      if (partId === 'ovaries') return ovaries;
       if (partId === 'bloodOxygen') return bloodOxygen;
       if (partId === 'skin') return skin;
       if (partId === 'sleep') return sleep;
@@ -62,13 +63,14 @@ test('thermoregulation exports the core temperature contract without actions', (
     coreTemperatureC: { unit: '°C', mode: 'absolute' },
     setpointC: { unit: '°C', mode: 'absolute' },
     feverSetpointOffsetC: { unit: '°C', mode: 'absolute' },
+    lutealSetpointOffsetC: { unit: '°C', mode: 'absolute' },
     effectiveSetpointC: { unit: '°C', mode: 'absolute' },
     heatBalance: { unit: 'record', mode: 'absolute' },
     regionalThermal: { unit: 'record', mode: 'absolute' },
     thermalExposure: { unit: 'record', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
-    coreTemperatureC: 37, setpointC: 37, feverSetpointOffsetC: 0, effectiveSetpointC: 37, heatBalance: null,
+    coreTemperatureC: 37, setpointC: 37, feverSetpointOffsetC: 0, lutealSetpointOffsetC: 0, effectiveSetpointC: 37, heatBalance: null,
     regionalThermal: null, thermalExposure: null,
   });
 });
@@ -96,7 +98,7 @@ test('thermoregulation parameters keep the frozen legacy core unchanged', () => 
     'thermoregulation.vasodilationGain': { value: 0.5, unit: 'kcal/(min·°C)' },
     'thermoregulation.maxVasodilationKcalMin': { value: 0.55, unit: 'kcal/min' },
   };
-  // legacy 键一个不少、顺序在前且逐值不变；新增键只能追加在后（分区/风/湿衣/逐件热阻）。
+  // legacy 键一个不少、顺序在前且逐值不变；新增键只能追加在后（分区/风/湿衣/逐件热阻、黄体期偏移阈值）。
   assert.deepEqual(
     parameterFile.parameters.map((parameter) => parameter.id).slice(0, Object.keys(expected).length),
     Object.keys(expected),

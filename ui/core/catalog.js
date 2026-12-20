@@ -171,6 +171,7 @@ export const BUILTIN_FIELD_LABELS = {
   coreTemperatureC: '核心体温',
   setpointC: '基础体温调定点',
   feverSetpointOffsetC: '发热偏移量',
+  lutealSetpointOffsetC: '黄体期偏移量',
   effectiveSetpointC: '生效调定点',
   heatBalance: '热平衡明细',
   airTemperatureC: '环境气温',

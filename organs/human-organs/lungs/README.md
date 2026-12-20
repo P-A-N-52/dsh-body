@@ -68,7 +68,7 @@
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
 | `respiratory-water-loss.ts` | `lungs` | `respiratoryWaterLossRequestMl`、`respiratoryWaterLossMl` | 轮初 `physicalActivity.remainingExerciseMin` / `intensity`；`io.dt`；同目录参数 | `respiratory-water-loss.parameters.json` |
-| `ventilation.ts` | `lungsVentilation` | `tidalVolumeMl`、`respiratoryRatePerMin`、`ventilationMlMin`、`alveolarO2MlMin`、`alveolarO2CapacityMlMin` | 轮初 `bloodOxygen.oxygenConsumptionMlMin`、`thermoregulation.coreTemperatureC`/`setpointC`、`sleep`、`physicalActivity`、`autonomic.sympatheticMm`；同目录参数（容积类按体重缩放） | `ventilation.parameters.json` |
+| `ventilation.ts` | `lungsVentilation` | `tidalVolumeMl`、`respiratoryRatePerMin`、`ventilationMlMin`、`alveolarO2MlMin`、`alveolarO2CapacityMlMin` | 轮初 `bloodOxygen.oxygenConsumptionMlMin`、`thermoregulation.coreTemperatureC`/`setpointC`、已发布 `thermoregulation.feverSetpointOffsetC`/`lutealSetpointOffsetC`、`sleep`、`physicalActivity`、`autonomic.sympatheticMm`；同目录参数（容积类按体重缩放） | `ventilation.parameters.json` |
 
 - 两个脚本的 `actionTypes = []`；无动作、无通知、无直接 `transfer`，不写其他部位。
 - 参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是工程默认值，不做运行中热切换。
@@ -129,8 +129,9 @@ sleepFloorFactor     = sleeping && sympatheticMm < sleepSympatheticBypassThresho
 minVentilationMlMin  = restingVentilationMlMin × sleepFloorFactor
 baseThermalThreshC   = max(S, finiteOr(thermoregulation.setpointC, S))
 thermalThresholdC    = (exercising ? baseThermalThreshC : baseThermalThreshC + restThermalThresholdOffsetC)
-                       + feverOffsetC
+                       + feverOffsetC + lutealOffsetC
 feverOffsetC         = max(0, 轮初已采用的 thermoregulation.feverSetpointOffsetC)；无新发布为 0
+lutealOffsetC        = max(0, 轮初已采用的 thermoregulation.lutealSetpointOffsetC)；无新发布为 0
 # 相对模式 S = B（本体基线）；legacy 模式 S = 37 °C，与引入本契约前逐字段一致。
 effectivePantingGain = exercising ? pantingGain × exercisePantingFactor : pantingGain
 pantingMlMin         = thermoregulation 未加载 ? 0 : effectivePantingGain × max(0, C − thermalThresholdC)
@@ -150,7 +151,7 @@ alveolarO2CapacityMlMin = maxVentilationMlMin × inspiredO2Fraction / deadSpaceF
 
 - 静息清醒（`D = 250 mL/min`）时 `metabolicVentMlMin ≈ 6000.03 mL/min`，因 `+1 mL/min` 抗抖死区保持 `excessVentMlMin = 0`、`tidalVolumeMl = 500 mL`、`respiratoryRatePerMin = 12 /min`。
 - **Hey Plot 先扩潮气量后提频（`SRC-HEY-1966` / `SRC-NEDER-2003` / `SRC-LOE-2014`）：** 中轻度运动（如 `intensity = 0.35` 对应 `VE ≈ 14400 mL/min`）优先把 `VT` 从 `500 mL` 招募到约 `891 mL`，使 `RR` 仅温和升至 `~16 /min`、避免轻活动误报“大口喘气”；更高负荷才平滑趋近 `maxRatePerMin`。
-- **静息与运动分离热致阈值（`SRC-TSUJI-2012`）：** 先取 `max(S, 轮初 thermoregulation.setpointC)`（相对模式 `S = B` 为本体静态基线，legacy 模式 `S = 37 °C`）；静息再加 `restThermalThresholdOffsetC = 0.8 °C`，运动不加、但把热喘增益乘 `exercisePantingFactor = 0.35`。算完上述旧阈值后再加轮初由本次运行采用的 `feverSetpointOffsetC`（无新发布时为 0）。它只平移热喘阈值，不改变代谢或交感通气底盘，也不把蒸发热损混入呼吸失水。
+- **静息与运动分离热致阈值（`SRC-TSUJI-2012`）：** 先取 `max(S, 轮初 thermoregulation.setpointC)`（相对模式 `S = B` 为本体静态基线，legacy 模式 `S = 37 °C`）；静息再加 `restThermalThresholdOffsetC = 0.8 °C`，运动不加、但把热喘增益乘 `exercisePantingFactor = 0.35`。算完上述旧阈值后再各加一次轮初由本次运行采用的 `feverSetpointOffsetC` 与 `lutealSetpointOffsetC`（无新发布时为 0，不切静息/运动或基线档）。它们只平移热喘阈值，不改变代谢或交感通气底盘，也不把蒸发热损混入呼吸失水。
 - 容积/通气类参数按 `scaleByBodyWeight` 随体重缩放；`maxTidalVolumeMl = 2100 mL`、`tidalScaleVentilationMlMin = 30000 mL/min` 与 `sympatheticTidalCompressionFactor = 0.25` 均标为 `design` 工程校准/占位。
 
 同目录参数（`owner: lungsVentilation`，共 17 项 `design`）：

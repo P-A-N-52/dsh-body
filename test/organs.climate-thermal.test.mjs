@@ -19,16 +19,21 @@ const evaporationFixture = {
   'thermoregulation.evaporationConductanceMlMinPerKpa': 1,
 };
 
+const realFeverDriveScript = './organs/human-organs/immune/fever-drive.ts';
+
 async function start(t, {
   parts = {}, parameters = flatSetpoint, extras = {}, statePath, seed, now = fixedStart,
   catchUpMinutes = 0, withStartupReset = false, manifest = manifestUrl,
 } = {}) {
   let clock = now;
   const useRealManifest = !withStartupReset && Object.keys(extras).length === 0;
+  const hasExtras = Object.keys(extras).length > 0;
   const modules = useRealManifest ? {} : {
-    ...Object.fromEntries(engineScripts.map((entry, i) => [
-      `real-${i}.ts`, `export * from '${new URL(entry, manifestUrl)}';`,
-    ])),
+    ...Object.fromEntries(engineScripts
+      .map((entry, i) => [`real-${i}.ts`, entry, `export * from '${new URL(entry, manifestUrl)}';`])
+      // 注入假 feverDrive 提供者时过滤清单里的真实 provider，避免重复部位 id。
+      .filter(([, entry]) => !(hasExtras && entry === realFeverDriveScript))
+      .map(([name, , source]) => [name, source])),
     ...extras,
   };
   const dir = withStartupReset ? makeTempDir() : undefined;

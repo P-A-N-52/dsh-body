@@ -11,7 +11,8 @@
  *
  * 公式（demand 为轮初需氧，mL/min；coreTemperatureC 为轮初核心温度，未加载按缺失）：
  *   metabolicVentilation = demand × deadSpaceFactor / inspiredO2Fraction
- *   thermalThresholdC = max(baselineCoreC, setpointC) + (exercising ? 0 : restThermalThresholdOffsetC) + feverOffsetC
+ *   thermalThresholdC = max(baselineCoreC, setpointC) + (exercising ? 0 : restThermalThresholdOffsetC)
+ *                       + feverOffsetC + lutealOffsetC
  *   pantingMlMin = (exercising ? pantingGain × exercisePantingFactor : pantingGain)
  *                  × max(0, coreTemperatureC − thermalThresholdC)
  *   targetVentilation = max(minVentilationMlMin, metabolicVentilation) + pantingMlMin + sympatheticVentilationMlMin
@@ -23,7 +24,7 @@
  *   alveolarO2CapacityMlMin = maxVentilationMlMin × inspiredO2Fraction / deadSpaceFactor
  * `metabolicVentilation` 是满足该需氧所需的通气量；低于静息通气时先回到静息基线，核心温度
  * 高于设定点时再在其上叠加喘息项，最后钳位到静息/上限区间；`thermoregulation` 未加载时喘息项为 0。
- * 只在旧静息/运动阈值算完后加轮初已采用的发热增量；未有本次运行的发布时增量为 0。
+ * 只在旧静息/运动阈值算完后各加一次轮初已采用的发热与黄体增量；未有本次运行的发布时增量为 0。
  * `baselineCoreC` 取本体静态温度参考（不再固定 37 °C）；空气舒适带不进入喘息或失水计算。
  * `alveolarO2MlMin` 是本轮实际通气量对应的供氧读数，受轮初需氧与一轮滞后影响；
  * `alveolarO2CapacityMlMin` 是通气能力上限（默认约 2500 mL/min），
@@ -57,7 +58,11 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
-import type { PublishedThermalInput } from '../brain/thermoregulation-fever.ts';
+import {
+  appliedFeverOffsetC,
+  appliedLutealOffsetC,
+  type PublishedThermalInput,
+} from '../brain/thermoregulation-fever.ts';
 
 export const id = 'lungsVentilation';
 export const actionTypes: string[] = [];
@@ -218,12 +223,12 @@ export function heartbeat(io: IO): void {
   const minRatePerMin = restingRatePerMin * sleepFloorFactor;
 
   const baseThermalThresholdC = Math.max(staticReferenceC, thermoregulation?.setpointC ?? staticReferenceC);
-  const publishedOffsetC = io.readPublished?.('thermoregulation')?.feverSetpointOffsetC;
-  const feverOffsetC = typeof publishedOffsetC === 'number' && Number.isFinite(publishedOffsetC)
-    ? Math.max(0, publishedOffsetC) : 0;
+  const feverOffsetC = appliedFeverOffsetC(io);
+  const lutealOffsetC = appliedLutealOffsetC(io);
   const thermalThresholdC = baseThermalThresholdC
     + (exercising ? 0 : restThermalThresholdOffsetC)
-    + feverOffsetC;
+    + feverOffsetC
+    + lutealOffsetC;
   const effectivePantingGain = exercising ? pantingGain * exercisePantingFactor : pantingGain;
   const pantingMlMin = thermoregulation === undefined
     ? 0
