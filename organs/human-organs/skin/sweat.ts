@@ -30,7 +30,7 @@ import {
   appliedLutealOffsetC,
   type PublishedThermalInput,
 } from '../brain/thermoregulation-fever.ts';
-import { readActivity } from '../skeletal-muscle/activity-reading.ts';
+import { readActivity } from '../../../lib/activity-reading.ts';
 
 export const id = 'skin';
 export const actionTypes: string[] = [];

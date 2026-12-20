@@ -4,9 +4,9 @@ import { createManagedBodyRegistry } from '../gateway/body-admin.js';
 import { isPlainObject } from '../json-safe.js';
 import {
   awaitBodyReady,
-  composeBodyFeelingsParts,
   createWakeGuards,
   isSleepExemptBodyAction,
+  listBodyFeelingsParts,
   SLEEP_EXEMPT_TOOL_NAMES,
 } from '../lib/host-body-rules.js';
 import { resolveBodySpecs } from '../multibody.js';
@@ -457,13 +457,12 @@ export function createOpenClawBodyPlugin({
                 active: true,
                 retiredPartIds: readRetiredPartIds(scoped),
               });
-              const composed = composeBodyFeelingsParts({
+              dynamicParts.push(...listBodyFeelingsParts({
                 feelingsText: base,
                 nsfwSexual: scopedNsfwSexual,
                 nsfwLactation: scopedNsfwLactation,
                 sleeping: view.sleeping,
-              });
-              if (composed) dynamicParts.push(composed);
+              }));
             }
           } catch (error) {
             logger.error?.('[dsh-body] Failed to format body feelings context', error);

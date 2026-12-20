@@ -59,7 +59,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../../lib/parameters.js';
-import { readActivity } from '../activity-reading.ts';
+import { readActivity } from '../../../../lib/activity-reading.ts';
 
 export type MuscleRegionId = 'muscleHead' | 'muscleTrunk' | 'muscleLimbs';
 

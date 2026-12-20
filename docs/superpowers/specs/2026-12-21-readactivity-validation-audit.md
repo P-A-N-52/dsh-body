@@ -32,7 +32,7 @@
 
 ## 结论与提取决定
 
-- **确实一致**：`sweat.ts` 与 `region-core.ts` 的活动校验逐字节相同（同消息、同守卫缺失方式、同返回形状、同缺席语义）。提取共享 `readActivity(part)` 不需要知道调用器官、不需要开关或回调，满足计划门槛。**做**：提取到 `organs/human-organs/skeletal-muscle/activity-reading.ts`（随写者部位 `physicalActivity` 的目录归档），两个文件改调同一实现。
+- **确实一致**：`sweat.ts` 与 `region-core.ts` 的活动校验逐字节相同（同消息、同守卫缺失方式、同返回形状、同缺席语义）。提取共享 `readActivity(part)` 不需要知道调用器官、不需要开关或回调，满足计划门槛。**做**：提取到 `lib/activity-reading.ts`（评审后改放 lib：skin → skeletal-muscle 的跨器官目录依赖会削弱可替换性），两个文件改调同一实现。
 - **不合并，保留局部实现**：
   - `glucose-uptake-core.ts`：接受/拒绝集合相同但全部校验消息文案不同；合并会改变可观察错误文本。
   - `respiratory-water-loss.ts`：`null` 部位按缺席处理的语义与其余器官不同，共享函数无法在不识别调用方的前提下同时保留两派行为。

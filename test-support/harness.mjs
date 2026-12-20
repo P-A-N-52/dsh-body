@@ -128,6 +128,8 @@ function silenceConsole(t, logs) {
  * 用仓库真实 body-modules.json（复制到临时目录，可覆写清单顶层键）启动一具身体，
  * 统一临时目录、端口 0、日志捕获、t.after 里的 gateway.stop 与目录清理。
  * seed 原样落盘后再启动；返回 body tools 供测试直接声明场景与断言。
+ * 注意 catchUpMinutes 写入清单副本即真正生效——迁移前同名 startGateway 选项曾被静默
+ * 忽略，迁移后传值语义从「无效」变为「有效」，引用此助手时按实际生效深度核对。
  * 启动失败、时钟注入或日志语义本身就是被测对象的用例不使用本助手。
  */
 export async function startRealBody(t, {

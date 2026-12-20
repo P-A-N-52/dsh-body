@@ -540,6 +540,142 @@ export function heartbeat(io) {
   }
 });
 
+test('default prompt mode separates dynamic feelings parts with blank lines as before the shared-rules extraction', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 2,
+    wallTimeMs: Date.now(),
+    snapshot: {
+      simulatedSeconds: 0,
+      parts: {
+        sleep: { sleeping: true, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' },
+      },
+    },
+    pendingActionIds: [],
+    actions: {},
+    activeBatch: null,
+    lastEffectiveAt: 0,
+    notifications: [],
+    startup: null,
+    boundSessionId: 'agent:main:main',
+    nsfwSexual: true,
+    nsfwLactation: true,
+  }), 'utf8');
+
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      notificationIntervalMs: 5000,
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({ autoTick: false });
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'sep-msg-1',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+
+    assert.equal(promptRes.systemPrompt, undefined);
+    const ctx = promptRes.prependContext;
+    assert.ok(ctx.includes('[身体背景感受]'));
+    assert.ok(ctx.includes('[亲密能力]'));
+    assert.ok(ctx.includes('[泌乳能力]'));
+    assert.ok(ctx.includes('[睡眠状态行为规则]'));
+    // 四个动态部分两两之间以空行分隔（\n\n），认知准则与体感首块之间也是空行；
+    // 单换行仅出现在同一块内部的行与行之间。
+    // 体感块以行首 [身体背景感受] 开始；认知准则文本内嵌提及该词，必须按行首定位。
+    const feelingsIdx = ctx.indexOf('\n[身体背景感受]') + 1;
+    const sexualIdx = ctx.indexOf('[亲密能力]');
+    const lactationIdx = ctx.indexOf('[泌乳能力]');
+    const sleepIdx = ctx.indexOf('[睡眠状态行为规则]');
+    assert.ok(feelingsIdx !== -1 && sexualIdx !== -1 && lactationIdx !== -1 && sleepIdx !== -1);
+    assert.ok(feelingsIdx < sexualIdx && sexualIdx < lactationIdx && lactationIdx < sleepIdx);
+    assert.equal(ctx.slice(sexualIdx - 2, sexualIdx), '\n\n', 'feelings base → sexual notice');
+    assert.equal(ctx.slice(lactationIdx - 2, lactationIdx), '\n\n', 'sexual notice → lactation notice');
+    assert.equal(ctx.slice(sleepIdx - 2, sleepIdx), '\n\n', 'lactation notice → sleep notice');
+    assert.equal(ctx.slice(feelingsIdx - 2, feelingsIdx), '\n\n', 'cognition prompt → feelings base');
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('systemContext prompt mode separates dynamic feelings parts with single newlines as before the extraction', async () => {
+  const dir = createTempDir();
+  const statePath = join(dir, 'body-state.json');
+  writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 2,
+    wallTimeMs: Date.now(),
+    snapshot: {
+      simulatedSeconds: 0,
+      parts: {
+        sleep: { sleeping: true, sleepStage: 'light', sleepInertiaMm: 0, wakeEvent: 'none' },
+      },
+    },
+    pendingActionIds: [],
+    actions: {},
+    activeBatch: null,
+    lastEffectiveAt: 0,
+    notifications: [],
+    startup: null,
+    boundSessionId: 'agent:main:main',
+    nsfwSexual: true,
+    nsfwLactation: true,
+  }), 'utf8');
+
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath,
+      port: 0,
+      autoBindSessionKey: 'agent:main:main',
+      promptInjectionMode: 'systemContext',
+      notificationIntervalMs: 5000,
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({ autoTick: false });
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+
+    const promptRes = await harness.emit('before_prompt_build', {
+      prompt: '你好',
+      currentUserMessage: '你好',
+      currentUserMessageId: 'sep-msg-2',
+      messages: [],
+    }, { sessionKey: 'agent:main:main', agentId: 'main' });
+
+    const ctx = promptRes.prependContext;
+    const sexualIdx = ctx.indexOf('[亲密能力]');
+    const lactationIdx = ctx.indexOf('[泌乳能力]');
+    const sleepIdx = ctx.indexOf('[睡眠状态行为规则]');
+    assert.ok(sexualIdx !== -1 && lactationIdx !== -1 && sleepIdx !== -1);
+    // systemContext 模式下动态部分之间是单换行（\n），而非空行。
+    assert.equal(ctx.slice(sexualIdx - 1, sexualIdx), '\n', 'feelings base → sexual notice');
+    assert.notEqual(ctx.slice(sexualIdx - 2, sexualIdx), '\n\n', 'no blank line between parts');
+    assert.equal(ctx.slice(lactationIdx - 1, lactationIdx), '\n', 'sexual → lactation notice');
+    assert.notEqual(ctx.slice(lactationIdx - 2, lactationIdx), '\n\n');
+    assert.equal(ctx.slice(sleepIdx - 1, sleepIdx), '\n', 'lactation → sleep notice');
+    assert.notEqual(ctx.slice(sleepIdx - 2, sleepIdx), '\n\n');
+  } finally {
+    await harness.services[0].stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('createOpenClawActionTranslator returns 503 when runtime.llm.complete is missing', async () => {
   const dir = createTempDir();
   try {

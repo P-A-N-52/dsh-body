@@ -1,5 +1,5 @@
 /*
- * `physicalActivity` 轮初读取的共享校验（部位写者见同目录 `activity.ts`）。
+ * `physicalActivity` 轮初读取的共享校验（部位写者见 `organs/human-organs/skeletal-muscle/activity.ts`）。
  * 当前消费者：`skin/sweat.ts` 与 `skeletal-muscle/regions/region-core.ts`，两者原先的实现
  * 逐字节相同，审计见 `docs/superpowers/specs/2026-12-21-readactivity-validation-audit.md`。
  * 其他读取方（`glucose-uptake-core.ts`、`lungs/respiratory-water-loss.ts`、`bloodOxygen`、

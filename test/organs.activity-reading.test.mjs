@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readActivity } from '../organs/human-organs/skeletal-muscle/activity-reading.ts';
+import { readActivity } from '../lib/activity-reading.ts';
 
 test('an absent physicalActivity part reads as no activity', () => {
   assert.equal(readActivity(undefined), undefined);

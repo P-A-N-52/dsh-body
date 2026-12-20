@@ -33,7 +33,7 @@
 
 （计数：上列 36 个符号归属 28 个导出声明项。）
 
-**A3 跨仓无终端消费者（1 项）**——`resolveEffectiveRefractoryMin`（lib/sexual-release.js:54）：nsfw 仓 `response.ts:32` 有重导出但全仓无调用。删除须跨仓同步移除该重导出行，属跨仓协调事项。**注意同文件 `evaluateSexualRelease` 与 `orgasmAllowedMm` 是 nsfw 仓真实消费，必须保留。**
+**A3 跨仓无终端消费者（1 项）**——`resolveEffectiveRefractoryMin` 的**导出面**（lib/sexual-release.js:54）：nsfw 仓 `response.ts:32` 有重导出但全仓无调用。删除须跨仓同步移除该重导出行，属跨仓协调事项。**注意：函数本体在文件内被 `evaluateSexualRelease`（lib/sexual-release.js:85）真实消费，只能删 export，不能删本体——与 A2 同型；同文件 `evaluateSexualRelease` 与 `orgasmAllowedMm` 是 nsfw 仓真实消费，必须保留。**
 
 ### 暂缓候选（15 项）
 
