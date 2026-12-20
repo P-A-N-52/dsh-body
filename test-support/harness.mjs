@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGateway } from '../gateway.js';
 
@@ -21,6 +21,37 @@ export function nsfwPackPartIds(root = join(dirname(fileURLToPath(import.meta.ur
   if (scripts.some((script) => String(script).endsWith('/response.ts'))) ids.push('sexualResponse');
   if (scripts.some((script) => String(script).endsWith('/desire.ts'))) ids.push('sexualDesire');
   return ids.sort();
+}
+
+/**
+ * 把 sourceManifestPath 指向的清单复制到 targetDir（脚本等路径改写为相对 targetDir），
+ * 并把源清单同目录存在的 body-modules-nsfw.json 一并改写复制，使 copy-manifest 对照
+ * 两侧的 DLC 装载保持对称（裸仓没有 DLC 清单时只复制主清单）。filterScripts 只过滤
+ * 主清单脚本，DLC 清单原样保留。
+ */
+export function copyManifest(targetDir, sourceManifestPath, { filterScripts = null } = {}) {
+  const sourceDir = dirname(sourceManifestPath);
+  const toTargetPath = (entry) => relative(targetDir, resolve(sourceDir, entry));
+  const rewriteEntry = (entry) => (
+    typeof entry === 'string' ? toTargetPath(entry) : { ...entry, path: toTargetPath(entry.path) }
+  );
+  function copy(sourcePath, targetPath, filter = null) {
+    const source = JSON.parse(readFileSync(sourcePath, 'utf8'));
+    const scripts = (source.scripts ?? [])
+      .filter((entry) => !filter || filter(typeof entry === 'string' ? entry : entry.path))
+      .map(rewriteEntry);
+    writeFileSync(targetPath, JSON.stringify({
+      ...source,
+      ...(Array.isArray(source.startupScripts) ? { startupScripts: source.startupScripts.map(rewriteEntry) } : {}),
+      ...(Array.isArray(source.optionalScripts) ? { optionalScripts: source.optionalScripts.map(toTargetPath) } : {}),
+      scripts,
+    }, null, 2));
+  }
+  const manifestPath = join(targetDir, 'body-modules.json');
+  copy(sourceManifestPath, manifestPath, filterScripts);
+  const nsfwPath = join(sourceDir, 'body-modules-nsfw.json');
+  if (existsSync(nsfwPath)) copy(nsfwPath, join(targetDir, 'body-modules-nsfw.json'));
+  return manifestPath;
 }
 
 export function checkpoint({
