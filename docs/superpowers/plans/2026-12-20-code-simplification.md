@@ -26,7 +26,7 @@
 - [x] 在 [harness.mjs](../../../test-support/harness.mjs) 复用已有能力，补齐使用真实模块清单的启动流程。保留 `launch` 创建临时脚本的用途。（已实现 `startRealBody`）
 - [x] 统一临时目录、端口 0、固定 `now`、`autoTick: false` 和退出清理。让测试文件继续声明场景数据、动作顺序、推进时长与断言。
 - [x] 迁移两份测试并重跑同一命令。确认场景和断言完整保留，失败时仍能看到诊断信息，结束后不残留监听端口、日志替换或测试存档。（bed-ac 7/7、shower 6/6 迁移后同绿）
-- [ ] 按启动方式给其余助手分组，只迁移生命周期一致的组。专门测试启动失败、时钟或日志行为的用例保留自己的设置。
+- [x] 按启动方式给其余助手分组，只迁移生命周期一致的组。专门测试启动失败、时钟或日志行为的用例保留自己的设置。（8 文件迁移：water/thirst-notify/urinary-notify/volumethirst/wardrobe-outfits/libido-sleepiness/body-water-raas/dsh.tools；same-statePath 重启组与启动失败/时钟/日志专测保留自设）
 
 ```sh
 node --test test/organs.bed-ac.test.mjs test/organs.shower.test.mjs
