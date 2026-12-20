@@ -53,7 +53,7 @@ test('interoception facade preserves runtime exports and reads/fields/initialSta
   assert.equal(interoception.fields.warmthSeekingMm.unit, 'mm');
   assert.equal(interoception.fields.coolingSeekingMm.unit, 'mm');
   assert.equal(interoception.reads.scan, true);
-  assert.equal(interoception.reads.fields.length, 46);
+  assert.equal(interoception.reads.fields.length, 48);
   assert.deepEqual(interoception.reads.fields.slice(-3), [
     { source: 'muscleCondition.enduranceIndex', unit: '1', optionalPart: true, fallback: 1 },
     { source: 'muscleCondition.recoveryDebt', unit: '1', optionalPart: true, fallback: 0 },

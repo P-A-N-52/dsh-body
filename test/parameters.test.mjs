@@ -252,7 +252,7 @@ test('muscle condition leaves all nine evidence-gated parameters unset', () => {
 test('interoception leaves its two muscle-fatigue adaptation parameters unset', () => {
   const url = new URL('../organs/human-organs/brain/interoception.parameters.json', import.meta.url);
   const data = readParameters(url);
-  assert.equal(data.parameters.length, 67);
+  assert.equal(data.parameters.length, 70);
   const expected = {
     'interoception.muscleFatigue.enduranceRelief': { unit: '1', range: [0, 2] },
     'interoception.muscleFatigue.recoveryDebtProlongation': { unit: '1', range: [0, 4] },
@@ -313,8 +313,25 @@ test('interoception leaves its two muscle-fatigue adaptation parameters unset', 
     assert.equal(entry.unit, spec.unit, `${id} unit`);
     if (spec.range !== undefined) assert.deepEqual(entry.range, spec.range, `${id} range`);
   }
+  const thirstComponents = {
+    'interoception.thirst.volumeMarkedMm': { unit: 'mm', value: 5, range: [0, 100] },
+    'interoception.thirst.volumeShareThreshold': { unit: '1', value: 0.5, range: [0, 1] },
+    'interoception.thirst.oralReliefMarkedMm': { unit: 'mm', value: 5, range: [0, 100] },
+  };
+  for (const [id, spec] of Object.entries(thirstComponents)) {
+    const entry = data.parameters.find((parameter) => parameter.id === id);
+    assert.ok(entry, `${id} must be declared`);
+    assert.equal(entry.value, spec.value, `${id} default`);
+    assert.equal(entry.status, 'design', `${id} status`);
+    assert.equal(entry.source, null, `${id} must not claim a source`);
+    assert.equal(entry.unit, spec.unit, `${id} unit`);
+    assert.deepEqual(entry.range, spec.range, `${id} range`);
+  }
   const values = loadParameters(url);
   for (const [id, spec] of Object.entries(phase3)) {
+    assert.equal(values[id], spec.value, `${id} loaded default`);
+  }
+  for (const [id, spec] of Object.entries(thirstComponents)) {
     assert.equal(values[id], spec.value, `${id} loaded default`);
   }
   assert.equal(values['interoception.muscleFatigue.enduranceRelief'], null);

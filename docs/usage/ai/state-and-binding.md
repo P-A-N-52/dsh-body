@@ -20,6 +20,8 @@
 
 `hunger` 区除饥饿/饱胀感外，还会在 `interoception.mealTerminationDriveMm > 20 mm` 时追加“吃着吃着渐渐有些够了，筷子慢下来，心里觉得差不多可以收一收。”、`> 60 mm` 时追加“已经明显吃够了，再往嘴里送有点勉强，只想着就此停筷。”的零数字定性句；默认驱动为 0 时不出现，仅作体感提示，不自动停餐、不触发通知或动作，也不写入 `discomfort` 或 `sensations`。
 
+`thirst` 区在 `interoception.thirstProjectionAtSimulatedSeconds` 与已提交快照的仿真秒一致且 `interoception.volumeThirstMarked === true` 时，1/2/3 档口渴文案改用容量主导句（“身上隐约有点发干发紧，微微想喝点水。” / “身上隐隐发紧，喉咙发干，觉得有些缺水。” / “身上发紧发沉，嘴里和喉咙干得厉害，渴得难受。”），否则保留旧文；投影新鲜、焦点单一 `thirst`、没有明显/强档（无 band）且 `interoception.oralThirstReliefActive === true` 时使用“刚喝下去的水润了润嘴里和喉咙，渴意缓了些。”，`all` 全局与有 band 时仍按原逻辑，旧档或缺失标记保持旧句；这些只属已有口渴体感文案，不新增动作、通知或阈值。
+
 `metabolism` 区按 `interoception.energyToneMm` 越出 40–60 中性带追加零数字精力句（低向 `<= 40 mild`、`<= 30 marked`、`<= 15 strong`，高向 `>= 60 mild`、`>= 70 marked`、`>= 85 strong`；默认 `energyTone.baselineMm = 50`、`leptinGain = 0` 时居中不出现）；`temperature` 区在既有冷热感句外，按 `interoception.warmthSeekingMm` / `coolingSeekingMm` 越 `20/60 mm` 追加零数字添衣或寻凉动机句（`>= 20 mild`、`>= 60 marked`，默认中性状态为 0 不出现）。这些文案仅为主观体感与动机提示，不自动穿衣、调温、进食、执行动作或单独触发通知，也不改 `discomfort`/`sensations`；未改 `steadyMessageForArea`、`FOCUS_ONLY_AREAS`、焦点别名或默认文案。
 
 ### 返回字段含义

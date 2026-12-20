@@ -49,7 +49,7 @@ function runAdh({ bodyFluid, blood, prev = { relativeConcentration: 1 }, dt = 60
   return written;
 }
 
-function thirstAt(bodyFluid) {
+function thirstStateAt(bodyFluid) {
   let written;
   thirst.heartbeat({
     read: (id) => (id === 'bodyFluid' ? bodyFluid : undefined),
@@ -57,7 +57,11 @@ function thirstAt(bodyFluid) {
     write: (next) => { written = next; },
   });
   assertJsonValue(written);
-  return written.thirst;
+  return written;
+}
+
+function thirstAt(bodyFluid) {
+  return thirstStateAt(bodyFluid).thirst;
 }
 
 test('ADH dual drive applies thresholded osmolality and plasma-volume terms with first-order lag', () => {
@@ -172,25 +176,38 @@ test('thirst dual drive uses osmolality threshold, volume threshold and 0..100 c
   assert.equal(thirstAt({ plasmaOsmolalityMOsmKg: 285.2, plasmaVolumeMl: 2500 }), 0);
   assert.equal(thirstAt({ plasmaOsmolalityMOsmKg: 285.23, plasmaVolumeMl: 2500 }), 0);
 
-  const osmOnly = thirstAt({ plasmaOsmolalityMOsmKg: 290, plasmaVolumeMl: 2500 });
-  assertClose(osmOnly, (290 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM, 'osmolality thirst');
+  const osmOnly = thirstStateAt({ plasmaOsmolalityMOsmKg: 290, plasmaVolumeMl: 2500 });
+  assertClose(osmOnly.thirst, (290 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM, 'osmolality thirst');
+  assertClose(osmOnly.osmoticComponentMm, (290 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM, 'osmolality component');
+  assert.equal(osmOnly.volumeComponentMm, 0);
 
-  const volumeAtThreshold = thirstAt({
+  const volumeAtThreshold = thirstStateAt({
     plasmaOsmolalityMOsmKg: 285,
     plasmaVolumeMl: 2500 * (1 - 0.08),
   });
-  assert.equal(volumeAtThreshold, 0);
+  assert.deepEqual(volumeAtThreshold, { thirst: 0, osmoticComponentMm: 0, volumeComponentMm: 0 });
 
-  const volumeOnly = thirstAt({ plasmaOsmolalityMOsmKg: 285, plasmaVolumeMl: 2250 });
-  assertClose(volumeOnly, (0.1 - 0.08) * THIRST_VOLUME_GAIN_MM, 'volume thirst');
+  const volumeOnly = thirstStateAt({ plasmaOsmolalityMOsmKg: 285, plasmaVolumeMl: 2250 });
+  assertClose(volumeOnly.thirst, (0.1 - 0.08) * THIRST_VOLUME_GAIN_MM, 'volume thirst');
+  assert.equal(volumeOnly.osmoticComponentMm, 0);
+  assertClose(volumeOnly.volumeComponentMm, (0.1 - 0.08) * THIRST_VOLUME_GAIN_MM, 'volume component');
 
-  const combined = thirstAt({ plasmaOsmolalityMOsmKg: 290, plasmaVolumeMl: 2000 });
+  const combined = thirstStateAt({ plasmaOsmolalityMOsmKg: 290, plasmaVolumeMl: 2000 });
   const expected = (290 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM
     + (0.2 - 0.08) * THIRST_VOLUME_GAIN_MM;
-  assertClose(combined, expected, 'combined thirst');
+  assertClose(combined.thirst, expected, 'combined thirst');
+  assertClose(combined.osmoticComponentMm, (290 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM, 'combined osmotic component');
+  assertClose(combined.volumeComponentMm, (0.2 - 0.08) * THIRST_VOLUME_GAIN_MM, 'combined volume component');
 
-  assert.equal(thirstAt({ plasmaOsmolalityMOsmKg: 320, plasmaVolumeMl: 2500 }), 100);
-  assert.equal(thirstAt({ plasmaOsmolalityMOsmKg: 320, plasmaVolumeMl: 0 }), 100);
+  const saturatedOsmotic = thirstStateAt({ plasmaOsmolalityMOsmKg: 320, plasmaVolumeMl: 2500 });
+  assert.equal(saturatedOsmotic.thirst, 100);
+  assertClose(saturatedOsmotic.osmoticComponentMm, (320 - THIRST_THRESHOLD_MOSM_KG) * THIRST_SLOPE_MM, 'raw osmotic stays unclamped');
+  assert.equal(saturatedOsmotic.volumeComponentMm, 0);
+
+  const saturatedBoth = thirstStateAt({ plasmaOsmolalityMOsmKg: 320, plasmaVolumeMl: 0 });
+  assert.equal(saturatedBoth.thirst, 100);
+  assert.ok(saturatedBoth.osmoticComponentMm > 100);
+  assertClose(saturatedBoth.volumeComponentMm, (1 - 0.08) * THIRST_VOLUME_GAIN_MM, 'raw volume stays unclamped');
 });
 
 test('thirst new branch rejects malformed inputs and legacy pure-water branch still works', () => {
@@ -213,9 +230,11 @@ test('thirst new branch rejects malformed inputs and legacy pure-water branch st
     assert.equal(writes.length, 0, `${label}: must not write`);
   }
 
-  const legacy = thirstAt({ waterVolumeMl: 28400 });
+  const legacy = thirstStateAt({ waterVolumeMl: 28400 });
   const equivalentOsmolality = 285.23 * (30000 / (30000 - 1600));
-  const expectedLegacy = Math.min(100, Math.max(0, (equivalentOsmolality - 285.23) * 5.4));
-  assertClose(legacy, expectedLegacy, 'legacy pure-water thirst branch');
-  assert.equal(thirstAt(undefined), 0);
+  const expectedLegacyOsm = Math.max(0, (equivalentOsmolality - 285.23) * 5.4);
+  assertClose(legacy.thirst, Math.min(100, expectedLegacyOsm), 'legacy pure-water thirst branch');
+  assertClose(legacy.osmoticComponentMm, expectedLegacyOsm, 'legacy osmotic component');
+  assert.equal(legacy.volumeComponentMm, 0);
+  assert.deepEqual(thirstStateAt(undefined), { thirst: 0, osmoticComponentMm: 0, volumeComponentMm: 0 });
 });

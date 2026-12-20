@@ -27,6 +27,11 @@ export type InteroceptionState = {
   thirst: number;
   oralThirstReliefFraction: number | null;
   thirstProjectionAtSimulatedSeconds: number | null;
+  volumeThirstMm: number;
+  osmoticThirstMm: number;
+  volumeThirstMarked: boolean;
+  oralThirstReliefMm: number;
+  oralThirstReliefActive: boolean;
   urinaryUrgency: number;
   discomfort: number;
   sexualArousalMm: number;
@@ -70,6 +75,8 @@ export type DuodenumReading = {
 
 export type ThirstReading = {
   thirst?: number;
+  osmoticComponentMm?: number;
+  volumeComponentMm?: number;
 };
 
 export type StomachWaterReading = {
@@ -299,6 +306,9 @@ export type InteroceptionParams = Readonly<{
   thirstFallbackMm: number;
   oralReliefHalfTimeMin: number;
   oralReliefHalfDoseMl: number;
+  volumeMarkedMm: number;
+  volumeShareThreshold: number;
+  oralReliefMarkedMm: number;
   urinaryUrgencyReferenceVolumeMl: number;
   discomfortOnsetMm: number;
   thermoregulationSetpointC: number;
@@ -383,6 +393,20 @@ export function loadInteroceptionParams(): InteroceptionParams {
     return value;
   }
 
+  function boundedParameterOrDefault(
+    parameterId: string,
+    value: unknown,
+    fallback: number,
+    min: number,
+    max: number,
+  ): number {
+    if (value === undefined || value === null) return fallback;
+    if (!isFiniteNumber(value) || value < min || value > max) {
+      throw new Error(`Parameter ${parameterId} must be a finite number in [${min}, ${max}]`);
+    }
+    return value;
+  }
+
   const fullnessIncretinGain = requireParameter(parameters, 'interoception.fullness.incretinGain');
   const delayedSatietyGainMm = requireNonNegativeParameter('interoception.delayedSatiety.gainMm');
   const delayedSatietyReferenceExposureKcalPerMin = requirePositiveParameter('interoception.delayedSatiety.referenceExposureKcalPerMin');
@@ -422,6 +446,27 @@ export function loadInteroceptionParams(): InteroceptionParams {
     100,
   );
   const thermalSeekingHeatGain = requireNonNegativeParameter('interoception.thermalSeeking.heatGain');
+  const volumeMarkedMm = boundedParameterOrDefault(
+    'interoception.thirst.volumeMarkedMm',
+    parameters['interoception.thirst.volumeMarkedMm'],
+    5,
+    0,
+    100,
+  );
+  const volumeShareThreshold = boundedParameterOrDefault(
+    'interoception.thirst.volumeShareThreshold',
+    parameters['interoception.thirst.volumeShareThreshold'],
+    0.5,
+    0,
+    1,
+  );
+  const oralReliefMarkedMm = boundedParameterOrDefault(
+    'interoception.thirst.oralReliefMarkedMm',
+    parameters['interoception.thirst.oralReliefMarkedMm'],
+    5,
+    0,
+    100,
+  );
   if (fullnessIncretinGain > 0 && delayedSatietyGainMm > 0 && fullnessDelayedSatietyGain > 0) {
     throw new Error(
       'interoception.fullness.incretinGain, interoception.delayedSatiety.gainMm and '
@@ -463,6 +508,9 @@ export function loadInteroceptionParams(): InteroceptionParams {
     thirstFallbackMm: requireParameter(parameters, 'interoception.thirst.fallbackMm'),
     oralReliefHalfTimeMin: requirePositiveParameter('interoception.thirst.oralReliefHalfTimeMin'),
     oralReliefHalfDoseMl: requirePositiveParameter('interoception.thirst.oralReliefHalfDoseMl'),
+    volumeMarkedMm,
+    volumeShareThreshold,
+    oralReliefMarkedMm,
     urinaryUrgencyReferenceVolumeMl: requireParameter(
       parameters,
       'interoception.urinaryUrgency.referenceVolumeMl',

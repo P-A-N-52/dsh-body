@@ -261,7 +261,11 @@ test('an old root checkpoint keeps old stomach values and only fills new parts',
     milkPotassiumMmol: 0,
   });
   assert.deepEqual(loaded.hypothalamusAdh, { relativeConcentration: 1 });
-  assert.deepEqual(loaded.hypothalamusThirst, { thirst: 0 });
+  assert.deepEqual(loaded.hypothalamusThirst, {
+    thirst: 0,
+    osmoticComponentMm: 0,
+    volumeComponentMm: 0,
+  });
   assert.deepEqual(loaded.kidney, {
     urineProductionRequestMl: 0,
     reninRelative: 1,
