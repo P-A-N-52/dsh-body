@@ -13,6 +13,7 @@
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
+  finiteOr,
   getNsfwLactationSetting,
   getNsfwSexualSetting,
   getProfileLactating,
@@ -107,10 +108,6 @@ export const fields = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function requireNonNegativeField(

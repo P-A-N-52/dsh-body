@@ -55,6 +55,7 @@
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
+  finiteParameter,
   getNumericParameterOverride,
   loadParameters,
   requireParameter,
@@ -91,14 +92,6 @@ type IO = {
   readonly wallTimeMs?: number;
   write(next: AdhState): void;
 };
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 const parameters = loadParameters(new URL('./hypothalamus-adh.parameters.json', import.meta.url));
 const timeConstantMin = requireParameter(parameters, 'hypothalamusAdh.timeConstantMin');

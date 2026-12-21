@@ -59,7 +59,11 @@
  * 本轮不写任何状态。读数来自轮初快照，滞后一轮。
  */
 import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'stomachGhrelin';
 export const actionTypes = ['eat', 'drink'];
@@ -115,10 +119,6 @@ function intakeEnergyKcal(actions: readonly IntakeAction[], dt: number): number 
     if (intake !== null) total += intake.energyKcal;
   }
   return total;
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function clamp(value: number, min: number, max: number): number {

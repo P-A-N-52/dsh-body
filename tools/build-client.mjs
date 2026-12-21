@@ -12,6 +12,7 @@ const SOURCE_FILES = [
   'ui/core/catalog.js',
   'ui/core/format.js',
   'ui/core/config-form.js',
+  'ui/core/transport-methods.js',
   'ui/core/charts.js',
   'ui/core/app.js',
   'ui/dsh-shell/shell.js',

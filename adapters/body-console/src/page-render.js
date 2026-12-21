@@ -17,10 +17,7 @@
 
 import { stripControlSequences, displayWidth, truncateToWidth } from './text-safe.js';
 import { rawRenderer, createRendererRegistry } from './renderers.js';
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from './records.js';
 
 function labelFor(item) {
   const entry = isRecord(item.entry) ? item.entry : null;

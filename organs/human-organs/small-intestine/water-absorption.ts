@@ -84,7 +84,11 @@
  *   next     = target + (prevIncretinRelative − target) × 2^(−dtMin / responseHalfTimeMin)
  * - 未建模：脂质/蛋白独立促分泌、K/L 细胞肠段空间分离、DPP-4 酶解活性肽分室、绝对 pmol/L 浓度与药理剂量。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'smallIntestine';
 export const actionTypes: string[] = [];
@@ -237,10 +241,6 @@ const CARBOHYDRATE_BASELINE_MG_DL = 90;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function absorbedFrom(pool: number, dtMin: number, halfTime: number): number {

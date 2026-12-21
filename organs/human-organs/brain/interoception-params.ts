@@ -3,6 +3,7 @@
  * 所有参数集中经 `lib/parameters.js` 只读加载自 `interoception.parameters.json`。
  */
 import {
+  finiteOr,
   getThermalProfile,
   loadParameters,
   requireParameter,
@@ -252,10 +253,6 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-export function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export function clamp(value: number, min: number, max: number): number {

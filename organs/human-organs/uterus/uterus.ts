@@ -19,7 +19,12 @@
  * 该浓度同轮扣一次钠钾，不建经血成分、血红蛋白或铁丢失。未找到人体经液 Na/K 定量证据，
  * 因此默认不冒充人体测量。
  */
-import { getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  getNsfwSexualSetting,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 
 export const id = 'uterus';
@@ -111,10 +116,6 @@ export const fields = {
   bleedingSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   bleedingPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

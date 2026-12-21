@@ -93,6 +93,7 @@
  * 0 胰高血糖素与 0 皮质醇相对信号都是有效读数。
  */
 import {
+  finiteOrZero,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -215,10 +216,6 @@ type IO = {
     amount: number,
   ): void;
 };
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
 
 function concentrationOf(glucose: Readonly<GlucoseReading>): number {
   const concentrationMgDl = glucose.concentrationMgDl;

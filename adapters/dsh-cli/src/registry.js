@@ -30,13 +30,10 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { writeFileLocked } from '../../body-console/src/locked-write.js';
 import { normalizeWebUrl } from '../../body-console/src/updater-client.js';
+import { isRecord } from '../../body-console/src/records.js';
 
 const VALID_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FILE_NAME = 'instances.json';
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 // 登记模型校验失败携带 kind 'invalid-entry'：写路径上是调用方输入问题（CLI 分流为用法/目标
 // 错误 2），读路径上是存量条目非法（注册表损坏如实报错）；与 writeFileLocked 的 locked/conflict/

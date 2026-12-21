@@ -30,8 +30,16 @@
  *   不写 M70 水钠/RAAS/ADH/口渴/ANP 慢轴；`posture` 只由 `set_posture` 动作更新。
  */
 import {
-  getDefaultCoreBaselineC, getNsfwLactationSetting, getNsfwSexualSetting, getThermalProfile,
-  hasParameterOverride, loadParameters, requireParameter, scaleByBodyWeight,
+  finiteOr,
+  finiteParameter,
+  getDefaultCoreBaselineC,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
+  getThermalProfile,
+  hasParameterOverride,
+  loadParameters,
+  requireParameter,
+  scaleByBodyWeight,
 } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
 import {
@@ -125,68 +133,24 @@ function optionalGateParameter(raw: unknown, parameterId: string): number | null
   return raw;
 }
 
-function finiteParameter(raw: unknown, parameterId: string, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${parameterId} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
-
 // 新参数按可选读取：旧 v3 冻结参数文件缺这些键时按 null（门控关闭）或文件缺省设计值回退。
 const baroreflexGainScale = optionalGateParameter(
   PARAMS['autonomic.baroreflexGainScale'],
   'autonomic.baroreflexGainScale',
 );
-const baroreflexSetpointSystolicMmHg = finiteParameter(
-  PARAMS['autonomic.baroreflexSetpointSystolicMmHg'],
-  'autonomic.baroreflexSetpointSystolicMmHg',
-  120,
-);
-const baroreflexSystolicGainMmPerMmHg = finiteParameter(
-  PARAMS['autonomic.baroreflexSystolicGainMmPerMmHg'],
-  'autonomic.baroreflexSystolicGainMmPerMmHg',
-  0.9,
-);
-const baroreflexParasympatheticGainMmPerMmHg = finiteParameter(
-  PARAMS['autonomic.baroreflexParasympatheticGainMmPerMmHg'],
-  'autonomic.baroreflexParasympatheticGainMmPerMmHg',
-  0.5,
-);
-const baroreflexVolumeGainMmHgPerRelative = finiteParameter(
-  PARAMS['autonomic.baroreflexVolumeGainMmHgPerRelative'],
-  'autonomic.baroreflexVolumeGainMmHgPerRelative',
-  80,
-);
-const baroreflexReferencePlasmaVolumeRaw = finiteParameter(
-  PARAMS['autonomic.baroreflexReferencePlasmaVolumeMl'],
-  'autonomic.baroreflexReferencePlasmaVolumeMl',
-  2500,
-);
+const baroreflexSetpointSystolicMmHg = finiteParameter('autonomic.baroreflexSetpointSystolicMmHg', PARAMS['autonomic.baroreflexSetpointSystolicMmHg'], 120);
+const baroreflexSystolicGainMmPerMmHg = finiteParameter('autonomic.baroreflexSystolicGainMmPerMmHg', PARAMS['autonomic.baroreflexSystolicGainMmPerMmHg'], 0.9);
+const baroreflexParasympatheticGainMmPerMmHg = finiteParameter('autonomic.baroreflexParasympatheticGainMmPerMmHg', PARAMS['autonomic.baroreflexParasympatheticGainMmPerMmHg'], 0.5);
+const baroreflexVolumeGainMmHgPerRelative = finiteParameter('autonomic.baroreflexVolumeGainMmHgPerRelative', PARAMS['autonomic.baroreflexVolumeGainMmHgPerRelative'], 80);
+const baroreflexReferencePlasmaVolumeRaw = finiteParameter('autonomic.baroreflexReferencePlasmaVolumeMl', PARAMS['autonomic.baroreflexReferencePlasmaVolumeMl'], 2500);
 const baroreflexReferencePlasmaVolumeMl = scaleByBodyWeight(
   baroreflexReferencePlasmaVolumeRaw,
   'autonomic.baroreflexReferencePlasmaVolumeMl',
 );
-const baroreflexExerciseSetpointGainMmHg = finiteParameter(
-  PARAMS['autonomic.baroreflexExerciseSetpointGainMmHg'],
-  'autonomic.baroreflexExerciseSetpointGainMmHg',
-  80,
-);
-const baroreflexSleepSetpointOffsetMmHg = finiteParameter(
-  PARAMS['autonomic.baroreflexSleepSetpointOffsetMmHg'],
-  'autonomic.baroreflexSleepSetpointOffsetMmHg',
-  17,
-);
-const baroreflexPostureVolumeEquivalentRelative = finiteParameter(
-  PARAMS['autonomic.baroreflexPostureVolumeEquivalentRelative'],
-  'autonomic.baroreflexPostureVolumeEquivalentRelative',
-  0.15,
-);
-const postureSittingStressRelative = finiteParameter(
-  PARAMS['autonomic.postureSittingStressRelative'],
-  'autonomic.postureSittingStressRelative',
-  0.5,
-);
+const baroreflexExerciseSetpointGainMmHg = finiteParameter('autonomic.baroreflexExerciseSetpointGainMmHg', PARAMS['autonomic.baroreflexExerciseSetpointGainMmHg'], 80);
+const baroreflexSleepSetpointOffsetMmHg = finiteParameter('autonomic.baroreflexSleepSetpointOffsetMmHg', PARAMS['autonomic.baroreflexSleepSetpointOffsetMmHg'], 17);
+const baroreflexPostureVolumeEquivalentRelative = finiteParameter('autonomic.baroreflexPostureVolumeEquivalentRelative', PARAMS['autonomic.baroreflexPostureVolumeEquivalentRelative'], 0.15);
+const postureSittingStressRelative = finiteParameter('autonomic.postureSittingStressRelative', PARAMS['autonomic.postureSittingStressRelative'], 0.5);
 
 export const initialState: AutonomicState = {
   sympatheticMm: 0,
@@ -204,10 +168,6 @@ export const fields = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function readSleepStage(value: unknown, sleeping: boolean): SleepStage {

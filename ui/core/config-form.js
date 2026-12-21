@@ -90,3 +90,25 @@ export function buildConfigSaveNotice(res) {
     ].filter(Boolean),
   };
 }
+
+/**
+ * 装配草稿 → 脚本清单解析（纯数据）：preset 脚本先置底，选中 ref 按目录 entry 解析，
+ * 未知名目原样保留字符串。无 DOM、无 uiState 依赖。
+ */
+export function resolveAssemblyScriptsFromDraft(draft, meta) {
+  const entryByRef = new Map((meta?.availableModules ?? []).map((m) => [m.ref, m.entry]));
+  if (draft.presetId) {
+    const preset = meta?.presets?.find((p) => p.id === draft.presetId);
+    if (preset) {
+      for (const s of preset.scripts) {
+        const ref = typeof s === 'string' ? s : s.path;
+        entryByRef.set(ref, s);
+      }
+    }
+  }
+  const scripts = [];
+  for (const ref of draft.selectedRefs) {
+    scripts.push(entryByRef.get(ref) ?? ref);
+  }
+  return scripts;
+}

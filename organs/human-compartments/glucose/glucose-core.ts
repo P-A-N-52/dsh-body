@@ -88,6 +88,7 @@
  * `kidneyGluconeogenesis` 的清单启动即报未声明来源。
  */
 import {
+  finiteOrZero,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -186,10 +187,6 @@ const glucoseInitialState: GlucoseState = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function requestOf(value: unknown, name: string): number {

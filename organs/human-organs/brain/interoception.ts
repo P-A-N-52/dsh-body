@@ -125,9 +125,12 @@
  *   source: null`；无登记定量来源，仅方向候选（Holloszy & Coyle 1984 / Kiens 1993；
  *   Meeusen 2013 / Kreher 2012），不得写成人体默认值或 `validated`。
  */
-import { getNsfwLactationSetting, getNsfwSexualSetting } from '../../../lib/parameters.js';
 import {
   finiteOr,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
+} from '../../../lib/parameters.js';
+import {
   loadInteroceptionParams,
   type ExtensibleSensation,
   type InteroceptionIO,

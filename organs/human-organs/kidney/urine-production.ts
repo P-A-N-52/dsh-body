@@ -38,6 +38,7 @@
  *   公式与参数契约保持不变；DI 变体入口不写这些新字段。
  */
 import {
+  finiteParameter,
   getNumericParameterOverride,
   loadParameters,
   requireParameter,
@@ -83,14 +84,6 @@ const baselineRateMlPerMin = requireParameter(parameters, 'kidney.urine.baseline
 const adhGain = requireParameter(parameters, 'kidney.urine.adhGain');
 const minRelativeRate = requireParameter(parameters, 'kidney.urine.minRelativeRate');
 const maxRelativeRate = requireParameter(parameters, 'kidney.urine.maxRelativeRate');
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 const reninVolumeGain = finiteParameter('kidney.renin.volumeGain', parameters['kidney.renin.volumeGain'], 1.0);
 const reninSodiumGain = finiteParameter('kidney.renin.sodiumGain', parameters['kidney.renin.sodiumGain'], 0.5);

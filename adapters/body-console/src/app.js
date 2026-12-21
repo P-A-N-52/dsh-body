@@ -23,6 +23,7 @@ import { createRendererRegistry } from './renderers.js';
 import { renderEvaluatedPage } from './page-render.js';
 import { stripControlSequences, truncateToWidth, padToWidth } from './text-safe.js';
 import { BUILTIN_ORGAN_CATALOG, BUILTIN_FIELD_LABELS } from '../../../ui/core/catalog.js';
+import { deepCopy, isRecord } from './records.js';
 
 const CURSOR = '❯ ';
 const NARROW_WIDTH = 60;
@@ -36,10 +37,6 @@ const READ_ERROR_LABELS = {
   config: '登记或映射失效',
 };
 
-function deepCopy(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
 function escapePointerSegment(segment) {
   return segment.replace(/~/g, '~0').replace(/\//g, '~1');
 }
@@ -51,10 +48,6 @@ function pointerFromPath(path) {
 
 function pathKey(path) {
   return JSON.stringify(path);
-}
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function previewOfLeaf(value) {

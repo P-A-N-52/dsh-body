@@ -6,7 +6,12 @@
  * SRC-ZUO-2006（zuo-2006.md，摘要 Results）研究 IBS 患者饮冷水后的内脏敏感性。
  * 两者均不提供腹壁冷暴露的因果证据或标定值。
  */
-import { getNumericParameterOverride, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  getNumericParameterOverride,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'colon';
 export const actionTypes: string[] = ['defecate'];
@@ -144,10 +149,6 @@ const MAX_MM = 100;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function assertBodyFluidTarget(io: IO): void {

@@ -30,6 +30,7 @@
  *   保留，重启可续用。
  */
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
+import { finiteOr } from '../../../lib/parameters.js';
 
 export const id = 'physicalActivity';
 export const actionTypes = ['exercise', 'sex', 'stop_exercise'];
@@ -108,10 +109,6 @@ export const reads = {
   ],
   config: ['nsfwSexual'],
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function optionalPart(
   value: Readonly<Record<string, unknown>> | undefined | null,

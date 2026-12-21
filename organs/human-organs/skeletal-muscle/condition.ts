@@ -71,7 +71,7 @@
  * `initialState` 补齐，不反推历史训练；已提交的慢状态跨重启/暂停保留，停用参数组或旧档
  * 缺失字段按轮初状态续接，不把无活动动作计为训练。冻结与暂停态不加载本脚本。
  */
-import { loadParameters } from '../../../lib/parameters.js';
+import { finiteOr, loadParameters } from '../../../lib/parameters.js';
 
 export const id = 'muscleCondition';
 export const actionTypes = [];
@@ -208,10 +208,6 @@ export const reads = {
     { source: 'physicalActivity.activityKind', unit: '-', optionalPart: true, fallback: null },
   ],
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

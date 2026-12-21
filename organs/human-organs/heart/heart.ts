@@ -49,6 +49,7 @@
  * Sagnella 1990/1993、Andersen 1998 等只支撑容量/钠扩张与 ANP 的慢方向，不支撑本增益或时间常数。
  */
 import {
+  finiteParameter,
   getNumericParameterOverride,
   loadParameters,
   requireParameter,
@@ -135,13 +136,6 @@ type BloodReading = {
 
 const parameters = loadParameters(new URL('./heart.parameters.json', import.meta.url));
 
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 const restingHeartRatePerMin = requireParameter(
   parameters,
   'heart.restingHeartRatePerMin',

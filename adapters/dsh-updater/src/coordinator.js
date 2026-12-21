@@ -283,10 +283,6 @@ function buildInfoMatches(actual, expected) {
     && (left.gitCommit ?? null) === (right.gitCommit ?? null);
 }
 
-function describeBuildInfo(value) {
-  return isPlainObject(value) ? value : null;
-}
-
 function inspectDlcStatus(pluginsDir, pluginDir) {
   const dlcDir = join(pluginsDir, 'dsh-body-nsfw');
   const dlcPresent = isDirectory(dlcDir);
@@ -470,11 +466,6 @@ function summarizeReconcile(recon) {
     pending: pending.map((entry) => (isPlainObject(entry) ? { ...entry } : String(entry))),
     restartReason: recon.restartReason ?? null,
   };
-}
-
-function summarizeBuildInfo(buildInfo) {
-  const normalized = normalizeBuildInfo(buildInfo);
-  return normalized ?? describeBuildInfo(buildInfo);
 }
 
 function isDlcPath(rel) {

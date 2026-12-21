@@ -9,6 +9,7 @@
  * - missing（路径不存在）与 error（pointer 语法非法，由 parsePointer 判定）严格分离：
  *   本模块求值层只产生 found/missing 两态，语法错误在 parsePointer 的 ok:false 即被拦截。
  */
+import { isRecord } from './records.js';
 
 const ARRAY_INDEX = /^(0|[1-9][0-9]*)$/u;
 
@@ -58,10 +59,6 @@ export function parsePointer(str) {
     segments.push(segment);
   }
   return { ok: true, segments };
-}
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function lookup(container, segment) {

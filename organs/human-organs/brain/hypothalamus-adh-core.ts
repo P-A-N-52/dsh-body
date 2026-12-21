@@ -23,6 +23,7 @@
  *   （昼夜项由入口脚本 `hypothalamus-adh.ts` 叠加），不建模渗透压、血容量/血压、RAAS、
  *   运动、疾病或个体差异。
  */
+import { finiteOr } from '../../../lib/parameters.js';
 export const REFERENCE_RELATIVE_CONCENTRATION = 1;
 
 type AdhTargetParameters = {
@@ -30,17 +31,6 @@ type AdhTargetParameters = {
   relativeMinimum: number;
   relativeMaximum: number;
 };
-
-export type AdhStepInput = AdhTargetParameters & {
-  current?: number;
-  waterDeficit?: number;
-  dtMin: number;
-  timeConstantMin: number;
-};
-
-function finiteOr(value: number | undefined, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -68,16 +58,3 @@ export function advanceRelativeConcentration(
   return current + approach * (target - current);
 }
 
-export function stepRelativeConcentration({
-  current,
-  waterDeficit,
-  dtMin,
-  timeConstantMin,
-  deficitGain,
-  relativeMinimum,
-  relativeMaximum,
-}: AdhStepInput): number {
-  const from = finiteOr(current, REFERENCE_RELATIVE_CONCENTRATION);
-  const target = adhTarget(waterDeficit, { deficitGain, relativeMinimum, relativeMaximum });
-  return advanceRelativeConcentration(from, target, dtMin, timeConstantMin);
-}

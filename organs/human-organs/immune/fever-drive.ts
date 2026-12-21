@@ -56,7 +56,11 @@
  *   已接线的消费者是 thermoregulation 及其下游 skin/interoception/lungsVentilation，且
  *   `thermoregulation` 自身只把偏移用于寒战/舒张/热账/regionalThermal，不跳核心温。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'feverDrive';
 export const actionTypes = ['set_inflammation'];
@@ -111,10 +115,6 @@ function requireFinitePositive(value: unknown, parameterId: string): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export const initialState: FeverDriveState = {

@@ -42,7 +42,11 @@
  * `interoception`，因此没有反馈环。
  */
 import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'esophagus';
 export const actionTypes: string[] = ['eat', 'drink'];
@@ -91,10 +95,6 @@ const MAX_MM = 100;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function parseQueue(raw: unknown): EsophagusIntakeEntry[] {

@@ -16,6 +16,7 @@
  *   `design` / `source: null` 工程占位，不是人体拟合或 `validated`。
  */
 import {
+  finiteOr,
   getNsfwLactationSetting,
   getProfileLactating,
   loadParameters,
@@ -278,10 +279,6 @@ const dayAfterOvulation = follicularLengthDays + ovulatoryLengthDays;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function finiteStateNumber(value: unknown): number | null {

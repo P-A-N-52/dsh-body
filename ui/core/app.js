@@ -12,6 +12,7 @@ import {
   createConfigDraft,
   filterParameterCatalogMatches,
   formatTimezoneOffset,
+  resolveAssemblyScriptsFromDraft,
 } from './config-form.js';
 import {
   renderCompactMountingTree,
@@ -1393,24 +1394,6 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     actions.append(dryBtn, saveBtn, resetBtn);
     form.appendChild(actions);
     return form;
-  }
-
-  function resolveAssemblyScriptsFromDraft(draft, meta) {
-    const entryByRef = new Map((meta?.availableModules ?? []).map((m) => [m.ref, m.entry]));
-    if (draft.presetId) {
-      const preset = meta?.presets?.find((p) => p.id === draft.presetId);
-      if (preset) {
-        for (const s of preset.scripts) {
-          const ref = typeof s === 'string' ? s : s.path;
-          entryByRef.set(ref, s);
-        }
-      }
-    }
-    const scripts = [];
-    for (const ref of draft.selectedRefs) {
-      scripts.push(entryByRef.get(ref) ?? ref);
-    }
-    return scripts;
   }
 
   function renderAssemblyEditForm(overview) {
@@ -2844,7 +2827,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
           el(doc, 'span', 'vb-code', `读 .${e.toField}`),
           el(doc, 'span', 'vb-graph-pill', e.timing === 'last-published' ? '上轮发布' : '轮初'),
           el(doc, 'span', `vb-graph-pill${e.required ? ' vb-graph-pill-req' : ''}`, e.required ? '必选' : '可选'),
-          el(doc, 'span', `vb-graph-pill${e.source === 'observed' ? '' : ''}`, sourceBadgeText(e.source)),
+          el(doc, 'span', 'vb-graph-pill', sourceBadgeText(e.source)),
         );
         consList.appendChild(row);
       }

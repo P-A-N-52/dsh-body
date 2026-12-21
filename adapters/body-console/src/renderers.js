@@ -16,13 +16,10 @@
  */
 
 import { displayWidth, truncateToWidth, padToWidth } from './text-safe.js';
+import { isRecord } from './records.js';
 
 const FULL = '#';
 const EMPTY = '-';
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function typeName(value) {
   if (value === null) {

@@ -22,16 +22,13 @@ import {
   formatUpdateLines,
 } from './plugin-format.js';
 import { stripControlSequences, truncateToWidth } from './text-safe.js';
+import { isRecord } from './records.js';
 
 const PLUGIN_USAGE = `用法：
   dsh body plugin status [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
   dsh body plugin preflight --version <bundleId> [--allow-backfill] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
   dsh body plugin update --version <bundleId> [--allow-backfill] [--import-baseline] [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]
   dsh body plugin import-baseline [--op-id <opId>] [--instance <id>] [--url <url>] [--token <tok> | --cookie <ck>] [--json]`;
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -258,12 +255,8 @@ export async function runPluginCommand(cmd, deps = {}) {
   if (auth.error) {
     return usageFailure(auth.error);
   }
-  const transport = typeof deps.transport === 'function'
-    ? deps.transport
-    : (typeof deps.updaterTransport === 'function' ? deps.updaterTransport : undefined);
-  const fetchImpl = typeof deps.fetchImpl === 'function'
-    ? deps.fetchImpl
-    : (typeof deps.updaterFetchImpl === 'function' ? deps.updaterFetchImpl : undefined);
+  const transport = typeof deps.transport === 'function' ? deps.transport : undefined;
+  const fetchImpl = typeof deps.fetchImpl === 'function' ? deps.fetchImpl : undefined;
   let client;
   try {
     client = createUpdaterClient({
@@ -271,7 +264,6 @@ export async function runPluginCommand(cmd, deps = {}) {
       ...(auth.cookie !== undefined ? { cookie: auth.cookie } : { token: auth.token }),
       ...(transport ? { transport } : {}),
       ...(fetchImpl && !transport ? { fetchImpl } : {}),
-      ...(Number.isFinite(deps.updaterTimeoutMs) ? { timeoutMs: deps.updaterTimeoutMs } : {}),
     });
   } catch (error) {
     return usageFailure(`无法创建更新客户端：${messageOf(error)}`);

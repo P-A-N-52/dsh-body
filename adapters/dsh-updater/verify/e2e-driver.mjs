@@ -155,12 +155,6 @@ function assertEqual(actual, expected, label) {
   }
 }
 
-function assertNotEqual(actual, expected, label) {
-  if (isDeepStrictEqual(actual, expected)) {
-    throw new Error(`${label}: expected a value different from ${preview(expected)}`);
-  }
-}
-
 function preview(value, limit = 800) {
   let text;
   try {
@@ -297,14 +291,6 @@ function parseJsonIfAny(result) {
 
 async function runDsh(dshArgs, { timeoutMs = 30_000 } = {}) {
   return runProcess('dsh', dshArgs, { cwd: WORK, env: childEnv(), timeoutMs });
-}
-
-async function runNodeScript(script, scriptArgs = [], { timeoutMs = 30_000, extraEnv = {} } = {}) {
-  return runProcess(process.execPath, [script, ...scriptArgs], {
-    cwd: WORK,
-    env: { ...childEnv(), ...extraEnv },
-    timeoutMs,
-  });
 }
 
 function httpRequest({

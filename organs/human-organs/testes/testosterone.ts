@@ -8,7 +8,11 @@
  *   （> 25 ng/mL 高催乳素抑制），合并作用于 08:00 峰 / 20:00 谷昼夜目标。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'testes';
 export const actionTypes: string[] = [];
@@ -61,10 +65,6 @@ export const fields = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export function heartbeat(io: IO): void {

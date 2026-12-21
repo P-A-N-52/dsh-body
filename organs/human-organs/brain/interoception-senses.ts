@@ -3,6 +3,7 @@
  * 分为基础七路/性反应通道（`computeBaseChannels`）与依赖 discomfort 的次级通道（`computeSecondaryChannels`）。
  */
 import {
+  finiteOr,
   getThermalProfile,
   hasParameterOverride,
   scaleByBodyWeight,
@@ -12,7 +13,6 @@ import {
   clamp,
   clampMm,
   clampOrFallback,
-  finiteOr,
   isFiniteNumber,
   isPlainRecord,
   localSetpointId,

@@ -16,10 +16,7 @@
  */
 
 import { parsePointer, evaluatePointer } from './pointer.js';
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from './records.js';
 
 function validateItem(entry, index, errors) {
   if (!isRecord(entry)) {

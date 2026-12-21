@@ -19,7 +19,13 @@
  * - `SRC-PHILLIPS-2007` (phillips-2007.md)：醒-睡双向切换开关与阈值滞回方向。
  */
 import { readExtensibleSensation } from '../../../lib/extensible-sensation.js';
-import { getNsfwLactationSetting, getNsfwSexualSetting, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export type SleepStage = 'awake' | 'light' | 'deep' | 'rem';
 export type WakeEvent = 'none' | 'natural' | 'action' | 'important' | 'startle' | 'speech';
@@ -89,10 +95,6 @@ export interface WakeEvaluationResult {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function nonNegativeOrZero(value: unknown): number {

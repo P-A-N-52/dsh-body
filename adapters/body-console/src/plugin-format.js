@@ -5,10 +5,7 @@
  * 本模块只负责把 status / preflight / update / importBaseline 结果排成清晰的分列文本，
  * 对缺失或非法字段容错，不推断、不补零。
  */
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from './records.js';
 
 function boolText(value) {
   if (value === true) return 'true';

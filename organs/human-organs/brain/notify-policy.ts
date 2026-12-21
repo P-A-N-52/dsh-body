@@ -3,7 +3,11 @@
  * 参数集中经 `lib/parameters.js` 只读加载自 `notify.parameters.json`。
  */
 import { readExtensibleSensation } from '../../../lib/extensible-sensation.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 import {
   DYSPNEA_CRISIS_MM,
   SEVERE_HYPOTENSION_SBP_MMHG,
@@ -238,10 +242,6 @@ const DISALLOWED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function isSafeKey(key: string): boolean {
   return key.length > 0 && !DISALLOWED_KEYS.has(key);
-}
-
-export function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export function finiteOrNull(value: unknown): number | null {

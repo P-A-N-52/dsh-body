@@ -1,4 +1,5 @@
 import { mountBodyMonitor } from '../core/app.js';
+import { createTransportMethods } from '../core/transport-methods.js';
 
 function createStandaloneHttpTransport() {
   async function call(endpoint, payload = {}, { signal } = {}) {
@@ -18,25 +19,7 @@ function createStandaloneHttpTransport() {
     return data.value;
   }
 
-  return {
-    listBodies: (payload, opts) => call('listBodies', payload, opts),
-    resolveSession: (payload, opts) => call('resolveSession', payload, opts),
-    getTopology: (payload, opts) => call('getTopology', payload, opts),
-    getSchema: (payload, opts) => call('getSchema', payload, opts),
-    getGraph: (payload, opts) => call('getGraph', payload, opts),
-    getConfig: (payload, opts) => call('getConfig', payload, opts),
-    getCapabilitiesMeta: (payload, opts) => call('getCapabilitiesMeta', payload, opts),
-    getOverview: (payload, opts) => call('getOverview', payload, opts),
-    getState: (payload, opts) => call('getState', payload, opts),
-    getHistory: (payload, opts) => call('getHistory', payload, opts),
-    getActions: (payload, opts) => call('getActions', payload, opts),
-    getNotifications: (payload, opts) => call('getNotifications', payload, opts),
-    validateBodyChange: (payload, opts) => call('validateBodyChange', payload, opts),
-    updateBodyConfig: (payload, opts) => call('updateBodyConfig', payload, opts),
-    updateBodyAssembly: (payload, opts) => call('updateBodyAssembly', payload, opts),
-    createBody: (payload, opts) => call('createBody', payload, opts),
-    updateSessionRoutes: (payload, opts) => call('updateSessionRoutes', payload, opts),
-  };
+  return createTransportMethods(call);
 }
 
 const params = new URLSearchParams(window.location.search);

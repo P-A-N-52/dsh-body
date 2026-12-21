@@ -21,6 +21,7 @@ import { join } from 'node:path';
 
 import { writeFileLocked } from './locked-write.js';
 import { BUILTIN_PAGES, RESERVED_PAGE_IDS, validatePageConfig } from './projection.js';
+import { deepCopy } from './records.js';
 
 const VALID_ID = /^[a-z0-9][a-z0-9_-]*$/;
 const JSON_SUFFIX = '.json';
@@ -45,10 +46,6 @@ function formatIssues(errors) {
 
 function digestOf(text) {
   return 'sha256:' + createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-function deepCopy(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 /**

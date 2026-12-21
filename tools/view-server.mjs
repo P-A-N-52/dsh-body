@@ -29,6 +29,7 @@ const STATIC_ASSETS = new Map([
   ['/ui/core/catalog.js', { relPath: 'ui/core/catalog.js', contentType: 'text/javascript; charset=utf-8' }],
   ['/ui/core/charts.js', { relPath: 'ui/core/charts.js', contentType: 'text/javascript; charset=utf-8' }],
   ['/ui/core/config-form.js', { relPath: 'ui/core/config-form.js', contentType: 'text/javascript; charset=utf-8' }],
+  ['/ui/core/transport-methods.js', { relPath: 'ui/core/transport-methods.js', contentType: 'text/javascript; charset=utf-8' }],
   ['/ui/core/format.js', { relPath: 'ui/core/format.js', contentType: 'text/javascript; charset=utf-8' }],
   ['/ui/core/styles.js', { relPath: 'ui/core/styles.js', contentType: 'text/javascript; charset=utf-8' }],
 ]);

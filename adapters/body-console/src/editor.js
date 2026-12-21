@@ -30,14 +30,7 @@
 import { validatePageConfig, evaluatePage } from './projection.js';
 import { parsePointer } from './pointer.js';
 import { renderEvaluatedPage } from './page-render.js';
-
-function deepCopyJson(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { deepCopy, isRecord } from './records.js';
 
 function fail(message) {
   return { ok: false, message };
@@ -84,8 +77,8 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
     throw new TypeError('createEditorSession: draft 必须是对象');
   }
 
-  let current = deepCopyJson(draft);
-  let baseContent = deepCopyJson(draft);
+  let current = deepCopy(draft);
+  let baseContent = deepCopy(draft);
   let version = baseVersion;
   let dirty = false;
 
@@ -242,14 +235,14 @@ export function createEditorSession({ store, pageId, draft, baseVersion }) {
     const result = store.save(pageId, current, { baseVersion: version });
     if (result.ok) {
       version = result.version;
-      baseContent = deepCopyJson(current);
+      baseContent = deepCopy(current);
       dirty = false;
     }
     return result;
   }
 
   function discard() {
-    current = deepCopyJson(baseContent);
+    current = deepCopy(baseContent);
     dirty = false;
   }
 

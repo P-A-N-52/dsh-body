@@ -11,7 +11,13 @@
  *   `stressDrive` 施加最多 `rewardBufferingGain` 比例的温和缓冲。
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
-import { getDefaultCoreBaselineC, getThermalProfile, loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  getDefaultCoreBaselineC,
+  getThermalProfile,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 import { evaluateSleepTransition } from './wake-evaluation.ts';
 
 export const id = 'hypothalamusEndocrine';
@@ -87,10 +93,6 @@ export const fields = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function readPeripheral(partId: string, field: string, value: unknown): number {

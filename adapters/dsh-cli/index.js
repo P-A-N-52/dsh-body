@@ -170,14 +170,8 @@ export async function apply(ctx, config = {}) {
       renderers,
     };
     if (config.env && typeof config.env === 'object') commandDeps.env = config.env;
-    const transport = typeof config.transport === 'function'
-      ? config.transport
-      : (typeof config.updaterTransport === 'function' ? config.updaterTransport : undefined);
-    if (typeof transport === 'function') commandDeps.transport = transport;
-    const fetchImpl = typeof config.fetchImpl === 'function'
-      ? config.fetchImpl
-      : (typeof config.updaterFetchImpl === 'function' ? config.updaterFetchImpl : undefined);
-    if (typeof fetchImpl === 'function') commandDeps.fetchImpl = fetchImpl;
+    if (typeof config.transport === 'function') commandDeps.transport = config.transport;
+    if (typeof config.fetchImpl === 'function') commandDeps.fetchImpl = config.fetchImpl;
     result = await runCommand(cmd, commandDeps);
   } catch (error) {
     await diagnoseAndFinish(finish, '内部错误：命令执行异常', error);

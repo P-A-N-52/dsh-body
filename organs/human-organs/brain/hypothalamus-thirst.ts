@@ -34,6 +34,8 @@
  * 不写。旧清单/旧 stub 没有 `plasmaOsmolalityMOsmKg` 时完全保留旧的纯水等效渗透分支。
  */
 import {
+  finiteOr,
+  finiteParameter,
   getNumericParameterOverride,
   loadParameters,
   requireParameter,
@@ -60,14 +62,6 @@ type IO = {
   read(id: 'bodyFluid'): Readonly<BodyFluidReading> | undefined;
   write(next: ThirstState): void;
 };
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 const parameters = loadParameters(new URL('./hypothalamus-thirst.parameters.json', import.meta.url));
 const baselineMm = requireParameter(parameters, 'hypothalamusThirst.baselineMm');
@@ -128,10 +122,6 @@ export const fields = {
   osmoticComponentMm: { unit: 'mm', mode: 'absolute' },
   volumeComponentMm: { unit: 'mm', mode: 'absolute' },
 };
-
-function finiteOr(value: number | undefined, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

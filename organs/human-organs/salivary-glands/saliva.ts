@@ -34,7 +34,11 @@
  * 文件读取该值，`consumerParameters` 数组中的同名条目仅为对照记录，本脚本不读取。
  */
 import { parseIntake, type IntakeAction } from '../../../lib/intake.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'salivaryGlands';
 export const actionTypes: string[] = ['eat', 'drink'];
@@ -89,10 +93,6 @@ export const fields = {
   mealStimulusMin: { unit: 'min', mode: 'absolute' },
   mouthMoistureMm: { unit: 'mm', mode: 'absolute' },
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function readDeficit(io: IO): number {
   const bodyFluid = io.read('bodyFluid');

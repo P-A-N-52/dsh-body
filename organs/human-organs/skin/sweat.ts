@@ -23,7 +23,13 @@
  *   Kirby 1986 / Allsopp 1998 / Braconnier 2020（醛固酮升高与汗钠降低方向）只支撑中央锚点、范围与
  *   方向，不支撑本增益或个体值。旧上游缺失浓度字段时 `bodyFluid` 按 0 扣电解质（纯水汗）。
  */
-import { getThermalProfile, loadParameters, requireParameter, scaleByBodyWeight } from '../../../lib/parameters.js';
+import {
+  finiteParameter,
+  getThermalProfile,
+  loadParameters,
+  requireParameter,
+  scaleByBodyWeight,
+} from '../../../lib/parameters.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import {
   appliedFeverOffsetC,
@@ -127,14 +133,6 @@ export const fields = {
   sweatSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   sweatPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
 };
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

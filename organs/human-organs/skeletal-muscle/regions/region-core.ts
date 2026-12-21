@@ -55,6 +55,7 @@
  * 0 到账与 0 存量都是有效值。
  */
 import {
+  finiteOrZero,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -108,10 +109,6 @@ const glycogenUseRateGPerMin = scaleByBodyWeight(
   requireParameter(parameters, 'muscleGlucose.glycogenUseRateGPerMin'),
   'muscleGlucose.glycogenUseRateGPerMin',
 );
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
 
 function readLegacyGlycogenShareG(io: IO, id: MuscleRegionId): number | undefined {
   const muscle = io.read('muscleGlucose');

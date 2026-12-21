@@ -23,6 +23,7 @@ import {
 } from '../../../lib/food-catalog.js';
 import { readIntakePayload, readRecordedNutrition } from '../../../lib/intake.js';
 import {
+  finiteOr,
   getNsfwLactationSetting,
   getNsfwSexualSetting,
   getProfileFavoriteFoodIds,
@@ -188,10 +189,6 @@ export const reads = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function nonNegIntOr(value: unknown, fallback: number): number {

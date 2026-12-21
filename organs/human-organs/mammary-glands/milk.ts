@@ -23,6 +23,7 @@
  * import 时失败。不建乳汁其他矿物质、婴儿需求或泌乳期矿物质变化曲线。
  */
 import {
+  finiteOr,
   getNsfwLactationSetting,
   getProfileLactating,
   loadParameters,
@@ -183,10 +184,6 @@ export const fields = {
   milkSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   milkPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

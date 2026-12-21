@@ -25,7 +25,11 @@
  *   体液转入的尿加在 write 之上。因此“当轮新尿不在同轮排出”，下一轮才参与判断与排尿。
  * - 排尿由会话动作或阈值代理触发，不建夜尿、尿急综合征、逼尿肌压力/尿流率或残余尿诊断。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'bladder';
 export const actionTypes = ['urinate'];
@@ -64,10 +68,6 @@ type IO = {
 const parameters = loadParameters(new URL('./storage.parameters.json', import.meta.url));
 const postVoidResidualMl = requireParameter(parameters, 'bladder.voiding.postVoidResidualMl');
 const involuntaryThresholdMl = requireParameter(parameters, 'bladder.voiding.involuntaryThresholdMl');
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
 
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;

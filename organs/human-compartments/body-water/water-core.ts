@@ -101,6 +101,8 @@ import {
 } from '../../../lib/intake.js';
 import {
   assertPositiveParameter,
+  finiteOrZero,
+  finiteParameter,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
@@ -198,14 +200,6 @@ export type BodyWaterModule = {
 };
 
 const parameters = loadParameters(new URL('./water.parameters.json', import.meta.url));
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 function positiveParameter(id: string, value: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
@@ -342,10 +336,6 @@ const bodyFluidInitialState: BodyFluidState = {
   milkSodiumMmol: 0,
   milkPotassiumMmol: 0,
 };
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

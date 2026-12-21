@@ -1,4 +1,5 @@
 import { ensureCoreStyles, mountBodyMonitor } from '../core/app.js';
+import { createTransportMethods } from '../core/transport-methods.js';
 
 const TAB_ID = 'dsh-body';
 const TAB_KIND = 'dsh-body';
@@ -53,25 +54,7 @@ function createDshRpcTransport(connection) {
     return result.value;
   }
 
-  return {
-    listBodies: (payload, opts) => invoke('listBodies', payload, opts),
-    resolveSession: (payload, opts) => invoke('resolveSession', payload, opts),
-    getTopology: (payload, opts) => invoke('getTopology', payload, opts),
-    getSchema: (payload, opts) => invoke('getSchema', payload, opts),
-    getGraph: (payload, opts) => invoke('getGraph', payload, opts),
-    getConfig: (payload, opts) => invoke('getConfig', payload, opts),
-    getCapabilitiesMeta: (payload, opts) => invoke('getCapabilitiesMeta', payload, opts),
-    getOverview: (payload, opts) => invoke('getOverview', payload, opts),
-    getState: (payload, opts) => invoke('getState', payload, opts),
-    getHistory: (payload, opts) => invoke('getHistory', payload, opts),
-    getActions: (payload, opts) => invoke('getActions', payload, opts),
-    getNotifications: (payload, opts) => invoke('getNotifications', payload, opts),
-    validateBodyChange: (payload, opts) => invoke('validateBodyChange', payload, opts),
-    updateBodyConfig: (payload, opts) => invoke('updateBodyConfig', payload, opts),
-    updateBodyAssembly: (payload, opts) => invoke('updateBodyAssembly', payload, opts),
-    createBody: (payload, opts) => invoke('createBody', payload, opts),
-    updateSessionRoutes: (payload, opts) => invoke('updateSessionRoutes', payload, opts),
-  };
+  return createTransportMethods(invoke);
 }
 
 function readColorScheme(ctx) {

@@ -65,7 +65,12 @@
  * 有效值。旧存档携带的 `glycogenG` / `glycogenConsumedG` 不参与本脚本计算，第一次 write 后
  * 不再保留。
  */
-import { loadParameters, requireParameter, scaleByBodyWeight } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  loadParameters,
+  requireParameter,
+  scaleByBodyWeight,
+} from '../../../lib/parameters.js';
 
 export type MuscleRegionId = 'muscleHead' | 'muscleTrunk' | 'muscleLimbs';
 
@@ -140,10 +145,6 @@ const MAX_EXERCISE_CONCENTRATION_FACTOR = 1.5;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function requireReading(value: unknown, name: string): number {

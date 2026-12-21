@@ -91,7 +91,11 @@
  * 参考量（溢出拒绝不建模）。轮初体积缺失按 0；形状（线性饱和）与两个阈值都是工程假设。
  */
 import { parseIntake, readKnownLactoseG, type IntakeAction } from '../../../lib/intake.js';
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOrZero,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export { parseIntake };
 
@@ -229,10 +233,6 @@ export function readNutrientExposure(
     throw new Error('duodenum.nutrientExposure must be a finite number');
   }
   return Math.min(1, Math.max(0, exposure));
-}
-
-function finiteOrZero(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 // 轮初总量与固餐小计的统一钳位；`hydration.ts` 也用它取非固餐体积与水子集，避免两处各写一份。

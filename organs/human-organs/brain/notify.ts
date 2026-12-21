@@ -20,7 +20,11 @@
  * - 严格无数字输出与滞回指数退避（普通 20→240 min、紧急/重要 5→60 min）。
  * - 实现按职责拆分到 `notify-text.ts`（无数字文案/格式化）与 `notify-policy.ts`（阈值/退避/堆积策略）。
  */
-import { getNsfwLactationSetting, getNsfwSexualSetting } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  getNsfwLactationSetting,
+  getNsfwSexualSetting,
+} from '../../../lib/parameters.js';
 import {
   evaluateSleepTransition,
   evaluateSleepWakeSignals,
@@ -49,7 +53,6 @@ import {
   baseIntervalMin,
   buildCandidates,
   collectActionTypes,
-  finiteOr,
   finiteOrNull,
   highestObservedLevel,
   isSafeKey,

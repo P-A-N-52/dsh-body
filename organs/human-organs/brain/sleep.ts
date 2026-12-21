@@ -23,7 +23,11 @@
  *   两个热增益参数默认 unset/null（关闭）；开启后仅在清醒轮把 `clamp(sleepPressureMm + modifier, 0, 100)`
  *   写入独立代理 `sleepOnsetDriveMm`，不改 `sleepPressureMm`、分期或自然醒语义；摘要无定量斜率。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 import { settleSleepRound, type SleepStage, type WakeEvent } from './wake-evaluation.ts';
 
 export interface SleepState {
@@ -114,10 +118,6 @@ export const fields = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

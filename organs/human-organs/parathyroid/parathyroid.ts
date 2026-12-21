@@ -23,7 +23,11 @@
  * 未建模：维生素 D、肠道钙吸收、降钙素、肾小管钙重吸收、骨密度/骨折/骨代谢病、
  * 钙磷乘积、昼夜节律与个体差异。没有直接人体来源，不能称 validated。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteOr,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'parathyroid';
 export const actionTypes: string[] = [];
@@ -60,10 +64,6 @@ type IO = {
   readonly dt: number;
   write(next: ParathyroidState): void;
 };
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

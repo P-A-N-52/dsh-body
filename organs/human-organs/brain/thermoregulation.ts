@@ -40,6 +40,7 @@
  */
 import { resolveCircadianHour } from '../../../lib/circadian.js';
 import {
+  finiteOr,
   getBodyProfile,
   getNumericParameterOverride,
   getParameterOverride,
@@ -400,10 +401,6 @@ const bodySurfaceAreaM2 = computeMostellerBsaM2(weightKg, heightCm);
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function finiteOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 export const initialState: ThermoregulationState = {

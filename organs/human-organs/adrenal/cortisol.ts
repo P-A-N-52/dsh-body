@@ -25,7 +25,11 @@
  *   时抛错使本轮不写状态。旧状态缺 `aldosteroneRelative` 时按 1 起步。ACTH 轴仍只写皮质醇，
  *   醛固酮不再受 ACTH 直接驱动；不建肾素直读、血容量直接输入、醛固酮清除曲线或临床分级。
  */
-import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import {
+  finiteParameter,
+  loadParameters,
+  requireParameter,
+} from '../../../lib/parameters.js';
 
 export const id = 'adrenal';
 export const actionTypes: string[] = [];
@@ -54,14 +58,6 @@ const acthEc50PgMl = requireParameter(parameters, 'adrenal.acthEc50PgMl');
 const maxSecretionNmolLPerMin = requireParameter(parameters, 'adrenal.maxSecretionNmolLPerMin');
 const hillExponent = requireParameter(parameters, 'adrenal.hillExponent');
 const eliminationHalfTimeMin = requireParameter(parameters, 'adrenal.eliminationHalfTimeMin');
-
-function finiteParameter(id: string, raw: unknown, fallback: number): number {
-  const value = raw ?? fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Parameter ${id} must be a finite number; got ${String(value)}`);
-  }
-  return value;
-}
 
 const aldosteroneAngiotensinIIGain = finiteParameter(
   'adrenal.aldosteroneAngiotensinIIGain',
