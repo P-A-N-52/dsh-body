@@ -430,8 +430,6 @@ export function startBodyRuntime({
     isStopping: () => stopping,
     requireBinding,
     demandDecisions,
-    initialWriteFrozen,
-    initialWriteFreezeReason,
     isWriteFrozen: () => writeFrozen,
     getNsfw: activeNsfw,
     getNsfwSexual: activeNsfwSexual,

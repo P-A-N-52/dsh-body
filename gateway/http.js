@@ -12,8 +12,7 @@ function isWriteFrozenRoute(pathname) {
     || pathname === '/unbind'
     || pathname === '/tick'
     || pathname === '/notifications/ack'
-    || pathname === '/notifications/receipt'
-    || /^\/notifications\/[^/]+\/(?:ack|receipt)$/.test(pathname);
+    || pathname === '/notifications/receipt';
 }
 
 function reply(response, status, value, extraHeaders = {}) {

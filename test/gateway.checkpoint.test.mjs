@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { checkpoint, launch } from '../test-support/harness.mjs';
 import { counterSource, defaultsSource, notifySource } from '../test-support/models.mjs';
@@ -344,4 +346,57 @@ test('checkpoint preserves valid nsfw and boundSessionId across restarts and rej
       /Invalid body boundSessionId/,
     );
   }
+});
+
+test('an omitted legacyStatePath falls back to the manifest-dir body-state.json when the target statePath is absent', async (t) => {
+  const probe = await launch(t, { modules: { 'counter.mjs': counterSource() } });
+  const root = probe.root;
+  await probe.gateway.stop();
+
+  // 清单同目录的旧存档（默认回退位置），目标 statePath 刻意不存在。
+  const legacySeed = checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 42,
+    parts: { counter: { applied: ['legacy-a1'], count: 7 } },
+  });
+  writeFileSync(join(root, 'body-state.json'), JSON.stringify(legacySeed));
+
+  const elsewhere = join(root, 'elsewhere', 'body-state.json');
+  const app = await launch(t, {
+    modules: { 'counter.mjs': counterSource() },
+    dir: root,
+    statePath: elsewhere,
+  });
+
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 42);
+  assert.deepEqual(state.snapshot.parts.counter.applied, ['legacy-a1']);
+  assert.equal(state.snapshot.parts.counter.count, 7);
+});
+
+test('an explicit legacyStatePath null never falls back to the manifest-dir archive', async (t) => {
+  const probe = await launch(t, { modules: { 'counter.mjs': counterSource() } });
+  const root = probe.root;
+  await probe.gateway.stop();
+
+  const legacySeed = checkpoint({
+    wallTimeMs: 0,
+    simulatedSeconds: 42,
+    parts: { counter: { applied: ['legacy-a1'], count: 7 } },
+  });
+  writeFileSync(join(root, 'body-state.json'), JSON.stringify(legacySeed));
+
+  const elsewhere = join(root, 'elsewhere2', 'body-state.json');
+  const app = await launch(t, {
+    modules: { 'counter.mjs': counterSource() },
+    dir: root,
+    statePath: elsewhere,
+    gatewayOptions: { legacyStatePath: null },
+  });
+
+  const state = app.state();
+  assert.equal(state.snapshot.simulatedSeconds, 0);
+  // 模块全新挂载有 initialState，但绝不携带旧档内容。
+  assert.deepEqual(state.snapshot.parts.counter.applied, []);
+  assert.notEqual(state.snapshot.parts.counter.count, 7);
 });

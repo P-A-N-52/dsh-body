@@ -2392,7 +2392,6 @@ export function createUpdateCoordinator(options = {}) {
   return new UpdateCoordinator(options);
 }
 
-export const createCoordinator = createUpdateCoordinator;
 export default createUpdateCoordinator;
 
 export { readInstalledInfo, normalizeBuildInfo as _normalizeBuildInfo };

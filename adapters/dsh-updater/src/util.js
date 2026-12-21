@@ -139,9 +139,6 @@ export function isDirectory(path) {
   }
 }
 
-export function existsNormalized(path) {
-  return lstatIfExists(path) !== null;
-}
 
 export function isPathInside(child, parent) {
   const rel = relative(resolve(parent), resolve(child));
@@ -255,6 +252,3 @@ export function utimesRecursive(root, date = new Date()) {
   visit(root);
 }
 
-export function jsonClone(value) {
-  return value === undefined ? undefined : structuredClone(value);
-}

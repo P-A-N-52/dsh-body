@@ -54,19 +54,14 @@ export function createBodySimulation({
   isStopping,
   requireBinding = false,
   demandDecisions = false,
-  initialWriteFrozen = false,
-  initialWriteFreezeReason = null,
-  isWriteFrozen = null,
+  isWriteFrozen = () => false,
   getNsfw = (checkpoint) => Boolean(checkpoint?.nsfw),
   getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
   getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
   onBatchCommitted = null,
 }) {
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
-  const writeFrozenNow = () => (
-    typeof isWriteFrozen === 'function' ? Boolean(isWriteFrozen()) : Boolean(initialWriteFrozen)
-  );
-  void initialWriteFreezeReason;
+  const writeFrozenNow = () => Boolean(isWriteFrozen());
   let heartbeatWork;
   let timer = null;
   let autoHeartbeat = false;

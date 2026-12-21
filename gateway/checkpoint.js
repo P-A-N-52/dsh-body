@@ -123,7 +123,6 @@ function migrateV1(saved, statePath) {
       appliedAtSimulatedSeconds: null,
       appliedAtWallTimeMs: null,
       failedReason: null,
-      legacy: true,
     });
   }
 
