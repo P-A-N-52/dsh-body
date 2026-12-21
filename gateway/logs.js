@@ -3,13 +3,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isPlainObject as isRecord } from '../json-safe.js';
+import { writeTextAtomically } from '../lib/atomic-write.js';
 
 const defaultMaxStateEntries = 500;
 const defaultMaxNotificationEntries = 500;
@@ -72,19 +69,6 @@ function diffParts(prevParts, nextParts) {
     }
   }
   return changed;
-}
-
-function writeAtomic(filePath, contents) {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tmpPath, contents, 'utf8');
-    renameSync(tmpPath, filePath);
-  } catch (error) {
-    try { rmSync(tmpPath, { force: true }); } catch { /* Keep the original write error. */ }
-    throw error;
-  }
 }
 
 function emptyNotificationHistory() {
@@ -155,7 +139,7 @@ export function createBodyLogStore({
     const raw = readFileSync(stateHistoryPath, 'utf8');
     const lines = raw.split('\n').filter(Boolean);
     const trimmed = lines.slice(-maxStateEntries);
-    writeAtomic(stateHistoryPath, trimmed.length ? `${trimmed.join('\n')}\n` : '');
+    writeTextAtomically(stateHistoryPath, trimmed.length ? `${trimmed.join('\n')}\n` : '');
     stateLineCount = trimmed.length;
   }
 
@@ -229,7 +213,7 @@ export function createBodyLogStore({
       rebuildNotificationIndices();
     }
     try {
-      writeAtomic(notificationHistoryPath, `${JSON.stringify(notificationHistory, null, 2)}\n`);
+      writeTextAtomically(notificationHistoryPath, `${JSON.stringify(notificationHistory, null, 2)}\n`);
       historyErrors.notifications = null;
     } catch (error) {
       // Reload the last committed history and indices before serving reads or retries.
@@ -327,16 +311,10 @@ export function createBodyLogStore({
       ? notificationId
       : (typeof messageId === 'string' && messageId ? notificationIdByMessageId.get(messageId) ?? null : null);
 
-    let entry = resolvedNotificationId ? notificationById.get(resolvedNotificationId) ?? null : null;
-    if (!entry && typeof messageId === 'string' && messageId) {
-      for (let index = notificationHistory.entries.length - 1; index >= 0; index--) {
-        if (notificationHistory.entries[index].messageId === messageId) {
-          entry = notificationHistory.entries[index];
-          notificationIdByMessageId.set(messageId, entry.id);
-          break;
-        }
-      }
-    }
+    // messageId 在内存中只有 recordNotificationAck 一个写入点，且与索引同步更新；
+    // 磁盘加载/截断/写盘失败三条路径都经 rebuildNotificationIndices 全量重建，
+    // 不存在 entries 命中而索引缺失的状态，无需线性扫描回退。
+    const entry = resolvedNotificationId ? notificationById.get(resolvedNotificationId) ?? null : null;
     if (!entry) {
       return {
         matched: false,

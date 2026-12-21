@@ -457,7 +457,7 @@ export function createBodyViewService(rawFacade, {
       return agentsById.get(agentId);
     }
 
-    const defaultAgent = ensureAgent(serviceHost.platform, serviceHost.platform, serviceHost.label);
+    ensureAgent(serviceHost.platform, serviceHost.platform, serviceHost.label);
     for (const body of detailedBodies) {
       const agent = ensureAgent(body.host.platform, body.host.platform, body.host.label);
       if (!agent.bodyIds.includes(body.id)) agent.bodyIds.push(body.id);
@@ -561,11 +561,6 @@ export function createBodyViewService(rawFacade, {
           relation: 'mapped',
         });
       }
-    }
-
-    // Keep default agent even if there are no sessions yet
-    if (agentsById.size === 0) {
-      agentsById.set(defaultAgent.id, defaultAgent);
     }
 
     return {
