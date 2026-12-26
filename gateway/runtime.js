@@ -293,6 +293,7 @@ export function startBodyRuntime({
     now,
     maxStateEntries: maxStateHistory,
     maxNotificationEntries: maxNotificationHistory,
+    immutableSnapshots: true,
     telemetry,
   });
   const store = createCheckpointStore({
@@ -604,6 +605,11 @@ export function startBodyRuntime({
   function getStateHistory(options = {}) {
     requireReady();
     return logStore.getStateHistory(options);
+  }
+
+  function getStateHistoryJson(options = {}) {
+    requireReady();
+    return logStore.getStateHistoryJson(options);
   }
 
   function getNotificationHistory(options = {}) {
@@ -952,6 +958,7 @@ export function startBodyRuntime({
     ackNotification,
     confirmNotificationInserted,
     getStateHistory,
+    getStateHistoryJson,
     getNotificationHistory,
     bindSession,
     unbindSession,

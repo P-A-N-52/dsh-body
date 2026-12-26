@@ -49,6 +49,7 @@ export function startGateway({
     ackNotification: (id, meta) => runtime.ackNotification(id, meta),
     confirmNotificationInserted: (payload) => runtime.confirmNotificationInserted(payload),
     getStateHistory: (historyOptions) => runtime.getStateHistory(historyOptions),
+    getStateHistoryJson: (historyOptions) => runtime.getStateHistoryJson(historyOptions),
     getNotificationHistory: (historyOptions) => runtime.getNotificationHistory(historyOptions),
     bindSession: (sessionId) => runtime.bindSession(sessionId),
     unbindSession: (sessionId) => runtime.unbindSession(sessionId),

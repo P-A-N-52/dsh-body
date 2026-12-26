@@ -33,6 +33,17 @@ function reply(response, status, value, extraHeaders = {}) {
   response.end(body);
 }
 
+function replyJsonBuffer(response, status, body, extraHeaders = {}) {
+  if (response.headersSent || response.destroyed) return;
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    ...extraHeaders,
+  });
+  response.end(body);
+}
+
 function methodNotAllowed(response, allow) {
   return reply(response, 405, { error: 'Method not allowed' }, { allow });
 }
@@ -53,6 +64,7 @@ export function createBodyHttpServer({
   ackNotification,
   confirmNotificationInserted,
   getStateHistory,
+  getStateHistoryJson = null,
   getNotificationHistory,
   bindSession,
   unbindSession,
@@ -381,7 +393,14 @@ export function createBodyHttpServer({
         return reply(response, 501, { error: 'State logs are not supported' });
       }
       try {
-        return reply(response, 200, { entries: getStateHistory({ limit: parseHistoryLimit(parsedUrl) }) });
+        const limit = parseHistoryLimit(parsedUrl);
+        if (typeof getStateHistoryJson === 'function') {
+          const rawJson = getStateHistoryJson({ limit });
+          if (rawJson !== null) {
+            return replyJsonBuffer(response, 200, rawJson);
+          }
+        }
+        return reply(response, 200, { entries: getStateHistory({ limit }) });
       } catch (error) {
         return reply(response, error.statusCode ?? 400, { error: error.message });
       }

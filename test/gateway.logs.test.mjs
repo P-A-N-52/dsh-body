@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startGateway } from '../gateway.js';
-import { resolveBodyLogDir } from '../gateway/logs.js';
+import { createBodyLogStore, resolveBodyLogDir } from '../gateway/logs.js';
 import { checkpoint, launch } from '../test-support/harness.mjs';
 
 function makeTempDir() {
@@ -415,4 +415,318 @@ test('sync pre-ack receipt via ackNotification metadata marks notification inser
   assert.equal(history[0].messageId, 'msg-pre-1');
   assert.equal(history[0].insertedAtWallTimeMs, 1_950);
   assert.equal(history[0].ackedAtWallTimeMs, 2_000);
+});
+
+function readDiskJsonl(filePath) {
+  if (!existsSync(filePath)) return [];
+  return readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+test('state-history cache preserves 999->1000->500 semantics across limit=1/120/500/800 and raw HTTP JSON matches', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'body-state.json');
+  let clock = 1_760_000_000_000;
+  const store = createBodyLogStore({
+    statePath,
+    now: () => clock,
+    maxStateEntries: 500,
+    immutableSnapshots: true,
+  });
+
+  // Append 999 entries (no rotation yet; file has 999 lines)
+  for (let i = 1; i <= 999; i += 1) {
+    clock += 60_000;
+    const written = store.recordStateCommit({
+      wallTimeMs: clock,
+      snapshot: { simulatedSeconds: i * 60, parts: { ticker: { ticks: i, note: `step-${i}` } } },
+    }, { reason: i === 1 ? 'boot' : 'heartbeat' });
+    assert.equal(written, true);
+  }
+
+  const diskAt999 = readDiskJsonl(store.stateHistoryPath);
+  assert.equal(diskAt999.length, 999);
+  const statsAt999 = store.getStateCacheStats();
+  assert.equal(statsAt999.valid, true);
+  assert.equal(statsAt999.completeFromStart, true);
+  assert.equal(statsAt999.cachedEntries, 999);
+  assert.equal(statsAt999.maxCachedEntries, 1000);
+  assert.ok(statsAt999.cachedBytes <= statsAt999.maxCacheBytes);
+  assert.equal(statsAt999.diskFallbacks, 0);
+
+  for (const limit of [1, 120, 500, 800]) {
+    const expected = diskAt999.slice(-limit);
+    const actual = store.getStateHistory({ limit });
+    assert.equal(actual.length, limit);
+    assert.deepEqual(actual, expected);
+
+    const rawBuf = store.getStateHistoryJson({ limit });
+    assert.ok(Buffer.isBuffer(rawBuf), `expected raw JSON buffer hit for limit=${limit}`);
+    assert.equal(rawBuf.toString('utf8'), JSON.stringify({ entries: expected }));
+  }
+  assert.equal(store.getStateCacheStats().diskFallbacks, 0);
+  assert.ok(store.getStateCacheStats().cacheHits >= 8);
+
+  // Commit #1000 triggers rotation: 1000 -> 500 served from cache without disk fallback
+  clock += 60_000;
+  store.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 1000 * 60, parts: { ticker: { ticks: 1000, note: 'step-1000' } } },
+  }, { reason: 'heartbeat' });
+
+  const diskAt500 = readDiskJsonl(store.stateHistoryPath);
+  assert.equal(diskAt500.length, 500);
+  assert.equal(diskAt500[0].simulatedSeconds, 501 * 60);
+  assert.equal(diskAt500.at(-1).simulatedSeconds, 1000 * 60);
+  const statsAt500 = store.getStateCacheStats();
+  assert.equal(statsAt500.valid, true);
+  assert.equal(statsAt500.completeFromStart, true);
+  assert.equal(statsAt500.cachedEntries, 500);
+  assert.equal(statsAt500.diskFallbacks, 0);
+
+  for (const [limit, expectedLen] of [[1, 1], [120, 120], [500, 500], [800, 500]]) {
+    const expected = diskAt500.slice(-limit);
+    const actual = store.getStateHistory({ limit });
+    assert.equal(actual.length, expectedLen);
+    assert.deepEqual(actual, expected);
+
+    const rawBuf = store.getStateHistoryJson({ limit });
+    assert.ok(Buffer.isBuffer(rawBuf));
+    assert.equal(rawBuf.toString('utf8'), JSON.stringify({ entries: expected }));
+  }
+  assert.equal(store.getStateCacheStats().diskFallbacks, 0);
+});
+
+test('state-history cache enforces byte budget and falls back cleanly to disk on queries, rotation, and zero budget', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'body-state.json');
+  let clock = 1_760_000_000_000;
+
+  // Small byte cap: holds only a few entries (~220 bytes/line -> ~5 lines max), far below maxStateEntries=20
+  const maxStateCacheBytes = 1200;
+  const store = createBodyLogStore({
+    statePath,
+    now: () => clock,
+    maxStateEntries: 20,
+    maxStateCacheBytes,
+  });
+
+  // Commit 39 entries (just before rotation at 40)
+  for (let i = 1; i <= 39; i += 1) {
+    clock += 60_000;
+    store.recordStateCommit({
+      wallTimeMs: clock,
+      snapshot: { simulatedSeconds: i * 60, parts: { ticker: { ticks: i, pad: 'x'.repeat(80) } } },
+    });
+    const stats = store.getStateCacheStats();
+    assert.ok(stats.cachedBytes <= maxStateCacheBytes, `cachedBytes ${stats.cachedBytes} exceeded ${maxStateCacheBytes}`);
+  }
+
+  const diskAt39 = readDiskJsonl(store.stateHistoryPath);
+  assert.equal(diskAt39.length, 39);
+  const statsBeforeQuery = store.getStateCacheStats();
+  assert.equal(statsBeforeQuery.completeFromStart, false);
+  assert.ok(statsBeforeQuery.cachedEntries > 0 && statsBeforeQuery.cachedEntries < 20);
+
+  // Small in-range query hits cache
+  const hitsBefore = statsBeforeQuery.cacheHits;
+  assert.deepEqual(store.getStateHistory({ limit: 1 }), diskAt39.slice(-1));
+  assert.equal(store.getStateCacheStats().cacheHits, hitsBefore + 1);
+  assert.equal(store.getStateCacheStats().diskFallbacks, 0);
+
+  // Out-of-range query falls back to disk while keeping cache strictly bounded
+  const all35 = store.getStateHistory({ limit: 35 });
+  assert.equal(all35.length, 35);
+  assert.deepEqual(all35, diskAt39.slice(-35));
+  assert.equal(store.getStateCacheStats().diskFallbacks, 1);
+  assert.ok(store.getStateCacheStats().cachedBytes <= maxStateCacheBytes);
+  // Raw JSON shortcut returns null for out-of-range cached slice so HTTP falls back cleanly
+  assert.equal(store.getStateHistoryJson({ limit: 35 }), null);
+
+  // Commit #40 triggers rotation: cache has < 20 entries so rotation falls back to disk and trims 40 -> 20
+  clock += 60_000;
+  store.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 40 * 60, parts: { ticker: { ticks: 40, pad: 'x'.repeat(80) } } },
+  });
+  const diskAt20 = readDiskJsonl(store.stateHistoryPath);
+  assert.equal(diskAt20.length, 20);
+  assert.equal(diskAt20[0].simulatedSeconds, 21 * 60);
+  assert.equal(diskAt20.at(-1).simulatedSeconds, 40 * 60);
+  assert.equal(store.getStateCacheStats().diskFallbacks, 2);
+  assert.ok(store.getStateCacheStats().cachedBytes <= maxStateCacheBytes);
+  assert.deepEqual(store.getStateHistory({ limit: 20 }), diskAt20);
+
+  // Zero-byte cache budget disables caching completely without breaking queries or rotation
+  const zeroStore = createBodyLogStore({
+    statePath: join(dir, 'zero-cache.json'),
+    now: () => clock,
+    maxStateEntries: 3,
+    maxStateCacheBytes: 0,
+  });
+  for (let i = 1; i <= 7; i += 1) {
+    clock += 60_000;
+    zeroStore.recordStateCommit({
+      wallTimeMs: clock,
+      snapshot: { simulatedSeconds: i * 60, parts: { ticker: { ticks: i } } },
+    });
+    assert.equal(zeroStore.getStateCacheStats().cachedBytes, 0);
+    assert.equal(zeroStore.getStateCacheStats().cachedEntries, 0);
+  }
+  const zeroDisk = readDiskJsonl(zeroStore.stateHistoryPath);
+  assert.equal(zeroDisk.length, 4);
+  assert.deepEqual(zeroStore.getStateHistory({ limit: 10 }), zeroDisk);
+});
+
+test('state-history cache handles restarts, external file mutations, directory deletion, and write-failure invalidation', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, 'error', () => {});
+  const statePath = join(dir, 'body-state.json');
+  let clock = 1_760_000_000_000;
+
+  // 1. Seed 9 entries (maxStateEntries=5 -> rotates at 10)
+  const first = createBodyLogStore({ statePath, now: () => clock, maxStateEntries: 5 });
+  for (let i = 1; i <= 9; i += 1) {
+    clock += 60_000;
+    first.recordStateCommit({
+      wallTimeMs: clock,
+      snapshot: { simulatedSeconds: i * 60, parts: { ticker: { ticks: i } } },
+    });
+  }
+  assert.equal(readDiskJsonl(first.stateHistoryPath).length, 9);
+
+  // 2. Restart (read before write): serves all 9 entries from disk then caches them; disk lines are not raw-spliced
+  const restartedRead = createBodyLogStore({ statePath, now: () => clock, maxStateEntries: 5 });
+  assert.equal(restartedRead.getStateHistoryJson({ limit: 8 }), null);
+  const readAfterRestart = restartedRead.getStateHistory({ limit: 8 });
+  assert.equal(readAfterRestart.length, 8);
+  assert.equal(readAfterRestart[0].simulatedSeconds, 2 * 60);
+  assert.equal(readAfterRestart.at(-1).simulatedSeconds, 9 * 60);
+  assert.equal(restartedRead.getStateCacheStats().valid, true);
+  assert.equal(restartedRead.getStateCacheStats().cachedEntries, 9);
+
+  // 3. Restart (write before read): commit #10 triggers exact 9->10->5 rotation across restart
+  const restartedWrite = createBodyLogStore({ statePath, now: () => clock, maxStateEntries: 5 });
+  restartedWrite.seedBaseline({ simulatedSeconds: 9 * 60, parts: { ticker: { ticks: 9 } } });
+  clock += 60_000;
+  restartedWrite.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 10 * 60, parts: { ticker: { ticks: 10 } } },
+  });
+  const afterRestartRot = readDiskJsonl(restartedWrite.stateHistoryPath);
+  assert.equal(afterRestartRot.length, 5);
+  assert.equal(afterRestartRot[0].simulatedSeconds, 6 * 60);
+  assert.equal(afterRestartRot.at(-1).simulatedSeconds, 10 * 60);
+  assert.deepEqual(restartedWrite.getStateHistory({ limit: 10 }), afterRestartRot);
+
+  // 4. External in-place overwrite with same byte length is detected via stat mtimeNs/size
+  const currentRaw = readFileSync(restartedWrite.stateHistoryPath, 'utf8');
+  const modifiedRaw = currentRaw.replace('"ticks":10', '"ticks":99');
+  assert.equal(Buffer.byteLength(modifiedRaw, 'utf8'), Buffer.byteLength(currentRaw, 'utf8'));
+  writeFileSync(restartedWrite.stateHistoryPath, modifiedRaw, 'utf8');
+  const afterExternalOverwrite = restartedWrite.getStateHistory({ limit: 1 });
+  assert.equal(afterExternalOverwrite[0].changedParts.ticker.ticks, 99);
+
+  // 5. External file deletion returns [] and invalidates cache
+  rmSync(restartedWrite.stateHistoryPath, { force: true });
+  assert.deepEqual(restartedWrite.getStateHistory({ limit: 5 }), []);
+  assert.equal(restartedWrite.getStateCacheStats().valid, false);
+
+  // 6. External log directory removal is recreated seamlessly on next append
+  rmSync(resolveBodyLogDir(statePath), { recursive: true, force: true });
+  clock += 60_000;
+  restartedWrite.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 11 * 60, parts: { ticker: { ticks: 11 } } },
+  });
+  assert.equal(restartedWrite.getErrors().state, null);
+  assert.equal(restartedWrite.getStateHistory({ limit: 5 }).length, 1);
+
+  // 7. Write failure (EISDIR) invalidates state cache, records historyErrors.state without throwing, and recovers
+  rmSync(restartedWrite.stateHistoryPath, { force: true });
+  mkdirSync(restartedWrite.stateHistoryPath);
+  clock += 60_000;
+  assert.doesNotThrow(() => {
+    restartedWrite.recordStateCommit({
+      wallTimeMs: clock,
+      snapshot: { simulatedSeconds: 12 * 60, parts: { ticker: { ticks: 12 } } },
+    });
+  });
+  assert.match(restartedWrite.getErrors().state.message, /EISDIR/u);
+  assert.equal(restartedWrite.getStateCacheStats().valid, false);
+  assert.equal(restartedWrite.getStateCacheStats().cachedEntries, 0);
+  rmSync(restartedWrite.stateHistoryPath, { recursive: true, force: true });
+  clock += 60_000;
+  restartedWrite.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 13 * 60, parts: { ticker: { ticks: 13 } } },
+  });
+  assert.equal(restartedWrite.getErrors().state, null);
+  assert.equal(restartedWrite.getStateHistory({ limit: 5 }).at(-1).changedParts.ticker.ticks, 13);
+
+  // 8. Default immutableSnapshots=false protects baseline against caller mutation
+  const mutableStore = createBodyLogStore({ statePath: join(dir, 'mutable.json'), now: () => clock });
+  const sharedSnap = { simulatedSeconds: 60, parts: { ticker: { ticks: 1 } } };
+  mutableStore.recordStateCommit({ wallTimeMs: clock, snapshot: sharedSnap });
+  sharedSnap.parts.ticker.ticks = 2; // mutate caller object in place
+  clock += 60_000;
+  const wroteAfterMutation = mutableStore.recordStateCommit({
+    wallTimeMs: clock,
+    snapshot: { simulatedSeconds: 120, parts: { ticker: { ticks: 2 } } },
+  });
+  assert.equal(wroteAfterMutation, true);
+  assert.equal(mutableStore.getStateHistory({ limit: 5 }).at(-1).changedParts.ticker.ticks, 2);
+});
+
+test('notification history keeps separate error contracts for queued, ack, and required receipt confirmation', (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(console, 'error', () => {});
+  const statePath = join(dir, 'body-state.json');
+  let clock = 1_760_000_000_000;
+  const store = createBodyLogStore({ statePath, now: () => clock, maxNotificationEntries: 5 });
+
+  // Seed one committed queued + acked notification
+  store.recordNotificationsQueued([{
+    id: 'n1',
+    mode: 'context',
+    sessionId: 's1',
+    text: 'hello',
+    createdAtSimulatedSeconds: 60,
+    createdAtWallTimeMs: clock,
+  }]);
+  store.recordNotificationAck({ id: 'n1' }, { messageId: 'm1', ackedAtWallTimeMs: clock + 10 });
+  assert.equal(store.getErrors().notifications, null);
+
+  // Replace notification file with directory to force EISDIR
+  const backup = `${store.notificationHistoryPath}.bak`;
+  renameSync(store.notificationHistoryPath, backup);
+  mkdirSync(store.notificationHistoryPath);
+
+  // Queued and ACK failures are swallowed and recorded in historyErrors.notifications
+  assert.doesNotThrow(() => store.recordNotificationsQueued([{ id: 'n2', mode: 'wake', sessionId: 's1', text: 'x' }]));
+  assert.match(store.getErrors().notifications.message, /EISDIR/u);
+
+  assert.doesNotThrow(() => store.recordNotificationAck({ id: 'n2' }, { messageId: 'm2' }));
+  assert.match(store.getErrors().notifications.message, /EISDIR/u);
+
+  // Insertion confirmation failure MUST rethrow and record historyErrors.notifications
+  assert.throws(() => store.recordNotificationInserted({ messageId: 'm1' }), /EISDIR/u);
+  assert.match(store.getErrors().notifications.message, /EISDIR/u);
+
+  // Restore committed file: memory cache was invalidated so n1 reloads cleanly as 'acked' and insert succeeds
+  rmSync(store.notificationHistoryPath, { recursive: true, force: true });
+  renameSync(backup, store.notificationHistoryPath);
+  const reloaded = store.getNotificationHistory();
+  assert.equal(reloaded.length, 1);
+  assert.equal(reloaded[0].id, 'n1');
+  assert.equal(reloaded[0].status, 'acked');
+
+  const receipt = store.recordNotificationInserted({ messageId: 'm1', insertedAtWallTimeMs: clock + 20 });
+  assert.equal(receipt.matched, true);
+  assert.equal(receipt.alreadyInserted, false);
+  assert.equal(store.getErrors().notifications, null);
+  assert.equal(store.getNotificationHistory()[0].status, 'inserted');
 });
