@@ -4,7 +4,7 @@
 
 ## 复用参数与覆盖口径
 
-只复用现有肝、肌胰岛素作用参数做稀疏覆盖，其余 46 个脚本、初值与体型（`75 kg / 170 cm`）与默认成人身体完全一致：
+只复用现有肝、肌胰岛素作用参数做稀疏覆盖，全部 49 个脚本、初值与体型（`75 kg / 170 cm`）与默认成人身体完全一致：
 
 | 参数 ID | 默认值 | 本预设值 | 倍率 | 状态 | 说明 |
 | --- | ---: | ---: | ---: | --- | --- |
@@ -29,5 +29,5 @@ node tools/verify-m6-insulin-response.mjs --out scenarios/m6-standard-meal-75g.r
 ## 当前边界（重要）
 
 1. **已接入肝糖输出直接胰岛素抑制，但暂缺门静脉浓度梯度与 T2D 血糖自调节失效：** [`glycogen.ts`](../../human-organs/liver/glycogen.ts) 已接入基于 `pancreasEndocrine.insulinPmolL`（参考 `SRC-RIZZA-1981` `174 pmol/L`）与 `liver.insulinSensitivity / 0.5` 的直接抑制，并以 `SRC-MEVORACH-1998`（`124 mg/dL`）剥离“纯高血糖本身”抑制以免重复计数；因此 75 g 餐低响应组 0–3 h 与 0–6 h 肝糖输出均正确高于对照，而仍用外周血浆胰岛素替代门静脉高浓度，且暂未下调糖自调节 `124 mg/dL`。
-2. **胰岛无肠促胰素放大或 β 细胞衰竭：** 现有 [`insulin.ts`](../../human-organs/pancreas/insulin.ts) 的高糖分泌增益仅为 `0.085 pmol/(L·min·mg/dL)` 且无 GLP-1/GIP 放大，餐后 `insulinPmolL` 只温和升至约 `94–103 pmol/L`（`~1.57–1.71×` 基线），低于 Basu 2009 健康人混合餐峰值（`673 ± 126 pmol/L`）。低响应组由于血糖略高而呈现温和代偿性高胰岛素，而非 2 型糖尿病的早相分泌受损。
+2. **胰岛仅含合并肠促胰素代理，暂缺独立 GLP-1/GIP 拆分与 β 细胞衰竭：** 现有 [`insulin.ts`](../../human-organs/pancreas/insulin.ts) 已在 `glucoseGainPmolLPerMinPerMgDl = 0.085` 之上接入合并肠促胰素增益（`incretinGain = 2`，`design`），但尚未拆分 GLP-1/GIP 独立动力学，也未建模 2 型糖尿病的 β 细胞衰竭或早相分泌受损（注：M6 初版基线快照 `scenarios/m6-standard-meal-75g.result.json` 采集于接入 `incretinGain` 之前）。低响应组仍表现为随血糖略升而出现的代偿性高胰岛素，而非 β 细胞分泌衰竭。
 3. **不改变默认身体与其它预设：** 女性/男性/脂质清单不会自动继承本预设；需单独使用独立存档路径启动。

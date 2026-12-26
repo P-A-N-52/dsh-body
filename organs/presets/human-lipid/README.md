@@ -2,7 +2,7 @@
 
 这是一个与根清单并列的**完整选配身体**，不是第二个时钟，也不替换默认、女性或男性身体。保留根清单所有部位，只把 `stomach/hydration.ts` 换成复用其实现的 `hydration-lipid.ts`，另加肝供胆、胆囊与胆道交付、胰外分泌、小肠脂质、肠淋巴、循环脂质、脂肪组织七个写者。清单、脚本和参数随 npm 包的 `organs/` 发布。
 
-**NSFW 条目按需装载。** 清单把 `sexual-response/response.ts` 和 `sexual-response/desire.ts` 列为可选脚本。未安装 DLC 时建档得到 53 部位，已安装完整包时得到 55 部位。两项功能均由 `nsfwSexual` 门控。安装后用这份清单另建新档即可装配新模块。
+**NSFW 条目按需装载。** 清单把 `sexual-response/response.ts` 和 `sexual-response/desire.ts` 列为可选脚本。未安装 DLC 时建档得到 56 部位，已安装完整包时得到 58 部位。两项功能均由 `nsfwSexual` 门控。安装后用这份清单另建新档即可装配新模块。
 
 ## 启用与吃喝
 

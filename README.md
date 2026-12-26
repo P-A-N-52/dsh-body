@@ -7,7 +7,7 @@
 它在后台为 AI 运行一套**按分钟持续推进、可存档恢复的生理仿真引擎**：吃喝、运动、睡眠、环境冷热与时间流逝都会真实改变身体状态，即使暂时没有对话，身体也会继续运转。AI 不用靠“临场编造”来扮演身体反应，而是直接感受饥饿、口渴、困倦、冷热、疲惫等变化。
 
 > [!NOTE]
-> **不是医学或健康工具**：当前全库共有 56 份 `.parameters.json`（`organs/` 55 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份；`sexual-response` 的参数随 M55 拆仓归内容仓）、420 条参数，其中工程假设 `design` 374 条、提醒策略 `policy` 20 条、文献先验 `prior` 19 条、待用户自填 `unset` 6 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
+> **不是医学或健康工具**：当前全库共有 59 份 `.parameters.json`（`organs/` 58 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份；`sexual-response` 的参数随 M55 拆仓归内容仓）、763 条参数，其中工程假设 `design` 649 条、提醒策略 `policy` 33 条、文献先验 `prior` 20 条、待用户自填/默认关闭门控 `unset` 60 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
 
 ## 装上之后会有什么不同？
 
@@ -73,10 +73,10 @@ node tools/create-body.mjs body-modules.json /path/to/new/body-state.json
 
 | 预设清单 | 规模 | 适用场景与特色 |
 | --- | --- | --- |
-| [`body-modules.json`](body-modules.json)（默认） | 46 部位 / 41 份参数文件 | 通用成人身体，覆盖日常代谢、体液、心肺、节律、温控与体感。 |
-| [`body-modules.female.json`](body-modules.female.json) | 49 部位 / 44 份参数文件 | 在默认基础上增加卵巢周期激素、子宫和乳腺。 |
-| [`body-modules.male.json`](body-modules.male.json) | 48 部位 / 43 份参数文件 | 在默认基础上增加睾丸和附睾，覆盖睾酮调节与储精、排空。 |
-| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 53 部位 / 48 份参数文件 | 在默认基础上加入膳食长链脂质链。详见[脂质预设启用说明](organs/presets/human-lipid/README.md)。 |
+| [`body-modules.json`](body-modules.json)（默认） | 49 部位 / 44 份参数文件 | 通用成人身体，覆盖日常代谢、体液、心肺、节律、温控与体感。 |
+| [`body-modules.female.json`](body-modules.female.json) | 52 部位 / 47 份参数文件 | 在默认基础上增加卵巢周期激素、子宫和乳腺。 |
+| [`body-modules.male.json`](body-modules.male.json) | 51 部位 / 46 份参数文件 | 在默认基础上增加睾丸和附睾，覆盖睾酮调节与储精、排空。 |
+| [`organs/presets/human-lipid/body-modules.json`](organs/presets/human-lipid/body-modules.json) | 56 部位 / 51 份参数文件（装包后 58 / 53） | 在默认基础上加入膳食长链脂质链。详见[脂质预设启用说明](organs/presets/human-lipid/README.md)。 |
 
 ### 目前模拟了哪些生理过程？
 
@@ -138,11 +138,11 @@ flowchart TD
 
 ## 当前局限与验收状态
 
-- **可视化观测与受控配置原型（当前实现）**：内置宿主无关视图与控制服务（[`gateway/view-service.js`](gateway/view-service.js) + [`gateway/body-admin.js`](gateway/body-admin.js)）与零依赖自描述 Core UI（[`ui/core/`](ui/core/)），同时提供 DSH Web / Electron 右侧边栏与会话顶栏入口（预构建 [`lib/client.js`](lib/client.js)）及独立多身体查看/控制服务 [`tools/view-server.mjs`](tools/view-server.mjs)。包含中性 SVG 躯体热区图（非人/异构脚本自动退化为性状矩阵）、活跃驱动条、带工程基线（非临床阈值）与 `Δ` 增量标签的生命体征卡、因果动作变动流、CSS `@container` 宽窄双视口自适应，以及 Phase 1 受控配置与基础挂载编辑（Dry-run 校验、`.bak` 自动备份、v3 存档切换、冻结快照保留/可选清理、新建身体与会话路由编辑；Attach 旁观模式强制只读 403）。
+- **可视化观测与受控配置原型（当前实现）**：内置宿主无关视图与控制服务（[`gateway/view-service.js`](gateway/view-service.js) + [`gateway/body-admin.js`](gateway/body-admin.js)）与零依赖自描述 Core UI（[`ui/core/`](ui/core/)），同时提供 DSH Web / Electron 右侧边栏与会话顶栏入口（预构建 [`lib/client.js`](lib/client.js)）及独立多身体查看/控制服务 [`tools/view-server.mjs`](tools/view-server.mjs)。包含活跃驱动条、带工程基线（非临床阈值）与 `Δ` 增量标签的生命体征卡、因果动作变动流、CSS `@container` 宽窄双视口自适应，以及 Phase 1 受控配置与基础挂载编辑（Dry-run 校验、`.bak` 自动备份、v3 存档切换、冻结快照保留/可选清理、新建身体与会话路由编辑；Attach 旁观模式强制只读 403）。中性 SVG 躯体分区热区图组件（[`ui/core/body-map.js`](ui/core/body-map.js)）已实现并有单元测试，但尚未接入总览渲染与 `lib/client.js` 打包。
 - **当前尚未实现的能力**：
   - Phase 2 拖拽式器官节点/连线编辑器、`inject` 路径映射编辑、自动依赖求解器、24h+ 长时程历史时序存储与 SSE/WS 推送仍处于暂缓状态；
   - 一具身体目前仅支持单会话独占绑定，不支持多会话共用同一具身体；DSH 适配器可选按文件夹最新会话或固定会话自动维护该单绑定（默认手动，见开发指南）；OpenClaw 维持现有会话绑定；`binding` 的多身体自动路由未映射会话与真实目标宿主 `0.2.3-alpha.2` 的宿主服务探针尚未完成；
-  - 暂未建模免疫系统与默认发热驱动源、精细左右肌群/关节疲劳酸痛、血气酸碱平衡、药物代谢（PK/PD）与临床疾病诊断；
+  - 暂未建模完整免疫系统（病原体、细胞因子与免疫档位；当前仅含显式 `set_inflammation` 触发的最小发热驱动通道）、精细左右肌群/关节疲劳酸痛、代谢性酸碱平衡与 PaO₂/氧合曲线（当前仅含最小呼吸 CO₂/PaCO₂ 与急性线性 HCO₃/pH 读数）、药物代谢（PK/PD）与临床疾病诊断；
   - 不接自动天气服务、不会自动穿脱衣物、不在运行中的 Worker 内做原地热替换；器官脚本与参数更新已支持受控重载（管理面 `reloadBody` 或 DSH 侧显式开启的开发态 `watch`，预检通过后停旧启新、身体运行无需重启宿主，入口按宿主管理面区分，宿主插件自身的代码更新不属于受控重载，详见[开发指南](docs/gateway-and-scripts.md#前端观测与受控配置层当前实现)），Worker 也不是安全沙箱。
 - **验收状态说明**：核心 Gateway、基础三清单与多身体路由已有单元测试、离线重放与容器内 DSH 挂接观察；选配脂质链、热平衡、重启保活与前端观测/Phase 1 受控配置原型已通过单元测试、真实 Gateway 联测（[`tools/verify-integrated-body.mjs`](tools/verify-integrated-body.mjs)、`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`）及本地无头 Chrome 1440×900 / 360×800 双视口零溢出校验，但前端面板尚未在真实运行中的 DSH Web / Electron 容器画面中完成端到端实机联调。
 
@@ -157,7 +157,7 @@ flowchart TD
 | [JSON 文件分工](docs/gateway-and-scripts.md#2-有哪些-json分别由谁管理) | 查清单、单体存档、部署配置、参数、历史和离线输入由谁读写及何时生效。 |
 | [`docs/gateway-operations.md`](docs/gateway-operations.md) | 跨器官操作层（`write` / `add` / `transfer`）规则与结算边界。 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 参与开发、个体参数覆盖示例、非标器官接入与证据登记规范。 |
-| [`organs/human-organs/`](organs/human-organs/)、[`organs/human-compartments/`](organs/human-compartments/) | 27 个器官与 9 个生理隔室的实现代码、默认参数、证据笔记与各自 `README.md`。 |
+| [`organs/human-organs/`](organs/human-organs/)、[`organs/human-compartments/`](organs/human-compartments/) | 26 个器官与 10 个生理隔室的实现代码、默认参数、证据笔记与各自 `README.md`。 |
 | [`organs/body-inputs/README.md`](organs/body-inputs/README.md)、[`organs/presets/human-lipid/README.md`](organs/presets/human-lipid/README.md) | 环境温湿度与衣层输入说明、选配膳食长链脂质预设启用指南。 |
 | [`docs/2026-11-27-session-isolation-open-questions.md`](docs/2026-11-27-session-isolation-open-questions.md) | 会话绑定、重启保活基线与开放设计讨论。 |
 | [`docs/superpowers/specs/`](docs/superpowers/specs/) | 各功能模块的设计规格（是否已落地以当前代码和测试为准）。 |
