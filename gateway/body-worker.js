@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import * as perfHooks from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { parentPort, workerData } from 'node:worker_threads';
+import v8 from 'node:v8';
+import { parentPort, threadId, workerData } from 'node:worker_threads';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { createParameterFileReference } from '../lib/body-files.js';
 import { normalizeActionContracts, validateActionContracts } from '../lib/module-features.js';
@@ -301,6 +303,110 @@ function readStatePath(parts, path) {
   return value;
 }
 
+const traceConfig = workerData?.trace ?? null;
+const hasThreadCpuUsage = typeof process.threadCpuUsage === 'function';
+const hasElu = typeof perfHooks.performance?.eventLoopUtilization === 'function';
+let workerGcStats = null;
+let workerGcObserver = null;
+let workerInspectorSession = null;
+
+function ensureGcObserver() {
+  if (!traceConfig?.trackGcHeap || workerGcObserver) return;
+  if (typeof perfHooks.PerformanceObserver !== 'function') return;
+  workerGcStats = { count: 0, totalDurationMs: 0, byKind: {} };
+  try {
+    workerGcObserver = new perfHooks.PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        workerGcStats.count += 1;
+        workerGcStats.totalDurationMs += entry.duration;
+        const kind = String(entry.detail?.kind ?? entry.kind ?? 'unknown');
+        workerGcStats.byKind[kind] = (workerGcStats.byKind[kind] ?? 0) + 1;
+      }
+    });
+    workerGcObserver.observe({ entryTypes: ['gc'] });
+  } catch {
+    workerGcObserver = null;
+    workerGcStats = null;
+  }
+}
+
+function drainGcStats() {
+  if (!workerGcStats) return null;
+  const snapshot = {
+    count: workerGcStats.count,
+    totalDurationMs: workerGcStats.totalDurationMs,
+    byKind: { ...workerGcStats.byKind },
+  };
+  workerGcStats.count = 0;
+  workerGcStats.totalDurationMs = 0;
+  workerGcStats.byKind = {};
+  return snapshot;
+}
+
+ensureGcObserver();
+
+function readWorkerHeapStats() {
+  if (!traceConfig?.trackGcHeap || typeof v8.getHeapStatistics !== 'function') return null;
+  const hs = v8.getHeapStatistics();
+  return {
+    usedHeapSizeBytes: hs.used_heap_size,
+    totalHeapSizeBytes: hs.total_heap_size,
+    externalMemoryBytes: hs.external_memory,
+    mallocedMemoryBytes: hs.malloced_memory,
+    heapSizeLimitBytes: hs.heap_size_limit,
+  };
+}
+
+async function profilerControl(command = {}) {
+  const action = command?.action;
+  if (action === 'drainGcHeap') {
+    return {
+      supported: Boolean(workerGcObserver || traceConfig?.trackGcHeap),
+      threadId,
+      gc: drainGcStats(),
+      heap: readWorkerHeapStats(),
+    };
+  }
+  let inspectorMod;
+  try {
+    inspectorMod = await import('node:inspector/promises');
+  } catch (error) {
+    return { supported: false, reason: error?.message ?? 'inspector-unavailable' };
+  }
+  if (!workerInspectorSession) {
+    workerInspectorSession = new inspectorMod.Session();
+    workerInspectorSession.connect();
+  }
+  if (action === 'startCpu') {
+    await workerInspectorSession.post('Profiler.enable');
+    await workerInspectorSession.post('Profiler.start');
+    return { supported: true, threadId, started: 'cpu' };
+  }
+  if (action === 'stopCpu') {
+    const { profile } = await workerInspectorSession.post('Profiler.stop');
+    await workerInspectorSession.post('Profiler.disable').catch(() => {});
+    return { supported: true, threadId, profile };
+  }
+  if (action === 'startHeap') {
+    await workerInspectorSession.post('HeapProfiler.enable');
+    await workerInspectorSession.post('HeapProfiler.startSampling');
+    return { supported: true, threadId, started: 'heap' };
+  }
+  if (action === 'stopHeap') {
+    const { profile } = await workerInspectorSession.post('HeapProfiler.stopSampling');
+    await workerInspectorSession.post('HeapProfiler.disable').catch(() => {});
+    return { supported: true, threadId, profile };
+  }
+  if (action === 'close') {
+    if (workerInspectorSession) {
+      workerInspectorSession.disconnect();
+      workerInspectorSession = null;
+    }
+    return { supported: true, threadId, closed: true };
+  }
+  return { supported: false, reason: `unknown profilerControl action: ${String(action)}` };
+}
+
 async function heartbeat({
   snapshot,
   actions,
@@ -311,7 +417,7 @@ async function heartbeat({
   suppressNotifications = false,
   boundSessionId = null,
   publishedParts = {},
-}) {
+}, traceState = null) {
   await describeModules();
   const mountedParts = Object.fromEntries(
     Object.entries(snapshot.parts).filter(([partId]) => modules.has(partId)),
@@ -367,6 +473,11 @@ async function heartbeat({
   const adds = [];
   const transfers = [];
   const observedReads = {};
+  const recordPerModule = Boolean(traceState && traceConfig?.perModule);
+  const moduleTimings = recordPerModule ? [] : null;
+  if (traceState) {
+    traceState.tWorkerPrepEnd = process.hrtime.bigint();
+  }
 
   function notify({ mode, sessionId, text }) {
     if ((mode !== 'context' && mode !== 'wake') || typeof sessionId !== 'string' || !sessionId
@@ -381,13 +492,21 @@ async function heartbeat({
   }
 
   for (const [id, { url, heartbeat: advance, step, inject }] of modules) {
+    const tModStart = recordPerModule ? process.hrtime.bigint() : 0n;
+    const modCpuBefore = recordPerModule && hasThreadCpuUsage ? process.threadCpuUsage() : null;
+    let modAdvanceMs = 0;
+    let modWriteMs = 0;
     await runScript('heartbeat', url, async () => {
       let part;
       function write(value) {
+        const tW0 = recordPerModule ? process.hrtime.bigint() : 0n;
         const copy = structuredClone(value);
         if (!isRecord(copy)) throw new Error('write expects the next state as an object');
         assertJsonValue(copy, 'part');
         part = copy;
+        if (recordPerModule) {
+          modWriteMs += Number(process.hrtime.bigint() - tW0) / 1e6;
+        }
       }
 
       function add(partId, field, delta) {
@@ -481,11 +600,15 @@ async function heartbeat({
         });
       }
 
+      const tAdv0 = recordPerModule ? process.hrtime.bigint() : 0n;
       if (advance != null) {
         await advance(moduleIo);
       } else {
         obs.scan = true;
         write(await step(mountedSnapshot, dt, actions));
+      }
+      if (recordPerModule) {
+        modAdvanceMs = Number(process.hrtime.bigint() - tAdv0) / 1e6;
       }
       if (part !== undefined) updates.push([id, part]);
 
@@ -504,6 +627,23 @@ async function heartbeat({
         scan: obs.scan,
       };
     });
+    if (recordPerModule) {
+      const totalMs = Number(process.hrtime.bigint() - tModStart) / 1e6;
+      const cpuDelta = modCpuBefore ? process.threadCpuUsage(modCpuBefore) : null;
+      moduleTimings.push({
+        id,
+        totalMs,
+        advanceTotalMs: modAdvanceMs,
+        advanceExclWriteMs: Math.max(0, modAdvanceMs - modWriteMs),
+        writeMs: modWriteMs,
+        wrapperMs: Math.max(0, totalMs - modAdvanceMs),
+        threadCpuUs: cpuDelta ? cpuDelta.user + cpuDelta.system : null,
+      });
+    }
+  }
+  if (traceState) {
+    traceState.tWorkerExecEnd = process.hrtime.bigint();
+    if (recordPerModule) traceState.moduleTimings = moduleTimings;
   }
   return { parts: Object.fromEntries(updates), notifications, adds, transfers, observedReads };
 }
@@ -563,9 +703,40 @@ async function migrateParts({
   return { activeUpdates, retiredUpdates, migratedParts };
 }
 
-const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat };
+const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat, profilerControl };
 parentPort.on('message', async ({ operation, input }) => {
   try {
+    if (traceConfig?.stages && operation === 'heartbeat') {
+      const traceState = {
+        tWorkerRecv: process.hrtime.bigint(),
+        tWorkerPrepEnd: 0n,
+        tWorkerExecEnd: 0n,
+        moduleTimings: null,
+      };
+      const cpuBefore = hasThreadCpuUsage ? process.threadCpuUsage() : null;
+      const eluBefore = hasElu ? perfHooks.performance.eventLoopUtilization() : null;
+      const result = await heartbeat(input, traceState);
+      const threadCpuDelta = cpuBefore ? process.threadCpuUsage(cpuBefore) : null;
+      const eluDelta = eluBefore ? perfHooks.performance.eventLoopUtilization(eluBefore) : null;
+      const outboundBytes = traceConfig.measureMessageBytes ? v8.serialize(result).byteLength : null;
+      parentPort.postMessage({
+        result,
+        _trace: {
+          threadId,
+          tWorkerRecv: traceState.tWorkerRecv,
+          tWorkerPrepEnd: traceState.tWorkerPrepEnd,
+          tWorkerExecEnd: traceState.tWorkerExecEnd,
+          workerThreadCpuDeltaMs: threadCpuDelta ? (threadCpuDelta.user + threadCpuDelta.system) / 1000 : null,
+          workerThreadCpuSupported: hasThreadCpuUsage,
+          workerEluDelta: eluDelta ? { idle: eluDelta.idle, active: eluDelta.active, utilization: eluDelta.utilization } : null,
+          outboundBytes,
+          moduleTimings: traceState.moduleTimings,
+          heap: readWorkerHeapStats(),
+          gc: drainGcStats(),
+        },
+      });
+      return;
+    }
     parentPort.postMessage({ result: await operations[operation](input) });
   } catch (error) {
     parentPort.postMessage({ error });

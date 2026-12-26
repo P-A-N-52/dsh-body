@@ -218,6 +218,7 @@ export function startBodyRuntime({
   coordinateBind,
   stateOwnerReservation = null,
   beforeCommit = null,
+  telemetry = null,
 } = {}) {
   if (bodyId !== null && (typeof bodyId !== 'string' || !bodyId.trim())) {
     throw new TypeError('bodyId must be a nonempty string or null');
@@ -349,7 +350,12 @@ export function startBodyRuntime({
   });
   let runner;
   try {
-    runner = manifest && createBodyRunner({ ...manifest, parameterFiles: bodyDefinition?.parameterFiles });
+    runner = manifest && createBodyRunner({
+      ...manifest,
+      parameterFiles: bodyDefinition?.parameterFiles,
+      telemetry,
+    });
+    if (runner && telemetry?._attachRunner) telemetry._attachRunner(runner);
   } catch (error) {
     owner?.release();
     throw error;
@@ -435,6 +441,7 @@ export function startBodyRuntime({
     getNsfwSexual: activeNsfwSexual,
     getNsfwLactation: activeNsfwLactation,
     onBatchCommitted: publishSettled,
+    telemetry,
   });
 
   function writeFrozenResponse() {
@@ -693,8 +700,11 @@ export function startBodyRuntime({
       }
     }
 
+    const traceLifecycle = typeof telemetry?.onCatchUpLifecycle === 'function';
+    const tBootStart = traceLifecycle ? process.hrtime.bigint() : 0n;
     const initial = await simulation.restore(preparedSaved, modules, manifest.initializers);
     if (stopping) return null;
+    const tAfterRestore = traceLifecycle ? process.hrtime.bigint() : 0n;
 
     loadedModuleIds = initial.active ? modules.map(({ id }) => id) : [];
     assemblyInfo = {
@@ -727,6 +737,7 @@ export function startBodyRuntime({
       await beforeCommit();
     }
     if (stopping) return null;
+    const tBeforeCommit = traceLifecycle ? process.hrtime.bigint() : 0n;
     if (
       saved !== null
       && saved.active !== false
@@ -737,6 +748,7 @@ export function startBodyRuntime({
       createPreMigrationBackup(destination, { stamp: now() });
     }
     store.commit(initial);
+    const tAfterCommit = traceLifecycle ? process.hrtime.bigint() : 0n;
     if (saved === null || (bodyDefinition && saved.startup === null)) {
       logStore.recordStateCommit(store.current, { reason: 'boot' });
     } else if (
@@ -749,6 +761,25 @@ export function startBodyRuntime({
       });
     } else {
       logStore.seedBaseline(store.current.snapshot);
+    }
+    if (traceLifecycle) {
+      const tAfterLog = process.hrtime.bigint();
+      telemetry.onCatchUpLifecycle({
+        phase: 'bootPreAndRestore',
+        durationMs: Number(tAfterRestore - tBootStart) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'postCatchUpSchemaAndListen',
+        durationMs: Number(tBeforeCommit - tAfterRestore) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'finalUnifiedCommit',
+        durationMs: Number(tAfterCommit - tBeforeCommit) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'finalUnifiedLog',
+        durationMs: Number(tAfterLog - tAfterCommit) / 1e6,
+      });
     }
     const info = {
       bodyId: normalizedBodyId,

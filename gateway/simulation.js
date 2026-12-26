@@ -59,10 +59,17 @@ export function createBodySimulation({
   getNsfwSexual = (checkpoint) => Boolean(checkpoint?.nsfwSexual ?? checkpoint?.nsfw),
   getNsfwLactation = (checkpoint) => Boolean(checkpoint?.nsfwLactation ?? checkpoint?.nsfw),
   onBatchCommitted = null,
+  telemetry = null,
 }) {
+  const traceStages = Boolean(telemetry?.stages && typeof telemetry?.onStage === 'function');
+  const captureArtifacts = typeof telemetry?.onRoundArtifacts === 'function';
+  const traceLifecycle = typeof telemetry?.onCatchUpLifecycle === 'function';
+  const hasThreadCpuUsage = typeof process.threadCpuUsage === 'function';
   const isDormant = (checkpoint = store.current) => Boolean(requireBinding && !checkpoint?.boundSessionId);
   const writeFrozenNow = () => Boolean(isWriteFrozen());
   let heartbeatWork;
+  let lastRunnerTrace = null;
+  let lastRoundArtifacts = null;
   let timer = null;
   let autoHeartbeat = false;
   let registry = new Map();
@@ -207,16 +214,118 @@ export function createBodySimulation({
       boundSessionId: current.boundSessionId ?? null,
       publishedParts,
     });
+    if (traceStages) {
+      lastRunnerTrace = typeof runner.getLastHeartbeatTrace === 'function'
+        ? runner.getLastHeartbeatTrace()
+        : null;
+    }
+    const applied = applyHeartbeatResult(registry, current.snapshot, batch.targetSimulatedSeconds, result);
+    const notifications = suppressNotifications ? [] : result.notifications.map((notification) => ({
+      id: randomUUID(),
+      ...notification,
+      createdAtSimulatedSeconds: batch.targetSimulatedSeconds,
+      createdAtWallTimeMs: batch.targetWallTimeMs,
+    }));
+    if (captureArtifacts) {
+      lastRoundArtifacts = {
+        mode: suppressNotifications ? 'catch-up' : 'online',
+        batchId: batch.id,
+        targetSimulatedSeconds: batch.targetSimulatedSeconds,
+        targetWallTimeMs: batch.targetWallTimeMs,
+        actionIds: [...batch.actionIds],
+        adds: structuredClone(result.adds ?? []),
+        transfers: structuredClone(result.transfers ?? []),
+        publishedParts: structuredClone(applied.publishedParts ?? {}),
+        observedReads: result.observedReads ? structuredClone(result.observedReads) : null,
+        notifications: structuredClone(notifications),
+      };
+    }
     return {
-      ...applyHeartbeatResult(registry, current.snapshot, batch.targetSimulatedSeconds, result),
+      ...applied,
       observedReads: result.observedReads ?? null,
-      notifications: suppressNotifications ? [] : result.notifications.map((notification) => ({
-        id: randomUUID(),
-        ...notification,
-        createdAtSimulatedSeconds: batch.targetSimulatedSeconds,
-        createdAtWallTimeMs: batch.targetWallTimeMs,
-      })),
+      notifications,
     };
+  }
+
+  function emitStageRecord({
+    mode,
+    batch,
+    preCommitExecuted,
+    tStart,
+    tPreCommitEnd,
+    tSettleEnd,
+    tCommitEnd,
+    tLogEnd,
+    tEnd,
+    processCpuBefore,
+    threadCpuBefore,
+    runnerTrace,
+  }) {
+    const worker = runnerTrace?.worker ?? null;
+    const toMs = (a, b) => Number(b - a) / 1e6;
+    const batchPreCommitMs = toMs(tStart, tPreCommitEnd);
+    const workerSpawnMs = runnerTrace?.workerSpawnMs ?? 0;
+    const mainSendMs = runnerTrace ? toMs(runnerTrace.tPostStart, runnerTrace.tPostEnd) : 0;
+    const workerReceiveMs = runnerTrace && worker ? toMs(runnerTrace.tPostEnd, worker.tWorkerRecv) : 0;
+    const workerPrepMs = worker ? toMs(worker.tWorkerRecv, worker.tWorkerPrepEnd) : 0;
+    const workerOrganExecMs = worker ? toMs(worker.tWorkerPrepEnd, worker.tWorkerExecEnd) : 0;
+    const workerReturnMs = runnerTrace && worker ? toMs(worker.tWorkerExecEnd, runnerTrace.tMainRecv) : 0;
+    const mainSettleMs = runnerTrace ? toMs(runnerTrace.tMainRecv, tSettleEnd) : 0;
+    const finalCommitMs = toMs(tSettleEnd, tCommitEnd);
+    const publishAndLogMs = toMs(tCommitEnd, tLogEnd);
+    const notifySubscribersMs = toMs(tLogEnd, tEnd);
+    const totalRoundMs = toMs(tStart, tEnd);
+    const sumStages = batchPreCommitMs + mainSendMs + workerReceiveMs + workerPrepMs
+      + workerOrganExecMs + workerReturnMs + mainSettleMs + finalCommitMs
+      + publishAndLogMs + notifySubscribersMs;
+    const unaccountedMs = totalRoundMs - (sumStages + workerSpawnMs);
+    const procCpuDiff = processCpuBefore ? process.cpuUsage(processCpuBefore) : null;
+    const mainThreadCpuDiff = threadCpuBefore && hasThreadCpuUsage ? process.threadCpuUsage(threadCpuBefore) : null;
+    telemetry.onStage({
+      mode,
+      bodyId,
+      workerGeneration: runnerTrace?.workerGeneration ?? null,
+      workerThreadId: runnerTrace?.workerThreadId ?? worker?.threadId ?? null,
+      batchId: batch.id,
+      targetSimulatedSeconds: batch.targetSimulatedSeconds,
+      targetWallTimeMs: batch.targetWallTimeMs,
+      requestSeq: runnerTrace?.requestSeq ?? null,
+      attempts: batch.attempts ?? 0,
+      attemptNumber: (batch.attempts ?? 0) + 1,
+      preCommitExecuted,
+      workerSpawnMs,
+      totalRoundMs,
+      unaccountedMs,
+      stagesMs: {
+        batchPreCommitMs,
+        mainSendMs,
+        workerReceiveMs,
+        workerPrepMs,
+        workerOrganExecMs,
+        workerReturnMs,
+        mainSettleMs,
+        finalCommitMs,
+        publishAndLogMs,
+        notifySubscribersMs,
+      },
+      cpuMs: {
+        mainProcessCpuDeltaMs: procCpuDiff ? (procCpuDiff.user + procCpuDiff.system) / 1000 : null,
+        mainThreadCpuDeltaMs: mainThreadCpuDiff ? (mainThreadCpuDiff.user + mainThreadCpuDiff.system) / 1000 : null,
+        workerThreadCpuDeltaMs: worker?.workerThreadCpuDeltaMs ?? null,
+        mainThreadCpuSupported: hasThreadCpuUsage,
+        workerThreadCpuSupported: worker?.workerThreadCpuSupported ?? false,
+      },
+      workerEluDelta: worker?.workerEluDelta ?? null,
+      messages: {
+        inboundBytes: runnerTrace?.inboundBytes ?? null,
+        outboundBytes: worker?.outboundBytes ?? null,
+        labelMessageCount: runnerTrace?.labelMessageCount ?? null,
+        labelBytes: runnerTrace?.labelBytes ?? null,
+      },
+      moduleTimings: worker?.moduleTimings ?? null,
+      workerHeap: worker?.heap ?? null,
+      workerGc: worker?.gc ?? null,
+    });
   }
 
   function recordFatal(error, batchTargetSimulatedSeconds) {
@@ -363,7 +472,14 @@ export function createBodySimulation({
         next = { ...next, recovery: { ...next.recovery, cutoffWallTimeMs: nowMs } };
       }
 
+      const tLoopStart = traceLifecycle ? process.hrtime.bigint() : 0n;
+      let catchUpRoundsExecuted = 0;
       while (next.recovery) {
+        const tStart = traceStages ? process.hrtime.bigint() : 0n;
+        const procCpuBefore = traceStages ? process.cpuUsage() : null;
+        const threadCpuBefore = traceStages && hasThreadCpuUsage ? process.threadCpuUsage() : null;
+        lastRunnerTrace = null;
+        lastRoundArtifacts = null;
         let batch;
         if (next.activeBatch) {
           // 在途批次优先：统一剥掉 cues、标记补算抑制，并把预定墙钟重锚到
@@ -383,10 +499,41 @@ export function createBodySimulation({
           batch = { ...makeBatch(next), suppressNotifications: true };
           next = { ...next, activeBatch: batch };
         }
+        const tPreCommitEnd = traceStages ? process.hrtime.bigint() : 0n;
         const result = await runHeartbeat(next, batch);
         next = store.prune(applyBatch(next, result, batch));
+        const tSettleEnd = traceStages ? process.hrtime.bigint() : 0n;
         publishedParts = result.publishedParts;
         recordObservedReads(result.observedReads, batch.targetSimulatedSeconds);
+        const tLogEnd = traceStages ? process.hrtime.bigint() : 0n;
+        catchUpRoundsExecuted += 1;
+        if (captureArtifacts && lastRoundArtifacts) {
+          telemetry.onRoundArtifacts(lastRoundArtifacts);
+          lastRoundArtifacts = null;
+        }
+        if (traceStages) {
+          emitStageRecord({
+            mode: 'catch-up',
+            batch,
+            preCommitExecuted: false,
+            tStart,
+            tPreCommitEnd,
+            tSettleEnd,
+            tCommitEnd: tSettleEnd,
+            tLogEnd,
+            tEnd: tLogEnd,
+            processCpuBefore: procCpuBefore,
+            threadCpuBefore,
+            runnerTrace: lastRunnerTrace,
+          });
+        }
+      }
+      if (traceLifecycle) {
+        telemetry.onCatchUpLifecycle({
+          phase: 'catchUpInMemoryLoop',
+          rounds: catchUpRoundsExecuted,
+          durationMs: Number(process.hrtime.bigint() - tLoopStart) / 1e6,
+        });
       }
 
       return { checkpoint: next, catchUpError: null };
@@ -494,6 +641,7 @@ export function createBodySimulation({
     };
 
     const dormantOnBoot = isDormant(seeded);
+    const tRestoreBeforeCatchUp = traceLifecycle ? process.hrtime.bigint() : 0n;
     const { checkpoint: restored, catchUpError } = (resumedFromPause || dormantOnBoot)
       ? {
         checkpoint: remapPendingAfterWallSkip(
@@ -509,6 +657,7 @@ export function createBodySimulation({
         catchUpError: null,
       }
       : await catchUp(seeded, startedAtMs, catchUpMinutes);
+    const tAfterCatchUp = traceLifecycle ? process.hrtime.bigint() : 0n;
 
     const startup = startupRecord({
       startedAtMs,
@@ -522,6 +671,13 @@ export function createBodySimulation({
     let snapshot = restored.snapshot;
     if (!catchUpError && !restored.activeBatch) {
       snapshot = await applyStartupScripts(runner, initializers, snapshot, initialParts, modules, startup);
+    }
+    if (traceLifecycle) {
+      telemetry.onCatchUpLifecycle({
+        phase: 'applyStartupScripts',
+        durationMs: Number(process.hrtime.bigint() - tAfterCatchUp) / 1e6,
+        totalCatchUpCallMs: Number(tAfterCatchUp - tRestoreBeforeCatchUp) / 1e6,
+      });
     }
     return {
       ...restored,
@@ -583,6 +739,17 @@ export function createBodySimulation({
     let warning;
     let failed = false;
     let committed;
+    const tStart = traceStages ? process.hrtime.bigint() : 0n;
+    const procCpuBefore = traceStages ? process.cpuUsage() : null;
+    const threadCpuBefore = traceStages && hasThreadCpuUsage ? process.threadCpuUsage() : null;
+    let tPreCommitEnd = 0n;
+    let tSettleEnd = 0n;
+    let tCommitEnd = 0n;
+    let tLogEnd = 0n;
+    let activeBatchRef = null;
+    let preCommitExecuted = false;
+    lastRunnerTrace = null;
+    lastRoundArtifacts = null;
     try {
       const nowMs = now();
       if (nowMs < store.current.wallTimeMs) {
@@ -606,7 +773,10 @@ export function createBodySimulation({
           delete current.pendingSexualCue;
         }
         store.commit({ ...current, activeBatch: batch });
+        preCommitExecuted = true;
       }
+      activeBatchRef = batch;
+      if (traceStages) tPreCommitEnd = process.hrtime.bigint();
       warning = setTimeout(
         () => console.warn(`Heartbeat ${batch.targetSimulatedSeconds}s is still running after ${heartbeatIntervalMs}ms`),
         heartbeatIntervalMs,
@@ -614,7 +784,10 @@ export function createBodySimulation({
 
       const result = await runHeartbeat(store.current, batch);
       if (isStopping()) return { ran: true, failed: false };
-      store.commit(applyBatch(store.current, result, batch));
+      const settledCheckpoint = applyBatch(store.current, result, batch);
+      if (traceStages) tSettleEnd = process.hrtime.bigint();
+      store.commit(settledCheckpoint);
+      if (traceStages) tCommitEnd = process.hrtime.bigint();
       publishedParts = result.publishedParts;
       recordObservedReads(result.observedReads, batch.targetSimulatedSeconds);
       lastHeartbeat = {
@@ -659,6 +832,7 @@ export function createBodySimulation({
     if (committed) {
       logs?.recordStateCommit(store.current, { reason: 'heartbeat', actionIds: committed.actionIds });
       logs?.recordNotificationsQueued(committed.notifications);
+      if (traceStages) tLogEnd = process.hrtime.bigint();
       // 订阅发布只挂在线心跳的提交点：恢复轮在启动时整体一次落盘，不逐轮发布。
       if (onBatchCommitted) {
         onBatchCommitted({
@@ -667,6 +841,26 @@ export function createBodySimulation({
           simulatedSeconds: store.current.snapshot.simulatedSeconds,
           wallTimeMs: store.current.wallTimeMs,
           targetSimulatedSeconds: committed.targetSimulatedSeconds,
+        });
+      }
+      if (captureArtifacts && lastRoundArtifacts) {
+        telemetry.onRoundArtifacts(lastRoundArtifacts);
+        lastRoundArtifacts = null;
+      }
+      if (traceStages && activeBatchRef) {
+        emitStageRecord({
+          mode: 'online',
+          batch: activeBatchRef,
+          preCommitExecuted,
+          tStart,
+          tPreCommitEnd,
+          tSettleEnd,
+          tCommitEnd,
+          tLogEnd,
+          tEnd: process.hrtime.bigint(),
+          processCpuBefore: procCpuBefore,
+          threadCpuBefore,
+          runnerTrace: lastRunnerTrace,
         });
       }
     }
