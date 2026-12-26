@@ -259,17 +259,26 @@ export function createOpenClawBodyPlugin({
 
       function getBodyToolsForGateway(targetGateway) {
         if (!runtimeState.toolsByGateway.has(targetGateway)) {
-          const translator = typeof targetGateway.getStatePath === 'function'
+          const isFacade = typeof targetGateway.gatewayForSession === 'function';
+          const translator = !isFacade
             ? getTranslatorForGateway(targetGateway)
             : {
               async translate(request, exec) {
-                const scoped = typeof targetGateway.gatewayForSession === 'function' && exec?.sessionId
-                  ? (targetGateway.gatewayForSession(exec.sessionId) ?? targetGateway)
-                  : targetGateway;
+                const scoped = exec?.sessionId
+                  ? targetGateway.gatewayForSession(exec.sessionId)
+                  : null;
+                if (!scoped) {
+                  return {
+                    ok: false,
+                    statusCode: 403,
+                    error: 'No body is mapped to this session',
+                  };
+                }
                 return getTranslatorForGateway(scoped).translate(request, exec);
               },
-              async recordHistory(entry) {
-                return getTranslatorForGateway(targetGateway).recordHistory(entry);
+              async recordHistory() {
+                // 多体门面没有单一存档路径；已映射会话会在 execute 入口切到单身体工具实例，
+                // 此处仅保留空操作兜底，避免无参调用门面 getStatePath() 触发 requireGateway 抛错。
               },
             };
           runtimeState.toolsByGateway.set(
@@ -401,7 +410,12 @@ export function createOpenClawBodyPlugin({
             description: raw.description,
             parameters: materializeSchema(raw.parameters),
             async execute(toolCallId, params, signal) {
-              const result = await raw.execute(params ?? {}, {
+              const activeGateway = runtimeState.gateway ?? scopedGateway;
+              const liveScoped = sessionId && typeof activeGateway?.gatewayForSession === 'function'
+                ? (activeGateway.gatewayForSession(sessionId) ?? activeGateway)
+                : activeGateway;
+              const liveTools = liveScoped === scopedGateway ? tools : getBodyToolsForGateway(liveScoped);
+              const result = await liveTools[toolName].execute(params ?? {}, {
                 sessionId,
                 callId: toolCallId,
                 signal,

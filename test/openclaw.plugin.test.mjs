@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createOpenClawBodyPlugin, createOpenClawActionTranslator, extractJsonObject } from '../openclaw/index.js';
 import { startGateway } from '../gateway.js';
+import { resolveBodyLogDir } from '../gateway/logs.js';
 
 function createTempDir(prefix = 'dsh-body-openclaw-') {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -688,6 +689,104 @@ test('createOpenClawActionTranslator returns 503 when runtime.llm.complete is mi
     assert.equal(res.ok, false);
     assert.equal(res.statusCode, 503);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OpenClaw multi-body handles tool discovery, unmapped sessions, and per-body translation history without throwing', async () => {
+  const dir = createTempDir('dsh-body-openclaw-multi-');
+  const rootStatePath = join(dir, 'body-state.json');
+  const alphaDir = join(dir, 'bodies', 'alpha');
+  const betaDir = join(dir, 'bodies', 'beta');
+  mkdirSync(alphaDir, { recursive: true });
+  mkdirSync(betaDir, { recursive: true });
+  const alphaStatePath = join(alphaDir, 'body-state.json');
+  const betaStatePath = join(betaDir, 'body-state.json');
+
+  writeFileSync(join(dir, 'bodies.json'), JSON.stringify({
+    bodies: {
+      alpha: { statePath: alphaStatePath, port: 0 },
+      beta: { statePath: betaStatePath, port: 0 },
+    },
+    sessions: {
+      'agent:main:alpha': 'alpha',
+      'agent:main:beta': 'beta',
+    },
+  }, null, 2), 'utf8');
+
+  const llmCalls = [];
+  const harness = createFakeOpenClawApi({
+    stateDir: dir,
+    pluginConfig: {
+      statePath: rootStatePath,
+      port: 0,
+      notificationIntervalMs: 5000,
+    },
+    async llmComplete(params) {
+      llmCalls.push(params);
+      return {
+        text: JSON.stringify({
+          actions: [{ type: 'drink', volumeMl: 150, energyKcal: 0, durationMin: 1 }],
+          tasteFeedback: '微凉解渴',
+        }),
+      };
+    },
+  });
+
+  const plugin = createOpenClawBodyPlugin({ autoTick: false });
+  plugin.register(harness.api);
+
+  try {
+    await harness.services[0].start();
+
+    // 1. 无 sessionKey 的工具发现与未映射会话均不应因门面 getStatePath() 无参抛错
+    const discoveryTools = harness.getTools({});
+    assert.deepEqual(Object.keys(discoveryTools).sort(), ['body_act', 'body_bind', 'body_state']);
+
+    const unmappedTools = harness.getTools({ sessionKey: 'agent:main:unmapped', agentId: 'main' });
+    assert.deepEqual(Object.keys(unmappedTools).sort(), ['body_act', 'body_bind', 'body_state']);
+    const unmappedAct = await unmappedTools.body_act.execute('call-unmapped-1', {
+      type: 'drink',
+      description: '喝口水',
+    });
+    assert.equal(unmappedAct.details.ok, false);
+    assert.equal(unmappedAct.details.statusCode, 403);
+    assert.equal(llmCalls.length, 0);
+
+    // 2. 两个已映射会话各自绑定并走翻译官，历史各自落入所属身体的日志目录
+    const alphaTools = harness.getTools({ sessionKey: 'agent:main:alpha', agentId: 'main' });
+    const betaTools = harness.getTools({ sessionKey: 'agent:main:beta', agentId: 'main' });
+    assert.equal((await alphaTools.body_bind.execute('bind-a', { action: 'bind' })).details.ok, true);
+    assert.equal((await betaTools.body_bind.execute('bind-b', { action: 'bind' })).details.ok, true);
+
+    const alphaAct = await alphaTools.body_act.execute('call-alpha-1', {
+      type: 'drink',
+      description: '喝半杯冰水',
+    });
+    assert.equal(alphaAct.details.ok, true);
+    assert.equal(alphaAct.details.statusCode, 202);
+
+    const betaAct = await betaTools.body_act.execute('call-beta-1', {
+      type: 'drink',
+      description: '喝一杯温水',
+    });
+    assert.equal(betaAct.details.ok, true);
+    assert.equal(betaAct.details.statusCode, 202);
+    assert.equal(llmCalls.length, 2);
+
+    const alphaHistoryPath = join(resolveBodyLogDir(alphaStatePath), 'action-translations.json');
+    const betaHistoryPath = join(resolveBodyLogDir(betaStatePath), 'action-translations.json');
+    assert.equal(existsSync(alphaHistoryPath), true, 'alpha translation history must exist');
+    assert.equal(existsSync(betaHistoryPath), true, 'beta translation history must exist');
+
+    const alphaHistory = JSON.parse(readFileSync(alphaHistoryPath, 'utf8'));
+    const betaHistory = JSON.parse(readFileSync(betaHistoryPath, 'utf8'));
+    assert.equal(alphaHistory.byType.drink.length, 1);
+    assert.equal(alphaHistory.byType.drink[0].description, '喝半杯冰水');
+    assert.equal(betaHistory.byType.drink.length, 1);
+    assert.equal(betaHistory.byType.drink[0].description, '喝一杯温水');
+  } finally {
+    await harness.services[0].stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });
