@@ -520,7 +520,9 @@ export function createCheckpointStore({
   maxActionRecords,
   actionRetentionMs,
   now,
+  telemetry = null,
 }) {
+  const onIoWrite = typeof telemetry?.onIoWrite === 'function' ? telemetry.onIoWrite : null;
   const directory = dirname(statePath);
   const actionReserveBytes = Math.min(64 * 1024, Math.floor(maxCheckpointBytes / 4));
   let current;
@@ -544,9 +546,11 @@ export function createCheckpointStore({
     mkdirSync(directory, { recursive: true });
     const temporaryPath = join(directory, `.dsh-checkpoint-${randomUUID()}.tmp`);
     const file = openSync(temporaryPath, 'wx');
+    const payload = `${contents}\n`;
+    const ioStart = onIoWrite ? process.hrtime.bigint() : 0n;
     try {
       try {
-        writeFileSync(file, `${contents}\n`);
+        writeFileSync(file, payload);
       } finally {
         closeSync(file);
       }
@@ -555,6 +559,15 @@ export function createCheckpointStore({
     } catch (error) {
       rmSync(temporaryPath, { force: true });
       throw error;
+    }
+    if (onIoWrite) {
+      onIoWrite({
+        target: 'checkpoint',
+        kind: exclusive ? 'create' : 'commit',
+        bytes: Buffer.byteLength(payload, 'utf8'),
+        durationMs: Number(process.hrtime.bigint() - ioStart) / 1e6,
+        rotated: false,
+      });
     }
     current = next;
     if (exclusive) {

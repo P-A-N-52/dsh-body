@@ -88,7 +88,9 @@ export function createBodyLogStore({
   now = Date.now,
   maxStateEntries = defaultMaxStateEntries,
   maxNotificationEntries = defaultMaxNotificationEntries,
+  telemetry = null,
 }) {
+  const onIoWrite = typeof telemetry?.onIoWrite === 'function' ? telemetry.onIoWrite : null;
   if (typeof statePath !== 'string' || !statePath) {
     throw new TypeError('statePath is required');
   }
@@ -136,11 +138,23 @@ export function createBodyLogStore({
 
   function trimStateHistoryIfNeeded() {
     if (stateLineCount < maxStateEntries * 2) return;
+    const ioStart = onIoWrite ? process.hrtime.bigint() : 0n;
     const raw = readFileSync(stateHistoryPath, 'utf8');
     const lines = raw.split('\n').filter(Boolean);
     const trimmed = lines.slice(-maxStateEntries);
-    writeTextAtomically(stateHistoryPath, trimmed.length ? `${trimmed.join('\n')}\n` : '');
+    const outText = trimmed.length ? `${trimmed.join('\n')}\n` : '';
+    writeTextAtomically(stateHistoryPath, outText);
     stateLineCount = trimmed.length;
+    if (onIoWrite) {
+      onIoWrite({
+        target: 'state-history',
+        kind: 'rotate',
+        bytes: Buffer.byteLength(outText, 'utf8'),
+        durationMs: Number(process.hrtime.bigint() - ioStart) / 1e6,
+        rotated: true,
+        retainedLines: trimmed.length,
+      });
+    }
   }
 
   function recordStateCommit(checkpoint, { reason = 'heartbeat', actionIds = [] } = {}) {
@@ -170,7 +184,18 @@ export function createBodyLogStore({
 
     ensureStateLineCount();
     mkdirSync(dirname(stateHistoryPath), { recursive: true });
-    appendFileSync(stateHistoryPath, `${JSON.stringify(entry)}\n`, 'utf8');
+    const line = `${JSON.stringify(entry)}\n`;
+    const ioStart = onIoWrite ? process.hrtime.bigint() : 0n;
+    appendFileSync(stateHistoryPath, line, 'utf8');
+    if (onIoWrite) {
+      onIoWrite({
+        target: 'state-history',
+        kind: 'append',
+        bytes: Buffer.byteLength(line, 'utf8'),
+        durationMs: Number(process.hrtime.bigint() - ioStart) / 1e6,
+        rotated: false,
+      });
+    }
     stateLineCount += 1;
     baselineSnapshot = structuredClone(snapshot);
     trimStateHistoryIfNeeded();
@@ -213,7 +238,18 @@ export function createBodyLogStore({
       rebuildNotificationIndices();
     }
     try {
-      writeTextAtomically(notificationHistoryPath, `${JSON.stringify(notificationHistory, null, 2)}\n`);
+      const text = `${JSON.stringify(notificationHistory, null, 2)}\n`;
+      const ioStart = onIoWrite ? process.hrtime.bigint() : 0n;
+      writeTextAtomically(notificationHistoryPath, text);
+      if (onIoWrite) {
+        onIoWrite({
+          target: 'notification-history',
+          kind: 'rewrite',
+          bytes: Buffer.byteLength(text, 'utf8'),
+          durationMs: Number(process.hrtime.bigint() - ioStart) / 1e6,
+          rotated: false,
+        });
+      }
       historyErrors.notifications = null;
     } catch (error) {
       // Reload the last committed history and indices before serving reads or retries.

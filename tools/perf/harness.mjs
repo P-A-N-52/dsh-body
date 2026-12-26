@@ -321,6 +321,7 @@ export async function openIsolatedGateway({
   measureBoot = false,
   telemetry = null,
   bodyId = null,
+  maxStateHistory = undefined,
 } = {}) {
   if (!clock || typeof clock.now !== 'function') {
     throw new TypeError('openIsolatedGateway requires a step clock');
@@ -404,6 +405,7 @@ export async function openIsolatedGateway({
       defaultNsfwLactation: nsfwLactation,
       ...(bodyId !== null ? { bodyId } : {}),
       ...(telemetry !== null ? { telemetry } : {}),
+      ...(maxStateHistory !== undefined ? { maxStateHistory } : {}),
     };
     const memBefore = measureBoot ? snapshotMemory() : null;
     const cpuBefore = measureBoot ? process.cpuUsage() : null;

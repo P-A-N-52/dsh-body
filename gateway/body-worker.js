@@ -309,6 +309,7 @@ const hasElu = typeof perfHooks.performance?.eventLoopUtilization === 'function'
 let workerGcStats = null;
 let workerGcObserver = null;
 let workerInspectorSession = null;
+let lastPostGcHeap = null;
 
 function ensureGcObserver() {
   if (!traceConfig?.trackGcHeap || workerGcObserver) return;
@@ -321,6 +322,13 @@ function ensureGcObserver() {
         workerGcStats.totalDurationMs += entry.duration;
         const kind = String(entry.detail?.kind ?? entry.kind ?? 'unknown');
         workerGcStats.byKind[kind] = (workerGcStats.byKind[kind] ?? 0) + 1;
+      }
+      if (typeof v8.getHeapStatistics === 'function') {
+        const hs = v8.getHeapStatistics();
+        lastPostGcHeap = {
+          usedHeapSizeBytes: hs.used_heap_size,
+          externalMemoryBytes: hs.external_memory,
+        };
       }
     });
     workerGcObserver.observe({ entryTypes: ['gc'] });
@@ -360,11 +368,46 @@ function readWorkerHeapStats() {
 async function profilerControl(command = {}) {
   const action = command?.action;
   if (action === 'drainGcHeap') {
+    let gcMethod = 'passive';
+    let postGcLiveHeapBytes = lastPostGcHeap?.usedHeapSizeBytes ?? null;
+    let postGcExternalBytes = lastPostGcHeap?.externalMemoryBytes ?? null;
+    if (command?.forceGc === true) {
+      if (typeof globalThis.gc === 'function') {
+        globalThis.gc();
+        gcMethod = 'global-gc';
+      } else {
+        try {
+          const inspectorMod = await import('node:inspector/promises');
+          if (!workerInspectorSession) {
+            workerInspectorSession = new inspectorMod.Session();
+            workerInspectorSession.connect();
+          }
+          await workerInspectorSession.post('HeapProfiler.enable');
+          await workerInspectorSession.post('HeapProfiler.collectGarbage');
+          await workerInspectorSession.post('HeapProfiler.disable').catch(() => {});
+          gcMethod = 'inspector-collectGarbage';
+        } catch {
+          gcMethod = lastPostGcHeap ? 'passive-last-gc' : 'unavailable';
+        }
+      }
+      if (typeof v8.getHeapStatistics === 'function') {
+        const hs = v8.getHeapStatistics();
+        postGcLiveHeapBytes = hs.used_heap_size;
+        postGcExternalBytes = hs.external_memory;
+        lastPostGcHeap = {
+          usedHeapSizeBytes: hs.used_heap_size,
+          externalMemoryBytes: hs.external_memory,
+        };
+      }
+    }
     return {
       supported: Boolean(workerGcObserver || traceConfig?.trackGcHeap),
       threadId,
       gc: drainGcStats(),
       heap: readWorkerHeapStats(),
+      postGcLiveHeapBytes,
+      postGcExternalBytes,
+      gcMethod,
     };
   }
   let inspectorMod;

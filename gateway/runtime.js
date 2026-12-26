@@ -293,6 +293,7 @@ export function startBodyRuntime({
     now,
     maxStateEntries: maxStateHistory,
     maxNotificationEntries: maxNotificationHistory,
+    telemetry,
   });
   const store = createCheckpointStore({
     statePath: destination,
@@ -302,6 +303,7 @@ export function startBodyRuntime({
     maxActionRecords,
     actionRetentionMs,
     now,
+    telemetry,
   });
   let saved;
   let bodyDefinition;

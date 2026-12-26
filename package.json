@@ -20,7 +20,8 @@
     "verify:sqlite-lock": "node tools/verify-sqlite-lock-compat.mjs",
     "perf:benchmark": "node tools/perf-benchmark.mjs",
     "perf:profile": "node tools/perf-profile.mjs",
-    "perf:equivalence": "node tools/perf-equivalence.mjs"
+    "perf:equivalence": "node tools/perf-equivalence.mjs",
+    "perf:scale": "node tools/perf-scale.mjs"
   },
   "engines": { "node": ">=22.18" },
   "openclaw": {
