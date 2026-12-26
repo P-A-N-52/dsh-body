@@ -1,20 +1,17 @@
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
   writeFileSync,
-  rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import {
-  canonicalPath,
+  applyControlledBackfillToFile,
   formatError,
   isPlainObject,
+  resolveUpdaterBodySpecs,
   sha256Hex,
 } from './util.js';
 
@@ -39,7 +36,6 @@ for (const key of Object.keys(originalConsole)) {
 }
 
 const DEFAULT_BODY_ID = 'main';
-const DISALLOWED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const LEGACY_SEXUAL_ACTIONS = ['sex', 'orgasm'];
 const LEGACY_LACTATION_ACTIONS = ['express_milk', 'breastfeed'];
 const NSFW_ACTION_CATEGORY_KEYS = ['nsfwSexual', 'nsfwLactation'];
@@ -66,64 +62,6 @@ function normalizeNsfwCategories(value, moduleId) {
   return normalized;
 }
 
-function isValidBodyId(id) {
-  return typeof id === 'string'
-    && id !== ''
-    && !DISALLOWED_KEYS.has(id)
-    && !id.includes('/')
-    && !id.includes('\\')
-    && id !== '.'
-    && id !== '..';
-}
-
-function readBodiesConfig(rootStatePath) {
-  const file = join(dirname(resolve(rootStatePath)), 'bodies.json');
-  let st;
-  try {
-    st = lstatSync(file);
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    if (error?.code === 'ENOTDIR') throw new Error(`Invalid root state path: ${rootStatePath}`);
-    throw error;
-  }
-  if (st.isSymbolicLink()) {
-    try { statSync(file); } catch (error) {
-      throw new Error(`Invalid bodies.json symlink at ${file}: ${error.message}`);
-    }
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`Invalid bodies.json at ${file}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (!isRecord(parsed) || !isRecord(parsed.bodies)) {
-    throw new Error(`Invalid bodies.json at ${file}: expected an object with a bodies map`);
-  }
-  const rawIds = Object.keys(parsed.bodies);
-  const ids = rawIds.filter((id) => isValidBodyId(id) && isRecord(parsed.bodies[id]));
-  if (ids.length === 0 || ids.length !== rawIds.length) {
-    throw new Error(`Invalid bodies.json at ${file}: expected nonempty valid body entries`);
-  }
-  if (parsed.default !== undefined && (typeof parsed.default !== 'string' || !ids.includes(parsed.default))) {
-    throw new Error(`Invalid bodies.json at ${file}: default must match a declared body id`);
-  }
-  if (parsed.sessions !== undefined && !isRecord(parsed.sessions)) {
-    throw new Error(`Invalid bodies.json at ${file}: sessions must be a plain object`);
-  }
-  for (const [pattern, targetId] of Object.entries(parsed.sessions ?? {})) {
-    if (!pattern || DISALLOWED_KEYS.has(pattern) || typeof targetId !== 'string' || !ids.includes(targetId)) {
-      throw new Error(`Invalid bodies.json at ${file}: invalid session mapping for ${pattern || '<empty>'}`);
-    }
-  }
-  return {
-    file,
-    defaultId: typeof parsed.default === 'string' ? parsed.default : null,
-    ids,
-    bodies: parsed.bodies,
-  };
-}
-
 function mapManifestPath(raw, request) {
   if (raw === null) return null;
   if (typeof raw === 'string' && raw !== '') {
@@ -141,57 +79,22 @@ function mapManifestPath(raw, request) {
 }
 
 function resolveBodySpecs(request) {
-  const rootStatePath = resolve(request.rootStatePath);
-  const hostCwd = request.hostCwd ? resolve(request.hostCwd) : process.cwd();
-  const config = readBodiesConfig(rootStatePath);
-  if (!config) {
-    return {
-      rootStatePath,
-      hasBodiesConfig: false,
-      specs: [{
-        id: DEFAULT_BODY_ID,
-        statePath: rootStatePath,
-        manifestPath: join(request.candidateDir, 'body-modules.json'),
-        nsfw: false,
-        nsfwSexual: false,
-        nsfwLactation: false,
-      }],
-    };
-  }
-  const baseDir = dirname(rootStatePath);
-  const ownerByKey = new Map();
-  const specs = config.ids.map((id) => {
-    const spec = config.bodies[id];
-    const explicitState = typeof spec.statePath === 'string' && spec.statePath !== '';
-    const bodyStatePath = explicitState
-      ? resolve(hostCwd, spec.statePath)
-      : (id === config.defaultId
-        ? rootStatePath
-        : join(baseDir, 'bodies', id, 'body-state.json'));
-    const key = canonicalPath(bodyStatePath);
-    const owner = ownerByKey.get(key);
-    if (owner !== undefined) {
-      throw new Error(`Bodies "${owner.readId}" and "${id}" share the statePath: ${owner.readPath} and ${bodyStatePath}`);
-    }
-    ownerByKey.set(key, { readId: id, readPath: bodyStatePath });
-    for (const flag of ['nsfw', 'nsfwSexual', 'nsfwLactation']) {
-      if (spec[flag] !== undefined && typeof spec[flag] !== 'boolean') {
-        throw new Error(`Invalid bodies.json at ${config.file}: body "${id}" ${flag} must be a boolean`);
-      }
-    }
-    if (spec.config !== undefined && !isRecord(spec.config)) {
-      throw new Error(`Invalid bodies.json at ${config.file}: body "${id}" config must be a plain object`);
-    }
-    return {
-      id,
-      statePath: bodyStatePath,
-      manifestPath: mapManifestPath(spec.manifestPath, request),
-      nsfw: Boolean(spec.nsfw ?? false),
-      nsfwSexual: Boolean(spec.nsfwSexual ?? spec.nsfw ?? false),
-      nsfwLactation: Boolean(spec.nsfwLactation ?? spec.nsfw ?? false),
-    };
+  const resolved = resolveUpdaterBodySpecs(request.rootStatePath, {
+    hostCwd: request.hostCwd,
+    defaultBodyId: DEFAULT_BODY_ID,
   });
-  return { rootStatePath, hasBodiesConfig: true, specs };
+  return {
+    rootStatePath: resolved.rootStatePath,
+    hasBodiesConfig: resolved.hasBodiesConfig,
+    specs: resolved.specs.map(({ id, statePath, rawSpec }) => ({
+      id,
+      statePath,
+      manifestPath: rawSpec ? mapManifestPath(rawSpec.manifestPath, request) : join(request.candidateDir, 'body-modules.json'),
+      nsfw: Boolean(rawSpec?.nsfw ?? false),
+      nsfwSexual: Boolean(rawSpec?.nsfwSexual ?? rawSpec?.nsfw ?? false),
+      nsfwLactation: Boolean(rawSpec?.nsfwLactation ?? rawSpec?.nsfw ?? false),
+    })),
+  };
 }
 
 function inspectScriptUrl(rawUrl, candidateDir) {
@@ -314,58 +217,7 @@ function countFrozenKeys(parameterFiles) {
 }
 
 function applyControlledBackfill(copyPath, patch) {
-  const rawText = readFileSync(copyPath, 'utf8');
-  const raw = JSON.parse(rawText);
-  if (!isRecord(raw) || !isRecord(raw.bodyDefinition) || !isRecord(raw.bodyDefinition.parameterFiles)) {
-    throw new Error('Checkpoint has no bodyDefinition.parameterFiles object');
-  }
-  const originalDefinition = structuredClone(raw.bodyDefinition);
-  const originalFiles = originalDefinition.parameterFiles;
-  const originalOverrides = originalDefinition.parameters;
-  const parameterFiles = raw.bodyDefinition.parameterFiles;
-  for (const [fileRef, additions] of Object.entries(patch)) {
-    if (!isRecord(additions)) throw new Error(`Invalid backfill patch for ${fileRef}`);
-    if (!isRecord(parameterFiles[fileRef])) {
-      throw new Error(`Cannot backfill missing parameter file ${fileRef}`);
-    }
-    const target = parameterFiles[fileRef];
-    for (const [id, value] of Object.entries(additions)) {
-      if (Object.hasOwn(target, id)) {
-        throw new Error(`Backfill refused to overwrite existing frozen parameter ${fileRef}:${id}`);
-      }
-      target[id] = value;
-    }
-  }
-  for (const [fileRef, values] of Object.entries(originalFiles)) {
-    if (!isRecord(parameterFiles[fileRef])) {
-      throw new Error(`Backfill removed frozen parameter file ${fileRef}`);
-    }
-    for (const [id, value] of Object.entries(values)) {
-      if (!Object.hasOwn(parameterFiles[fileRef], id)
-        || !isDeepStrictEqual(parameterFiles[fileRef][id], value)) {
-        throw new Error(`Backfill changed existing frozen parameter ${fileRef}:${id}`);
-      }
-    }
-  }
-  if (!isDeepStrictEqual(raw.bodyDefinition.parameters, originalOverrides)) {
-    throw new Error('Backfill changed bodyDefinition.parameters overrides');
-  }
-  const originalRest = { ...originalDefinition };
-  delete originalRest.parameterFiles;
-  const nextRest = { ...raw.bodyDefinition };
-  delete nextRest.parameterFiles;
-  if (!isDeepStrictEqual(nextRest, originalRest)) {
-    throw new Error('Backfill changed fields outside bodyDefinition.parameterFiles');
-  }
-  const temporary = `${copyPath}.backfill-${process.pid}-${Date.now()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(raw, null, 2)}\n`);
-    renameSync(temporary, copyPath);
-  } catch (error) {
-    try { rmSync(temporary, { force: true }); } catch { /* ignore */ }
-    throw error;
-  }
-  return raw.bodyDefinition;
+  return applyControlledBackfillToFile(copyPath, patch, { label: 'Checkpoint' });
 }
 
 function buildActionAvailability(modules, flags) {

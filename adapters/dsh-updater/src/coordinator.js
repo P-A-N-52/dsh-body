@@ -23,6 +23,7 @@ import {
   verifyStagedBundle,
 } from './staging.js';
 import {
+  applyControlledBackfillToFile,
   canonicalPath,
   copyDirectoryDereference,
   formatError,
@@ -32,6 +33,7 @@ import {
   lstatIfExists,
   readdirSorted,
   removePath,
+  resolveUpdaterBodySpecs,
   sha256File,
   sha256Hex,
   statIfExists,
@@ -399,53 +401,12 @@ function readInstalledInfo(pluginsDir) {
 }
 
 function frameBodyStateSpecs(rootStatePath, hostCwd = process.cwd()) {
-  const root = resolve(rootStatePath);
-  const file = join(dirname(root), 'bodies.json');
-  let st;
-  try {
-    st = lstatSync(file);
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return {
-        bodiesJsonPath: file,
-        bodiesJsonExists: false,
-        bodies: [{ id: 'main', statePath: root }],
-      };
-    }
-    throw error;
-  }
-  if (!st.isFile() && !st.isSymbolicLink()) {
-    throw new Error(`Invalid bodies.json at ${file}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`Invalid bodies.json at ${file}: ${error.message}`, { cause: error });
-  }
-  if (!isPlainObject(parsed) || !isPlainObject(parsed.bodies)) {
-    throw new Error(`Invalid bodies.json at ${file}: expected an object with a bodies map`);
-  }
-  const ids = Object.keys(parsed.bodies);
-  const validId = (id) => typeof id === 'string' && id !== '' && !['__proto__', 'constructor', 'prototype'].includes(id)
-    && !id.includes('/') && !id.includes('\\') && id !== '.' && id !== '..';
-  if (ids.length === 0 || ids.some((id) => !validId(id) || !isPlainObject(parsed.bodies[id]))) {
-    throw new Error(`Invalid bodies.json at ${file}: expected nonempty valid body entries`);
-  }
-  if (parsed.default !== undefined
-    && (typeof parsed.default !== 'string' || !ids.includes(parsed.default))) {
-    throw new Error(`Invalid bodies.json at ${file}: default must match a declared body id`);
-  }
-  const baseDir = dirname(root);
-  const bodies = ids.map((id) => {
-    const spec = parsed.bodies[id];
-    const explicitState = typeof spec.statePath === 'string' && spec.statePath !== '';
-    const bodyStatePath = explicitState
-      ? resolve(hostCwd, spec.statePath)
-      : (id === parsed.default ? root : join(baseDir, 'bodies', id, 'body-state.json'));
-    return { id, statePath: bodyStatePath };
-  });
-  return { bodiesJsonPath: file, bodiesJsonExists: true, bodies };
+  const resolved = resolveUpdaterBodySpecs(rootStatePath, { hostCwd });
+  return {
+    bodiesJsonPath: resolved.bodiesJsonPath,
+    bodiesJsonExists: resolved.hasBodiesConfig,
+    bodies: resolved.specs.map(({ id, statePath }) => ({ id, statePath })),
+  };
 }
 
 function flattenBackfillableKeys(preflight) {
@@ -644,55 +605,7 @@ function isSafeRelativeBackupFile(name) {
 }
 
 function applyBackfillToFormalState(statePath, patch) {
-  const rawText = readFileSync(statePath, 'utf8');
-  const raw = JSON.parse(rawText);
-  if (!isPlainObject(raw) || !isPlainObject(raw.bodyDefinition)
-    || !isPlainObject(raw.bodyDefinition.parameterFiles)) {
-    throw new Error(`Body state ${statePath} has no bodyDefinition.parameterFiles`);
-  }
-  const originalDefinition = structuredClone(raw.bodyDefinition);
-  const originalFiles = originalDefinition.parameterFiles;
-  const originalOverrides = originalDefinition.parameters;
-  const files = raw.bodyDefinition.parameterFiles;
-  for (const [fileRef, additions] of Object.entries(patch)) {
-    if (!isPlainObject(additions)) throw new Error(`Invalid backfill patch for ${fileRef}`);
-    if (!isPlainObject(files[fileRef])) {
-      throw new Error(`Cannot backfill missing frozen parameter file ${fileRef}`);
-    }
-    const target = files[fileRef];
-    for (const [id, value] of Object.entries(additions)) {
-      if (Object.hasOwn(target, id)) {
-        throw new Error(`Refusing to overwrite frozen parameter ${fileRef}:${id}`);
-      }
-      if (value === null) {
-        throw new Error(`Refusing to backfill null/unset parameter ${fileRef}:${id}`);
-      }
-      target[id] = value;
-    }
-  }
-  for (const [fileRef, values] of Object.entries(originalFiles)) {
-    if (!isPlainObject(files[fileRef])) {
-      throw new Error(`Backfill removed frozen parameter file ${fileRef}`);
-    }
-    for (const [id, value] of Object.entries(values)) {
-      if (!Object.hasOwn(files[fileRef], id)
-        || !isDeepStrictEqual(files[fileRef][id], value)) {
-        throw new Error(`Backfill changed existing frozen parameter ${fileRef}:${id}`);
-      }
-    }
-  }
-  if (!isDeepStrictEqual(raw.bodyDefinition.parameters, originalOverrides)) {
-    throw new Error('Backfill changed bodyDefinition.parameters overrides');
-  }
-  const originalRest = { ...originalDefinition };
-  delete originalRest.parameterFiles;
-  const nextRest = { ...raw.bodyDefinition };
-  delete nextRest.parameterFiles;
-  if (!isDeepStrictEqual(nextRest, originalRest)) {
-    throw new Error('Backfill changed fields other than bodyDefinition.parameterFiles');
-  }
-  writeFileAtomic(statePath, `${JSON.stringify(raw, null, 2)}\n`);
-  return raw.bodyDefinition;
+  return applyControlledBackfillToFile(statePath, patch, { label: `Body state ${statePath}` });
 }
 
 function findNestedValue(entry, keys) {

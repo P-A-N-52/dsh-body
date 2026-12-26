@@ -71,6 +71,8 @@ function resolveEnvBodyPort() {
 
 /**
  * 统一解析所有身体挂载规格，不区分主副身体；defaultId 仅作存储/端口默认继承，不作未映射会话兜底路由。
+ * 注：adapters/dsh-updater 须保持与主插件的 HMR 隔离且不引入 node:sqlite，因此在其 src/util.js 维护独立的
+ * readBodiesConfigFile / resolveUpdaterBodySpecs（支持 hostCwd 并按 updater 语义校验）。
  */
 export function resolveBodySpecs({
   resolvedStatePath,
