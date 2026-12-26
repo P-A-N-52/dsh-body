@@ -11,6 +11,7 @@ const SOURCE_FILES = [
   'ui/core/styles.js',
   'ui/core/catalog.js',
   'ui/core/format.js',
+  'ui/core/body-map.js',
   'ui/core/config-form.js',
   'ui/core/transport-methods.js',
   'ui/core/charts.js',

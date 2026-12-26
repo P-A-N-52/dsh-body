@@ -29,10 +29,42 @@ const REGION_HOTSPOTS = {
 };
 
 function heatColor(score) {
-  if (score >= 70) return '#dc2626';
-  if (score >= 35) return '#d97706';
-  if (score > 0) return '#2563eb';
-  return '#64748b';
+  if (score >= 70) return 'var(--vb-danger)';
+  if (score >= 35) return 'var(--vb-warn)';
+  if (score > 0) return 'var(--vb-accent)';
+  return 'var(--vb-muted)';
+}
+
+export function resolveSensationRegionId(sens, partToRegion) {
+  if (sens?.sourcePart === 'interoception') {
+    switch (sens.fieldName) {
+      case 'hunger':
+      case 'fullness':
+      case 'bowelUrgencyMm':
+        return 'abdomen';
+      case 'urinaryUrgency':
+      case 'uterineCrampMm':
+      case 'sexualArousalMm':
+        return 'pelvis';
+      case 'dyspneaMm':
+      case 'palpitationMm':
+      case 'mammaryFullnessMm':
+        return 'chest';
+      case 'heatMm':
+      case 'coldMm':
+      case 'sweatDampMm':
+      case 'muscleFatigueMm':
+        return 'limbs_skin';
+      case 'discomfort':
+      case 'hypocalcemiaMm':
+      case 'hypercalcemiaMm':
+      case 'hypoglycemiaMm':
+        return 'whole_body';
+      default:
+        return 'head';
+    }
+  }
+  return partToRegion?.get(sens?.sourcePart) ?? 'custom';
 }
 
 export function summarizeBodyRegions(partsCatalog, sensations) {
@@ -47,27 +79,18 @@ export function summarizeBodyRegions(partsCatalog, sensations) {
     });
   }
 
+  const partToRegion = new Map();
   for (const part of partsCatalog) {
     if (part.frozen) continue;
+    partToRegion.set(part.id, part.regionId);
     const bucket = map.get(part.regionId) ?? map.get('custom');
     bucket.parts.push(part);
     if (part.hasChangedField) bucket.changedCount += 1;
   }
 
-  const partToRegion = new Map(partsCatalog.map((p) => [p.id, p.regionId]));
   for (const sens of sensations ?? []) {
     if (!sens.isPrimary || typeof sens.intensityMm !== 'number') continue;
-    const regionId = sens.sourcePart === 'interoception'
-      ? (sens.fieldName === 'hunger' || sens.fieldName === 'fullness' || sens.fieldName === 'bowelUrgencyMm'
-        ? 'abdomen'
-        : sens.fieldName === 'urinaryUrgency' || sens.fieldName === 'uterineCrampMm' || sens.fieldName === 'sexualArousalMm'
-          ? 'pelvis'
-          : sens.fieldName === 'dyspneaMm' || sens.fieldName === 'palpitationMm' || sens.fieldName === 'mammaryFullnessMm'
-            ? 'chest'
-            : sens.fieldName === 'heatMm' || sens.fieldName === 'coldMm' || sens.fieldName === 'sweatDampMm' || sens.fieldName === 'muscleFatigueMm'
-              ? 'limbs_skin'
-              : 'head')
-      : (partToRegion.get(sens.sourcePart) ?? 'custom');
+    const regionId = resolveSensationRegionId(sens, partToRegion);
     const bucket = map.get(regionId) ?? map.get('custom');
     if (sens.intensityMm > bucket.maxIntensityMm) {
       bucket.maxIntensityMm = sens.intensityMm;
@@ -138,8 +161,15 @@ export function renderBodyRegionMap(doc, {
       const active = selectedRegionId === regionId;
       const score = Math.max(data.maxIntensityMm, data.changedCount > 0 ? 18 : 0);
       const col = active ? 'var(--vb-accent)' : heatColor(score);
-      const g = bmSvg(doc, 'g', { style: 'cursor:pointer' });
-      g.appendChild(bmSvg(doc, 'title', {}, `${data.label}: ${data.parts.length} 器官${data.topLabel ? ` · ${data.topLabel}` : ''}`));
+      const labelText = `${data.label}: ${data.parts.length} 器官${data.topLabel ? ` · ${data.topLabel}` : ''}`;
+      const g = bmSvg(doc, 'g', {
+        style: 'cursor:pointer',
+        role: 'button',
+        tabindex: 0,
+        'aria-pressed': active ? 'true' : 'false',
+        'aria-label': labelText,
+      });
+      g.appendChild(bmSvg(doc, 'title', {}, labelText));
 
       g.appendChild(bmSvg(doc, 'circle', {
         cx: spot.cx,
@@ -167,8 +197,15 @@ export function renderBodyRegionMap(doc, {
         'font-family': 'var(--vb-mono)',
       }, `${data.parts.length}`));
 
-      g.addEventListener('click', () => {
+      const toggleRegion = () => {
         onSelectRegion?.(active ? null : regionId);
+      };
+      g.addEventListener('click', toggleRegion);
+      g.addEventListener('keydown', (event) => {
+        if (event?.key === 'Enter' || event?.key === ' ') {
+          event.preventDefault?.();
+          toggleRegion();
+        }
       });
       svg.appendChild(g);
     }
@@ -201,7 +238,7 @@ export function renderBodyRegionMap(doc, {
     const btn = bmEl(doc, 'button', active ? 'vb-pill vb-pill-active' : 'vb-pill');
     btn.type = 'button';
     const dot = bmEl(doc, 'span', 'vb-origin-dot');
-    dot.style.background = r.maxIntensityMm >= 45 ? heatColor(r.maxIntensityMm) : info.color;
+    dot.style.background = r.maxIntensityMm >= 35 ? heatColor(r.maxIntensityMm) : info.color;
     btn.append(dot, doc.createTextNode(`${r.shortLabel} (${r.parts.length})`));
     btn.title = r.topLabel ? `${r.label} · ${r.topLabel}` : r.label;
     btn.addEventListener('click', () => onSelectRegion?.(active ? null : r.id));

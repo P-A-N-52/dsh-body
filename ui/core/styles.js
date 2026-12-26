@@ -411,7 +411,7 @@ export const CORE_CSS = `
 }
 
 /* ========================================================================
- * 总览首屏：编辑式精密遥测布局（无躯体图、无等权重彩色框堆叠）
+ * 总览首屏：编辑式精密遥测布局（含中性躯体空间分区热区图）
  * ======================================================================== */
 
 .vb-overview-masthead {
@@ -2037,6 +2037,50 @@ export const CORE_CSS = `
 .vb-graph-pill-warn {
   color: var(--vb-warn);
   border-color: var(--vb-warn);
+}
+
+.vb-body-map-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vb-body-map-svg {
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.vb-trait-matrix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vb-trait-node {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vb-border);
+  background: var(--vb-surface-2);
+  color: var(--vb-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vb-trait-node:hover {
+  border-color: var(--vb-border-strong);
+  background: var(--vb-surface-hover);
+}
+
+.vb-trait-node-active {
+  border-color: var(--vb-accent);
+  background: var(--vb-accent-soft);
 }
 
 @container vb (max-width: 520px) {

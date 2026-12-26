@@ -482,6 +482,23 @@ test('mountBodyMonitor renders real 46-part adult body across all 5 tabs includi
   sensationItems[0].dispatch('click');
   assert.equal(root.findAll((n) => n.className === 'vb-chart-box').length, 1);
 
+  // Body region map is mounted on overview with accessible SVG hotspots and filters sensations
+  const bodyMapBox = root.findAll((n) => n.className === 'vb-body-map-box');
+  assert.equal(bodyMapBox.length, 1);
+  assert.equal(bodyMapBox[0].findAll((n) => n.className === 'vb-body-map-svg').length, 1);
+  const hotspots = bodyMapBox[0].findAll((n) => n.getAttribute?.('role') === 'button');
+  assert.ok(hotspots.length >= 3);
+  assert.equal(hotspots[0].getAttribute('tabindex'), '0');
+  const regionPills = bodyMapBox[0].findAll((n) => n.classList?.contains('vb-pill'));
+  const abdomenPill = regionPills.find((n) => n.textContent.startsWith('胃肠'));
+  assert.ok(abdomenPill, 'abdomen region pill must be rendered');
+  abdomenPill.dispatch('click');
+  assert.match(root.textContent, /重置全身/);
+  assert.match(root.textContent, /主观体感 · 胃肠/);
+  const resetBtn = root.findAll((n) => n.textContent === '重置全身')[0];
+  resetBtn.dispatch('click');
+  assert.match(root.textContent, /主观体感 · 活跃/);
+
   // Switch to Mounting & Config tab (tab index 1) and verify 4-column SVG topology, read-only config + 46 organ chips
   const tabs = root.findAll((n) => n.classList.contains('vb-tab'));
   assert.equal(tabs.length, 5);
@@ -638,6 +655,13 @@ test('Spec 1: body-map degrades to non-human trait matrix, skips interoception/b
   const { element } = renderBodyRegionMap(doc, { partsCatalog: catalog, sensations: [] });
   assert.equal(element.findAll((n) => n.className === 'vb-trait-matrix').length, 1);
   assert.equal(element.findAll((n) => n.className === 'vb-body-map-svg').length, 0);
+
+  // Systemic interoception signals route to whole_body rather than head
+  const systemicSummary = summarizeBodyRegions(catalog, [
+    { sourcePart: 'interoception', fieldName: 'discomfort', isPrimary: true, intensityMm: 42, label: '全身不适' },
+  ]);
+  assert.equal(systemicSummary.byId.get('whole_body').maxIntensityMm, 42);
+  assert.equal(systemicSummary.byId.get('head').maxIntensityMm, 0);
 
   // Causal delta links action to dragonWings.stamina (-24) and excludes lastFlapAt (meta)
   const causal = buildCausalEvents(actions, history, schema);

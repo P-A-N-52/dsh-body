@@ -2,9 +2,14 @@ import {
   BODY_SYSTEMS,
   BUILTIN_ACTION_LABELS,
   formatActionLabel,
+  getRegionInfo,
   getSystemInfo,
   resolveOrganDisplay,
 } from './catalog.js';
+import {
+  renderBodyRegionMap,
+  resolveSensationRegionId,
+} from './body-map.js';
 import {
   buildConfigDryRunNotice,
   buildConfigPayloadFromDraft,
@@ -178,6 +183,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     lastFingerprint: null,
     searchQuery: '',
     systemFilter: 'all',
+    selectedRegionId: null,
     mountSystemFilter: 'all',
     onlyChanged: false,
     hideSensitive: Boolean(options.hideSensitive),
@@ -265,6 +271,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     uiState.routesDraft = null;
     uiState.adminNotice = null;
     uiState.selectedPartId = null;
+    uiState.selectedRegionId = null;
     uiState.selectedChartKey = null;
     uiState.overviewTrend = null;
     uiState.graphSelectedPart = null;
@@ -334,6 +341,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
   function jumpToPart(partId) {
     uiState.activeTab = 'parts';
     uiState.systemFilter = 'all';
+    uiState.selectedRegionId = null;
     uiState.selectedPartId = partId;
     uiState.expandedParts.add(partId);
     uiState.searchQuery = partId;
@@ -435,6 +443,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       }
       select.addEventListener('change', () => {
         uiState.systemFilter = 'all';
+        uiState.selectedRegionId = null;
         uiState.mountSystemFilter = 'all';
         refresh({ forceBodyId: select.value, forceRender: true });
       });
@@ -718,6 +727,10 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     const activeParts = partsCatalog.filter((p) => !p.frozen);
     const systems = summarizeSystems(activeParts);
     const allSensations = collectSensations(schema, state);
+    const partToRegion = new Map(activeParts.map((p) => [p.id, p.regionId]));
+    const selectedRegionInfo = uiState.selectedRegionId ? getRegionInfo(uiState.selectedRegionId) : null;
+    const regionMatches = (item) => !uiState.selectedRegionId
+      || resolveSensationRegionId(item, partToRegion) === uiState.selectedRegionId;
     const drivers = collectActiveDrivers(overview, allSensations, { hideSensitive: uiState.hideSensitive });
     const allVitals = collectVitalCards(activeParts, state, timeline);
     const activeTrend = resolveOverviewTrend(allVitals, allSensations, state, timeline);
@@ -955,19 +968,47 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
 
     // 3B. 主观体感：开放式细线列表（点击即联动上方趋势图）
     const sensPanel = el(doc, 'section', 'vb-surface-panel');
+    const visiblePrimary = uiState.selectedRegionId ? primarySensations.filter(regionMatches) : primarySensations;
+    const visibleActivePrimary = uiState.selectedRegionId ? activePrimary.filter(regionMatches) : activePrimary;
+    const visibleInternal = uiState.selectedRegionId ? internalSignals.filter(regionMatches) : internalSignals;
     const sensHead = el(doc, 'div', 'vb-section-head');
     sensHead.append(
-      el(doc, 'h3', 'vb-eyebrow', `主观体感 · 活跃 ${activePrimary.length} / ${primarySensations.length}`),
+      el(
+        doc,
+        'h3',
+        'vb-eyebrow',
+        selectedRegionInfo
+          ? `主观体感 · ${selectedRegionInfo.shortLabel} (${visibleActivePrimary.length} / ${visiblePrimary.length})`
+          : `主观体感 · 活跃 ${activePrimary.length} / ${primarySensations.length}`,
+      ),
       el(doc, 'span', 'vb-section-sub', '0–100 mm · 点击查看趋势'),
     );
+    if (selectedRegionInfo) {
+      const regionPartsBtn = el(doc, 'button', 'vb-btn vb-btn-ghost', `查看${selectedRegionInfo.shortLabel}部位 →`);
+      regionPartsBtn.type = 'button';
+      regionPartsBtn.addEventListener('click', () => {
+        uiState.activeTab = 'parts';
+        uiState.systemFilter = 'all';
+        uiState.searchQuery = '';
+        uiState.selectedPartId = null;
+        renderTabs();
+        renderBody();
+      });
+      sensHead.appendChild(regionPartsBtn);
+    }
     sensPanel.appendChild(sensHead);
 
-    if (primarySensations.length === 0) {
-      sensPanel.appendChild(el(doc, 'div', 'vb-empty', '当前脚本组合暂无主观体感读数。'));
+    if (visiblePrimary.length === 0) {
+      sensPanel.appendChild(el(
+        doc,
+        'div',
+        'vb-empty',
+        selectedRegionInfo ? `「${selectedRegionInfo.label}」分区暂无主观体感读数。` : '当前脚本组合暂无主观体感读数。',
+      ));
     } else {
       const toDisplay = uiState.showAllSensations
-        ? primarySensations
-        : (activePrimary.length > 0 ? activePrimary.slice(0, 6) : primarySensations.slice(0, 5));
+        ? visiblePrimary
+        : (visibleActivePrimary.length > 0 ? visibleActivePrimary.slice(0, 6) : visiblePrimary.slice(0, 5));
       const list = el(doc, 'div', 'vb-sensation-list');
       for (const item of toDisplay) {
         renderSensationItem(list, item, activeTrend);
@@ -975,12 +1016,12 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       sensPanel.appendChild(list);
 
       const controls = el(doc, 'div', 'vb-filter-bar');
-      if (primarySensations.length > toDisplay.length || uiState.showAllSensations) {
+      if (visiblePrimary.length > toDisplay.length || uiState.showAllSensations) {
         const moreBtn = el(
           doc,
           'button',
           'vb-btn vb-btn-ghost',
-          uiState.showAllSensations ? '收起至活跃项' : `查看全部 ${primarySensations.length} 项体感`,
+          uiState.showAllSensations ? '收起至活跃项' : `查看全部 ${visiblePrimary.length} 项体感`,
         );
         moreBtn.type = 'button';
         moreBtn.addEventListener('click', () => {
@@ -989,12 +1030,12 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
         });
         controls.appendChild(moreBtn);
       }
-      if (internalSignals.length > 0) {
+      if (visibleInternal.length > 0) {
         const intBtn = el(
           doc,
           'button',
           uiState.showInternalSignals ? 'vb-btn vb-btn-active' : 'vb-btn vb-btn-ghost',
-          uiState.showInternalSignals ? '隐藏底层信号' : `底层调节信号 (${internalSignals.length})`,
+          uiState.showInternalSignals ? '隐藏底层信号' : `底层调节信号 (${visibleInternal.length})`,
         );
         intBtn.type = 'button';
         intBtn.addEventListener('click', () => {
@@ -1005,15 +1046,30 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       }
       if (controls.children.length > 0) sensPanel.appendChild(controls);
 
-      if (uiState.showInternalSignals && internalSignals.length > 0) {
+      if (uiState.showInternalSignals && visibleInternal.length > 0) {
         const intList = el(doc, 'div', 'vb-sensation-list');
-        for (const item of internalSignals) {
+        for (const item of visibleInternal) {
           renderSensationItem(intList, item, activeTrend);
         }
         sensPanel.appendChild(intList);
       }
     }
     mainCol.appendChild(sensPanel);
+
+    // 3C-0. 右侧顶部：中性躯体空间分区热区图（纯非人/异构脚本自动退化为异构性状矩阵）
+    const bodyMapPanel = el(doc, 'section', 'vb-surface-panel');
+    const bodyMapResult = renderBodyRegionMap(doc, {
+      partsCatalog: activeParts,
+      sensations: allSensations,
+      selectedRegionId: uiState.selectedRegionId,
+      onSelectRegion(nextRegionId) {
+        uiState.selectedRegionId = nextRegionId;
+        uiState.showAllSensations = false;
+        renderBody();
+      },
+    });
+    bodyMapPanel.appendChild(bodyMapResult.element);
+    sideCol.appendChild(bodyMapPanel);
 
     // 3C. 右侧：近期动作与因果变动（干净竖线时间轴 + 左右对齐变化读数）
     const causalPanel = el(doc, 'section', 'vb-surface-panel');
@@ -1122,6 +1178,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
         card.addEventListener('click', () => {
           uiState.activeTab = 'parts';
           uiState.systemFilter = sys.systemId;
+          uiState.selectedRegionId = null;
           uiState.searchQuery = '';
           renderTabs();
           renderBody();
@@ -2201,6 +2258,17 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       });
       pillBar.appendChild(btn);
     }
+    if (uiState.selectedRegionId) {
+      const regionInfo = getRegionInfo(uiState.selectedRegionId);
+      const regionBtn = el(doc, 'button', 'vb-pill vb-pill-active', `分区: ${regionInfo.label} ×`);
+      regionBtn.type = 'button';
+      regionBtn.addEventListener('click', () => {
+        uiState.selectedRegionId = null;
+        uiState.selectedPartId = null;
+        renderBody();
+      });
+      pillBar.appendChild(regionBtn);
+    }
     wrapper.appendChild(pillBar);
 
     const filterBar = el(doc, 'div', 'vb-filter-bar');
@@ -2245,6 +2313,7 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       const flatMatched = [];
       for (const part of filteredCatalog) {
         if (uiState.systemFilter !== 'all' && part.systemId !== uiState.systemFilter) continue;
+        if (uiState.selectedRegionId && part.regionId !== uiState.selectedRegionId) continue;
 
         const partMatches = !query
           || part.id.toLowerCase().includes(query)
