@@ -19,8 +19,4 @@ body-state.json.tmp
 *.gate.lock*
 /organs/body-inputs/references/*.pdf
 /organs/human-organs/references/papers/
-
-# 本地测试文件
-/test/
-/test-support/atomic-write-worker.mjs
 .worktrees/
