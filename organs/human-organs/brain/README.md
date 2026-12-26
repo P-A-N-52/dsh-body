@@ -388,6 +388,12 @@
 | `thermoregulation.extremityVasomotorAirMinC` | `15` | `°C` | `design` | 无 | — |
 | `thermoregulation.extremityVasomotorAirMaxC` | `28` | `°C` | `design` | 无 | — |
 | `thermoregulation.windGainPerMs` | `0.15` | `1/(m/s)` | `design` | 无 | — |
+| `thermoregulation.wind10mToLocalFactor` | `0.6` | `1` | `design` | 无 | — |
+| `thermoregulation.shelteredWindMultiplier` | `0.25` | `1` | `design` | 无 | — |
+| `thermoregulation.solarProjectedAreaFraction` | `0.25` | `1` | `design` | 无 | — |
+| `thermoregulation.solarAbsorptanceBare` | `0.65` | `1` | `design` | 无 | — |
+| `thermoregulation.solarClothingTransmittance` | `0.35` | `1` | `design` | 无 | — |
+| `thermoregulation.solarRegionalHeatingCPerWm2` | `0.004` | `°C/(W/m²)` | `design` | 无 | — |
 | `thermoregulation.wetRetentionAtSaturation` | `0.4` | `1` | `design` | 无 | — |
 | `thermoregulation.garmentWetnessSaturationGPerM2` | `100` | `g/m²` | `design` | 无 | — |
 | `thermoregulation.skinWaterSaturationG` | `5` | `g` | `design` | 无 | — |
@@ -542,6 +548,10 @@
 | `clothing.exposure.soiledThresholdG` | `0.15` | `g` | `design` | 无 | — |
 | `clothing.wearAdaptationMin` | `5` | `min` | `design` | 无 | — |
 | `clothing.wearCueCooldownMin` | `20` | `min` | `policy` | 无 | — |
+| `clothing.drying.wind10mToLocalFactor` | `0.6` | `1` | `design` | 无 | — |
+| `clothing.drying.shelteredWindMultiplier` | `0.25` | `1` | `design` | 无 | — |
+| `clothing.drying.windGainPerMs` | `0.2` | `1/(m/s)` | `design` | 无 | — |
+| `clothing.drying.maxWindMultiplier` | `2.5` | `1` | `design` | 无 | — |
 
 </details>
 
@@ -1156,7 +1166,7 @@ fullness = clamp(fullnessBaseline + fullnessGhrelinGain × (G − 1)
 | `thermoregulation.vasodilationGain` | 0.5 | `kcal/(min·°C)` | `design` | `SRC-KRAUCHI-1994`（工程占位，按体重缩放） |
 | `thermoregulation.maxVasodilationKcalMin` | 0.55 | `kcal/min` | `design` | `SRC-CRAMER-2019`（沿用按体重缩放的工程上限；仅对应 12 °C 参考梯度、无附加衣层，除以 12 °C 后才作导度上限） |
 
-十三项均标 `design`，可用存档 `parameters` 离线覆盖，重启读取。环境温度移入 `climate.airTemperatureC`，旧键仅作缺项迁移。热账的工程对照和论文限制另见[回放记录](../../body-inputs/thermal-replay.md)。
+十三项核心热账参数及分区、单件热阻与风/短波太阳辐射参数（含 `wind10mToLocalFactor = 0.6`、`shelteredWindMultiplier = 0.25`、`solarProjectedAreaFraction = 0.25`、`solarAbsorptanceBare = 0.65`、`solarClothingTransmittance = 0.35`、`solarRegionalHeatingCPerWm2 = 0.004`，全部见文首自动生成参数表）均标 `design`，可用存档 `parameters` 离线覆盖，重启读取。室外 10 m 风速按高度/遮蔽折算为局部风速，室内仅读 `climate.indoor.airSpeedMs`；短波太阳辐射热负荷仅在 `outdoor_exposed && !stale` 且存在显式 `shortwaveRadiationWm2` 时生效（`solarInputAvailable: true`，严禁由 UV 或 `lightLux` 跨量纲推算）。不引入外部气象体感温度（`apparentTemperatureC`，`dsh-vfu` 明确裁决不做，避免与温/湿/风/太阳辐射及 12 分区 `regionalThermal` 双计）。环境温度移入 `climate.airTemperatureC`，旧键仅作缺项迁移。热账的工程对照和论文限制另见[回放记录](../../body-inputs/thermal-replay.md)。
 
 ### `hypothalamus-endocrine.parameters.json`
 

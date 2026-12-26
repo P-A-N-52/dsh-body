@@ -2,7 +2,7 @@
 
 **功能标签：** 皮肤（出汗请求与汗液通量薄切片）。
 
-`skin` 位于 `organs/human-organs/skin/sweat.ts`，持有 4 个字段：按轮初活动、`climate.airTemperatureC` 和核心温度算出下一轮出汗请求并记录本轮由 `bodyFluid` 实际转入的汗液（两个 mL 字段），另写本轮汗液钠/钾浓度读数（`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL`，供 `bodyFluid` 同轮扣电解质）。它不持有体液水、不调用 `transfer`，也不模拟皮肤分区、皮肤温度、湿润度、蒸发残余或真实汗腺电解质动力学；汗液电解质只按设计的浓度读数乘以实际汗量由 `bodyFluid` 从体液池扣减。汗液只以 mL 表示，不换算成 METs、热量、心率或代谢率。
+`skin` 位于 `organs/human-organs/skin/sweat.ts`，持有 6 个基础字段与可选扩展 `sensations.sunExposure`：按轮初活动、`climate.airTemperatureC` 和核心温度算出下一轮出汗请求并记录本轮由 `bodyFluid` 实际转入的汗液（两个 mL 字段），写本轮汗液钠/钾浓度读数（`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL`，供 `bodyFluid` 同轮扣电解质），并维护室外紫外线暴露代理（`uvExposureIndex`、`uvExposureLoad`，全部 `design`，仅在 `outdoor_exposed && !stale` 且有显式 `climate.outdoor.uvIndex` 时累积，受在穿衣物与 `sun_shirt_design` 覆盖折减，越阈时经 `sensations.sunExposure` 上报 `interoception`）。它不持有体液水、不调用 `transfer`，也不模拟皮肤分区皮温、真实汗腺电解质动力学、临床红斑/晒伤分级、维生素 D 合成、黑色素或花粉过敏。汗液只以 mL 表示，不换算成 METs、热量、心率或代谢率；紫外线不与 `shortwaveRadiationWm2` 或 `lightLux` 跨量纲换算。
 
 实现状态：脚本与参数文件在 `organs/human-organs/skin/`，模块定向测试见 [`test/organs.skin.test.mjs`](../../../test/organs.skin.test.mjs)。根清单与 `bodyFluid` 三出口已接入；当前根清单为 45 个部位、40 份唯一参数文件，女性清单 48 个部位、43 份，男性清单 47 个部位、42 份。端到端水账测试见 [`test/organs.sweat-gateway.test.mjs`](../../../test/organs.sweat-gateway.test.mjs)，体温—出汗集成测试见 [`test/organs.thermoregulation-gateway.test.mjs`](../../../test/organs/thermoregulation-gateway.test.mjs)。完整 `npm test` 结果以当前 HEAD 为准。尚未做真实 DSH 会话、独立人体出汗数据或临床验证。钠钾浓度新增 5 项参数全部 `design`、`source: null`；方向/中央锚点笔记只支撑定性方向。
 
@@ -40,6 +40,12 @@
 | `skin.sweat.sodiumMinMmolPerL` | `10` | `mmol/L` | `design` | 无 | — |
 | `skin.sweat.sodiumMaxMmolPerL` | `90` | `mmol/L` | `design` | 无 | — |
 | `skin.sweat.aldosteroneSodiumSensitivity` | `0.2` | `1` | `design` | 无 | — |
+| `skin.uv.clothingTransmittance` | `0.15` | `1` | `design` | 无 | — |
+| `skin.uv.sunShirtTransmittance` | `0.02` | `1` | `design` | 无 | — |
+| `skin.uv.decayHalfLifeMin` | `360` | `min` | `design` | 无 | — |
+| `skin.uv.loadMaxUviMin` | `1200` | `UVI·min` | `design` | 无 | — |
+| `skin.uv.sensationOnsetUviMin` | `120` | `UVI·min` | `design` | 无 | — |
+| `skin.uv.sensationFullUviMin` | `600` | `UVI·min` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 
@@ -47,7 +53,7 @@
 
 | 脚本 | 部位 id | 写什么 | 读什么 | 参数文件 |
 | --- | --- | --- | --- | --- |
-| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl`、`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL` | 轮初活动、温湿输入中的 `climate.airTemperatureC`（缺省 25°C）、核心温度/基线与本次运行已采用的发热增量、黄体增量；轮初 `adrenal.aldosteroneRelative`（可选，汗钠调节）；`io.dt` | `sweat.parameters.json` |
+| `sweat.ts` | `skin` | `sweatRequestMl`、`sweatVolumeMl`、`sweatSodiumMmolPerL`、`sweatPotassiumMmolPerL`、`uvExposureIndex`、`uvExposureLoad`（越阈时附带可选 `sensations.sunExposure`） | 轮初活动、`climate`（`airTemperatureC`、`exposure.environment`、`outdoor.uvIndex`/`stale`）、`clothing`（可选，在穿衣物紫外线遮蔽）、核心温度/基线与本次运行已采用的发热增量、黄体增量；轮初 `adrenal.aldosteroneRelative`（可选，汗钠调节）；`io.dt` | `sweat.parameters.json` |
 
 - `actionTypes = []`；无动作、无通知、无直接 `transfer`。
 - 参数文件与脚本同目录，模块在 import 时经 `lib/parameters.js` 只读加载；参数是工程默认值，不做运行中热切换。
@@ -56,7 +62,7 @@
 
 ## 2. 字段与单位
 
-四个字段都是 `absolute`；初值 `sweatRequestMl = 0`、`sweatVolumeMl = 0`、`sweatSodiumMmolPerL = 44 mmol/L`、`sweatPotassiumMmolPerL = 5 mmol/L`（浓度初值与参数默认值一致）。
+六个基础字段都是 `absolute`；初值 `sweatRequestMl = 0`、`sweatVolumeMl = 0`、`sweatSodiumMmolPerL = 44 mmol/L`、`sweatPotassiumMmolPerL = 5 mmol/L`、`uvExposureIndex = 0 UVI`、`uvExposureLoad = 0 UVI·min`（未越日晒刺激阈值时不写 `sensations`）。
 
 | 字段 | 单位 | 含义 |
 | --- | --- | --- |
@@ -64,6 +70,8 @@
 | `sweatVolumeMl` | `mL` | 本轮实际接收的汗液通量；每轮写出的完整下一状态先把它置 0，只有 transfer 才加入；不是请求量、皮肤含水量或皮肤湿度 |
 | `sweatSodiumMmolPerL` | `mmol/L` | 本轮汗液钠浓度读数（`design`，默认 44，随 `adrenal.aldosteroneRelative` 在 `[10, 90]` 内有界调节）；供 `bodyFluid` 按实际汗量同轮扣钠，不是实测个体汗液成分或临床指标 |
 | `sweatPotassiumMmolPerL` | `mmol/L` | 本轮汗液钾浓度读数（`design`，固定默认 5，作为 2–8 mmol/L 范围中点）；供 `bodyFluid` 按实际汗量同轮扣钾，不随醛固酮变化 |
+| `uvExposureIndex` | `UVI` | 本轮皮肤体表加权有效紫外线暴露读数（`design`）：仅在 `outdoor_exposed && !stale` 且存在显式 `outdoor.uvIndex` 时为 `uvIndex × 衣物遮蔽暴露因子`，室内/遮蔽/过期/无观测时为 `0` |
+| `uvExposureLoad` | `UVI·min` | 皮肤日晒/紫外线累积暴露负载代理（`design`，上限 `loadMaxUviMin`）：按 `dtMin` 累积 `uvExposureIndex × dtMin` 并以 `decayHalfLifeMin` 指数衰减，越过 `sensationOnsetUviMin` 时输出 `sensations.sunExposure`；非实测 MED 或临床晒伤评分 |
 
 时间原点：`sweatRequestMl` 在本轮轮末写出，表示下一轮请求；`bodyFluid` 下一轮才读取它。两个浓度字段由本轮轮初 `adrenal.aldosteroneRelative` 计算并写入，供下一轮 `bodyFluid` 读取（一轮滞后，与请求同轮写入）；缺失或无醛固酮上游时取 `adrenal` 缺失回退 1 / 参数初值。`sweatVolumeMl` 表示本轮 transfer 结算后的实际通量，下一轮会被重新归 0。`sweatVolumeMl` 是离开体液、经皮肤到外部环境的通量，不是留在皮肤里的水量。请求与实际可以不同：体液不足时实际会被 `bodyFluid` 钳到可用水量，但请求字段仍保留原计算值。
 
@@ -168,7 +176,7 @@ transfer bodyFluid → skin: U_sweat
 
 ## 6. 旧档、缺失与异常
 
-- **旧档：** 启动时只补 `physicalActivity = { remainingExerciseMin: 0, intensity: 0 }`、`skin = { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 }`（旧档缺浓度字段时按参数默认/`initialState` 补齐）与 `lungs = { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 }`，不反推历史活动、历史出汗或历史呼吸失水；既有 `bodyFluid`、`bladder` 等状态不被重置。
+- **旧档：** 启动时只补 `physicalActivity = { remainingExerciseMin: 0, intensity: 0 }`、`skin = { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 }`（旧档缺浓度或 UV 字段时按参数默认/`initialState` 补齐）与 `lungs = { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 }`，不反推历史活动、历史出汗、历史日晒或历史呼吸失水；既有 `bodyFluid`、`bladder` 等状态不被重置。
 - **重启：** 保留活动剩余时间/强度、皮肤已提交状态和肺已提交状态；`sweatRequestMl` 每轮按轮初活动重算，`sweatVolumeMl` 每轮先归 0，不按历史轮数补算。已发生的汗液已在体液中扣除，重启不会重复扣水；肺的实际失水同样每轮归 0，不会重复累计。
 - **没有 `physicalActivity`：** `skin` 与 `lungs` 都按“无活动”请求 0；根清单包含该部位，以提供 `exercise` 能力。自定义清单缺少它时不会因 transfer 配对失败，但也不会有活动状态。
 - **已加载 `physicalActivity` 但字段异常：** 缺失、非有限、`remainingExerciseMin < 0`、`intensity < 0` 或 `intensity > 1` 时，`skin` 抛错且本轮不 write，不用固定值掩盖；同一异常也会使 `lungs` 失败。合法的 `remainingExerciseMin = 0` 与 `intensity = 0` 是有效状态，不是异常；`R = 0` 的合法活动请求 0。
@@ -181,5 +189,5 @@ transfer bodyFluid → skin: U_sweat
 - `skin.sweatVolumeMl` 只计主动与热致出汗；体温模块已限定可蒸发量，但没有模拟静息不感失水、汗滴/衣物残留动态或按实测皮肤湿润度拟合的效率（`SRC-CANDAS-1979`）。汗液电解质只以 `sweatSodiumMmolPerL` / `sweatPotassiumMmolPerL` 浓度读数乘以实际汗量由 `bodyFluid` 同轮扣减，不建汗腺离子通道、真实汗液电解质动力学、热习服或个体浓度差异；不建 METs、热量/kcal、摄氧量、心率、血压、血气、肌糖原、乳酸、疲劳、睡眠、运动类型、皮肤分区或疾病。
 - 不声称真实 DSH 会话验收或临床验证；离线算例不能外推为人体出汗测量或临床结论。
 - **未建模边界（自触查询）：** 皮肤没有独立触觉/纹理/粗糙/摩擦/压力/软硬/厚度/敏感度/局部体脂模型；`body_act(self_touch)` 仅复用既有 `thermoregulation.regionalThermal` 12 区冷热代理、`clothing.skinSurface` 七区水量 / `clothing.shower` / `interoception.sweatDampMm` 全局汗湿代理，不代表皮肤受体生理、实测阈值或临床评分，也不由 `profile.bodyFatPercent` 或体成分换算局部触感。头/面/颈/手/足没有皮肤水量或淋浴分区水账，这些区的水湿返回未知；无皮脂/皮肤油腻账（衣物 `soil` 不等于皮肤油脂）；无触摸动作、身体事件或通知，无软硬度与局部体脂映射。
-- **瘙痒、干眼与晕动未建模（M98 边界）：** 皮肤没有瘙痒/荨麻疹/风团/抓挠/致痒介质或痒觉传入字段、参数、动作或消费者；也没有干眼/泪膜/眨眼/眼表/角膜神经或晕动/前庭/视觉-前庭/运动曲线模型（均无字段、参数、动作、通知或 `body_state` 焦点消费者）。这些边界不由 `sweat` 或汗液电解质代理替代。
+- **瘙痒、干眼、晕动与花粉过敏未建模（M98 / `dsh-vfu` 边界）：** 皮肤没有瘙痒/荨麻疹/风团/抓挠/致痒介质、花粉过敏原反应或痒觉传入字段、参数、动作或消费者（花粉在 `dsh-vfu` 明确裁决为不做）；也没有干眼/泪膜/眨眼/眼表/角膜神经、临床红斑/晒伤/维生素 D/色素或晕动/前庭/视觉-前庭/运动曲线模型。这些边界不由 `sweat`、汗液电解质或 `uvExposureLoad` 代理替代。
 - 设计背景见 [`2026-11-23-activity-sweat-design.md`](../../../docs/superpowers/specs/2026-11-23-activity-sweat-design.md) §4–§8；活动侧见 [`physicalActivity`](../skeletal-muscle/README.md)；肺侧见 [`lungs`](../lungs/README.md)；共享来源登记簿见 [`source-index.csv`](../references/source-index.csv)（本切片未新增来源行）。

@@ -88,12 +88,16 @@ test('skin exports the sweat request and actual volume contract without actions'
     },
     sweatSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
     sweatPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+    uvExposureIndex: { unit: 'UVI', mode: 'absolute' },
+    uvExposureLoad: { unit: 'UVI·min', mode: 'absolute' },
   });
   assert.deepEqual(initialState, {
     sweatRequestMl: 0,
     sweatVolumeMl: 0,
     sweatSodiumMmolPerL: 44,
     sweatPotassiumMmolPerL: 5,
+    uvExposureIndex: 0,
+    uvExposureLoad: 0,
   });
 
   const { written, transfers } = round();
@@ -102,6 +106,8 @@ test('skin exports the sweat request and actual volume contract without actions'
     sweatVolumeMl: 0,
     sweatSodiumMmolPerL: 44,
     sweatPotassiumMmolPerL: 5,
+    uvExposureIndex: 0,
+    uvExposureLoad: 0,
   });
   assert.deepEqual(transfers, []);
 });
@@ -144,6 +150,12 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     'skin.sweat.referenceSodiumMmolPerL',
     'skin.sweat.sodiumMaxMmolPerL',
     'skin.sweat.sodiumMinMmolPerL',
+    'skin.uv.clothingTransmittance',
+    'skin.uv.decayHalfLifeMin',
+    'skin.uv.loadMaxUviMin',
+    'skin.uv.sensationFullUviMin',
+    'skin.uv.sensationOnsetUviMin',
+    'skin.uv.sunShirtTransmittance',
   ]);
 
   const expected = [
@@ -158,6 +170,12 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     ['skin.sweat.sodiumMinMmolPerL', 10, 'mmol/L', null],
     ['skin.sweat.sodiumMaxMmolPerL', 90, 'mmol/L', null],
     ['skin.sweat.aldosteroneSodiumSensitivity', 0.2, '1', null],
+    ['skin.uv.clothingTransmittance', 0.15, '1', null],
+    ['skin.uv.sunShirtTransmittance', 0.02, '1', null],
+    ['skin.uv.decayHalfLifeMin', 360, 'min', null],
+    ['skin.uv.loadMaxUviMin', 1200, 'UVI·min', null],
+    ['skin.uv.sensationOnsetUviMin', 120, 'UVI·min', null],
+    ['skin.uv.sensationFullUviMin', 600, 'UVI·min', null],
   ];
   for (const [parameterId, value, unit, expectedSource] of expected) {
     assert.equal(byId[parameterId].value, value, parameterId);
@@ -178,6 +196,12 @@ test('skin sweat parameters are design defaults with no measurements', () => {
     'skin.sweat.sodiumMinMmolPerL': 10,
     'skin.sweat.sodiumMaxMmolPerL': 90,
     'skin.sweat.aldosteroneSodiumSensitivity': 0.2,
+    'skin.uv.clothingTransmittance': 0.15,
+    'skin.uv.sunShirtTransmittance': 0.02,
+    'skin.uv.decayHalfLifeMin': 360,
+    'skin.uv.loadMaxUviMin': 1200,
+    'skin.uv.sensationOnsetUviMin': 120,
+    'skin.uv.sensationFullUviMin': 600,
   });
 });
 
@@ -284,10 +308,10 @@ test('a missing physicalActivity requests no sweat at 37 C, but sweats when core
   const { written } = round({
     state: { sweatRequestMl: 2, sweatVolumeMl: 1 },
   });
-  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(
     round({ state: {} }).written,
-    { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 },
+    { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 },
   );
 
   const hyperthermicRest = round({
@@ -299,7 +323,7 @@ test('a missing physicalActivity requests no sweat at 37 C, but sweats when core
 
 test('25 C and intensity 1 request 0.6 mL in a 60 s round', () => {
   const { written } = round({ activity: active(), dt: 60 });
-  assert.deepEqual(written, { sweatRequestMl: 0.6, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(written, { sweatRequestMl: 0.6, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
 
   const half = round({ activity: active(10, 0.5), dt: 60 }).written;
   assertClose(half.sweatRequestMl, 0.3, 'half intensity');
@@ -375,7 +399,7 @@ test('the request scales with io.dt and not simulatedSeconds', () => {
 
 test('activity with no remaining minutes requests no sweat', () => {
   const { written } = round({ activity: active(0, 1) });
-  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(written, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
 });
 
 test('every write resets the actual sweat volume before the transfer', () => {

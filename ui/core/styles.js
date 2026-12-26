@@ -2083,6 +2083,86 @@ export const CORE_CSS = `
   background: var(--vb-accent-soft);
 }
 
+/* 室外天气快照卡片（总览与环境气候部位共用） */
+.vb-outdoor-weather {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vb-border);
+  background: var(--vb-surface);
+}
+
+.vb-outdoor-weather-stale {
+  border-color: var(--vb-warn);
+}
+
+.vb-weather-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vb-weather-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--vb-text);
+}
+
+.vb-weather-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--vb-surface-2);
+  color: var(--vb-text-muted);
+}
+
+.vb-weather-badge-stale {
+  background: var(--vb-warn-soft);
+  color: var(--vb-warn);
+}
+
+.vb-weather-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px 10px;
+}
+
+.vb-weather-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vb-surface-2);
+}
+
+.vb-weather-metric-label {
+  font-size: 11px;
+  color: var(--vb-text-muted);
+}
+
+.vb-weather-metric-value {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--vb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vb-weather-meta {
+  font-size: 11px;
+  color: var(--vb-text-muted);
+}
+
 @container vb (max-width: 520px) {
   .vb-graph-columns {
     grid-template-columns: 1fr;

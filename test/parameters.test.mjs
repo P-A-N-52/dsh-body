@@ -528,6 +528,12 @@ test('heart, blood and thermoregulation parameters keep expected design defaults
       'thermoregulation.bareSurfaceResistanceM2KW': [0.13, 'm²·K/W'],
       'thermoregulation.tissueResistanceM2KW': [0.06, 'm²·K/W'],
       'thermoregulation.windGainPerMs': [0.15, '1/(m/s)'],
+      'thermoregulation.wind10mToLocalFactor': [0.6, '1'],
+      'thermoregulation.shelteredWindMultiplier': [0.25, '1'],
+      'thermoregulation.solarProjectedAreaFraction': [0.25, '1'],
+      'thermoregulation.solarAbsorptanceBare': [0.65, '1'],
+      'thermoregulation.solarClothingTransmittance': [0.35, '1'],
+      'thermoregulation.solarRegionalHeatingCPerWm2': [0.004, '°C/(W/m²)'],
       'thermoregulation.extremityTissueResistanceWarmM2KW': [0.05, 'm²·K/W'],
       'thermoregulation.extremityTissueResistanceColdM2KW': [0.22, 'm²·K/W'],
       'thermoregulation.extremityVasomotorAirMinC': [15, '°C'],
@@ -911,6 +917,12 @@ test('skin sweat parameters keep the design defaults and units', () => {
     'skin.sweat.referenceSodiumMmolPerL',
     'skin.sweat.sodiumMaxMmolPerL',
     'skin.sweat.sodiumMinMmolPerL',
+    'skin.uv.clothingTransmittance',
+    'skin.uv.decayHalfLifeMin',
+    'skin.uv.loadMaxUviMin',
+    'skin.uv.sensationFullUviMin',
+    'skin.uv.sensationOnsetUviMin',
+    'skin.uv.sunShirtTransmittance',
   ]);
   assert.equal(byId['skin.heatGain'].value, 5);
   assert.equal(byId['skin.heatGain'].unit, 'mL/(min·°C)');

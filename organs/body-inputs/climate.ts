@@ -40,6 +40,8 @@ type OutdoorWeather = {
   windSpeed10mMs: number | null;
   windReferenceHeightM: 10;
   precipitationMm: number | null;
+  uvIndex: number | null;
+  shortwaveRadiationWm2: number | null;
   observationTimeIso: string | null;
   fetchedAtMs: number | null;
   ttlMs: number | null;

@@ -1,13 +1,13 @@
 # 身体热平衡输入（climate / clothing）
 
-两部位在根、女性和男性清单启用；各身体分别保存。场景只提供明确的温湿度，穿脱只按使用者的明确指令；不接天气服务、地图、自动穿衣或新增宿主工具。两部位不写核心温、体液总水账或疾病状态。
+两部位在根、女性和男性清单启用；各身体分别保存。场景提供明确温湿度输入（可选经宿主 tick 外 `weather` 轮询或 `tools/sync-weather.mjs` 注入脱敏室外快照，默认关闭），穿脱只按使用者的明确指令；不接地图、自动穿衣或新增宿主工具。两部位不写核心温、体液总水账或疾病状态。
 
 | 部位／字段 | 配置方式 | 缺省值与单位 | 含义 |
 | --- | --- | --- | --- |
 | `climate.airTemperatureC` | 预设或 `set_environment` | `25 °C` | 当前有效微环境空气温度（默认室内；旧档缺项时可继承旧温度覆盖） |
 | `climate.relativeHumidityPct` | 预设或同一 `set_environment` | `50 %` | `0–100`（含边界），`90` 即 `90 %` |
-| `climate.indoor` | `set_environment(set_indoor)` | `null`（未单独覆写时沿用顶层温湿） | 独立室内房间微环境（绝不被室外天气或 10 m 气象风速覆盖） |
-| `climate.outdoor` | `set_environment(set_outdoor_weather)` | `null`（默认关闭/不猜城） | 脱敏室外天气快照（Open-Meteo 2 m 温湿、10 m 风速、降水、观测时间、来源、过期状态；不含 raw IP） |
+| `climate.indoor` | `set_environment(set_indoor)` | `null`（未单独覆写时沿用顶层温湿） | 独立室内房间微环境（含可选 `airSpeedMs` 室内气流，供 `thermoregulation` 与 v0.3 `clothing` 干燥消费；绝不被室外天气或 10 m 气象风速覆盖） |
+| `climate.outdoor` | `set_environment(set_outdoor_weather)` | `null`（默认关闭/不猜城） | 脱敏室外天气快照（Open-Meteo 2 m 温湿、10 m 风速、降水、紫外线指数 `uvIndex`、短波太阳辐射 `shortwaveRadiationWm2`、观测时间、来源、过期状态；不含 raw IP、不含外部体感温度、不含花粉） |
 | `climate.exposure` | `set_environment(set_exposure)` | `{ environment: 'indoor', rainSheltered: null }` | 室内/室外遮蔽/室外露天暴露标记（缺数据不默认淋雨） |
 | `climate.bed` | `set_environment(enter_bed/leave_bed/...)` | `{ inBed: false, duvetType: null, coverage: 'none', lastEvent: null, lastEventAtSimSec: null }` | 在床/离床、薄被/厚被与全身/仅腿/未覆盖状态（与 `sleep` 解耦、不强制脱衣、不设无依据 `clo`） |
 | `climate.ac` | `set_environment(set_ac)` | `{ on: false, mode: null, targetTemperatureC: null, fanLevel: null, timerMin: null }` | 虚拟空调配置（开关、模式、16–30 °C 设定温度、风量、0–1440 min 定时；不接真实设备、不改写实际室温） |
@@ -46,7 +46,13 @@
 
 ## 双向水量、污染与异味（v0.3）
 
-设计模式中，皮肤和在穿衣物的被动蒸发率是上限。按近肤参考温度 32 °C 与当前空气的水汽压差除以 2 kPa，限制在 0–1，湿热时下调蒸发。该折减是 `design` 假设；水账按各来源扣减，核心温热账只根据已支付实汗与蒸发上限结算一次。
+设计模式中，皮肤和在穿衣物的被动蒸发率是上限。按近肤参考温度 32 °C 与当前空气的水汽压差除以 2 kPa，限制在 0–1，湿热时下调蒸发；同时按局部布面有效风速（由 [`lib/garment-exposure.js`](../../lib/garment-exposure.js) `resolveEffectiveLocalWindMs` 将室外 10 m 风速经 `clothing.drying.wind10mToLocalFactor = 0.6` 与遮蔽系数 `0.25` 折算，室内仅读 `climate.indoor.airSpeedMs`，且受 `outdoor.stale` 门控）叠加有界对流干燥倍率 `min(maxWindMultiplier, 1 + windGainPerMs × v_local)`（挂晾 `location === 'drying'` 在 v0.3 `exposure` 模式下同样按其 `dryingContext` 叠加局部风速倍率，冻结旧定量回放模式仍保持原速率不变）。全部折减与增益均为 `design` 假设；水账按各来源扣减，核心温热账只根据已支付实汗与蒸发上限结算一次。
+
+## 未建模与明确不做边界
+
+- **体感温度（apparent / feels-like temperature，不做）：** 室外气象体感温度与气温、湿度、风速、太阳辐射及 `thermoregulation.regionalThermal` 12 分区体感重合，容易引入双计与口径冲突；不拉取也不存储在 `climate.outdoor`。
+- **花粉（pollen，不做）：** Open-Meteo 标准 forecast API 不含花粉（Air Quality API 覆盖存在地区局限），且仓内无过敏/鼻腔/眼表/上呼吸道刺激消费者；按“没有消费者的差异不建模”原则不建模。
+- **光谱与照度隔离：** `uvIndex`、`shortwaveRadiationWm2` 与 `climate.lightLux` 物理分轨，互不跨量纲换算；`pineal` 仅消费显式 `climate.lightLux`。
 
 `moistureConfig` 里出现 `exposure` 键（哪怕 `{}`）即进入 v0.3 设计模式；不含 `exposure` 的显式配置维持 v0.1/v0.2 冻结旧式定量回放，数值逐位不变。`moistureConfig: null`（默认）同样不产生任何水量流动，但**污染入账（皮脂/皮屑/尘）不要求任何配置**——这是「新身体默认可演示」的边界。所有系数均为 `design` 工程假设，无直接人体/织物测量依据，可在 `clothing.exposure.*` 参数下覆盖。
 
@@ -92,6 +98,10 @@
 | `clothing.exposure.soiledThresholdG` | `0.15` | `g` | `design` | 无 | — |
 | `clothing.wearAdaptationMin` | `5` | `min` | `design` | 无 | — |
 | `clothing.wearCueCooldownMin` | `20` | `min` | `policy` | 无 | — |
+| `clothing.drying.wind10mToLocalFactor` | `0.6` | `1` | `design` | 无 | — |
+| `clothing.drying.shelteredWindMultiplier` | `0.25` | `1` | `design` | 无 | — |
+| `clothing.drying.windGainPerMs` | `0.2` | `1/(m/s)` | `design` | 无 | — |
+| `clothing.drying.maxWindMultiplier` | `2.5` | `1` | `design` | 无 | — |
 
 <!-- organ-parameters:end -->
 

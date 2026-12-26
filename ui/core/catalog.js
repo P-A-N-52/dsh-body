@@ -77,10 +77,10 @@ export const BUILTIN_ORGAN_CATALOG = {
   adipose: { system: 'lipid', region: 'limbs_skin', label: '脂肪组织', description: '脂肪储存容量与动员', order: 61 },
 
   // 6. 体温与环境
-  climate: { system: 'thermo', region: 'limbs_skin', label: '环境气候', description: '外部空气温度与相对湿度', order: 65 },
+  climate: { system: 'thermo', region: 'limbs_skin', label: '环境气候', description: '室内外空气温湿度、风速、短波辐射与紫外线快照', order: 65 },
   clothing: { system: 'thermo', region: 'limbs_skin', label: '穿着衣层', description: '当前穿着的保暖衣物列表', order: 66 },
   thermoregulation: { system: 'thermo', region: 'head', label: '体温调节中枢', description: '核心体温、调定点与热平衡', order: 67 },
-  skin: { system: 'thermo', region: 'limbs_skin', label: '皮肤出汗', description: '汗液分泌与蒸发散热', order: 68 },
+  skin: { system: 'thermo', region: 'limbs_skin', label: '皮肤出汗与日晒', description: '汗液分泌、电解质读数与室外紫外线暴露代理', order: 68 },
 
   // 7. 神经与睡眠
   sleep: { system: 'neuro', region: 'head', label: '睡眠系统', description: '清醒/睡眠分期、睡眠债与唤醒', order: 70 },
@@ -151,6 +151,13 @@ export const BUILTIN_ENUM_LABELS = {
   refractory: '不应期',
   resolution: '消退期',
   below_threshold: '未达阈值',
+  indoor: '室内',
+  outdoor_sheltered: '室外遮蔽',
+  outdoor_exposed: '室外露天',
+  'open-meteo': 'Open-Meteo',
+  recorded_snapshot: '录制快照',
+  manual: '手动设定',
+  simulated: '仿真输入',
 };
 
 export const BUILTIN_FIELD_LABELS = {
@@ -174,12 +181,21 @@ export const BUILTIN_FIELD_LABELS = {
   lutealSetpointOffsetC: '黄体期偏移量',
   effectiveSetpointC: '生效调定点',
   heatBalance: '热平衡明细',
+  regionalThermal: '分区体感热状态',
+  thermalExposure: '冷热暴露记录',
   airTemperatureC: '环境气温',
   relativeHumidityPct: '环境湿度',
+  indoor: '室内微环境',
+  outdoor: '室外天气快照',
+  exposure: '暴露环境',
+  bed: '床铺与被褥',
+  ac: '空调状态',
   lightLux: '眼位环境照度',
   wornLayerIds: '已穿衣层',
   sweatVolumeMl: '本轮出汗量',
   sweatRequestMl: '出汗需求',
+  uvExposureIndex: '有效紫外线暴露',
+  uvExposureLoad: '紫外线累积暴露代理',
   // 循环呼吸
   heartRatePerMin: '心率',
   strokeVolumeMl: '每搏输出量',
@@ -580,11 +596,27 @@ export const VITAL_CARD_SPECS = [
     unit: '°C',
     precision: 1,
     subOf(state) {
-      const rh = state?.parts?.climate?.relativeHumidityPct;
+      const climate = state?.parts?.climate;
+      const rh = climate?.relativeHumidityPct;
       const garmentCount = countWornClothingItems(state?.parts?.clothing);
       const bits = [];
       if (typeof rh === 'number') bits.push(`湿度 ${Math.round(rh)}%`);
       if (garmentCount !== null) bits.push(`衣层 ${garmentCount}`);
+      const outdoor = climate?.outdoor;
+      if (outdoor && typeof outdoor === 'object' && typeof outdoor.temperature2mC === 'number' && Number.isFinite(outdoor.temperature2mC)) {
+        const outParts = [`室外 ${outdoor.temperature2mC.toFixed(1)}°C`];
+        if (typeof outdoor.relativeHumidity2mPct === 'number' && Number.isFinite(outdoor.relativeHumidity2mPct)) {
+          outParts.push(`${Math.round(outdoor.relativeHumidity2mPct)}%`);
+        }
+        if (typeof outdoor.windSpeed10mMs === 'number' && Number.isFinite(outdoor.windSpeed10mMs)) {
+          outParts.push(`风 ${outdoor.windSpeed10mMs.toFixed(1)} m/s`);
+        }
+        if (typeof outdoor.uvIndex === 'number' && Number.isFinite(outdoor.uvIndex)) {
+          outParts.push(`UV ${outdoor.uvIndex.toFixed(1)}`);
+        }
+        if (outdoor.stale === true) outParts.push('已过期');
+        bits.push(outParts.join(' · '));
+      }
       return bits.join(' · ');
     },
   },

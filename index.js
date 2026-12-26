@@ -9,6 +9,7 @@ import { createBodyHotReloader } from './gateway/watcher.js';
 import { resolveBodySpecs } from './multibody.js';
 import { createNotificationPump } from './notifications.js';
 import { createDshBindingController, resolveDshBindingConfig } from './lib/dsh-binding.js';
+import { createWeatherPoller, resolveWeatherConfig } from './lib/weather-poller.js';
 import {
   awaitBodyReady,
   composeBodyFeelingsParts,
@@ -481,7 +482,11 @@ export async function apply(ctx, config = {}) {
   return applyDshBodyPlugin(ctx, config);
 }
 
-export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = startGateway } = {}) {
+export async function applyDshBodyPlugin(ctx, config = {}, {
+  startGatewayImpl = startGateway,
+  weatherFetchImpl,
+  weatherNow,
+} = {}) {
   const {
     manifestPath,
     statePath,
@@ -516,6 +521,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     policies: bindingPolicies,
     explicitRouting: bindingExplicitRouting,
   } = resolveDshBindingConfig(config, { specs, hasBodiesConfig, sessions });
+  const weatherConfig = resolveWeatherConfig(config, { specs });
 
   const resolvedRootStatePath = resolve(resolvedStatePath);
   const generationId = randomUUID();
@@ -540,6 +546,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
   let unregisterListeners = null;
   let activePumpRun = null;
   let pumpTimer = null;
+  let weatherPoller = null;
   let routeCleanup = null;
   const startedEntries = [];
 
@@ -591,6 +598,9 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     const currentReloader = hotReloader;
     hotReloader = null;
     const reloaderClosed = currentReloader?.close?.();
+    const currentWeatherPoller = weatherPoller;
+    weatherPoller = null;
+    const weatherStopped = currentWeatherPoller?.stop?.();
     let record;
     teardownPromise = (async () => {
       if (controllerDispose) {
@@ -598,6 +608,13 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
           await controllerDispose;
         } catch {
           // 绑定队列已尽力排空，不阻塞关停。
+        }
+      }
+      if (weatherStopped) {
+        try {
+          await weatherStopped;
+        } catch {
+          // 天气轮询已尽力停机，不阻塞关停。
         }
       }
       const tasks = [];
@@ -663,7 +680,20 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
               error.statusCode = 503;
               throw error;
             }
-            return coordinateBodyBind(spec.id, sessionId, bind);
+            const result = coordinateBodyBind(spec.id, sessionId, bind);
+            const notifyBound = () => {
+              queueMicrotask(() => {
+                weatherPoller?.syncBound?.(spec.id);
+              });
+            };
+            if (result && typeof result.then === 'function') {
+              return result.then((value) => {
+                notifyBound();
+                return value;
+              });
+            }
+            notifyBound();
+            return result;
           },
         }),
       });
@@ -753,6 +783,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     initialWriteFreezeReason: pluginWriteFreezeReason,
     onFacadeChanged(_nextFacade, nextEntries) {
       syncPumps(nextEntries);
+      weatherPoller?.syncEntries?.(nextEntries);
       const bindingUpdate = bindingController?.onFacadeChanged?.(nextEntries);
       if (bindingUpdate && typeof bindingUpdate.catch === 'function') {
         bindingUpdate.catch(() => undefined);
@@ -1206,17 +1237,29 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     }
   }
 
+  if (weatherConfig.enabled) {
+    weatherPoller = createWeatherPoller({
+      policies: weatherConfig.policies,
+      getEntries: () => (registry ? registry.getEntries() : readyEntries),
+      fetchImpl: weatherFetchImpl,
+      now: weatherNow,
+      isPaused: () => disposed || pluginWriteFrozen,
+    });
+  }
+
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => {
       pumpTimer = setInterval(() => {
         runAllPumps().catch(reportDeliveryError);
       }, resolvedNotificationIntervalMs);
       pumpTimer.unref?.();
+      weatherPoller?.start?.();
       return () => {
         if (pumpTimer) {
           clearInterval(pumpTimer);
           pumpTimer = null;
         }
+        weatherPoller?.stop?.().catch(() => undefined);
       };
     });
   } else {
@@ -1224,6 +1267,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
       runAllPumps().catch(reportDeliveryError);
     }, resolvedNotificationIntervalMs);
     pumpTimer.unref?.();
+    weatherPoller?.start?.();
   }
 
   if (watchOptions.enabled) {
@@ -1248,6 +1292,7 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     pluginWriteFreezeReason = effectiveReason;
     const pendingPump = activePumpRun;
     if (pendingPump) await pendingPump.catch(() => undefined);
+    await weatherPoller?.drain?.();
     await registry.freezeWrites(effectiveReason);
   }
 
@@ -1255,7 +1300,10 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     await registry.unfreezeWrites();
     pluginWriteFrozen = false;
     pluginWriteFreezeReason = null;
-    if (!disposed) runAllPumps().catch(reportDeliveryError);
+    if (!disposed) {
+      runAllPumps().catch(reportDeliveryError);
+      weatherPoller?.runOnce?.().catch(() => undefined);
+    }
   }
 
   async function preparePluginForSwap() {
@@ -1265,6 +1313,9 @@ export async function applyDshBodyPlugin(ctx, config = {}, { startGatewayImpl = 
     const controllerToDispose = bindingController;
     bindingController = null;
     if (controllerToDispose) await controllerToDispose.dispose();
+    const pollerToStop = weatherPoller;
+    weatherPoller = null;
+    if (pollerToStop) await pollerToStop.stop();
     await freezePluginWrites('Stopping dsh-body for plugin swap');
     const reloader = hotReloader;
     hotReloader = null;

@@ -22,6 +22,14 @@
  *   抛错使本轮不写。Kaptein 2016（汗钠 44±17 mEq/L）、Baker-Wolfe 2020（汗钠 10–90、汗钾 2–8 mmol/L）、
  *   Kirby 1986 / Allsopp 1998 / Braconnier 2020（醛固酮升高与汗钠降低方向）只支撑中央锚点、范围与
  *   方向，不支撑本增益或个体值。旧上游缺失浓度字段时 `bodyFluid` 按 0 扣电解质（纯水汗）。
+ *
+ * 室外紫外线暴露代理（全部 `design`，`source: null`，不建临床红斑/晒伤/维生素 D/色素）：
+ * - 仅在 `climate.exposure.environment === 'outdoor_exposed'`、室外快照未过期（`stale !== true`）且
+ *   存在显式有限非负 `climate.outdoor.uvIndex` 时累积；绝不从 `shortwaveRadiationWm2` 或 `lightLux`
+ *   跨量纲换算，室内/遮蔽/过期时有效暴露 `uvExposureIndex = 0`。
+ * - 在穿衣物按分区表面积权重与透射率（常规衣物 `clothingTransmittance`、`sun_shirt_design` 更低
+ *   `sunShirtTransmittance`）折减暴露面；当 `uvExposureLoad` 越过 `sensationOnsetUviMin` 时通过
+ *   可扩展通道 `sensations.sunExposure` 向 `interoception` 输出日晒刺激代理，未越阈时不写 `sensations`。
  */
 import {
   finiteParameter,
@@ -30,6 +38,8 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { ZONE_AREA_FRACTIONS } from '../../../lib/regional-thermal.js';
+import { getGarmentTemplate } from '../../../lib/wardrobe.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import {
   appliedFeverOffsetC,
@@ -41,11 +51,23 @@ import { readActivity } from '../../../lib/activity-reading.ts';
 export const id = 'skin';
 export const actionTypes: string[] = [];
 
+type SkinUvSensationEntry = {
+  intensityMm: number;
+  discomfort?: boolean;
+  contextText: string;
+  wakeText: string;
+};
+
 type SkinState = {
   sweatRequestMl: number;
   sweatVolumeMl: number;
   sweatSodiumMmolPerL: number;
   sweatPotassiumMmolPerL: number;
+  uvExposureIndex: number;
+  uvExposureLoad: number;
+  sensations?: {
+    sunExposure: SkinUvSensationEntry;
+  };
 };
 
 type ActivityReading = {
@@ -62,12 +84,26 @@ type AdrenalReading = {
   aldosteroneRelative?: unknown;
 };
 
+type ClimateReading = Partial<typeof defaultClimate> & {
+  exposure?: Readonly<{ environment?: unknown }> | null;
+  outdoor?: Readonly<{ uvIndex?: unknown; stale?: unknown }> | null;
+};
+
+type ClothingReading = {
+  wornLayerIds?: readonly string[];
+  wardrobe?: Readonly<Record<string, {
+    templateId?: unknown;
+    location?: unknown;
+  }>>;
+};
+
 type IO = PublishedThermalInput & {
   getThermalProfile?: typeof getThermalProfile;
-  read(partId: 'skin'): Readonly<SkinState> | undefined;
+  read(partId: 'skin'): Readonly<Partial<SkinState>> | undefined;
   read(partId: 'physicalActivity'): Readonly<ActivityReading> | undefined;
   read(partId: 'thermoregulation'): Readonly<ThermoregulationReading> | null | undefined;
-  read(partId: 'climate'): Readonly<Partial<typeof defaultClimate>> | undefined;
+  read(partId: 'climate'): Readonly<ClimateReading> | undefined;
+  read(partId: 'clothing'): Readonly<ClothingReading> | undefined;
   read(partId: 'adrenal'): Readonly<AdrenalReading> | undefined;
   readonly dt: number;
   write(next: SkinState): void;
@@ -115,12 +151,44 @@ const aldosteroneSodiumSensitivity = finiteParameter(
   parameters['skin.sweat.aldosteroneSodiumSensitivity'],
   0.2,
 );
+const uvClothingTransmittance = clamp(finiteParameter(
+  'skin.uv.clothingTransmittance',
+  parameters['skin.uv.clothingTransmittance'],
+  0.15,
+), 0, 1);
+const uvSunShirtTransmittance = clamp(finiteParameter(
+  'skin.uv.sunShirtTransmittance',
+  parameters['skin.uv.sunShirtTransmittance'],
+  0.02,
+), 0, 1);
+const uvDecayHalfLifeMin = Math.max(1e-6, finiteParameter(
+  'skin.uv.decayHalfLifeMin',
+  parameters['skin.uv.decayHalfLifeMin'],
+  360,
+));
+const uvLoadMaxUviMin = Math.max(0, finiteParameter(
+  'skin.uv.loadMaxUviMin',
+  parameters['skin.uv.loadMaxUviMin'],
+  1200,
+));
+const uvSensationOnsetUviMin = Math.max(0, finiteParameter(
+  'skin.uv.sensationOnsetUviMin',
+  parameters['skin.uv.sensationOnsetUviMin'],
+  120,
+));
+const uvSensationFullUviMin = Math.max(uvSensationOnsetUviMin + 1e-6, finiteParameter(
+  'skin.uv.sensationFullUviMin',
+  parameters['skin.uv.sensationFullUviMin'],
+  600,
+));
 
 export const initialState: SkinState = {
   sweatRequestMl: 0,
   sweatVolumeMl: 0,
   sweatSodiumMmolPerL: referenceSweatSodiumMmolPerL,
   sweatPotassiumMmolPerL,
+  uvExposureIndex: 0,
+  uvExposureLoad: 0,
 };
 
 export const fields = {
@@ -132,6 +200,8 @@ export const fields = {
   },
   sweatSodiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
   sweatPotassiumMmolPerL: { unit: 'mmol/L', mode: 'absolute' },
+  uvExposureIndex: { unit: 'UVI', mode: 'absolute' },
+  uvExposureLoad: { unit: 'UVI·min', mode: 'absolute' },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -212,16 +282,75 @@ function readAldosteroneRelative(part: unknown): number {
   return value;
 }
 
+const LEGACY_LAYER_TEMPLATES: Readonly<Record<string, string>> = Object.freeze({
+  tshirt: 'cotton_tshirt_raccuglia2018',
+  jacket: 'jacket_design',
+});
+
+function computeClothingUvExposureFactor(clothing: Readonly<ClothingReading> | undefined): number {
+  if (!clothing || typeof clothing !== 'object') return 1;
+  const zoneTransmittance: Record<string, number> = {};
+  for (const zone of Object.keys(ZONE_AREA_FRACTIONS)) {
+    zoneTransmittance[zone] = 1;
+  }
+
+  const coveredLegacyLayers = new Set<string>();
+  const applyTemplate = (templateId: string) => {
+    const template = getGarmentTemplate(templateId);
+    if (!template) return;
+    if (typeof template.thermalLayerId === 'string') {
+      coveredLegacyLayers.add(template.thermalLayerId);
+    }
+    const factor = templateId === 'sun_shirt_design'
+      ? uvSunShirtTransmittance
+      : uvClothingTransmittance;
+    const zones = [
+      ...(Array.isArray(template.coveredZones) ? template.coveredZones : []),
+      ...(Array.isArray(template.accessoryZones) ? template.accessoryZones : []),
+    ];
+    for (const zone of zones) {
+      if (Object.hasOwn(zoneTransmittance, zone)) {
+        zoneTransmittance[zone] *= factor;
+      }
+    }
+  };
+
+  if (clothing.wardrobe && typeof clothing.wardrobe === 'object') {
+    for (const item of Object.values(clothing.wardrobe)) {
+      if (!item || item.location !== 'worn' || typeof item.templateId !== 'string') continue;
+      applyTemplate(item.templateId);
+    }
+  }
+  if (Array.isArray(clothing.wornLayerIds)) {
+    for (const layerId of clothing.wornLayerIds) {
+      if (typeof layerId !== 'string' || coveredLegacyLayers.has(layerId)) continue;
+      const mapped = LEGACY_LAYER_TEMPLATES[layerId];
+      if (mapped) applyTemplate(mapped);
+    }
+  }
+
+  let exposedSum = 0;
+  let totalArea = 0;
+  for (const [zone, fraction] of Object.entries(ZONE_AREA_FRACTIONS)) {
+    exposedSum += fraction * zoneTransmittance[zone];
+    totalArea += fraction;
+  }
+  return totalArea > 0 ? clamp(exposedSum / totalArea, 0, 1) : 1;
+}
+
 export function heartbeat(io: IO): void {
+  const prevSkin = io.read(id);
   const activity = readActivity(io.read('physicalActivity'));
+  const climate = io.read('climate');
   const { baselineCoreC, coreBandRelative } = io.getThermalProfile?.() ?? getThermalProfile();
   const staticReferenceC = coreBandRelative ? baselineCoreC : thermoregulationSetpointC;
   const { coreTemperatureC, setpointC } = readThermoregulation(io, staticReferenceC);
+  const dtMin = Math.max(0, io.dt / 60);
   const requestMl = sweatRequestMl({
     remainingExerciseMin: activity?.remainingExerciseMin ?? 0,
     intensity: activity?.intensity ?? 0,
-    dtMin: io.dt / 60,
-    ambientTemperatureC: io.read('climate')?.airTemperatureC ?? defaultClimate.airTemperatureC,
+    dtMin,
+    ambientTemperatureC: climate?.airTemperatureC ?? defaultClimate.airTemperatureC,
     baselineCoreC: staticReferenceC,
     coreBandRelative,
     coreTemperatureC,
@@ -237,10 +366,54 @@ export function heartbeat(io: IO): void {
     sweatSodiumMaxMmolPerL,
   );
 
-  io.write({
+  // 室外紫外线暴露代理（仅 outdoor_exposed 且非 stale、有显式 uvIndex 时累积，绝不跨量纲推导）。
+  const rawUv = climate?.outdoor?.uvIndex;
+  const outdoorUvIndex = climate?.exposure?.environment === 'outdoor_exposed'
+    && climate?.outdoor?.stale !== true
+    && typeof rawUv === 'number' && Number.isFinite(rawUv) && rawUv > 0
+    ? rawUv
+    : 0;
+  const uvExposureIndex = outdoorUvIndex > 0
+    ? outdoorUvIndex * computeClothingUvExposureFactor(io.read('clothing'))
+    : 0;
+  const prevUvLoad = typeof prevSkin?.uvExposureLoad === 'number'
+    && Number.isFinite(prevSkin.uvExposureLoad) && prevSkin.uvExposureLoad > 0
+    ? prevSkin.uvExposureLoad
+    : 0;
+  const decay = dtMin > 0 ? Math.pow(0.5, dtMin / uvDecayHalfLifeMin) : 1;
+  const rawNextUvLoad = clamp(prevUvLoad * decay + uvExposureIndex * dtMin, 0, uvLoadMaxUviMin);
+  const uvExposureLoad = rawNextUvLoad < 1e-9 ? 0 : rawNextUvLoad;
+
+  const uvSensationIntensityMm = uvExposureLoad > uvSensationOnsetUviMin
+    ? clamp(
+      100 * (uvExposureLoad - uvSensationOnsetUviMin) / (uvSensationFullUviMin - uvSensationOnsetUviMin),
+      0,
+      100,
+    )
+    : 0;
+
+  const nextState: SkinState = {
     sweatRequestMl: requestMl,
     sweatVolumeMl: 0,
     sweatSodiumMmolPerL,
     sweatPotassiumMmolPerL,
-  });
+    uvExposureIndex,
+    uvExposureLoad,
+    ...(uvSensationIntensityMm > 0
+      ? {
+        sensations: {
+          sunExposure: {
+            intensityMm: uvSensationIntensityMm,
+            ...(uvSensationIntensityMm >= 35 ? { discomfort: true } : {}),
+            contextText: uvSensationIntensityMm >= 65
+              ? '裸露皮肤持续受较强日晒，发烫发紧的感觉很明显。'
+              : '裸露皮肤晒得发暖发紧，有轻度日晒刺激感。',
+            wakeText: '裸露皮肤日晒发烫发紧，需要尽快避晒。',
+          },
+        },
+      }
+      : {}),
+  };
+
+  io.write(nextState);
 }

@@ -136,6 +136,42 @@
       "status": "policy",
       "source": null,
       "note": "两次穿着感被动提示之间的最短模拟时间。相同体感持续时不重复提示。"
+    },
+    {
+      "id": "clothing.drying.wind10mToLocalFactor",
+      "unit": "1",
+      "value": 0.6,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "10 m 气象风速换算为人体/晾衣局部布面风速（约 1.5 m 高度）的工程折减系数（design），不代表特定建筑地形风廓线实测。"
+    },
+    {
+      "id": "clothing.drying.shelteredWindMultiplier",
+      "unit": "1",
+      "value": 0.25,
+      "status": "design",
+      "source": null,
+      "range": [0, 1],
+      "note": "室外遮蔽环境（outdoor_sheltered）相对露天局部布面风速的衰减系数（design）；室内仅读 indoor.airSpeedMs，不读室外风速。"
+    },
+    {
+      "id": "clothing.drying.windGainPerMs",
+      "unit": "1/(m/s)",
+      "value": 0.2,
+      "status": "design",
+      "source": null,
+      "range": [0, 2],
+      "note": "design 暴露模式下，每 m/s 局部布面风速对皮肤/衣物蒸发与晾干速率的线性对流增益（1 + gain × v_local，受 maxWindMultiplier 截断）。"
+    },
+    {
+      "id": "clothing.drying.maxWindMultiplier",
+      "unit": "1",
+      "value": 2.5,
+      "status": "design",
+      "source": null,
+      "range": [1, 10],
+      "note": "局部风速对衣物蒸发与晾干速率增益的有界上限（design），避免极端阵风下无限放大。"
     }
   ]
 }

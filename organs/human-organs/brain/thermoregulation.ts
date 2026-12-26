@@ -29,7 +29,10 @@
  * 湿衣保温折减系数为 design。
  * SRC-LUO-2020（skin/references/notes/luo-2020.md，摘要）仅支持局部冷热感受有差异；
  * SRC-HELLAND-2025（skeletal-muscle/references/notes/helland-2025.md，结果）仅支持湿衣冷暴露方向。
- * 露天 10 m 风速仅为设计代理，保留观测高度，日晒负荷无输入。
+ * 室外 10 m 风速按 `wind10mToLocalFactor` / `shelteredWindMultiplier` 折算为局部风速，室内仅消费
+ * `climate.indoor.airSpeedMs`（绝不让室外风覆盖室内）；短波太阳辐射热负荷仅在 `outdoor_exposed` 且
+ * 非 `stale`、存在显式 `shortwaveRadiationWm2` 时生效（严禁由 UV 指数或 `lightLux` 跨量纲推算）。
+ * 全部风/辐射换算与增益均为 design。
  * `thermalExposure` 按轮初气温/湿度/暴露类型划分环境段，累计段时长与极值、同侧冷/热
  * 暴露秒数（需成对的空气舒适带，缺带为 null）、核心温起止/趋势与相对正常带的偏离；
  * 转暖后仍下降、转凉后仍升温照实记录。参数证据见同目录
@@ -50,10 +53,15 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
-import { stepRegionalThermal } from '../../../lib/regional-thermal.js';
+import { stepRegionalThermal, ZONE_AREA_FRACTIONS } from '../../../lib/regional-thermal.js';
 import { computeMostellerBsaM2 } from '../../../lib/wardrobe.js';
 import { garmentInsulation } from '../../../lib/garment-insulation.js';
-import { saturationPressureKpa } from '../../../lib/garment-exposure.js';
+import {
+  DEFAULT_SHELTERED_WIND_MULTIPLIER,
+  DEFAULT_WIND_10M_TO_LOCAL_FACTOR,
+  resolveEffectiveLocalWindMs,
+  saturationPressureKpa,
+} from '../../../lib/garment-exposure.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import { clothingMultipliers } from '../../body-inputs/clothing.ts';
 import { nonnegativeFeverOffsetC, type PublishedThermalInput } from './thermoregulation-fever.ts';
@@ -108,8 +116,11 @@ type ThermalExposure = {
   coreRegressingToNormalBand: boolean;
   inputs: {
     windSpeed10mMs: number | null;
+    localWindSpeedMs: number | null;
+    windSource: 'none' | 'indoor_air_speed' | 'outdoor_sheltered_10m' | 'outdoor_exposed_10m';
     windFactor: number;
-    solarInputAvailable: false;
+    solarInputAvailable: boolean;
+    shortwaveRadiationWm2: number | null;
     activityIntensity: number | null;
     comfortBandAvailable: boolean;
   };
@@ -133,6 +144,7 @@ type HeatBalance = {
   unevaporatedSweatMl: number;
   metabolicHeatKcal: number;
   shiveringHeatKcal: number;
+  solarHeatGainKcal: number;
   dryHeatLossKcal: number;
   evaporativeHeatLossKcal: number;
   netHeatKcal: number;
@@ -157,7 +169,12 @@ type ClimateSnapshot = {
   airTemperatureC?: unknown;
   relativeHumidityPct?: unknown;
   exposure?: Readonly<{ environment?: unknown }> | null;
-  outdoor?: Readonly<{ windSpeed10mMs?: unknown; stale?: unknown }> | null;
+  indoor?: Readonly<{ airSpeedMs?: unknown }> | null;
+  outdoor?: Readonly<{
+    windSpeed10mMs?: unknown;
+    shortwaveRadiationWm2?: unknown;
+    stale?: unknown;
+  }> | null;
 };
 
 type ClothingSnapshot = {
@@ -270,6 +287,12 @@ const zoneParams = {
   extremityVasomotorAirMinC: parameter(parameters, 'thermoregulation.extremityVasomotorAirMinC', 15),
   extremityVasomotorAirMaxC: parameter(parameters, 'thermoregulation.extremityVasomotorAirMaxC', 28),
   windGainPerMs: parameter(parameters, 'thermoregulation.windGainPerMs', 0.15),
+  wind10mToLocalFactor: parameter(parameters, 'thermoregulation.wind10mToLocalFactor', DEFAULT_WIND_10M_TO_LOCAL_FACTOR),
+  shelteredWindMultiplier: parameter(parameters, 'thermoregulation.shelteredWindMultiplier', DEFAULT_SHELTERED_WIND_MULTIPLIER),
+  solarProjectedAreaFraction: parameter(parameters, 'thermoregulation.solarProjectedAreaFraction', 0.25),
+  solarAbsorptanceBare: parameter(parameters, 'thermoregulation.solarAbsorptanceBare', 0.65),
+  solarClothingTransmittance: parameter(parameters, 'thermoregulation.solarClothingTransmittance', 0.35),
+  solarRegionalHeatingCPerWm2: parameter(parameters, 'thermoregulation.solarRegionalHeatingCPerWm2', 0.004),
   wetRetentionAtSaturation: parameter(parameters, 'thermoregulation.wetRetentionAtSaturation', 0.4),
   garmentWetnessSaturationGPerM2: parameter(parameters, 'thermoregulation.garmentWetnessSaturationGPerM2', 100),
   skinWaterSaturationG: parameter(parameters, 'thermoregulation.skinWaterSaturationG', 5),
@@ -365,6 +388,24 @@ if (zoneParams.wetRetentionAtSaturation < 0 || zoneParams.wetRetentionAtSaturati
   throw new RangeError('thermoregulation.wetRetentionAtSaturation must be between 0 and 1');
 }
 if (zoneParams.windGainPerMs < 0) throw new RangeError('thermoregulation.windGainPerMs must be non-negative');
+if (zoneParams.wind10mToLocalFactor < 0 || zoneParams.wind10mToLocalFactor > 1) {
+  throw new RangeError('thermoregulation.wind10mToLocalFactor must be between 0 and 1');
+}
+if (zoneParams.shelteredWindMultiplier < 0 || zoneParams.shelteredWindMultiplier > 1) {
+  throw new RangeError('thermoregulation.shelteredWindMultiplier must be between 0 and 1');
+}
+if (zoneParams.solarProjectedAreaFraction < 0 || zoneParams.solarProjectedAreaFraction > 1) {
+  throw new RangeError('thermoregulation.solarProjectedAreaFraction must be between 0 and 1');
+}
+if (zoneParams.solarAbsorptanceBare < 0 || zoneParams.solarAbsorptanceBare > 1) {
+  throw new RangeError('thermoregulation.solarAbsorptanceBare must be between 0 and 1');
+}
+if (zoneParams.solarClothingTransmittance < 0 || zoneParams.solarClothingTransmittance > 1) {
+  throw new RangeError('thermoregulation.solarClothingTransmittance must be between 0 and 1');
+}
+if (zoneParams.solarRegionalHeatingCPerWm2 < 0) {
+  throw new RangeError('thermoregulation.solarRegionalHeatingCPerWm2 must be non-negative');
+}
 
 const resistances = {
   cotton_tshirt_raccuglia2018: parameter(parameters, 'thermoregulation.garmentResistance.cotton_tshirt_raccuglia2018', 0.015, true),
@@ -495,19 +536,45 @@ export function heartbeat(io: IO): void {
     : null;
   const dtMin = Math.max(0, io.dt / 60);
 
-  // ---- 风输入：仅 outdoor_exposed 且有非陈旧 10 m 风速观测时接入（有条件接入）----
+  // ---- 风与短波太阳辐射输入：遵守室内外隔离与 stale 门控，不跨量纲换算 ----
   const environment = isEnvironment(climate?.exposure?.environment) ? climate.exposure.environment : 'indoor';
-  const rawWind = climate?.outdoor?.windSpeed10mMs;
-  const windSpeed10mMs = environment === 'outdoor_exposed'
-    && typeof rawWind === 'number' && Number.isFinite(rawWind) && rawWind >= 0
+  const windResolution = resolveEffectiveLocalWindMs(climate, {
+    context: environment,
+    wind10mToLocalFactor: zoneParams.wind10mToLocalFactor,
+    shelteredWindMultiplier: zoneParams.shelteredWindMultiplier,
+  });
+  const windSpeed10mMs = windResolution.windSpeed10mMs;
+  const localWindSpeedMs = windResolution.localWindMs;
+  const windSource = windResolution.source as ThermalExposure['inputs']['windSource'];
+  const windFactor = localWindSpeedMs === null ? 1 : 1 + zoneParams.windGainPerMs * localWindSpeedMs;
+
+  const rawShortwave = climate?.outdoor?.shortwaveRadiationWm2;
+  const shortwaveRadiationWm2 = environment === 'outdoor_exposed'
     && climate?.outdoor?.stale !== true
-    ? rawWind
+    && typeof rawShortwave === 'number' && Number.isFinite(rawShortwave) && rawShortwave >= 0
+    ? rawShortwave
     : null;
-  const windFactor = windSpeed10mMs === null ? 1 : 1 + zoneParams.windGainPerMs * windSpeed10mMs;
+  const solarInputAvailable = shortwaveRadiationWm2 !== null;
 
   const { zoneInputs, garmentThermal } = garmentInsulation(
     clothing, resistances, zoneParams, bodySurfaceAreaM2,
   );
+  let coveredAreaFraction = 0;
+  for (const [zone, fraction] of Object.entries(ZONE_AREA_FRACTIONS)) {
+    const zi = zoneInputs[zone];
+    if (zi && (zi.resistanceM2KW > 0 || zi.hasUnknownGarments)) {
+      coveredAreaFraction += fraction;
+    }
+  }
+  coveredAreaFraction = clamp(coveredAreaFraction, 0, 1);
+  const effectiveSolarTransmission = (1 - coveredAreaFraction)
+    + coveredAreaFraction * zoneParams.solarClothingTransmittance;
+  const solarHeatGainWatts = shortwaveRadiationWm2 !== null && shortwaveRadiationWm2 > 0
+    ? shortwaveRadiationWm2 * bodySurfaceAreaM2 * zoneParams.solarProjectedAreaFraction
+      * zoneParams.solarAbsorptanceBare * effectiveSolarTransmission
+    : 0;
+  const solarHeatGainKcal = (solarHeatGainWatts / kcalPerMinToWatt) * dtMin;
+
   const vaporPressureDeficitKpa = Math.max(0,
     saturationPressureKpa(evaporationReferenceTemperatureC)
       - relativeHumidityPct / 100 * saturationPressureKpa(airTemperatureC),
@@ -527,7 +594,7 @@ export function heartbeat(io: IO): void {
   const dryHeatLossKcal = bareConductance * dryExchangeMultiplier * (coreTemperatureStartC - airTemperatureC) * dtMin;
   const shiveringHeatKcal = shiveringKcalMin(coreTemperatureStartC, effectiveSetpointC) * dtMin;
   const metabolicHeatKcal = metabolicFactor * oxygenConsumptionMlMin * dtMin;
-  const netHeatKcal = metabolicHeatKcal + shiveringHeatKcal - dryHeatLossKcal - evaporativeHeatLossKcal;
+  const netHeatKcal = metabolicHeatKcal + shiveringHeatKcal + solarHeatGainKcal - dryHeatLossKcal - evaporativeHeatLossKcal;
   const unboundedCoreC = coreTemperatureStartC + netHeatKcal / heatCapacityKcalPerC;
   const coreTemperatureC = clamp(unboundedCoreC, minCoreTemperatureC, maxCoreTemperatureC);
 
@@ -546,7 +613,8 @@ export function heartbeat(io: IO): void {
     dtMin,
     params: zoneParams,
     vaporPressureDeficitKpa,
-    windSpeedMs: windSpeed10mMs,
+    windSpeedMs: localWindSpeedMs,
+    shortwaveRadiationWm2,
     coreVasodilationWPerM2K,
     comfortBand,
     effectiveSetpointC,
@@ -642,8 +710,11 @@ export function heartbeat(io: IO): void {
     coreRegressingToNormalBand,
     inputs: {
       windSpeed10mMs,
+      localWindSpeedMs,
+      windSource,
       windFactor,
-      solarInputAvailable: false,
+      solarInputAvailable,
+      shortwaveRadiationWm2,
       activityIntensity,
       comfortBandAvailable: comfortBand !== null,
     },
@@ -673,6 +744,7 @@ export function heartbeat(io: IO): void {
       unevaporatedSweatMl: Math.max(0, paidSweatMl - evaporatedSweatMl),
       metabolicHeatKcal,
       shiveringHeatKcal,
+      solarHeatGainKcal,
       dryHeatLossKcal,
       evaporativeHeatLossKcal,
       netHeatKcal,

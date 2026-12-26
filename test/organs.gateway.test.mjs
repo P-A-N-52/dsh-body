@@ -273,7 +273,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
   }
   assert.equal(first.parts.interoception.sexualArousalMm, 0);
   assert.equal(first.parts.interoception.libidoMm, 0, 'root manifest has no testes, so libido falls back to 0');
-  assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(first.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(first.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(first.parts.bloodOxygen.oxygenConsumptionMlMin, 250);
   assert.equal(first.parts.bloodOxygen.oxygenSupplyMlMin, 250);
@@ -331,7 +331,7 @@ test('the root manifest loads all forty-nine body parts', async (t) => {
     second.parts.energyBalance.totalExpenditureEnergyKcal,
     second.parts.energyBalance.expenditureEnergyKcal,
   );
-  assert.deepEqual(second.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(second.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(second.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
 });
 

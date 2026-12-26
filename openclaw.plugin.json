@@ -102,6 +102,124 @@
             "description": "Optional single-body translation history file path override."
           }
         }
+      },
+      "weather": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Optional tick-external Open-Meteo outdoor weather poller. Disabled unless explicit coarse coordinates are configured; raw IP and automatic IP geolocation are disallowed.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Explicitly enable or disable outdoor weather polling (defaults to true when location is set)."
+          },
+          "location": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["latitude", "longitude"],
+            "properties": {
+              "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+              "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+              "label": { "type": ["string", "null"] },
+              "resolution": { "type": ["string", "null"], "enum": ["coordinates", "city", null] }
+            }
+          },
+          "ttlMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Weather snapshot cache TTL in milliseconds (default 900000)."
+          },
+          "refreshIntervalMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Background refresh cadence in milliseconds (defaults to ttlMs)."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Open-Meteo HTTP request timeout in milliseconds (default 5000)."
+          },
+          "fallbackWeather": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "description": "Optional offline fallback outdoor weather snapshot.",
+            "properties": {
+              "temperature2mC": { "type": "number" },
+              "relativeHumidity2mPct": { "type": "number", "minimum": 0, "maximum": 100 },
+              "windSpeed10mMs": { "type": ["number", "null"], "minimum": 0 },
+              "precipitationMm": { "type": ["number", "null"], "minimum": 0 },
+              "uvIndex": { "type": ["number", "null"], "minimum": 0 },
+              "shortwaveRadiationWm2": { "type": ["number", "null"], "minimum": 0 },
+              "observationTimeIso": { "type": ["string", "null"] },
+              "fetchedAtMs": { "type": ["number", "null"] },
+              "ttlMs": { "type": ["number", "null"], "minimum": 1 },
+              "stale": { "type": "boolean" },
+              "source": { "type": "string", "enum": ["open-meteo", "manual", "recorded_snapshot", "simulated"] },
+              "location": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["latitude", "longitude"],
+                "properties": {
+                  "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+                  "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+                  "label": { "type": ["string", "null"] },
+                  "resolution": { "type": ["string", "null"], "enum": ["coordinates", "city", null] }
+                }
+              }
+            }
+          },
+          "perBody": {
+            "type": "object",
+            "additionalProperties": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "location": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["latitude", "longitude"],
+                  "properties": {
+                    "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+                    "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+                    "label": { "type": ["string", "null"] },
+                    "resolution": { "type": ["string", "null"], "enum": ["coordinates", "city", null] }
+                  }
+                },
+                "ttlMs": { "type": "integer", "minimum": 1 },
+                "refreshIntervalMs": { "type": "integer", "minimum": 1 },
+                "timeoutMs": { "type": "integer", "minimum": 1 },
+                "fallbackWeather": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "temperature2mC": { "type": "number" },
+                    "relativeHumidity2mPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                    "windSpeed10mMs": { "type": ["number", "null"], "minimum": 0 },
+                    "precipitationMm": { "type": ["number", "null"], "minimum": 0 },
+                    "uvIndex": { "type": ["number", "null"], "minimum": 0 },
+                    "shortwaveRadiationWm2": { "type": ["number", "null"], "minimum": 0 },
+                    "observationTimeIso": { "type": ["string", "null"] },
+                    "fetchedAtMs": { "type": ["number", "null"] },
+                    "ttlMs": { "type": ["number", "null"], "minimum": 1 },
+                    "stale": { "type": "boolean" },
+                    "source": { "type": "string", "enum": ["open-meteo", "manual", "recorded_snapshot", "simulated"] },
+                    "location": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["latitude", "longitude"],
+                      "properties": {
+                        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+                        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+                        "label": { "type": ["string", "null"] },
+                        "resolution": { "type": ["string", "null"], "enum": ["coordinates", "city", null] }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

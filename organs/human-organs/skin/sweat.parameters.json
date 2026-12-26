@@ -133,6 +133,78 @@
       ],
       "source": null,
       "note": "醛固酮相对水平每偏离 1 对汗钠浓度的线性降低增益；Kirby 1986/Allsopp 1998/Braconnier 2020 只支撑方向，本值不是拟合"
+    },
+    {
+      "id": "skin.uv.clothingTransmittance",
+      "unit": "1",
+      "value": 0.15,
+      "status": "design",
+      "range": [
+        0,
+        1
+      ],
+      "source": null,
+      "note": "常规在穿衣物覆盖分区对室外紫外线的等效透射代理（design，非织物实测 UPF）；未覆盖分区透射率为 1"
+    },
+    {
+      "id": "skin.uv.sunShirtTransmittance",
+      "unit": "1",
+      "value": 0.02,
+      "status": "design",
+      "range": [
+        0,
+        1
+      ],
+      "source": null,
+      "note": "防晒上衣模板（sun_shirt_design）覆盖分区的等效紫外线透射代理（约 UPF 50 工程量级，design）"
+    },
+    {
+      "id": "skin.uv.decayHalfLifeMin",
+      "unit": "min",
+      "value": 360,
+      "status": "design",
+      "range": [
+        30,
+        2880
+      ],
+      "source": null,
+      "note": "脱离日晒后紫外线累积暴露负载代理（uvExposureLoad）按指数回落的半衰期（design，不是皮肤红斑/晒伤修复实测）"
+    },
+    {
+      "id": "skin.uv.loadMaxUviMin",
+      "unit": "UVI·min",
+      "value": 1200,
+      "status": "design",
+      "range": [
+        60,
+        5000
+      ],
+      "source": null,
+      "note": "紫外线累积暴露负载代理上限（design），防止无界增长"
+    },
+    {
+      "id": "skin.uv.sensationOnsetUviMin",
+      "unit": "UVI·min",
+      "value": 120,
+      "status": "design",
+      "range": [
+        10,
+        1000
+      ],
+      "source": null,
+      "note": "累积暴露负载越过该值后通过 sensations.sunExposure 向内感受输出轻度日晒刺激代理（design）"
+    },
+    {
+      "id": "skin.uv.sensationFullUviMin",
+      "unit": "UVI·min",
+      "value": 600,
+      "status": "design",
+      "range": [
+        60,
+        3000
+      ],
+      "source": null,
+      "note": "紫外线刺激代理达到 100 mm 满量程的累积暴露参考尺度（design，不建临床晒伤分级）"
     }
   ]
 }

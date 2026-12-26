@@ -743,7 +743,7 @@ DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。
 | op | 载荷字段 | 效果 |
 | --- | --- | --- |
 | `set_indoor` | `airTemperatureC` + `relativeHumidityPct`（必填成对）、可选 `airSpeedMs` | 覆写室内房间微环境（`source: 'manual'`）；当前在室内时有效温湿立即切换。室外天气**永不覆盖**室内值。 |
-| `set_outdoor_weather` | `weather` 省略或为 `null` 时读动作顶层平铺字段；`weather` 非 `null` 时是唯一数据源——普通对象有效即采用，缺半对不能靠平铺补齐，非 `null` 的非对象（`false` / `0` / 字符串 / 数组）使整动作无效、不回落。必填完整温湿对：温、湿各自按「规范名 `??` 别名」独立取值——规范名 `temperature2mC` / `relativeHumidity2mPct` 缺失或为 `null` 才回退别名 `airTemperatureC` / `relativeHumidityPct`；非 `null` 规范名完全遮蔽别名（别名不被读取也不被校验，哪怕是垃圾值）。可选 `windSpeed10mMs`（气象 10 m 风速）、`precipitationMm`、`observationTimeIso`、`fetchedAtMs`、`ttlMs`、`stale`、`source`、`location` | 写入脱敏室外天气快照；**绝不覆盖室内微环境**，仅在暴露到室外时把有效温湿切换到室外观测值。空动作、温湿只给一半或值非法（湿度超 0–100 等）时 `202` 但不生效，`outdoor` 保持原值；注意 `NaN` 不是 JSON-safe 值，根本到不了这一层——队列侧通用 `400` 拦截，只有超界但有限的湿度才走"`202` 静默无效"。raw IP 字段或 IP 地址被工具层整条拒绝；`location` 按 `resolution` 舍入——缺省即坐标级（约四位小数），仅显式 `resolution: "city"` 才舍入两位，不要当城市级粗定位默认。 |
+| `set_outdoor_weather` | `weather` 省略或为 `null` 时读动作顶层平铺字段；`weather` 非 `null` 时是唯一数据源——普通对象有效即采用，缺半对不能靠平铺补齐，非 `null` 的非对象（`false` / `0` / 字符串 / 数组）使整动作无效、不回落。必填完整温湿对：温、湿各自按「规范名 `??` 别名」独立取值——规范名 `temperature2mC` / `relativeHumidity2mPct` 缺失或为 `null` 才回退别名 `airTemperatureC` / `relativeHumidityPct`；非 `null` 规范名完全遮蔽别名（别名不被读取也不被校验，哪怕是垃圾值）。可选 `windSpeed10mMs`（气象 10 m 风速）、`precipitationMm`、`uvIndex`（UVI，非负）、`shortwaveRadiationWm2`（`W/m²`，非负）、`observationTimeIso`、`fetchedAtMs`、`ttlMs`、`stale`、`source`、`location` | 写入脱敏室外天气快照；**绝不覆盖室内微环境**，仅在暴露到室外时把有效温湿切换到室外观测值。空动作、温湿只给一半或值非法（湿度超 0–100 等）时 `202` 但不生效，`outdoor` 保持原值；注意 `NaN` 不是 JSON-safe 值，根本到不了这一层——队列侧通用 `400` 拦截，只有超界但有限的湿度才走"`202` 静默无效"。raw IP 字段或 IP 地址被工具层整条拒绝；`location` 按 `resolution` 舍入——缺省即坐标级（约四位小数），仅显式 `resolution: "city"` 才舍入两位，不要当城市级粗定位默认。不存储外部体感温度（`apparentTemperatureC`）或花粉（`pollen`），见[天气与晾晒说明](./2026-12-09-weather-drying-odor-and-thermal-layers.md)。 |
 | `clear_outdoor_weather` | 无 | 清除室外天气快照；暴露在外时有效温湿回落室内值。 |
 | `set_exposure` | `environment`（必填：`indoor` / `outdoor_sheltered` / `outdoor_exposed`）、可选 `rainSheltered` | 切换室内/室外遮蔽/室外露天；外出时强制离床（`inBed: false`、`coverage: 'none'`），进行中的淋浴同轮按外出打断结算。`rainSheltered` 缺省时 `indoor` / `outdoor_sheltered` 为 `true`、`outdoor_exposed` 为 `null`（缺数据不默认淋雨）。 |
 | `set_light` | `lux`（必填：有限非负数 `lx` 或 `null`） | 显式设置 `climate.lightLux` 眼位环境照度：数字 ≥0 写入显式照度（`0` 为显式黑暗、区别于 `null`），`null` 清除回“未提供”（`pineal` 回到旧日光/室内光代理）；缺失、负数、非数字等非法载荷在器官侧忽略且不改变状态（工具层不校验该 op，与其它非床/AC climate op 一致）。`pineal` 显式照度下按 logistic drive 施急性抑制并累积有界相位 `circadianPhaseShiftMin`；不由天气/室内外/时间推算。**防梦游边界：** `set_light` 未加入 DSH/OpenClaw 睡眠防梦游豁免，睡眠中经 `body_act` 调用时钩子照常另发 `wake_up`（`reason: 'action'`）；`POST /actions` 与场景回放不经过宿主钩子，可模拟睡眠中灯照。 |
@@ -753,7 +753,7 @@ DSH 插件从已绑定会话的 `user/message` 事件提取可见用户文本。
 | `cover_duvet` / `pull_back_duvet` | `coverage`（必填：`full` 或 `partial_legs`）、可选 `duvetType` | 在床时盖被或拉回被子；离床状态下整条无效。 |
 | `uncover_duvet` / `kick_off_duvet` | 无 | 在床时掀开/踢开被子（覆盖归 `none`）。`kick_off_duvet` 是显式确定性事件，不随机触发，结算只依赖在床与床品状态、不需要先醒来；它在 **DSH 插件**的睡眠防梦游豁免清单中，不会触发 `wake_up` 唤醒——**OpenClaw 插件的豁免清单更窄**（不含 `kick_off_duvet`），睡眠中经 OpenClaw `before_tool_call` 调用时钩子会**另发**一条 `wake_up`（`reason: 'action'`），两条动作 `effectiveAt` 相同、**可在同一轮一起结算**：实测单 tick 同时提交转醒（`wakeEvent: 'action'`）与踢被（覆盖归 `none`）。 |
 | `set_ac` | 可选 `on`、`mode`（`cool`/`heat`/`fan`/`dry`/`auto`）、`targetTemperatureC`（`16–30 °C`）、`fanLevel`（`low`/`medium`/`high`/`auto`）、`timerMin`（`0–1440 min`）——**至少提供一个字段**，空 op 工具层直接 `400` | 只记录虚拟空调配置，**绝不改写实际室温**；要降室温请另发 `set_indoor`。 |
-| `inspect` | 无 | 见下文 describe/inspect 机制。 |
+| `inspect` | 无 | 见下文 describe/inspect 机制（返回当前有效温湿、`lightLux`、`indoor`、脱敏 `outdoor`、`exposure`、`bed`、`ac` 与 `beddingCatalog`）。 |
 
 #### 独立动作 `wear_layer` / `remove_layer`（消费者 `organs/body-inputs/clothing.ts`）
 
@@ -986,6 +986,32 @@ try {
 - **多身体**：沿用 `bodies.json` 现有显式路由不变量；`fixed-session` 的固定会话在配置期校验显式映射，`folder-latest` 只选择 `resolveSessionTarget(sessionId)` 显式映射到该身体的候选，未映射候选跳过并告警；跨身体共享同一文件夹或固定会话在配置期拒绝。未实现“多身体按文件夹自动路由未映射会话”（需改 `coordinateBodyBind` 授权语义，留作后续）。
 - **未实机验证的宿主 API 边界**：上述服务名/方法形状按 `0.2.2-rc.5` 容器内源码口径并在当前仓以假宿主服务 + 真实 Gateway 测试覆盖，但尚未在真实 `0.2.3-alpha.2`（或真实部署 profile：web / headless / acp / sdk）探针确认 `sessionController.list` 本地可调用性与摘要字段、`sessionQuery.listSessions` / `sessionPersistence.list` 返回结构、`workspaceRegistry.archivedSessionIds` 形态与事件载荷（`session/created`、`session/disposed`、`agent/created`、`agent/disposed`、`agent/pre-step`、`system-prompt/assemble`、`workspace/session-archived`）以及多身体插件监听器可见范围；未核实的服务一律按可选降级处理。
 
+### 宿主天气定时同步（`weather` 配置与 `tools/sync-weather.mjs`，当前实现）
+
+DSH 适配器（[`index.js`](../index.js)）与 OpenClaw 适配器（[`openclaw/plugin.js`](../openclaw/plugin.js) / [`openclaw.plugin.json`](../openclaw.plugin.json)）共享 [`lib/weather-poller.js`](../lib/weather-poller.js)，在心跳热路径之外定时调用 `createWeatherService().refresh()` 并把脱敏快照经 `set_environment(set_outdoor_weather)` 入队：
+
+```yaml
+- id: dsh-body
+  config:
+    statePath: /abs/state/body-state.json
+    weather:
+      enabled: true                        # 省略 weather 时默认关闭、零外网请求
+      location:
+        label: Hangzhou
+        latitude: 30.2741
+        longitude: 120.1551
+        resolution: coordinates            # 缺省 coordinates（4 位小数）；显式 city 才舍入 2 位
+      ttlMs: 900000                        # 默认 15 min
+      refreshIntervalMs: 900000            # 缺省同 ttlMs
+      timeoutMs: 5000                      # 默认 5 s
+      perBody:                             # 可选：按身体 ID 覆盖或单独 enabled: false 关闭
+        other-body:
+          enabled: false
+```
+
+- **硬约束**：仅接受显式粗坐标，配置期校验拒绝任何 raw IP 字段/值以及 `allowIpLocation: true`；请求完全在 tick 外执行，不阻塞插件启动；断网/超时保留缓存并标记 `stale: true`（或回落显式 `fallbackWeather`）；身体休眠未绑定时只缓存不写盘，一旦绑定即携带 `boundSessionId` 立刻注入；相同快照不重复入队；在写冻结（`freezeWrites`）、卸载与热更新切换（`prepareForPluginSwap`）期间暂停并排空。
+- **独立 CLI / cron 入口**：Standalone 或外部定时任务可直接运行 `node tools/sync-weather.mjs --lat 30.2741 --lon 120.1551 [--label Hangzhou] [--resolution coordinates|city] [--url http://127.0.0.1:3210] [--session-id <id>] [--interval-ms 900000]`（省略 `--session-id` 时自动读取 `GET /health` 的 `boundSessionId`；省略 `--interval-ms` 为单次拉取注入）。注意同步导出的 OpenClaw 安装目录不含 `tools/`，该脚本需从源码仓库或包目录运行（OpenClaw 生产环境推荐直接使用插件内置 `weather` 配置）。
+
 ### DSH 工具、`systemPrompt` 与通知泵
 
 可选的 [身体需求决策试点](./demand-decisions.md) 只在现有 Agent 下一次正常模型调用时提供一次口渴决策机会；不会替 Agent 喝水，也不会因此单独调用模型。
@@ -1019,7 +1045,7 @@ try {
 
 仓库根目录提供 [`openclaw.plugin.json`](../openclaw.plugin.json)，并在 [`package.json`](../package.json) 中通过 `"openclaw": { "extensions": ["./openclaw/index.js"] }` 声明原生插件入口，零第三方依赖，与 DSH 入口 [`index.js`](../index.js) 互不干扰。OpenClaw 适配器不读取 DSH 的 `binding` 配置，继续由自身会话绑定策略维护（`autoBindSessionKey` 启动绑定与 `body_bind` 手动绑定）：
 
-- **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`bootTimeoutMs`（身体 Gateway 就绪超时毫秒数，正整数，默认 `30000`）、`notificationIntervalMs`（通知泵轮询间隔毫秒数，正整数，默认 `1000`；schema 约束 `>= 100`）、`promptInjectionMode` 及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
+- **接入配置**：若本地开发仓含 `.beads/dolt/*.sock` 等非普通文件或符号链接，先用 `node tools/sync-openclaw-plugin.mjs ~/.openclaw/plugins-src/dsh-body [--with-nsfw]` 导出干净运行包（全部普通文件，保留单一 `lib/parameters.js` 实例）。在 OpenClaw 实例的 `openclaw.json` 中将插件目录加入 `plugins.load.paths`，在 `plugins.allow` 放行 `"dsh-body"`，在 `plugins.entries["dsh-body"]` 启用并设置 `hooks: { allowPromptInjection: true, allowConversationAccess: true }`，按需配置 `statePath`、`manifestPath`、`port`、`nsfwSexual`、`nsfwLactation`、`autoBindSessionKey`（如 `"agent:main:main"`，用于单主会话 Agent 启动即绑定且跨空闲重置保持稳定绑定）、`bootTimeoutMs`（身体 Gateway 就绪超时毫秒数，正整数，默认 `30000`）、`notificationIntervalMs`（通知泵轮询间隔毫秒数，正整数，默认 `1000`；schema 约束 `>= 100`）、`promptInjectionMode`、`weather`（可选 tick 外室外天气同步配置，见上节，schema 已声明于 `openclaw.plugin.json`）及 `translator`（缺省复用当前 Agent 主模型）；若 OpenClaw 使用受限 `tools.profile`（如 `"coding"`），在 `tools.alsoAllow` 中加入 `"body_bind"`、`"body_state"`、`"body_act"`。
 - **`promptInjectionMode` 只认两个字面值**（见 [`openclaw/plugin.js`](../openclaw/plugin.js) 的 `before_prompt_build` 钩子）：缺省或任何其他取值（如 `system-prompt-owner`——它不是合法值）都静默回落为 `"prependContext"`。`"prependContext"`（默认）把静态认知准则与动态体感、NSFW/睡眠提示合并为同一段 `prependContext` 注入，`systemPrompt` 不被改动；`"systemContext"` 把认知准则单独经 `appendSystemContext` 注入，动态体感与提示仍走 `prependContext`（当会话未绑定身体或身体休眠/暂停时，两种模式下都只有认知准则，没有动态部分）。
 - **行为映射**：`api.registerService` 托管单体/多体 Gateway 启停；`api.registerTool` 复用 [`tools.js`](../tools.js) 暴露 3 个零数值工具并按 `sessionKey` 隔离；[`openclaw/translator.js`](../openclaw/translator.js) 通过 `api.runtime.llm.complete` 翻译自然语言动作描述并复用 [`action-translator.js`](../action-translator.js) 校验与历史存储；`before_prompt_build` 注入认知准则、动态体感与关键词性欲信号；`before_tool_call` 与 `llm_output` 实现睡眠防梦游自动唤醒（与 DSH 入口同型：`before_tool_call` 提交 `reason: 'action'`、`llm_output` 提交 `reason: 'speech'`，但豁免清单更窄——豁免 `body_state`/`body_bind`、`body_act(sleep/wake_up)` 和衣柜只读查询，`set_environment` 的查询与踢被仍会唤醒）；通知泵将 `context` 投递到 `runtime.system.enqueueSystemEvent`、将 `wake` 投递到 `runtime.system.enqueueSessionEvent`。
 - **按需观测**：插件默认仅启动回环 Gateway（如 `127.0.0.1:3210`），需要查看生理面板时可在**源码仓库**执行 `node tools/view-server.mjs --url http://127.0.0.1:3210` 只读挂载——同步导出的 OpenClaw 安装副本只含运行时文件，不含 `tools/` 与 `ui/`，该工具不可用；OpenClaw 下也不提供管理写入口，各宿主的管理面差异见[前端观测与受控配置层](#前端观测与受控配置层当前实现)。

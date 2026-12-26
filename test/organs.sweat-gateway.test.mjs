@@ -270,7 +270,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
 
   const loaded = gateway.getState().parts;
   assert.deepEqual(loaded.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
-  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(loaded.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(loaded.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(loaded.bodyFluid.waterVolumeMl, 29950);
   assert.equal(loaded.bodyFluid.waterDeficit, 0.1);
@@ -279,7 +279,7 @@ test('a legacy checkpoint fills zero activity, skin request and lung flux withou
   await gateway.tick();
   const after = gateway.getState().parts;
   assert.deepEqual(after.physicalActivity, { remainingExerciseMin: 0, intensity: 0, activityKind: null });
-  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(after.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(after.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   assert.equal(after.bodyFluid.waterVolumeMl, 29950);
   assert.equal(after.bladder.volumeMl, 50);

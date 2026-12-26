@@ -41,13 +41,19 @@
 import { validateBedAcEnvironmentAction } from '../../lib/bed-ac.js';
 import {
   cascadeAbsorb,
+  DEFAULT_DRYING_MAX_WIND_MULTIPLIER,
+  DEFAULT_DRYING_WIND_GAIN_PER_MS,
+  DEFAULT_EXPOSURE_ZONE_AREA_M2,
+  DEFAULT_EXPOSURE_ZONE_WEIGHTS,
+  DEFAULT_SHELTERED_WIND_MULTIPLIER,
+  DEFAULT_WIND_10M_TO_LOCAL_FACTOR,
   dustDepositG,
+  exposureDryingFraction,
+  resolveEffectiveLocalWindMs,
   skinSoilTransferG,
   stepOdor,
   sweatTransferStep,
-  DEFAULT_EXPOSURE_ZONE_AREA_M2,
-  DEFAULT_EXPOSURE_ZONE_WEIGHTS,
-  exposureDryingFraction,
+  windDryingMultiplier,
 } from '../../lib/garment-exposure.js';
 import { getNumericParameterOverride, loadParameters, requireParameter } from '../../lib/parameters.js';
 import {
@@ -342,7 +348,14 @@ const exposureCoefficients = Object.freeze({
 const exposureChemistryEnabled = Object.values(exposureCoefficients).every(value => value !== null);
 const wearCueCooldownMin = parameter(parameters, 'clothing.wearCueCooldownMin');
 const wearAdaptationMin = parameter(parameters, 'clothing.wearAdaptationMin') ?? 5;
+const dryingWind10mToLocalFactor = parameter(parameters, 'clothing.drying.wind10mToLocalFactor') ?? DEFAULT_WIND_10M_TO_LOCAL_FACTOR;
+const dryingShelteredWindMultiplier = parameter(parameters, 'clothing.drying.shelteredWindMultiplier') ?? DEFAULT_SHELTERED_WIND_MULTIPLIER;
+const dryingWindGainPerMs = parameter(parameters, 'clothing.drying.windGainPerMs') ?? DEFAULT_DRYING_WIND_GAIN_PER_MS;
+const dryingMaxWindMultiplier = parameter(parameters, 'clothing.drying.maxWindMultiplier') ?? DEFAULT_DRYING_MAX_WIND_MULTIPLIER;
 if (wearAdaptationMin <= 0) throw new Error('clothing.wearAdaptationMin must be positive');
+if (dryingWind10mToLocalFactor < 0 || dryingShelteredWindMultiplier < 0 || dryingWindGainPerMs < 0 || dryingMaxWindMultiplier < 1) {
+  throw new Error('clothing.drying: wind conversion/gain must be nonnegative and maxWindMultiplier >= 1');
+}
 if (exposureChemistryEnabled && (Object.values(exposureCoefficients).some(value => value < 0)
   || exposureCoefficients.wetHalfG === 0 || exposureCoefficients.odorHalfIntegralGMin === 0)) {
   throw new Error('clothing.exposure: rates must be nonnegative and both odor scales must be positive');
@@ -859,6 +872,7 @@ type Round = {
   changed: boolean;
   designExposure: ExposureConfig | null;
   dryingFraction: number;
+  wornWindMultiplier: number;
   wearCue: Record<string, unknown> | null;
 };
 
@@ -870,6 +884,18 @@ function createRound(io: IO): Round {
   const shower = cloneShowerState(prev?.shower) as ShowerState;
   const designExposure = moistureConfig?.exposure ?? null;
   const sleepSnapshot = io.read('sleep');
+  const wornWind = designExposure
+    ? resolveEffectiveLocalWindMs(climateSnapshot, {
+      wind10mToLocalFactor: dryingWind10mToLocalFactor,
+      shelteredWindMultiplier: dryingShelteredWindMultiplier,
+    })
+    : { localWindMs: null };
+  const wornWindMultiplier = designExposure
+    ? windDryingMultiplier(wornWind.localWindMs, {
+      windGainPerMs: dryingWindGainPerMs,
+      maxWindMultiplier: dryingMaxWindMultiplier,
+    })
+    : 1;
   return {
     prev,
     worn: new Set(prev?.wornLayerIds ?? initialState.wornLayerIds),
@@ -893,6 +919,7 @@ function createRound(io: IO): Round {
     changed: false,
     designExposure,
     dryingFraction: designExposure ? exposureDryingFraction(climateSnapshot) : 1,
+    wornWindMultiplier,
     wearCue: prev?.wearCue ?? null,
   };
 }
@@ -1012,7 +1039,7 @@ function applyDesignSweatFlow(round: Round, paidSweatG: number): void {
   const designExposure = round.designExposure;
   if (moistureConfig === null || designExposure === null) return;
   const {
-    wardrobe, wornStacks, skinSurface, moistureLedger, dtMin, dryingFraction, wasShowerActive, shower,
+    wardrobe, wornStacks, skinSurface, moistureLedger, dtMin, dryingFraction, wornWindMultiplier, wasShowerActive, shower,
   } = round;
   if (paidSweatG > 0) {
     moistureLedger.sweatInG += paidSweatG;
@@ -1056,7 +1083,7 @@ function applyDesignSweatFlow(round: Round, paidSweatG: number): void {
     for (const source of ['sweatG', 'otherG'] as const) {
       const pool = skinZone[source];
       if (pool <= 0) continue;
-      const surface = pool * Math.min(1, designExposure.skinSweatEvaporationFractionPerMin * dryingFraction * dtMin);
+      const surface = pool * Math.min(1, designExposure.skinSweatEvaporationFractionPerMin * dryingFraction * wornWindMultiplier * dtMin);
       const { absorbedByKey, poolLossG } = sweatTransferStep(
         pool - surface, layers, layers[0]?.transfer ?? 0, dtMin, designExposure.passOnFraction,
       );
@@ -1069,7 +1096,7 @@ function applyDesignSweatFlow(round: Round, paidSweatG: number): void {
         if (source === 'sweatG') recordSweatDeposit(target, absorbedG, moistureLedger);
       }
       const remaining = Math.max(0, pool - surface - poolLossG);
-      const boundary = sealed ? 0 : remaining * Math.min(1, designExposure.boundaryEvaporationFraction * dryingFraction * dtMin);
+      const boundary = sealed ? 0 : remaining * Math.min(1, designExposure.boundaryEvaporationFraction * dryingFraction * wornWindMultiplier * dtMin);
       skinZone[source] = remaining - boundary;
       const ledgerKey = source === 'sweatG' ? 'sweatEvaporatedG' : 'skinOtherEvaporatedG';
       moistureLedger[ledgerKey] += surface + boundary;
@@ -1251,7 +1278,7 @@ function applyDrying(round: Round): void {
 }
 
 function stepGarmentDrying(round: Round, garment: GarmentInstance): void {
-  const { moistureLedger, moistureConfig, dtMin, dryingFraction, climateSnapshot } = round;
+  const { moistureLedger, moistureConfig, designExposure, dtMin, dryingFraction, wornWindMultiplier, climateSnapshot } = round;
   const before = garmentWaterTotals(garment);
 
   if (garment.location === 'drying') {
@@ -1296,7 +1323,20 @@ function stepGarmentDrying(round: Round, garment: GarmentInstance): void {
         : null;
 
       if (explicitRate !== null && explicitRate > 0) {
-        const evap = evaporateGarmentTotal(garment, explicitRate * dtMin, moistureLedger);
+        const dryWindMultiplier = designExposure !== null && ctx !== null
+          ? windDryingMultiplier(
+            resolveEffectiveLocalWindMs(climateSnapshot, {
+              context: ctx,
+              wind10mToLocalFactor: dryingWind10mToLocalFactor,
+              shelteredWindMultiplier: dryingShelteredWindMultiplier,
+            }).localWindMs,
+            {
+              windGainPerMs: dryingWindGainPerMs,
+              maxWindMultiplier: dryingMaxWindMultiplier,
+            },
+          )
+          : 1;
+        const evap = evaporateGarmentTotal(garment, explicitRate * dryWindMultiplier * dtMin, moistureLedger);
         const nextStatus: DryingRateStatus = garmentWaterTotals(garment).totalG <= 1e-9
           ? 'not_drying'
           : 'explicit_design_rate';
@@ -1315,7 +1355,7 @@ function stepGarmentDrying(round: Round, garment: GarmentInstance): void {
   } else if (garment.location === 'worn' && moistureConfig?.garmentEvaporationRateGPerMin !== null && before.totalG > 1e-9) {
     const rateGPerMin = resolveGarmentSetting(moistureConfig?.garmentEvaporationRateGPerMin ?? null, garment);
     if (rateGPerMin !== null && rateGPerMin > 0) {
-      const evap = evaporateGarmentTotal(garment, rateGPerMin * dryingFraction * dtMin, moistureLedger);
+      const evap = evaporateGarmentTotal(garment, rateGPerMin * dryingFraction * wornWindMultiplier * dtMin, moistureLedger);
       if (evap > 0) round.changed = true;
     }
   } else if (garment.dryingRateStatus !== 'not_drying') {

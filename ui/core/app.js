@@ -1,6 +1,7 @@
 import {
   BODY_SYSTEMS,
   BUILTIN_ACTION_LABELS,
+  BUILTIN_ENUM_LABELS,
   formatActionLabel,
   getRegionInfo,
   getSystemInfo,
@@ -716,6 +717,84 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     list.appendChild(card);
   }
 
+  function renderOutdoorWeatherCard(climatePart, { showTitle = true } = {}) {
+    const outdoor = climatePart?.outdoor;
+    if (!outdoor || typeof outdoor !== 'object') return null;
+    const stale = outdoor.stale === true;
+    const card = el(doc, 'section', stale ? 'vb-outdoor-weather vb-outdoor-weather-stale' : 'vb-outdoor-weather');
+
+    const head = el(doc, 'div', 'vb-weather-head');
+    const titleRow = el(doc, 'div', 'vb-weather-title-row');
+    if (showTitle) titleRow.appendChild(el(doc, 'strong', '', '室外天气快照'));
+    const envRaw = climatePart?.exposure?.environment;
+    const envLabel = BUILTIN_ENUM_LABELS[envRaw] ?? (typeof envRaw === 'string' ? envRaw : '室内');
+    titleRow.appendChild(el(doc, 'span', 'vb-weather-badge', `暴露: ${envLabel}`));
+    const srcLabel = BUILTIN_ENUM_LABELS[outdoor.source] ?? outdoor.source ?? '未知来源';
+    titleRow.appendChild(el(doc, 'span', 'vb-weather-badge', `来源: ${srcLabel}`));
+    titleRow.appendChild(el(
+      doc,
+      'span',
+      stale ? 'vb-weather-badge vb-weather-badge-stale' : 'vb-weather-badge',
+      stale ? '已过期 (stale)' : '快照有效',
+    ));
+    head.appendChild(titleRow);
+
+    const loc = outdoor.location;
+    if (loc && typeof loc === 'object') {
+      const locBits = [];
+      if (typeof loc.label === 'string' && loc.label.trim()) locBits.push(loc.label.trim());
+      if (typeof loc.latitude === 'number' && typeof loc.longitude === 'number') {
+        locBits.push(`${loc.latitude}, ${loc.longitude}`);
+      }
+      if (locBits.length > 0) {
+        head.appendChild(el(doc, 'span', 'vb-weather-meta vb-mono', locBits.join(' · ')));
+      }
+    }
+    card.appendChild(head);
+
+    const grid = el(doc, 'div', 'vb-weather-grid');
+    const addMetric = (label, valueText) => {
+      const cell = el(doc, 'div', 'vb-weather-metric');
+      cell.append(
+        el(doc, 'span', 'vb-weather-metric-label', label),
+        el(doc, 'span', 'vb-weather-metric-value', valueText),
+      );
+      grid.appendChild(cell);
+    };
+    if (typeof outdoor.temperature2mC === 'number' && Number.isFinite(outdoor.temperature2mC)) {
+      addMetric('2 m 气温', `${outdoor.temperature2mC.toFixed(1)} °C`);
+    }
+    if (typeof outdoor.relativeHumidity2mPct === 'number' && Number.isFinite(outdoor.relativeHumidity2mPct)) {
+      addMetric('2 m 相对湿度', `${Math.round(outdoor.relativeHumidity2mPct)} %`);
+    }
+    if (typeof outdoor.windSpeed10mMs === 'number' && Number.isFinite(outdoor.windSpeed10mMs)) {
+      addMetric('10 m 风速', `${outdoor.windSpeed10mMs.toFixed(1)} m/s`);
+    }
+    if (typeof outdoor.precipitationMm === 'number' && Number.isFinite(outdoor.precipitationMm)) {
+      addMetric('降水', `${outdoor.precipitationMm.toFixed(1)} mm`);
+    }
+    if (typeof outdoor.uvIndex === 'number' && Number.isFinite(outdoor.uvIndex)) {
+      addMetric('紫外线指数', `${outdoor.uvIndex.toFixed(1)} UVI`);
+    }
+    if (typeof outdoor.shortwaveRadiationWm2 === 'number' && Number.isFinite(outdoor.shortwaveRadiationWm2)) {
+      addMetric('短波辐射', `${Math.round(outdoor.shortwaveRadiationWm2)} W/m²`);
+    }
+    card.appendChild(grid);
+
+    const metaBits = [];
+    if (typeof outdoor.observationTimeIso === 'string' && outdoor.observationTimeIso) {
+      metaBits.push(`观测时间 ${outdoor.observationTimeIso}`);
+    }
+    const indoorSpeed = climatePart?.indoor?.airSpeedMs;
+    if (typeof indoorSpeed === 'number' && Number.isFinite(indoorSpeed)) {
+      metaBits.push(`室内气流 ${indoorSpeed.toFixed(1)} m/s`);
+    }
+    if (metaBits.length > 0) {
+      card.appendChild(el(doc, 'div', 'vb-weather-meta', metaBits.join(' · ')));
+    }
+    return card;
+  }
+
   function renderOverviewTab(overview, timeline, partsCatalog, causal) {
     const frag = doc.createDocumentFragment();
     const schema = overview.schema;
@@ -913,6 +992,11 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
       }
 
       frag.appendChild(ledger);
+    }
+
+    const outdoorWeatherCard = renderOutdoorWeatherCard(state?.parts?.climate, { showTitle: true });
+    if (outdoorWeatherCard) {
+      frag.appendChild(outdoorWeatherCard);
     }
 
     // 3. 中段非对称工作区：左侧「趋势聚焦 + 主观体感」，右侧「近期动作与因果变动」
@@ -2193,6 +2277,13 @@ export function mountBodyMonitor(container, { transport, hostOptions = {} } = {}
     fCard.appendChild(top);
 
     if (field.kind === 'structured') {
+      if (part.id === 'climate' && field.name === 'outdoor' && field.value && typeof field.value === 'object') {
+        const outdoorCard = renderOutdoorWeatherCard(
+          uiState.lastOverview?.state?.parts?.climate ?? { outdoor: field.value },
+          { showTitle: false },
+        );
+        if (outdoorCard) fCard.appendChild(outdoorCard);
+      }
       const details = el(doc, 'details', 'vb-json-details');
       details.appendChild(el(doc, 'summary', '', formatFieldValue(field.value)));
       details.appendChild(el(doc, 'pre', 'vb-json-pre', safeJsonStringify(field.value)));

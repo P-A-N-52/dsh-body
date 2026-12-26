@@ -221,7 +221,61 @@
       "status": "design",
       "range": [0, 1],
       "source": null,
-      "note": "每 m/s 的 10 m 气象风速对裸露边界层导度与蒸发导湿的相对增强（1 + gain × v）；design，保留参考高度，不外推到室内"
+      "note": "每 m/s 有效局部风速（由室外 10 m 风速按高度/遮蔽折算，或室内 climate.indoor.airSpeedMs）对裸露边界层导度与蒸发导湿的相对增强（1 + gain × v_local）；design，室外风永不越界覆盖室内"
+    },
+    {
+      "id": "thermoregulation.wind10mToLocalFactor",
+      "unit": "1",
+      "value": 0.6,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "10 m 气象风速折算到人体局部高度（约 1.5 m）风速的工程系数（design），不代表特定建筑地形风廓线实测"
+    },
+    {
+      "id": "thermoregulation.shelteredWindMultiplier",
+      "unit": "1",
+      "value": 0.25,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "室外遮蔽环境（outdoor_sheltered）相对露天局部风速的衰减系数（design）；室内仅消费 indoor.airSpeedMs"
+    },
+    {
+      "id": "thermoregulation.solarProjectedAreaFraction",
+      "unit": "1",
+      "value": 0.25,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "室外露天短波太阳辐射（shortwaveRadiationWm2）有效受照投影面积占体表面积比例的工程代理（design）；绝不以 UV 指数或照度替代"
+    },
+    {
+      "id": "thermoregulation.solarAbsorptanceBare",
+      "unit": "1",
+      "value": 0.65,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "裸露体表对短波太阳辐射的有效吸收率工程代理（design），非皮肤光谱反射率实测"
+    },
+    {
+      "id": "thermoregulation.solarClothingTransmittance",
+      "unit": "1",
+      "value": 0.35,
+      "status": "design",
+      "range": [0, 1],
+      "source": null,
+      "note": "有衣物覆盖分区传递到体表与热账的短波太阳热负荷等效折减系数（design），用于近似外层截留与再散热"
+    },
+    {
+      "id": "thermoregulation.solarRegionalHeatingCPerWm2",
+      "unit": "°C/(W/m²)",
+      "value": 0.004,
+      "status": "design",
+      "range": [0, 0.05],
+      "source": null,
+      "note": "裸露分区每 W/m² 短波太阳辐射带来的局部目标皮温增量代理（design），覆盖分区再乘 solarClothingTransmittance"
     },
     {
       "id": "thermoregulation.wetRetentionAtSaturation",

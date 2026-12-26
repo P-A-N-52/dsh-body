@@ -531,7 +531,7 @@ test('gateway.getState returns all raw numeric parts while body_state returns ze
     ) < 1e-12,
     'basal heat production balances resting heat loss near 37 °C in the first model round',
   );
-  assert.deepEqual(all.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5 });
+  assert.deepEqual(all.parts.skin, { sweatRequestMl: 0, sweatVolumeMl: 0, sweatSodiumMmolPerL: 44, sweatPotassiumMmolPerL: 5, uvExposureIndex: 0, uvExposureLoad: 0 });
   assert.deepEqual(all.parts.lungs, { respiratoryWaterLossRequestMl: 0, respiratoryWaterLossMl: 0 });
   const co2EliminationMlMin = 0.8 * (6000 * (0.058333 / 1.4));
   const co2StoreMl = (0.8 * 250 - co2EliminationMlMin) * 1;

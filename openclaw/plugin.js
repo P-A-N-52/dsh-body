@@ -10,6 +10,7 @@ import {
   SLEEP_EXEMPT_TOOL_NAMES,
 } from '../lib/host-body-rules.js';
 import { resolveBodySpecs } from '../multibody.js';
+import { createWeatherPoller, resolveWeatherConfig } from '../lib/weather-poller.js';
 import { createNotificationPump } from '../notifications.js';
 import { createBodyTools, formatBodyFeelingsContext, readRetiredPartIds } from '../tools.js';
 import { createOpenClawActionTranslator } from './translator.js';
@@ -216,6 +217,8 @@ function buildFallbackToolStubs() {
 export function createOpenClawBodyPlugin({
   startGatewayImpl = startGateway,
   autoTick = true,
+  weatherFetchImpl,
+  weatherNow,
 } = {}) {
   return {
     id: 'dsh-body',
@@ -240,6 +243,7 @@ export function createOpenClawBodyPlugin({
         gateway: null,
         pumps: [],
         timer: null,
+        weatherPoller: null,
         toolsByGateway: new WeakMap(),
         translatorsByGateway: new WeakMap(),
         seenCueMessages: new Set(),
@@ -540,6 +544,7 @@ export function createOpenClawBodyPlugin({
           if (specs.length > 1 && isNonEmptyString(translatorConfig.historyPath)) {
             throw new Error('translator.historyPath is only supported with a single body; multiple bodies use their own history paths');
           }
+          const weatherConfig = resolveWeatherConfig(config, { specs });
 
           const startedEntries = [];
           const startFailures = [];
@@ -566,7 +571,20 @@ export function createOpenClawBodyPlugin({
                       error.statusCode = 503;
                       throw error;
                     }
-                    return coordinateBodyBind(spec.id, sessionId, bind);
+                    const result = coordinateBodyBind(spec.id, sessionId, bind);
+                    const notifyBound = () => {
+                      queueMicrotask(() => {
+                        runtimeState.weatherPoller?.syncBound?.(spec.id);
+                      });
+                    };
+                    if (result && typeof result.then === 'function') {
+                      return result.then((value) => {
+                        notifyBound();
+                        return value;
+                      });
+                    }
+                    notifyBound();
+                    return result;
                   },
                 }),
               });
@@ -606,6 +624,7 @@ export function createOpenClawBodyPlugin({
             autoTick,
             onFacadeChanged(_nextFacade, nextEntries) {
               runtimeState.pumps = buildPumps(nextEntries);
+              runtimeState.weatherPoller?.syncEntries?.(nextEntries);
             },
           });
           const gateway = registry.facade;
@@ -656,6 +675,19 @@ export function createOpenClawBodyPlugin({
             logger.error?.('[dsh-body] Initial notification pump error', error);
           });
 
+          if (weatherConfig.enabled) {
+            const weatherPoller = createWeatherPoller({
+              policies: weatherConfig.policies,
+              getEntries: () => runtimeState.registry?.getEntries?.() ?? [],
+              fetchImpl: weatherFetchImpl,
+              now: weatherNow,
+              isPaused: () => !runtimeState.registry,
+              logger,
+            });
+            runtimeState.weatherPoller = weatherPoller;
+            weatherPoller.start();
+          }
+
           const readyPorts = readyEntries.map((entry) => `${entry.id}@127.0.0.1:${entry.gateway.port}`).join(', ');
           logger.info?.(`[dsh-body] Virtual body gateway ready (${readyPorts})`);
         },
@@ -664,6 +696,11 @@ export function createOpenClawBodyPlugin({
           if (runtimeState.timer) {
             clearInterval(runtimeState.timer);
             runtimeState.timer = null;
+          }
+          const weatherPoller = runtimeState.weatherPoller;
+          runtimeState.weatherPoller = null;
+          if (weatherPoller) {
+            await weatherPoller.stop();
           }
           const registry = runtimeState.registry;
           runtimeState.registry = null;
