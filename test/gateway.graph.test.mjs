@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -557,4 +557,110 @@ test('worker rebuild after failure preserves prior observed edges, observedRound
   assert.equal(g3.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'), false);
   assert.ok(g3.edges.reads.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider' && e.toField === 'level' && e.source === 'observed'));
   assert.equal(g3.edges.reads.some((e) => e.toField === 'tag'), false);
+});
+
+test('incremental observedReads: commit failure retains unconfirmed edges for retry and null-delta still advances observedRounds', async (t) => {
+  silence(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-graph-inc-'));
+  const stateDir = join(dir, 'state');
+  const manifestPath = join(dir, 'body-modules.json');
+  const statePath = join(stateDir, 'body-state.json');
+  const modePath = join(dir, 'mode.txt');
+  writeFileSync(modePath, 'probe');
+
+  writeFileSync(join(dir, 'provider.mjs'), `
+    export const id = 'provider';
+    export const actionTypes = [];
+    export const initialState = { level: 1, extra: 2 };
+    export const fields = {
+      level: { unit: '1', mode: 'absolute' },
+      extra: { unit: '1', mode: 'absolute' },
+    };
+    export function heartbeat(io) {
+      const own = io.read('provider');
+      io.write({ level: own.level + 1, extra: own.extra });
+    }
+  `);
+
+  writeFileSync(join(dir, 'consumer.mjs'), `
+    import { readFileSync } from 'node:fs';
+    export const id = 'consumer';
+    export const actionTypes = [];
+    export const initialState = { seen: 0 };
+    export const fields = { seen: { unit: '1', mode: 'absolute' } };
+    export function heartbeat(io) {
+      const mode = readFileSync(${JSON.stringify(modePath)}, 'utf8').trim();
+      const own = io.read('consumer');
+      const p = io.read('provider');
+      if (mode === 'probe') {
+        io.write({ seen: own.seen + 1 });
+        return;
+      }
+      io.write({ seen: own.seen + p.level + (mode === 'extra' ? p.extra : 0) });
+    }
+  `);
+
+  writeFileSync(manifestPath, JSON.stringify({
+    scripts: ['./provider.mjs', './consumer.mjs'],
+    catchUpMinutes: 0,
+    scriptTimeoutMs: 2000,
+  }));
+
+  let clock = 0;
+  const gw = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => clock });
+  t.after(async () => {
+    try { chmodSync(stateDir, 0o755); } catch {}
+    await gw.stop();
+  });
+  t.after(() => {
+    try { chmodSync(stateDir, 0o755); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await gw.ready;
+
+  // Round 1: initial probe edge confirmed on next round
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  assert.equal(gw.getGraph().generatedFrom.observedRounds, 1);
+  assert.ok(gw.getGraph().edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'));
+
+  // Round 2: identical probe -> worker sends null delta, observedRounds still advances to 2
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g2 = gw.getGraph();
+  assert.equal(g2.generatedFrom.observedRounds, 2);
+  assert.equal(g2.generatedFrom.lastObservedSimulatedSeconds, 120);
+  assert.ok(g2.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'));
+
+  // Round 3: introduce new field read (provider.level) while checkpoint dir is read-only -> pre-commit/final-commit fails
+  writeFileSync(modePath, 'level');
+  clock += 60_000;
+  chmodSync(stateDir, 0o555);
+  const failedCommit = await gw.tick();
+  chmodSync(stateDir, 0o755);
+  assert.equal(failedCommit.failed, true);
+  // Failed commit must NOT advance observedRounds or confirm the new field edge
+  assert.equal(gw.getGraph().generatedFrom.observedRounds, 2);
+  assert.equal(gw.getGraph().edges.reads.some((e) => e.toField === 'level'), false);
+
+  // Retry Round 3: worker did NOT receive commit ack for epoch 3, so it MUST resend provider.level
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g3 = gw.getGraph();
+  assert.equal(g3.generatedFrom.observedRounds, 3);
+  assert.equal(g3.generatedFrom.lastObservedSimulatedSeconds, 180);
+  assert.equal(g3.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'), false);
+  assert.ok(g3.edges.reads.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider' && e.toField === 'level' && e.source === 'observed'));
+
+  // Round 4: steady state (no new edge) -> null delta still increments observedRounds to 4
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  assert.equal(gw.getGraph().generatedFrom.observedRounds, 4);
+
+  // Round 5: another new field (provider.extra) arrives cleanly after null-delta rounds
+  writeFileSync(modePath, 'extra');
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g5 = gw.getGraph();
+  assert.equal(g5.generatedFrom.observedRounds, 5);
+  assert.ok(g5.edges.reads.some((e) => e.toField === 'extra' && e.source === 'observed'));
 });

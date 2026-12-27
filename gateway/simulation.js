@@ -5,7 +5,7 @@ import { setAction } from './actions.js';
 import { DISALLOWED_PART_KEYS, emptyCheckpoint, fromOwnEntries } from './checkpoint.js';
 import { heartbeatSeconds } from './config.js';
 import { clearDemandDecisions, scopeDemandDecisions, stepDemandDecisions } from './demand-decisions.js';
-import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
+import { applyHeartbeatResult, createFieldRegistry, FatalOperationError } from './operations.js';
 import { formatError } from './runner.js';
 import { applyStartupScripts, startupRecord } from './startup.js';
 
@@ -77,11 +77,13 @@ export function createBodySimulation({
   let publishedParts = {};
   // Runtime-only read telemetry aggregated strictly after atomic batch commits (never written to checkpoint).
   let observedRounds = 0;
+  let observedCommitEpoch = 0;
   let lastObservedSimulatedSeconds = null;
   let observedByModule = new Map();
 
   function resetObservedReads() {
     observedRounds = 0;
+    observedCommitEpoch = 0;
     lastObservedSimulatedSeconds = null;
     observedByModule = new Map();
   }
@@ -134,10 +136,11 @@ export function createBodySimulation({
     }
   }
 
-  function recordObservedReads(roundObserved, simSec) {
-    if (!isRecord(roundObserved)) return;
-    observedRounds += 1;
+  function recordObservedReads(roundObserved, simSec, roundsIncrement = 1) {
+    observedRounds += roundsIncrement;
+    observedCommitEpoch += roundsIncrement;
     lastObservedSimulatedSeconds = typeof simSec === 'number' && Number.isFinite(simSec) ? simSec : null;
+    if (!isRecord(roundObserved)) return;
     for (const partId in roundObserved) {
       if (!Object.hasOwn(roundObserved, partId)) continue;
       const entry = roundObserved[partId];
@@ -337,6 +340,8 @@ export function createBodySimulation({
       suppressNotifications,
       boundSessionId: current.boundSessionId ?? null,
       publishedParts,
+      observedAckEpoch: observedCommitEpoch,
+      fullObservedReads: captureArtifacts,
     });
     if (traceStages) {
       lastRunnerTrace = typeof runner.getLastHeartbeatTrace === 'function'
@@ -623,6 +628,100 @@ export function createBodySimulation({
       const tLoopStart = traceLifecycle ? process.hrtime.bigint() : 0n;
       let catchUpRoundsExecuted = 0;
       while (next.recovery) {
+        // 无在途批次、无待触发动作且无需逐轮阶段采样时，将连续空轮分块交由 Worker 批执行，
+        // 消除轮间 13KB+21KB 重复 IPC 往返；保留最后一轮走 applyBatch 以复用截止墙钟跳过语义。
+        if (
+          !traceStages
+          && typeof runner.heartbeatBatch === 'function'
+          && !next.activeBatch
+          && !demandDecisions
+          && next.recovery.remainingRounds >= 3
+        ) {
+          const untilFinalRound = next.recovery.remainingRounds - 1;
+          const untilPending = next.pendingActionIds.length === 0
+            ? untilFinalRound
+            : Math.max(
+              0,
+              Math.ceil((next.actions[next.pendingActionIds[0]].effectiveAt - next.snapshot.simulatedSeconds) / heartbeatSeconds) - 1,
+            );
+          const untilNow = Math.max(0, Math.floor((now() - next.wallTimeMs) / heartbeatIntervalMs));
+          const batchRounds = Math.min(untilFinalRound, untilPending, untilNow, 60);
+          if (batchRounds >= 2) {
+            let batchRes;
+            try {
+              batchRes = await runner.heartbeatBatch({
+                snapshot: next.snapshot,
+                publishedParts,
+                dt: heartbeatSeconds,
+                heartbeatIntervalMs,
+                wallTimeMs: next.wallTimeMs,
+                rounds: batchRounds,
+                boundSessionId: next.boundSessionId ?? null,
+                observedAckEpoch: observedCommitEpoch,
+                fullObservedReads: captureArtifacts,
+                captureArtifacts,
+              });
+            } catch (error) {
+              // Worker 超时或异常退出导致整批未返回时，为当前轮挂上 activeBatch 以复用 failBatch 重试语义。
+              next = { ...next, activeBatch: { ...makeBatch(next), suppressNotifications: true } };
+              throw error;
+            }
+            if (batchRes.completedRounds > 0) {
+              const notifications = next.notifications.length > maxNotifications
+                ? next.notifications.slice(-maxNotifications)
+                : next.notifications;
+              next = store.prune({
+                ...next,
+                wallTimeMs: Math.min(batchRes.wallTimeMs, now()),
+                snapshot: batchRes.snapshot,
+                activeBatch: null,
+                notifications,
+                recovery: {
+                  ...next.recovery,
+                  remainingRounds: next.recovery.remainingRounds - batchRes.completedRounds,
+                },
+              });
+              publishedParts = batchRes.publishedParts;
+              recordObservedReads(batchRes.observedReads, batchRes.snapshot.simulatedSeconds, batchRes.completedRounds);
+              catchUpRoundsExecuted += batchRes.completedRounds;
+              if (captureArtifacts && Array.isArray(batchRes.roundArtifacts)) {
+                for (let i = 0; i < batchRes.roundArtifacts.length; i += 1) {
+                  const art = batchRes.roundArtifacts[i];
+                  telemetry.onRoundArtifacts({
+                    mode: 'catch-up',
+                    batchId: art.targetSimulatedSeconds,
+                    targetSimulatedSeconds: art.targetSimulatedSeconds,
+                    targetWallTimeMs: art.targetWallTimeMs,
+                    actionIds: [],
+                    adds: structuredClone(art.adds ?? []),
+                    transfers: structuredClone(art.transfers ?? []),
+                    publishedParts: structuredClone(art.publishedParts ?? {}),
+                    observedReads: canonicalizeRoundObservedReads(art.observedReads),
+                    notifications: [],
+                  });
+                }
+              }
+            }
+            if (batchRes.failedAt) {
+              const failedBatch = {
+                id: batchRes.failedAt.targetSimulatedSeconds,
+                targetSimulatedSeconds: batchRes.failedAt.targetSimulatedSeconds,
+                targetWallTimeMs: batchRes.failedAt.targetWallTimeMs,
+                actionIds: [],
+                attempts: 0,
+                lastError: null,
+                startedAtWallTimeMs: now(),
+                suppressNotifications: true,
+              };
+              next = { ...next, activeBatch: failedBatch };
+              if (batchRes.failedAt.fatal) {
+                throw new FatalOperationError(batchRes.failedAt.fatal);
+              }
+              throw new Error(batchRes.failedAt.message);
+            }
+            continue;
+          }
+        }
         const tStart = traceStages ? process.hrtime.bigint() : 0n;
         const procCpuBefore = traceStages ? process.cpuUsage() : null;
         const threadCpuBefore = traceStages && hasThreadCpuUsage ? process.threadCpuUsage() : null;

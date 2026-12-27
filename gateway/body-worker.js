@@ -21,7 +21,7 @@ import {
 } from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
 import { getSavedPartVersion, migratePartState, normalizePartVersioning } from './migration.js';
-import { createFieldRegistry } from './operations.js';
+import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { normalizeReads } from './reads.js';
 import { normalizeNsfwActionCategories } from './actions.js';
 
@@ -61,8 +61,305 @@ const thermalProfile = getThermalProfile();
 const modules = new Map();
 let moduleList = [];
 let hasAnyInject = false;
+let fieldRegistry = null;
 const frozenObjects = new WeakSet();
 let descriptions;
+
+// 跨轮增量观测状态：仅当主线程通过 observedAckEpoch 确认上一轮已成功提交时，
+// 才把 pendingObserved 合并进 confirmedObserved；失败/重试/Worker 重建自动重发未确认边。
+const confirmedObserved = new Map();
+let pendingObserved = null;
+let pendingObservedEpoch = -1;
+const EMPTY_ARRAY = Object.freeze([]);
+
+function ensureConfirmedEntry(partId) {
+  let rec = confirmedObserved.get(partId);
+  if (!rec) {
+    rec = {
+      f: new Map(),
+      p: new Map(),
+      r: new Set(),
+      c: new Set(),
+      n: new Set(),
+      s: false,
+    };
+    confirmedObserved.set(partId, rec);
+  }
+  return rec;
+}
+
+function mergeCompactIntoConfirmed(compactMap) {
+  for (const partId in compactMap) {
+    if (!Object.hasOwn(compactMap, partId)) continue;
+    const entry = compactMap[partId];
+    const rec = ensureConfirmedEntry(partId);
+    if (entry.f) {
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        let set = rec.f.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.f.set(targetId, set);
+        }
+        const props = entry.f[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.p) {
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        let set = rec.p.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.p.set(targetId, set);
+        }
+        const props = entry.p[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.r) {
+      for (let i = 0; i < entry.r.length; i += 1) rec.r.add(entry.r[i]);
+    }
+    if (entry.c) {
+      for (let i = 0; i < entry.c.length; i += 1) rec.c.add(entry.c[i]);
+    }
+    if (entry.n) {
+      for (let i = 0; i < entry.n.length; i += 1) rec.n.add(entry.n[i]);
+    }
+    if (entry.s === true) rec.s = true;
+  }
+}
+
+function formatErrorChain(error) {
+  const parts = [];
+  const seen = new Set();
+  let current = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if (current.message) parts.push(String(current.message));
+    current = current.cause;
+  }
+  return parts.length ? parts.join(': ') : String(error);
+}
+
+function ackObservedEpoch(epoch) {
+  if (epoch === 0) {
+    confirmedObserved.clear();
+    pendingObserved = null;
+    pendingObservedEpoch = -1;
+    return;
+  }
+  if (typeof epoch === 'number' && epoch > 0 && epoch === pendingObservedEpoch && pendingObserved !== null) {
+    mergeCompactIntoConfirmed(pendingObserved);
+  }
+  pendingObserved = null;
+  pendingObservedEpoch = -1;
+}
+
+function filterDeltaObserved(roundObserved) {
+  let delta = null;
+  for (const partId in roundObserved) {
+    if (!Object.hasOwn(roundObserved, partId)) continue;
+    const entry = roundObserved[partId];
+    const rec = confirmedObserved.get(partId);
+    if (!rec) {
+      if (delta === null) delta = {};
+      delta[partId] = entry;
+      continue;
+    }
+    let partDelta = null;
+    if (entry.f) {
+      let df = null;
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        const confirmedProps = rec.f.get(targetId);
+        const props = entry.f[targetId];
+        if (!confirmedProps) {
+          if (df === null) df = {};
+          df[targetId] = props;
+        } else {
+          let newProps = null;
+          for (let i = 0; i < props.length; i += 1) {
+            if (!confirmedProps.has(props[i])) {
+              if (newProps === null) newProps = [];
+              newProps.push(props[i]);
+            }
+          }
+          if (newProps !== null) {
+            if (df === null) df = {};
+            df[targetId] = newProps;
+          }
+        }
+      }
+      if (df !== null) partDelta = { f: df };
+    }
+    if (entry.p) {
+      let dp = null;
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        const confirmedProps = rec.p.get(targetId);
+        const props = entry.p[targetId];
+        if (!confirmedProps) {
+          if (dp === null) dp = {};
+          dp[targetId] = props;
+        } else {
+          let newProps = null;
+          for (let i = 0; i < props.length; i += 1) {
+            if (!confirmedProps.has(props[i])) {
+              if (newProps === null) newProps = [];
+              newProps.push(props[i]);
+            }
+          }
+          if (newProps !== null) {
+            if (dp === null) dp = {};
+            dp[targetId] = newProps;
+          }
+        }
+      }
+      if (dp !== null) {
+        if (partDelta === null) partDelta = { p: dp };
+        else partDelta.p = dp;
+      }
+    }
+    if (entry.r) {
+      let dr = null;
+      for (let i = 0; i < entry.r.length; i += 1) {
+        const targetId = entry.r[i];
+        if (!rec.r.has(targetId) && !rec.f.has(targetId)) {
+          if (dr === null) dr = [];
+          dr.push(targetId);
+        }
+      }
+      if (dr !== null) {
+        if (partDelta === null) partDelta = { r: dr };
+        else partDelta.r = dr;
+      }
+    }
+    if (entry.c) {
+      let dc = null;
+      for (let i = 0; i < entry.c.length; i += 1) {
+        if (!rec.c.has(entry.c[i])) {
+          if (dc === null) dc = [];
+          dc.push(entry.c[i]);
+        }
+      }
+      if (dc !== null) {
+        if (partDelta === null) partDelta = { c: dc };
+        else partDelta.c = dc;
+      }
+    }
+    if (entry.n) {
+      let dn = null;
+      for (let i = 0; i < entry.n.length; i += 1) {
+        if (!rec.n.has(entry.n[i])) {
+          if (dn === null) dn = [];
+          dn.push(entry.n[i]);
+        }
+      }
+      if (dn !== null) {
+        if (partDelta === null) partDelta = { n: dn };
+        else partDelta.n = dn;
+      }
+    }
+    if (entry.s === true && !rec.s) {
+      if (partDelta === null) partDelta = { s: true };
+      else partDelta.s = true;
+    }
+    if (partDelta !== null) {
+      if (delta === null) delta = {};
+      delta[partId] = partDelta;
+    }
+  }
+  return delta;
+}
+
+function mergeCompactObservedInto(accum, roundObserved) {
+  for (const partId in roundObserved) {
+    if (!Object.hasOwn(roundObserved, partId)) continue;
+    const entry = roundObserved[partId];
+    let rec = accum.get(partId);
+    if (!rec) {
+      rec = { f: new Map(), p: new Map(), r: new Set(), c: new Set(), n: new Set(), s: false };
+      accum.set(partId, rec);
+    }
+    if (entry.f) {
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        let set = rec.f.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.f.set(targetId, set);
+        }
+        const props = entry.f[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.p) {
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        let set = rec.p.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.p.set(targetId, set);
+        }
+        const props = entry.p[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.r) {
+      for (let i = 0; i < entry.r.length; i += 1) rec.r.add(entry.r[i]);
+    }
+    if (entry.c) {
+      for (let i = 0; i < entry.c.length; i += 1) rec.c.add(entry.c[i]);
+    }
+    if (entry.n) {
+      for (let i = 0; i < entry.n.length; i += 1) rec.n.add(entry.n[i]);
+    }
+    if (entry.s === true) rec.s = true;
+  }
+}
+
+function serializeAccumObserved(accum) {
+  const out = {};
+  for (const [partId, rec] of accum) {
+    let compact = null;
+    if (rec.f.size > 0) {
+      const f = {};
+      for (const [targetId, props] of rec.f) f[targetId] = [...props];
+      compact = { f };
+    }
+    if (rec.p.size > 0) {
+      const p = {};
+      for (const [targetId, props] of rec.p) p[targetId] = [...props];
+      if (compact === null) compact = { p };
+      else compact.p = p;
+    }
+    if (rec.r.size > 0) {
+      const pureProbes = [];
+      for (const targetId of rec.r) {
+        if (!rec.f.has(targetId)) pureProbes.push(targetId);
+      }
+      if (pureProbes.length > 0) {
+        if (compact === null) compact = { r: pureProbes };
+        else compact.r = pureProbes;
+      }
+    }
+    if (rec.c.size > 0) {
+      if (compact === null) compact = { c: [...rec.c] };
+      else compact.c = [...rec.c];
+    }
+    if (rec.n.size > 0) {
+      if (compact === null) compact = { n: [...rec.n] };
+      else compact.n = [...rec.n];
+    }
+    if (rec.s) {
+      if (compact === null) compact = { s: true };
+      else compact.s = true;
+    }
+    if (compact !== null) out[partId] = compact;
+  }
+  return out;
+}
 
 function freezeJson(value) {
   if (value === null || typeof value !== 'object' || frozenObjects.has(value)) return value;
@@ -282,6 +579,7 @@ async function describeModules() {
     ]),
   ]));
   const registry = createFieldRegistry(loaded, { ioFunctions });
+  fieldRegistry = registry;
   validateActionContracts(loaded, {
     getField: (partId, fieldName) => registry.get(partId)?.get(fieldName),
   });
@@ -506,7 +804,7 @@ async function profilerControl(command = {}) {
   return { supported: false, reason: `unknown profilerControl action: ${String(action)}` };
 }
 
-async function heartbeat({
+async function runHeartbeatRound({
   snapshot,
   actions,
   cues = [],
@@ -824,6 +1122,125 @@ async function heartbeat({
   return { parts, notifications, adds, transfers, observedReads };
 }
 
+async function heartbeat(input, traceState = null) {
+  const ackEpoch = typeof input?.observedAckEpoch === 'number' ? input.observedAckEpoch : -1;
+  ackObservedEpoch(ackEpoch);
+  const result = await runHeartbeatRound(input, traceState);
+  if (input?.fullObservedReads === true || ackEpoch < 0) {
+    return result;
+  }
+  const delta = filterDeltaObserved(result.observedReads);
+  if (delta !== null) {
+    pendingObserved = delta;
+    pendingObservedEpoch = ackEpoch + 1;
+  }
+  return {
+    parts: result.parts,
+    notifications: result.notifications,
+    adds: result.adds,
+    transfers: result.transfers,
+    observedReads: delta,
+  };
+}
+
+async function heartbeatBatch({
+  snapshot,
+  publishedParts = {},
+  dt,
+  heartbeatIntervalMs,
+  wallTimeMs,
+  rounds,
+  boundSessionId = null,
+  observedAckEpoch = -1,
+  fullObservedReads = false,
+  captureArtifacts = false,
+}) {
+  if (!descriptions) await describeModules();
+  ackObservedEpoch(observedAckEpoch);
+  let currentSnap = snapshot;
+  let currentPublished = publishedParts;
+  let currentWall = wallTimeMs;
+  const accumObserved = new Map();
+  const roundArtifacts = captureArtifacts ? [] : null;
+  let completedRounds = 0;
+
+  for (let r = 0; r < rounds; r += 1) {
+    const targetSimulatedSeconds = currentSnap.simulatedSeconds + dt;
+    const targetWallTimeMs = currentWall + heartbeatIntervalMs;
+    try {
+      const roundRes = await runHeartbeatRound({
+        snapshot: currentSnap,
+        actions: EMPTY_ARRAY,
+        cues: EMPTY_ARRAY,
+        dt,
+        simulatedSeconds: targetSimulatedSeconds,
+        wallTimeMs: targetWallTimeMs,
+        suppressNotifications: true,
+        boundSessionId,
+        publishedParts: currentPublished,
+      });
+      const applied = applyHeartbeatResult(fieldRegistry, currentSnap, targetSimulatedSeconds, roundRes);
+      currentSnap = applied.snapshot;
+      currentPublished = applied.publishedParts;
+      currentWall = targetWallTimeMs;
+      completedRounds += 1;
+      mergeCompactObservedInto(accumObserved, roundRes.observedReads);
+      if (captureArtifacts) {
+        roundArtifacts.push({
+          targetSimulatedSeconds,
+          targetWallTimeMs,
+          adds: roundRes.adds,
+          transfers: roundRes.transfers,
+          publishedParts: applied.publishedParts,
+          observedReads: roundRes.observedReads,
+        });
+      }
+    } catch (error) {
+      const merged = serializeAccumObserved(accumObserved);
+      const observedOut = (fullObservedReads || observedAckEpoch < 0)
+        ? merged
+        : filterDeltaObserved(merged);
+      if (!fullObservedReads && observedAckEpoch >= 0 && completedRounds > 0 && observedOut !== null) {
+        pendingObserved = observedOut;
+        pendingObservedEpoch = observedAckEpoch + completedRounds;
+      }
+      return {
+        completedRounds,
+        snapshot: currentSnap,
+        wallTimeMs: currentWall,
+        publishedParts: currentPublished,
+        observedReads: completedRounds > 0 ? observedOut : null,
+        roundArtifacts,
+        failedAt: {
+          roundIndex: r,
+          targetSimulatedSeconds,
+          targetWallTimeMs,
+          message: formatErrorChain(error),
+          fatal: error?.fatal ?? null,
+        },
+      };
+    }
+  }
+
+  const merged = serializeAccumObserved(accumObserved);
+  const observedOut = (fullObservedReads || observedAckEpoch < 0)
+    ? merged
+    : filterDeltaObserved(merged);
+  if (!fullObservedReads && observedAckEpoch >= 0 && observedOut !== null) {
+    pendingObserved = observedOut;
+    pendingObservedEpoch = observedAckEpoch + completedRounds;
+  }
+  return {
+    completedRounds,
+    snapshot: currentSnap,
+    wallTimeMs: currentWall,
+    publishedParts: currentPublished,
+    observedReads: observedOut,
+    roundArtifacts,
+    failedAt: null,
+  };
+}
+
 async function migrateParts({
   parts = {},
   retiredParts = {},
@@ -879,7 +1296,7 @@ async function migrateParts({
   return { activeUpdates, retiredUpdates, migratedParts };
 }
 
-const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat, profilerControl };
+const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat, heartbeatBatch, profilerControl };
 parentPort.on('message', async ({ operation, input }) => {
   try {
     if (traceConfig?.stages && operation === 'heartbeat') {

@@ -131,6 +131,10 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
             lastHeartbeatTrace = pending.trace;
           }
         }
+        if (pending.operation === 'heartbeatBatch' && result?.failedAt && !result.failedAt.fatal) {
+          worker = null;
+          termination = instance.terminate();
+        }
         settle(null, result);
       }
     });
@@ -236,6 +240,7 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
     migrateParts: (input) => request('migrateParts', input),
     initialize: (url, snapshot, context) => request('initialize', { url, snapshot, context }),
     heartbeat: (input) => request('heartbeat', input),
+    heartbeatBatch: (input) => request('heartbeatBatch', input),
     profilerControl,
     getLastHeartbeatTrace: () => lastHeartbeatTrace,
     getWorkerInfo: () => ({
