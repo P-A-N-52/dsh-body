@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
 import { isCatalogItemId } from '../lib/food-catalog.js';
 import { isPercent } from '../lib/parameters.js';
-import { digestAction, makeActionRecord, pruneActions, setAction } from './actions.js';
+import { digestAction, makeActionRecord, pruneActionsWithMeta, setAction } from './actions.js';
 import { assertBuildInfo } from './build-info.js';
 import { heartbeatSeconds, maxNotificationTextLength } from './config.js';
 import { assertPartVersions } from './migration.js';
@@ -626,6 +626,7 @@ export function createCheckpointStore({
   let dirEnsured = false;
   let current;
   let currentMeta = null;
+  let pruneCache = null;
   let fieldJsonCache = new Map();
 
   function load() {
@@ -639,7 +640,10 @@ export function createCheckpointStore({
   }
 
   function prune(next) {
-    return next.active ? pruneActions(next, now(), maxActionRecords, actionRetentionMs) : next;
+    if (!next.active) return next;
+    const result = pruneActionsWithMeta(next, now(), maxActionRecords, actionRetentionMs, pruneCache);
+    pruneCache = result.meta;
+    return result.checkpoint;
   }
 
   function write(next, { limitBytes = maxCheckpointBytes, exclusive = false } = {}) {

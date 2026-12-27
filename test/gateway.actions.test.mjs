@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pruneActionsWithMeta, setAction } from '../gateway/actions.js';
 import { checkpoint, launch, makeTempDir, until } from '../test-support/harness.mjs';
 import {
   blockingSource,
@@ -548,4 +549,53 @@ test('dsh-7ih.13: paused restart preserves queued gated actions until re-enabled
   assert.equal(receipt.appliedAtSimulatedSeconds, null);
   assert.equal(receipt.appliedAtWallTimeMs, null);
   assert.deepEqual(resumed.state().pendingActionIds, []);
+});
+
+test('pruneActionsWithMeta enforces exact TTL boundary, maxActionRecords cap, pending/active protection, and __proto__ own-key preservation', () => {
+  const actions = {};
+  setAction(actions, '__proto__', {
+    id: '__proto__',
+    status: 'applied',
+    appliedAtWallTimeMs: 1_500,
+    receivedAtWallTimeMs: 1_400,
+  });
+  actions.old = { id: 'old', status: 'applied', appliedAtWallTimeMs: 1_000, receivedAtWallTimeMs: 900 };
+  actions.newest = { id: 'newest', status: 'applied', appliedAtWallTimeMs: 2_000, receivedAtWallTimeMs: 1_900 };
+  actions.pendingOld = { id: 'pendingOld', status: 'queued', appliedAtWallTimeMs: null, receivedAtWallTimeMs: 100 };
+  actions.activeOld = { id: 'activeOld', status: 'queued', appliedAtWallTimeMs: null, receivedAtWallTimeMs: 50 };
+
+  const base = {
+    actions,
+    pendingActionIds: ['pendingOld'],
+    activeBatch: { actionIds: ['activeOld'] },
+  };
+
+  // Exactly at TTL boundary (nowMs - 1000 === 1000 <= 1000): nothing removed, cache hit on repeat
+  const r1 = pruneActionsWithMeta(base, 2_000, 3, 1_000, null);
+  assert.equal(r1.checkpoint, base);
+  assert.equal(r1.meta.prunableCount, 3);
+  assert.equal(r1.meta.minPrunableStamp, 1_000);
+  const r1Hit = pruneActionsWithMeta(base, 2_000, 3, 1_000, r1.meta);
+  assert.equal(r1Hit.checkpoint, base);
+  assert.equal(r1Hit.meta, r1.meta);
+
+  // 1 ms past TTL (nowMs - 1000 = 1001 > 1000): MUST miss O(1) cache even with identical refs and prune 'old' while keeping pending/active/__proto__
+  const r2 = pruneActionsWithMeta(base, 2_001, 3, 1_000, r1.meta);
+  assert.notEqual(r2.checkpoint, base);
+  assert.equal(Object.hasOwn(r2.checkpoint.actions, 'old'), false);
+  assert.equal(Object.hasOwn(r2.checkpoint.actions, '__proto__'), true);
+  assert.equal(Object.getPrototypeOf(r2.checkpoint.actions), Object.prototype);
+  assert.equal(Object.hasOwn(r2.checkpoint.actions, 'pendingOld'), true);
+  assert.equal(Object.hasOwn(r2.checkpoint.actions, 'activeOld'), true);
+  assert.equal(r2.meta.prunableCount, 2);
+  assert.equal(r2.meta.minPrunableStamp, 1_500);
+
+  // Count cap (maxActionRecords = 2 < 3 prunable): triggers descending sort keeping newest & __proto__, dropping old
+  const rCap = pruneActionsWithMeta(base, 2_000, 2, 10_000, null);
+  assert.equal(Object.hasOwn(rCap.checkpoint.actions, 'old'), false);
+  assert.equal(Object.hasOwn(rCap.checkpoint.actions, '__proto__'), true);
+  assert.equal(Object.hasOwn(rCap.checkpoint.actions, 'newest'), true);
+  assert.equal(Object.hasOwn(rCap.checkpoint.actions, 'pendingOld'), true);
+  assert.equal(Object.hasOwn(rCap.checkpoint.actions, 'activeOld'), true);
+  assert.equal(rCap.meta.prunableCount, 2);
 });

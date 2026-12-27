@@ -299,13 +299,23 @@ export function createBodySimulation({
 
   function makeBatch(current) {
     const targetSimulatedSeconds = current.snapshot.simulatedSeconds + heartbeatSeconds;
+    const pending = current.pendingActionIds;
+    let actionIds;
+    if (pending.length === 0 || current.actions[pending[0]].effectiveAt > targetSimulatedSeconds) {
+      actionIds = [];
+    } else {
+      actionIds = [];
+      for (let i = 0; i < pending.length; i += 1) {
+        const id = pending[i];
+        if (current.actions[id].effectiveAt > targetSimulatedSeconds) break;
+        actionIds.push(id);
+      }
+    }
     return {
       id: targetSimulatedSeconds,
       targetSimulatedSeconds,
       targetWallTimeMs: current.wallTimeMs + heartbeatIntervalMs,
-      actionIds: current.pendingActionIds.filter(
-        (id) => current.actions[id].effectiveAt <= targetSimulatedSeconds,
-      ),
+      actionIds,
       attempts: 0,
       lastError: null,
       startedAtWallTimeMs: now(),
@@ -463,31 +473,47 @@ export function createBodySimulation({
 
   function applyBatch(current, result, batch) {
     const appliedAtWallTimeMs = now();
-    const actions = { ...current.actions };
-    for (const id of batch.actionIds) {
-      setAction(actions, id, {
-        ...actions[id],
-        status: 'applied',
-        batchId: batch.id,
-        attempts: batch.attempts,
-        lastError: null,
-        appliedAtSimulatedSeconds: batch.targetSimulatedSeconds,
-        appliedAtWallTimeMs,
-      });
+    let actions;
+    let pendingActionIds;
+    if (batch.actionIds.length === 0) {
+      actions = current.actions;
+      pendingActionIds = current.pendingActionIds;
+    } else {
+      actions = { ...current.actions };
+      for (let i = 0; i < batch.actionIds.length; i += 1) {
+        const id = batch.actionIds[i];
+        setAction(actions, id, {
+          ...actions[id],
+          status: 'applied',
+          batchId: batch.id,
+          attempts: batch.attempts,
+          lastError: null,
+          appliedAtSimulatedSeconds: batch.targetSimulatedSeconds,
+          appliedAtWallTimeMs,
+        });
+      }
+      const appliedIds = new Set(batch.actionIds);
+      pendingActionIds = current.pendingActionIds.filter((id) => !appliedIds.has(id));
     }
-    const appliedIds = new Set(batch.actionIds);
-    const pendingActionIds = current.pendingActionIds.filter((id) => !appliedIds.has(id));
-    const overdue = pendingActionIds.filter(
-      (id) => actions[id].effectiveAt <= batch.targetSimulatedSeconds,
-    );
-    if (overdue.length) {
+    if (pendingActionIds.length > 0 && actions[pendingActionIds[0]].effectiveAt <= batch.targetSimulatedSeconds) {
+      const overdue = [];
+      for (let i = 0; i < pendingActionIds.length; i += 1) {
+        const id = pendingActionIds[i];
+        if (actions[id].effectiveAt > batch.targetSimulatedSeconds) break;
+        overdue.push(id);
+      }
       console.warn(
         `Batch ${batch.targetSimulatedSeconds}s committed with due actions outside the batch: ${overdue.join(', ')}`,
       );
     }
-    let notifications = [...current.notifications, ...result.notifications];
-    if (notifications.length > maxNotifications) {
-      notifications = notifications.slice(-maxNotifications);
+    let notifications;
+    if (result.notifications.length === 0 && current.notifications.length <= maxNotifications) {
+      notifications = current.notifications;
+    } else {
+      notifications = [...current.notifications, ...result.notifications];
+      if (notifications.length > maxNotifications) {
+        notifications = notifications.slice(-maxNotifications);
+      }
     }
     // 预算在同一次检查点提交中随批次消耗：只有成功提交的恢复轮才减一档，
     // 失败轮不消耗；减到零即恢复结束，下一轮重新成为普通在线轮。
@@ -530,9 +556,15 @@ export function createBodySimulation({
     if (!current.activeBatch) return current;
     const attempts = current.activeBatch.attempts + 1;
     const lastError = truncateError(error);
-    const actions = { ...current.actions };
-    for (const id of current.activeBatch.actionIds) {
-      setAction(actions, id, { ...actions[id], attempts, lastError });
+    let actions;
+    if (current.activeBatch.actionIds.length === 0) {
+      actions = current.actions;
+    } else {
+      actions = { ...current.actions };
+      for (let i = 0; i < current.activeBatch.actionIds.length; i += 1) {
+        const id = current.activeBatch.actionIds[i];
+        setAction(actions, id, { ...actions[id], attempts, lastError });
+      }
     }
     return {
       ...current,
