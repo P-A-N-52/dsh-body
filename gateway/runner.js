@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { serialize as v8Serialize } from 'node:v8';
 import { Worker } from 'node:worker_threads';
 
@@ -31,6 +32,7 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
   const traceConfig = buildWorkerTraceConfig(telemetry);
   const recordRunnerTiming = Boolean(traceConfig?.stages);
   const measureMessageBytes = Boolean(traceConfig?.measureMessageBytes);
+  const scriptHeartbeatLabels = new Array(scripts.length);
   let workerConfig = { profile: null, parameters: null, nsfw: false, nsfwSexual: false, nsfwLactation: false };
   let worker;
   let pending;
@@ -40,6 +42,20 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
   let lastWorkerThreadId = null;
   let requestSeq = 0;
   let lastHeartbeatTrace = null;
+
+  function resolveScriptHeartbeatLabel(scriptIndex) {
+    let cached = scriptHeartbeatLabels[scriptIndex];
+    if (cached === undefined) {
+      const entry = scripts[scriptIndex];
+      cached = entry?.url ? `heartbeat ${fileURLToPath(entry.url)}` : `heartbeat #${scriptIndex}`;
+      scriptHeartbeatLabels[scriptIndex] = cached;
+    }
+    return cached;
+  }
+
+  function resolvePendingLabel(state) {
+    return state.scriptIndex >= 0 ? resolveScriptHeartbeatLabel(state.scriptIndex) : state.label;
+  }
 
   function settle(error, result) {
     if (!pending) return;
@@ -57,11 +73,10 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
     settle(error);
   }
 
-  function deadline(instance, label) {
-    clearTimeout(pending.timer);
-    pending.timer = setTimeout(() => {
-      discard(instance, new Error(`${label} timed out after ${scriptTimeoutMs} ms`));
-    }, scriptTimeoutMs);
+  function resetDeadline(state, label, scriptIndex = -1) {
+    state.label = label;
+    state.scriptIndex = scriptIndex;
+    state.timer.refresh();
   }
 
   function open() {
@@ -83,21 +98,29 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
       name: 'dsh-body',
     });
     lastWorkerThreadId = instance.threadId;
-    instance.on('message', ({ diagnostic, label, error, result, _trace }) => {
+    instance.on('message', ({ diagnostic, label, scriptIndex, error, result, _trace }) => {
       if (worker !== instance) return;
       if (diagnostic) {
         console.warn(diagnostic);
         return;
       }
       if (!pending) return;
-      if (label) {
+      if (scriptIndex !== undefined) {
+        if (pending.trace) {
+          pending.trace.labelMessageCount += 1;
+          if (measureMessageBytes) {
+            pending.trace.labelBytes += v8Serialize({ scriptIndex }).byteLength;
+          }
+        }
+        resetDeadline(pending, null, scriptIndex);
+      } else if (label) {
         if (pending.trace) {
           pending.trace.labelMessageCount += 1;
           if (measureMessageBytes) {
             pending.trace.labelBytes += v8Serialize({ label }).byteLength;
           }
         }
-        deadline(instance, label);
+        resetDeadline(pending, label, -1);
       } else if (error) {
         discard(instance, error);
       } else {
@@ -156,8 +179,19 @@ export function createBodyRunner({ scripts, scriptTimeoutMs, thermalDefaults, ca
       lastHeartbeatTrace = null;
     }
     return new Promise((resolve, reject) => {
-      pending = { resolve, reject, timer: undefined, operation, trace: reqTrace };
-      deadline(instance, operation);
+      const state = {
+        resolve,
+        reject,
+        timer: null,
+        operation,
+        label: operation,
+        scriptIndex: -1,
+        trace: reqTrace,
+      };
+      state.timer = setTimeout(() => {
+        discard(instance, new Error(`${resolvePendingLabel(state)} timed out after ${scriptTimeoutMs} ms`));
+      }, scriptTimeoutMs);
+      pending = state;
       try {
         if (reqTrace) {
           if (measureMessageBytes) reqTrace.inboundBytes = v8Serialize(input).byteLength;

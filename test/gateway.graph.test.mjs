@@ -474,3 +474,87 @@ test('graph updates automatically when adding a custom module, handles self-read
   assert.deepEqual(observerNode?.dependencies, ['sinkPart']);
   assert.ok(sinkNode?.consumers.includes('observerPart'));
 });
+
+test('worker rebuild after failure preserves prior observed edges, observedRounds, and probe-to-field upgrade', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-graph-rebuild-'));
+  const manifestPath = join(dir, 'body-modules.json');
+  const statePath = join(dir, 'body-state.json');
+  const modePath = join(dir, 'mode.txt');
+  writeFileSync(modePath, 'probe');
+
+  writeFileSync(join(dir, 'provider.mjs'), `
+    export const id = 'provider';
+    export const actionTypes = [];
+    export const initialState = { level: 1, tag: 2 };
+    export const fields = {
+      level: { unit: '1', mode: 'absolute' },
+      tag: { unit: '1', mode: 'absolute' },
+    };
+    export function heartbeat(io) {
+      const own = io.read('provider');
+      io.write({ level: own.level + 1, tag: own.tag });
+    }
+  `);
+
+  writeFileSync(join(dir, 'consumer.mjs'), `
+    import { readFileSync } from 'node:fs';
+    export const id = 'consumer';
+    export const actionTypes = [];
+    export const initialState = { seen: 0 };
+    export const fields = { seen: { unit: '1', mode: 'absolute' } };
+    export function heartbeat(io) {
+      const mode = readFileSync(${JSON.stringify(modePath)}, 'utf8').trim();
+      const own = io.read('consumer');
+      const p = io.read('provider');
+      if (mode === 'probe') {
+        io.write({ seen: own.seen + 1 });
+        return;
+      }
+      if (mode === 'throw') {
+        void p.tag;
+        throw new Error('simulated worker crash');
+      }
+      io.write({ seen: own.seen + p.level });
+    }
+  `);
+
+  writeFileSync(manifestPath, JSON.stringify({
+    scripts: ['./provider.mjs', './consumer.mjs'],
+    catchUpMinutes: 0,
+    scriptTimeoutMs: 2000,
+  }));
+
+  let clock = 0;
+  const gw = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => clock });
+  t.after(() => gw.stop());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await gw.ready;
+
+  // Round 1: probe only (reads 'provider' without reading any field)
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g1 = gw.getGraph();
+  assert.equal(g1.generatedFrom.observedRounds, 1);
+  assert.ok(g1.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'));
+  assert.equal(g1.edges.reads.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'), false);
+
+  // Round 2: throws -> discards worker -> MUST NOT increment observedRounds or leak failed edge provider.tag
+  writeFileSync(modePath, 'throw');
+  clock += 60_000;
+  const failed = await gw.tick();
+  assert.equal(failed.failed, true);
+  const g2 = gw.getGraph();
+  assert.equal(g2.generatedFrom.observedRounds, 1);
+  assert.ok(g2.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'));
+  assert.equal(g2.edges.reads.some((e) => e.toField === 'tag'), false);
+
+  // Round 3: worker rebuilds and reads provider.level -> upgrades probe to real field read, observedRounds=2
+  writeFileSync(modePath, 'field');
+  const recovered = await gw.tick();
+  assert.deepEqual(recovered, { ran: true, failed: false });
+  const g3 = gw.getGraph();
+  assert.equal(g3.generatedFrom.observedRounds, 2);
+  assert.equal(g3.edges.probes.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider'), false);
+  assert.ok(g3.edges.reads.some((e) => e.fromPart === 'consumer' && e.toPart === 'provider' && e.toField === 'level' && e.source === 'observed'));
+  assert.equal(g3.edges.reads.some((e) => e.toField === 'tag'), false);
+});

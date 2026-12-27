@@ -79,13 +79,18 @@ function readFields(id, initialState, fields) {
     } else if (contributors !== undefined) {
       throw new Error(`${where}: contributors is only valid for additive fields`);
     }
+    const normalizedContributors = contributors ?? [];
+    const normalizedTransferOut = readRefs(transferOut, 'transferOut', id, field);
+    const normalizedTransferIn = readRefs(transferIn, 'transferIn', id, field);
     declared.set(field, {
       owner: id,
       unit,
       mode,
-      contributors: contributors ?? [],
-      transferOut: readRefs(transferOut, 'transferOut', id, field),
-      transferIn: readRefs(transferIn, 'transferIn', id, field),
+      contributors: normalizedContributors,
+      contributorSet: normalizedContributors.length ? new Set(normalizedContributors) : null,
+      transferOut: normalizedTransferOut,
+      transferOutSet: normalizedTransferOut.length ? new Set(normalizedTransferOut) : null,
+      transferIn: normalizedTransferIn,
     });
   }
   return declared;
@@ -153,99 +158,104 @@ export function applyOperations({ registry, snapshotParts, writes, adds = [], tr
     return copy;
   }
 
-  const sums = new Map();
-  for (const request of adds) {
-    const { caller, partId, field, delta } = request ?? {};
-    const declaration = lookup(partId, field);
-    if (!declaration) fail({ module: caller, operation: 'add', partId, field, reason: 'field is not declared' });
-    if (declaration.mode !== 'additive') {
-      fail({
-        module: caller,
-        operation: 'add',
-        partId,
-        field,
-        reason: `field mode is "${declaration.mode}"; only additive fields accept add`,
-      });
-    }
-    if (caller !== declaration.owner && !declaration.contributors.includes(caller)) {
-      fail({ module: caller, operation: 'add', partId, field, reason: 'module is not a declared contributor' });
-    }
-    if (typeof delta !== 'number' || !Number.isFinite(delta)) {
-      fail({ module: caller, operation: 'add', partId, field, reason: 'delta must be a finite number' });
-    }
-    const key = `${partId}.${field}`;
-    const group = sums.get(key);
-    if (group) {
-      group.delta += delta;
-      if (!Number.isFinite(group.delta)) {
-        fail({ module: caller, operation: 'add', partId, field, reason: 'summed delta overflowed to non-finite number' });
+  if (adds.length > 0) {
+    const sums = new Map();
+    for (let i = 0; i < adds.length; i += 1) {
+      const { caller, partId, field, delta } = adds[i] ?? {};
+      const declaration = lookup(partId, field);
+      if (!declaration) fail({ module: caller, operation: 'add', partId, field, reason: 'field is not declared' });
+      if (declaration.mode !== 'additive') {
+        fail({
+          module: caller,
+          operation: 'add',
+          partId,
+          field,
+          reason: `field mode is "${declaration.mode}"; only additive fields accept add`,
+        });
       }
-    } else {
-      sums.set(key, { partId, field, delta });
+      if (caller !== declaration.owner && !declaration.contributorSet?.has(caller)) {
+        fail({ module: caller, operation: 'add', partId, field, reason: 'module is not a declared contributor' });
+      }
+      if (typeof delta !== 'number' || !Number.isFinite(delta)) {
+        fail({ module: caller, operation: 'add', partId, field, reason: 'delta must be a finite number' });
+      }
+      const key = `${partId}.${field}`;
+      const group = sums.get(key);
+      if (group) {
+        group.delta += delta;
+        if (!Number.isFinite(group.delta)) {
+          fail({ module: caller, operation: 'add', partId, field, reason: 'summed delta overflowed to non-finite number' });
+        }
+      } else {
+        sums.set(key, { partId, field, delta, declaration });
+      }
     }
-  }
-  for (const { partId, field, delta } of sums.values()) {
-    const declaration = lookup(partId, field);
-    const detail = { module: declaration.owner, operation: 'add', partId, field };
-    const part = claimPart(partId, detail);
-    const base = part[field];
-    if (typeof base !== 'number' || !Number.isFinite(base)) {
-      fail({ ...detail, reason: 'field value is not a finite number' });
+    for (const { partId, field, delta, declaration } of sums.values()) {
+      const detail = { module: declaration.owner, operation: 'add', partId, field };
+      const part = claimPart(partId, detail);
+      const base = part[field];
+      if (typeof base !== 'number' || !Number.isFinite(base)) {
+        fail({ ...detail, reason: 'field value is not a finite number' });
+      }
+      const nextValue = base + delta;
+      if (!Number.isFinite(nextValue)) {
+        fail({ ...detail, reason: 'field value overflowed to non-finite number' });
+      }
+      part[field] = nextValue;
     }
-    const nextValue = base + delta;
-    if (!Number.isFinite(nextValue)) {
-      fail({ ...detail, reason: 'field value overflowed to non-finite number' });
-    }
-    part[field] = nextValue;
   }
 
-  const pairs = new Map();
-  for (const request of transfers) {
-    const { caller, fromPart, fromField, toPart, toField, amount } = request ?? {};
-    const target = `${toPart}.${toField}`;
-    const detail = { module: caller, operation: 'transfer', partId: fromPart, field: fromField, target };
-    const source = lookup(fromPart, fromField);
-    if (!source) fail({ ...detail, reason: 'source field is not declared' });
-    if (!lookup(toPart, toField)) fail({ ...detail, reason: 'target field is not declared' });
-    if (source.owner !== caller) fail({ ...detail, reason: 'only the owner of the source part may transfer out' });
-    if (!source.transferOut.includes(target)) fail({ ...detail, reason: 'transfer is not declared in transferOut' });
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
-      fail({ ...detail, reason: 'amount must be a nonnegative finite number' });
-    }
-    const key = `${fromPart}.${fromField}->${target}`;
-    const pair = pairs.get(key);
-    if (pair) {
-      pair.amount += amount;
-      if (!Number.isFinite(pair.amount)) {
-        fail({ ...detail, reason: 'transferred amount overflowed to non-finite number' });
+  if (transfers.length > 0) {
+    const pairs = new Map();
+    for (let i = 0; i < transfers.length; i += 1) {
+      const { caller, fromPart, fromField, toPart, toField, amount } = transfers[i] ?? {};
+      const target = `${toPart}.${toField}`;
+      const source = lookup(fromPart, fromField);
+      if (!source) fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'source field is not declared' });
+      if (!lookup(toPart, toField)) fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'target field is not declared' });
+      if (source.owner !== caller) fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'only the owner of the source part may transfer out' });
+      if (!source.transferOutSet?.has(target)) fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'transfer is not declared in transferOut' });
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+        fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'amount must be a nonnegative finite number' });
       }
-    } else {
-      pairs.set(key, { caller, fromPart, fromField, toPart, toField, amount });
+      const key = `${fromPart}.${fromField}->${target}`;
+      const pair = pairs.get(key);
+      if (pair) {
+        pair.amount += amount;
+        if (!Number.isFinite(pair.amount)) {
+          fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'transferred amount overflowed to non-finite number' });
+        }
+      } else {
+        pairs.set(key, { caller, fromPart, fromField, toPart, toField, target, amount });
+      }
     }
-  }
-  const ordered = [...pairs.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  for (const [, { caller, fromPart, fromField, toPart, toField, amount }] of ordered) {
-    const target = `${toPart}.${toField}`;
-    const detail = { module: caller, operation: 'transfer', partId: fromPart, field: fromField, target };
-    const sourcePart = claimPart(fromPart, detail);
-    const available = sourcePart[fromField];
-    if (typeof available !== 'number' || !Number.isFinite(available)) {
-      fail({ ...detail, reason: 'source value is not a finite number' });
+    const ordered = [...pairs.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    for (let i = 0; i < ordered.length; i += 1) {
+      const { caller, fromPart, fromField, toPart, toField, target, amount } = ordered[i][1];
+      const sourcePart = Object.hasOwn(next, fromPart)
+        ? next[fromPart]
+        : claimPart(fromPart, { module: caller, operation: 'transfer', partId: fromPart, field: fromField, target });
+      const available = sourcePart[fromField];
+      if (typeof available !== 'number' || !Number.isFinite(available)) {
+        fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: 'source value is not a finite number' });
+      }
+      if (available < amount) {
+        fail({ module: caller, operation: 'transfer', partId: fromPart, field: fromField, target, reason: `source value is ${available} but the transfer needs ${amount}` });
+      }
+      sourcePart[fromField] = available - amount;
+      const targetPart = Object.hasOwn(next, toPart)
+        ? next[toPart]
+        : claimPart(toPart, { module: caller, operation: 'transfer', partId: toPart, field: toField, target });
+      const targetValue = targetPart[toField];
+      if (typeof targetValue !== 'number' || !Number.isFinite(targetValue)) {
+        fail({ module: caller, operation: 'transfer', partId: toPart, field: toField, target, reason: 'target value is not a finite number' });
+      }
+      const nextTargetValue = targetValue + amount;
+      if (!Number.isFinite(nextTargetValue)) {
+        fail({ module: caller, operation: 'transfer', partId: toPart, field: toField, target, reason: 'target value overflowed to non-finite number' });
+      }
+      targetPart[toField] = nextTargetValue;
     }
-    if (available < amount) {
-      fail({ ...detail, reason: `source value is ${available} but the transfer needs ${amount}` });
-    }
-    sourcePart[fromField] = available - amount;
-    const targetPart = claimPart(toPart, { ...detail, partId: toPart, field: toField });
-    const targetValue = targetPart[toField];
-    if (typeof targetValue !== 'number' || !Number.isFinite(targetValue)) {
-      fail({ ...detail, partId: toPart, field: toField, reason: 'target value is not a finite number' });
-    }
-    const nextTargetValue = targetValue + amount;
-    if (!Number.isFinite(nextTargetValue)) {
-      fail({ ...detail, partId: toPart, field: toField, reason: 'target value overflowed to non-finite number' });
-    }
-    targetPart[toField] = nextTargetValue;
   }
 
   return next;
@@ -260,8 +270,14 @@ export function applyHeartbeatResult(registry, snapshot, simulatedSeconds, resul
     transfers: result.transfers,
   });
   const parts = { ...snapshot.parts, ...nextParts };
+  const publishedParts = {};
+  for (const id in result.parts) {
+    if (Object.hasOwn(result.parts, id)) {
+      publishedParts[id] = parts[id];
+    }
+  }
   return {
     snapshot: { simulatedSeconds, parts },
-    publishedParts: Object.fromEntries(Object.keys(result.parts).map((id) => [id, parts[id]])),
+    publishedParts,
   };
 }

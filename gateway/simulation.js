@@ -86,45 +86,156 @@ export function createBodySimulation({
     observedByModule = new Map();
   }
 
+  function ensureObservedRecord(partId) {
+    let rec = observedByModule.get(partId);
+    if (!rec) {
+      rec = {
+        fieldsByTarget: new Map(),
+        publishedByTarget: new Map(),
+        probes: new Set(),
+        calls: new Set(),
+        functions: new Set(),
+        scan: false,
+      };
+      observedByModule.set(partId, rec);
+    }
+    return rec;
+  }
+
+  function addGroupedProps(targetMap, grouped) {
+    for (const targetId in grouped) {
+      if (!Object.hasOwn(grouped, targetId)) continue;
+      const props = grouped[targetId];
+      if (!Array.isArray(props) || props.length === 0) continue;
+      let set = targetMap.get(targetId);
+      if (!set) {
+        set = new Set();
+        targetMap.set(targetId, set);
+      }
+      for (let i = 0; i < props.length; i += 1) {
+        set.add(props[i]);
+      }
+    }
+  }
+
+  function addFlatFieldRefs(targetMap, refs) {
+    for (let i = 0; i < refs.length; i += 1) {
+      const ref = refs[i];
+      const dot = ref.indexOf('.');
+      if (dot <= 0) continue;
+      const targetId = ref.slice(0, dot);
+      const prop = ref.slice(dot + 1);
+      let set = targetMap.get(targetId);
+      if (!set) {
+        set = new Set();
+        targetMap.set(targetId, set);
+      }
+      set.add(prop);
+    }
+  }
+
   function recordObservedReads(roundObserved, simSec) {
     if (!isRecord(roundObserved)) return;
     observedRounds += 1;
     lastObservedSimulatedSeconds = typeof simSec === 'number' && Number.isFinite(simSec) ? simSec : null;
-    for (const [partId, entry] of Object.entries(roundObserved)) {
+    for (const partId in roundObserved) {
+      if (!Object.hasOwn(roundObserved, partId)) continue;
+      const entry = roundObserved[partId];
       if (!isRecord(entry)) continue;
-      let rec = observedByModule.get(partId);
-      if (!rec) {
-        rec = {
-          fields: new Set(),
-          published: new Set(),
-          probes: new Set(),
-          calls: new Set(),
-          functions: new Set(),
-          scan: false,
-        };
-        observedByModule.set(partId, rec);
+      const rec = ensureObservedRecord(partId);
+      if (entry.f) addGroupedProps(rec.fieldsByTarget, entry.f);
+      else if (entry.fields?.length) addFlatFieldRefs(rec.fieldsByTarget, entry.fields);
+      if (entry.p) addGroupedProps(rec.publishedByTarget, entry.p);
+      else if (entry.published?.length) addFlatFieldRefs(rec.publishedByTarget, entry.published);
+      const probes = entry.r ?? entry.probes;
+      if (probes) {
+        for (let i = 0; i < probes.length; i += 1) rec.probes.add(probes[i]);
       }
-      for (const ref of entry.fields ?? []) rec.fields.add(ref);
-      for (const ref of entry.published ?? []) rec.published.add(ref);
-      for (const target of entry.probes ?? []) rec.probes.add(target);
-      for (const callRef of entry.calls ?? []) rec.calls.add(callRef);
-      for (const fnName of entry.functions ?? []) rec.functions.add(fnName);
-      if (entry.scan === true) rec.scan = true;
+      const calls = entry.c ?? entry.calls;
+      if (calls) {
+        for (let i = 0; i < calls.length; i += 1) rec.calls.add(calls[i]);
+      }
+      const functions = entry.n ?? entry.functions;
+      if (functions) {
+        for (let i = 0; i < functions.length; i += 1) rec.functions.add(functions[i]);
+      }
+      if (entry.s === true || entry.scan === true) rec.scan = true;
     }
+  }
+
+  function formatGroupedRefsSorted(targetMap) {
+    const out = [];
+    for (const [targetId, props] of targetMap) {
+      for (const prop of props) {
+        out.push(`${targetId}.${prop}`);
+      }
+    }
+    return out.sort();
+  }
+
+  function canonicalizeRoundObservedReads(roundObserved) {
+    if (!isRecord(roundObserved)) return null;
+    const out = {};
+    const ids = new Set(registry.keys());
+    for (const partId of getModuleIds()) ids.add(partId);
+    for (const partId in roundObserved) {
+      if (Object.hasOwn(roundObserved, partId)) ids.add(partId);
+    }
+    for (const partId of ids) {
+      const entry = Object.hasOwn(roundObserved, partId) ? roundObserved[partId] : null;
+      if (!isRecord(entry)) {
+        out[partId] = { fields: [], published: [], probes: [], calls: [], functions: [], scan: false };
+        continue;
+      }
+      const fieldTargets = new Set();
+      const fields = [];
+      if (entry.f) {
+        for (const targetId in entry.f) {
+          if (!Object.hasOwn(entry.f, targetId)) continue;
+          fieldTargets.add(targetId);
+          for (const prop of entry.f[targetId]) fields.push(`${targetId}.${prop}`);
+        }
+      } else if (entry.fields) {
+        for (const ref of entry.fields) {
+          fields.push(ref);
+          const dot = ref.indexOf('.');
+          if (dot > 0) fieldTargets.add(ref.slice(0, dot));
+        }
+      }
+      const published = [];
+      if (entry.p) {
+        for (const targetId in entry.p) {
+          if (!Object.hasOwn(entry.p, targetId)) continue;
+          for (const prop of entry.p[targetId]) published.push(`${targetId}.${prop}`);
+        }
+      } else if (entry.published) {
+        for (const ref of entry.published) published.push(ref);
+      }
+      const rawProbes = entry.r ?? entry.probes ?? [];
+      const probes = rawProbes.filter((target) => !fieldTargets.has(target)).sort();
+      out[partId] = {
+        fields: fields.sort(),
+        published: published.sort(),
+        probes,
+        calls: [...(entry.c ?? entry.calls ?? [])].sort(),
+        functions: [...(entry.n ?? entry.functions ?? [])].sort(),
+        scan: entry.s === true || entry.scan === true,
+      };
+    }
+    return out;
   }
 
   function getObservedReads() {
     const modules = {};
     for (const [partId, rec] of observedByModule) {
-      const readFieldTargets = new Set();
-      for (const ref of rec.fields) {
-        const dot = ref.indexOf('.');
-        if (dot > 0) readFieldTargets.add(ref.slice(0, dot));
+      const probes = [];
+      for (const target of rec.probes) {
+        if (!rec.fieldsByTarget.has(target)) probes.push(target);
       }
       modules[partId] = {
-        fields: [...rec.fields].sort(),
-        published: [...rec.published].sort(),
-        probes: [...rec.probes].filter((target) => !readFieldTargets.has(target)).sort(),
+        fields: formatGroupedRefsSorted(rec.fieldsByTarget),
+        published: formatGroupedRefsSorted(rec.publishedByTarget),
+        probes: probes.sort(),
         calls: [...rec.calls].sort(),
         functions: [...rec.functions].sort(),
         scan: rec.scan,
@@ -203,9 +314,12 @@ export function createBodySimulation({
 
   async function runHeartbeat(current, batch) {
     const suppressNotifications = batch.suppressNotifications === true;
+    const batchActions = batch.actionIds.length > 0
+      ? batch.actionIds.map((id) => current.actions[id].action)
+      : [];
     const result = await runner.heartbeat({
       snapshot: current.snapshot,
-      actions: batch.actionIds.map((id) => current.actions[id].action),
+      actions: batchActions,
       cues: batch.sexualCue && getNsfwSexual(current) ? [{ category: 'nsfwSexual' }] : [],
       dt: heartbeatSeconds,
       simulatedSeconds: batch.targetSimulatedSeconds,
@@ -220,12 +334,14 @@ export function createBodySimulation({
         : null;
     }
     const applied = applyHeartbeatResult(registry, current.snapshot, batch.targetSimulatedSeconds, result);
-    const notifications = suppressNotifications ? [] : result.notifications.map((notification) => ({
-      id: randomUUID(),
-      ...notification,
-      createdAtSimulatedSeconds: batch.targetSimulatedSeconds,
-      createdAtWallTimeMs: batch.targetWallTimeMs,
-    }));
+    const notifications = suppressNotifications || result.notifications.length === 0
+      ? []
+      : result.notifications.map((notification) => ({
+        id: randomUUID(),
+        ...notification,
+        createdAtSimulatedSeconds: batch.targetSimulatedSeconds,
+        createdAtWallTimeMs: batch.targetWallTimeMs,
+      }));
     if (captureArtifacts) {
       lastRoundArtifacts = {
         mode: suppressNotifications ? 'catch-up' : 'online',
@@ -236,7 +352,7 @@ export function createBodySimulation({
         adds: structuredClone(result.adds ?? []),
         transfers: structuredClone(result.transfers ?? []),
         publishedParts: structuredClone(applied.publishedParts ?? {}),
-        observedReads: result.observedReads ? structuredClone(result.observedReads) : null,
+        observedReads: canonicalizeRoundObservedReads(result.observedReads),
         notifications: structuredClone(notifications),
       };
     }

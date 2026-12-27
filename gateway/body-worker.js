@@ -59,6 +59,7 @@ setWorkerParameterConfig({
 const thermalProfile = getThermalProfile();
 
 const modules = new Map();
+let moduleList = [];
 const frozenObjects = new WeakSet();
 let descriptions;
 
@@ -171,6 +172,16 @@ async function runScript(operation, url, run) {
   }
 }
 
+async function runHeartbeatScript(scriptIndex, heartbeatLabel, run) {
+  parentPort.postMessage({ scriptIndex });
+  try {
+    return await run();
+  } catch (error) {
+    const cause = error instanceof Error ? error : new Error(String(error));
+    throw new Error(`${heartbeatLabel} failed: ${cause.message}`, { cause });
+  }
+}
+
 function warnOverridesMissingFromParameterFiles() {
   const missing = getOverridesMissingFromParameterFiles();
   if (missing.length === 0) return;
@@ -183,7 +194,11 @@ function warnOverridesMissingFromParameterFiles() {
 
 async function describeModules() {
   if (descriptions) return descriptions;
-  for (const { url, inject, features } of workerData.scripts) {
+  moduleList = [];
+  for (let scriptIndex = 0; scriptIndex < workerData.scripts.length; scriptIndex += 1) {
+    const { url, inject, features } = workerData.scripts[scriptIndex];
+    const filePath = fileURLToPath(url);
+    const heartbeatLabel = `heartbeat ${filePath}`;
     await runScript('describe', url, async () => {
       const namespace = await import(url);
       let script = namespace;
@@ -196,7 +211,22 @@ async function describeModules() {
       const { description, versioning } = describe(script);
       if (modules.has(description.id)) throw new Error('Heartbeat script ids must be unique');
       const { heartbeat, step, functions = {}, createInitialState } = script;
-      modules.set(description.id, { url, heartbeat, step, functions, inject, description, versioning, createInitialState });
+      const entry = {
+        id: description.id,
+        url,
+        filePath,
+        heartbeatLabel,
+        scriptIndex,
+        heartbeat,
+        step,
+        functions,
+        inject,
+        description,
+        versioning,
+        createInitialState,
+      };
+      modules.set(description.id, entry);
+      moduleList.push(entry);
     });
   }
   warnOverridesMissingFromParameterFiles();
@@ -267,15 +297,16 @@ async function initialize({ url, snapshot, context }) {
   return runScript('initialize', url, async () => initialPatches(await import(url), snapshot, context));
 }
 
-function wrapCrossPartRead(targetId, targetObj, targetSet, proxyCache) {
+function wrapCrossPartRead(targetId, targetObj, targetPropsByPart, proxyCache) {
   if (!isRecord(targetObj)) return targetObj;
-  let perSet = proxyCache.get(targetId);
-  if (!perSet) {
-    perSet = new WeakMap();
-    proxyCache.set(targetId, perSet);
+  let perMap = proxyCache.get(targetId);
+  if (!perMap) {
+    perMap = new WeakMap();
+    proxyCache.set(targetId, perMap);
   }
-  const cached = perSet.get(targetSet);
+  const cached = perMap.get(targetPropsByPart);
   if (cached) return cached;
+  let propSet = targetPropsByPart.get(targetId);
   const proxy = new Proxy(targetObj, {
     get(target, prop, receiver) {
       if (
@@ -285,12 +316,16 @@ function wrapCrossPartRead(targetId, targetObj, targetSet, proxyCache) {
         && prop !== 'toJSON'
         && !(prop in Object.prototype)
       ) {
-        targetSet.add(`${targetId}.${prop}`);
+        if (!propSet) {
+          propSet = new Set();
+          targetPropsByPart.set(targetId, propSet);
+        }
+        propSet.add(prop);
       }
       return Reflect.get(target, prop, receiver);
     },
   });
-  perSet.set(targetSet, proxy);
+  perMap.set(targetPropsByPart, proxy);
   return proxy;
 }
 
@@ -461,7 +496,7 @@ async function heartbeat({
   boundSessionId = null,
   publishedParts = {},
 }, traceState = null) {
-  await describeModules();
+  if (!descriptions) await describeModules();
   const mountedParts = Object.fromEntries(
     Object.entries(snapshot.parts).filter(([partId]) => modules.has(partId)),
   );
@@ -511,7 +546,7 @@ async function heartbeat({
     contexts.set(id, Object.freeze({ ...common, functions: Object.freeze(functions) }));
   }
 
-  const updates = [];
+  const parts = {};
   const notifications = [];
   const adds = [];
   const transfers = [];
@@ -534,12 +569,13 @@ async function heartbeat({
     notifications.push({ mode, sessionId, text });
   }
 
-  for (const [id, { url, heartbeat: advance, step, inject }] of modules) {
+  for (let modIdx = 0; modIdx < moduleList.length; modIdx += 1) {
+    const { id, scriptIndex, heartbeatLabel, heartbeat: advance, step, inject } = moduleList[modIdx];
     const tModStart = recordPerModule ? process.hrtime.bigint() : 0n;
     const modCpuBefore = recordPerModule && hasThreadCpuUsage ? process.threadCpuUsage() : null;
     let modAdvanceMs = 0;
     let modWriteMs = 0;
-    await runScript('heartbeat', url, async () => {
+    await runHeartbeatScript(scriptIndex, heartbeatLabel, async () => {
       let part;
       function write(value) {
         const tW0 = recordPerModule ? process.hrtime.bigint() : 0n;
@@ -560,31 +596,30 @@ async function heartbeat({
         transfers.push({ caller: id, fromPart, fromField, toPart, toField, amount });
       }
 
-      const obs = {
-        fields: new Set(),
-        published: new Set(),
-        probes: new Set(),
-        calls: new Set(),
-        functions: new Set(),
-        scan: false,
-      };
+      const fieldsByTarget = new Map();
+      const publishedByTarget = new Map();
+      let probesSet = null;
+      let callsSet = null;
+      let functionsSet = null;
+      let scan = false;
       const proxyCache = new Map();
 
       function trackedRead(targetId) {
         if (targetId === undefined) {
-          obs.scan = true;
+          scan = true;
           return mountedSnapshot;
         }
         if (targetId === id) {
           return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
         }
         if (typeof targetId === 'string' && targetId) {
-          obs.probes.add(targetId);
+          if (probesSet === null) probesSet = new Set();
+          probesSet.add(targetId);
         }
         if (!modules.has(targetId) || !Object.hasOwn(mountedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, mountedParts[targetId], obs.fields, proxyCache);
+        return wrapCrossPartRead(targetId, mountedParts[targetId], fieldsByTarget, proxyCache);
       }
 
       function trackedReadPublished(targetId) {
@@ -594,11 +629,12 @@ async function heartbeat({
         if (!modules.has(targetId) || !Object.hasOwn(publishedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, publishedParts[targetId], obs.published, proxyCache);
+        return wrapCrossPartRead(targetId, publishedParts[targetId], publishedByTarget, proxyCache);
       }
 
       function trackedGetThermalProfile() {
-        obs.functions.add('getThermalProfile');
+        if (functionsSet === null) functionsSet = new Set();
+        functionsSet.add('getThermalProfile');
         return thermalProfile;
       }
 
@@ -611,9 +647,11 @@ async function heartbeat({
           readPublished: trackedReadPublished,
           getThermalProfile: trackedGetThermalProfile,
           call(targetId, name, ...args) {
-            obs.functions.add('call');
+            if (functionsSet === null) functionsSet = new Set();
+            functionsSet.add('call');
             if (typeof targetId === 'string' && targetId && targetId !== id && typeof name === 'string' && name) {
-              obs.calls.add(`${targetId}.${name}`);
+              if (callsSet === null) callsSet = new Set();
+              callsSet.add(`${targetId}.${name}`);
             }
             return baseCtx.call(targetId, name, ...args);
           },
@@ -626,7 +664,8 @@ async function heartbeat({
         const trackedFunctions = Object.create(null);
         for (const [alias, fn] of Object.entries(baseCtx.functions)) {
           trackedFunctions[alias] = (...args) => {
-            obs.functions.add(alias);
+            if (functionsSet === null) functionsSet = new Set();
+            functionsSet.add(alias);
             return fn(...args);
           };
         }
@@ -647,28 +686,56 @@ async function heartbeat({
       if (advance != null) {
         await advance(moduleIo);
       } else {
-        obs.scan = true;
+        scan = true;
         write(await step(mountedSnapshot, dt, actions));
       }
       if (recordPerModule) {
         modAdvanceMs = Number(process.hrtime.bigint() - tAdv0) / 1e6;
       }
-      if (part !== undefined) updates.push([id, part]);
+      if (part !== undefined) parts[id] = part;
 
-      const fieldTargetParts = new Set();
-      for (const ref of obs.fields) {
-        const dot = ref.indexOf('.');
-        if (dot > 0) fieldTargetParts.add(ref.slice(0, dot));
+      // 延迟排序到查询期（getObservedReads），按 targetId 分组并省略空段以降低 IPC 体积。
+      let compact = null;
+      if (fieldsByTarget.size > 0) {
+        const f = {};
+        for (const [targetId, props] of fieldsByTarget) {
+          f[targetId] = [...props];
+        }
+        compact = { f };
       }
-      const pureProbes = [...obs.probes].filter((targetId) => !fieldTargetParts.has(targetId)).sort();
-      observedReads[id] = {
-        fields: [...obs.fields].sort(),
-        published: [...obs.published].sort(),
-        probes: pureProbes,
-        calls: [...obs.calls].sort(),
-        functions: [...obs.functions].sort(),
-        scan: obs.scan,
-      };
+      if (publishedByTarget.size > 0) {
+        const p = {};
+        for (const [targetId, props] of publishedByTarget) {
+          p[targetId] = [...props];
+        }
+        if (compact === null) compact = { p };
+        else compact.p = p;
+      }
+      if (probesSet !== null && probesSet.size > 0) {
+        const pureProbes = [];
+        for (const targetId of probesSet) {
+          if (!fieldsByTarget.has(targetId)) pureProbes.push(targetId);
+        }
+        if (pureProbes.length > 0) {
+          if (compact === null) compact = { r: pureProbes };
+          else compact.r = pureProbes;
+        }
+      }
+      if (callsSet !== null && callsSet.size > 0) {
+        if (compact === null) compact = { c: [...callsSet] };
+        else compact.c = [...callsSet];
+      }
+      if (functionsSet !== null && functionsSet.size > 0) {
+        if (compact === null) compact = { n: [...functionsSet] };
+        else compact.n = [...functionsSet];
+      }
+      if (scan) {
+        if (compact === null) compact = { s: true };
+        else compact.s = true;
+      }
+      if (compact !== null) {
+        observedReads[id] = compact;
+      }
     });
     if (recordPerModule) {
       const totalMs = Number(process.hrtime.bigint() - tModStart) / 1e6;
@@ -688,7 +755,7 @@ async function heartbeat({
     traceState.tWorkerExecEnd = process.hrtime.bigint();
     if (recordPerModule) traceState.moduleTimings = moduleTimings;
   }
-  return { parts: Object.fromEntries(updates), notifications, adds, transfers, observedReads };
+  return { parts, notifications, adds, transfers, observedReads };
 }
 
 async function migrateParts({
