@@ -3,7 +3,12 @@ node_modules/
 /docs/reference/pulse-engine/
 body-state.json
 body-state.json.tmp
-/systems/nervous/notifications/
+body-state.json.owner-lock*
+body-state.json.pre-migration.*.bak
+body-state.json.bak.*
+.dsh-checkpoint-*.tmp
+.*.tmp-*
+*.tgz
 .tower/
 .superpowers/
 
@@ -17,6 +22,6 @@ body-state.json.tmp
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
-/organs/body-inputs/references/*.pdf
+/organs/**/*.pdf
 /organs/human-organs/references/papers/
 .worktrees/

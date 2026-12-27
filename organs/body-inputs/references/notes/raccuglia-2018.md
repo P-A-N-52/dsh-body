@@ -35,5 +35,5 @@
 - **本仓当前未辨识数据**：当前 `climate` 不含 `1.5 m/s` 强迫对流风速；现有 `skin/sweat.ts` 设有 `15 mL/min` 速率上限且不含 70% VO2max 跑台标定；样衣实际展开布面积与各分区接触气隙/导湿阻力未从全文逐区测定。
 
 ## 4. 可用于本项目
-- 仅将表 1 的织物克重与浸泡容量写入 [lib/wardrobe-templates.json](../../../lib/wardrobe-templates.json)（标 `prior` 与 `SRC-RACCUGLIA-2018`）。
-- 仅将 `586 g/m² BSA`、`126 ± 57 g/m²`（棉）与 `51.4 ± 27.5 g/m²`（涤）作为 [tools/verify-raccuglia-2018-clothing.mjs](../../../tools/verify-raccuglia-2018-clothing.mjs) 的**独立对照目标**，用于报告偏差与未辨识项，绝不倒灌为模型参数或输出。
+- 仅将表 1 的织物克重与浸泡容量写入 [lib/wardrobe-templates.json](../../../../lib/wardrobe-templates.json)（标 `prior` 与 `SRC-RACCUGLIA-2018`）。
+- 仅将 `586 g/m² BSA`、`126 ± 57 g/m²`（棉）与 `51.4 ± 27.5 g/m²`（涤）作为 [tools/verify-raccuglia-2018-clothing.mjs](../../../../tools/verify-raccuglia-2018-clothing.mjs) 的**独立对照目标**，用于报告偏差与未辨识项，绝不倒灌为模型参数或输出。

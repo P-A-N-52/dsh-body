@@ -37,7 +37,7 @@ import {
   resolve,
   sep,
 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 const COMMIT_V1 = '1111111111111111111111111111111111111111';
@@ -168,10 +168,6 @@ function preview(value, limit = 800) {
 
 function sha256Buffer(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
-}
-
-function sha256Text(text) {
-  return sha256Buffer(Buffer.from(text, 'utf8'));
 }
 
 function readJson(path) {

@@ -229,6 +229,6 @@ export const reads = {
 1. 建档与恢复分别拒绝缺失的必需来源字段、已装载来源的错误单位，并保留 v3 存档字节；
 2. 可选来源缺席仍可运行，来源已装载但字段缺失/单位不符拒绝装配；
 3. `GET /graph` 与 `gateway/graph.js` 输出双向节点依赖（`reads`/`readBy`、`transfers`、`additive contributors`、必选/可选与时效）、Tarjan 强连通循环（声明契约循环 vs 契约+运行时观测并集循环）以及 `observedDiff`（区分已声明 `reads` 模块的契约漂移与未声明模块的基线观测），其中运行时观测仅在每轮心跳原子提交后于内存中增量记录（绝不写入存档 `body-state.json`），并对纯存在性探测 `partProbes`（如 `physicalActivity` 探测 `ovaries`/`testes`）与错配时效单独分类。
-3. 真实血氧、活动、葡萄糖（正常/女性/注射）与 `interoception` 脚本的可观察 `io` 读取路径和写入结果逐项对照；`interoception` 的上次发布读取与 `reads.published` 全量比对（cue 与发热偏移），血氧对已存在但非法的睡眠字段抛错；
-4. `getSchema()` 的 `reads` 投影保留声明顺序，分开暴露轮初字段、上次发布、配置、函数与全快照扫描，并用 `validation` 标明装配校验、io 接口校验与仅形状校验；
-5. 未导出 `reads` 的旧模块继续工作。
+4. 真实血氧、活动、葡萄糖（正常/女性/注射）与 `interoception` 脚本的可观察 `io` 读取路径和写入结果逐项对照；`interoception` 的上次发布读取与 `reads.published` 全量比对（cue 与发热偏移），血氧对已存在但非法的睡眠字段抛错；
+5. `getSchema()` 的 `reads` 投影保留声明顺序，分开暴露轮初字段、上次发布、配置、函数与全快照扫描，并用 `validation` 标明装配校验、io 接口校验与仅形状校验；
+6. 未导出 `reads` 的旧模块继续工作。

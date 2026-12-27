@@ -1,20 +1,16 @@
 import {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   readlinkSync,
   realpathSync,
   renameSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { runPreflight as runOfflinePreflight } from './preflight.js';
 import {
@@ -28,7 +24,6 @@ import {
   copyDirectoryDereference,
   formatError,
   isDirectory,
-  isPathInside,
   isPlainObject,
   lstatIfExists,
   readdirSorted,
@@ -38,7 +33,6 @@ import {
   sha256Hex,
   statIfExists,
   utimesRecursive,
-  walkRegularFiles,
   writeFileAtomic,
   writeJsonAtomic,
 } from './util.js';
@@ -816,15 +810,6 @@ function readReconcileEvidence(recon) {
 
 function bodySnapshotsForResponse(snapshots) {
   return snapshots.map((entry) => ({ ...entry }));
-}
-
-function cloneJsonSafe(value) {
-  if (value === undefined) return null;
-  try {
-    return structuredClone(value);
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -2298,4 +2283,4 @@ export function createUpdateCoordinator(options = {}) {
 
 export default createUpdateCoordinator;
 
-export { readInstalledInfo, normalizeBuildInfo as _normalizeBuildInfo };
+export { readInstalledInfo };

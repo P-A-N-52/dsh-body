@@ -10,16 +10,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   isPlainObject,
   readdirSorted,
   removePath,
   sha256File,
-  sha256Hex,
-  toPosixRelative,
   walkRegularFiles,
-  writeFileAtomic,
 } from './util.js';
 
 export const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -33,8 +30,10 @@ const EXCLUDED_TOP_LEVEL = new Set([
   'test-support',
   '.beads',
   '.tower',
+  '.superpowers',
+  '.worktrees',
 ]);
-const EXCLUDED_SEGMENTS = new Set(['.git', 'node_modules', '.beads', '.tower']);
+const EXCLUDED_SEGMENTS = new Set(['.git', 'node_modules', '.beads', '.tower', '.superpowers', '.worktrees', '.npmignore']);
 const EXCLUDED_RUNTIME_FILES = [
   'body-modules-nsfw.json',
   'organs/human-organs/sexual-response',
@@ -56,7 +55,7 @@ export function validateBundleId(bundleId) {
 function normalizeEntry(entry) {
   if (typeof entry !== 'string') return null;
   let value = entry.trim();
-  if (!value) return null;
+  if (!value || value.startsWith('!')) return null;
   value = value.split('\\').join('/');
   while (value.startsWith('./')) value = value.slice(2);
   value = value.replace(/\/+$/, '');
@@ -72,6 +71,8 @@ function isExcludedRelative(rel) {
   if (EXCLUDED_TOP_LEVEL.has(segments[0])) return true;
   if (segments.some((segment) => EXCLUDED_SEGMENTS.has(segment))) return true;
   if (segments[0] === '.deployed-git-revision') return true;
+  if (segments[0] === 'organs' && segments.includes('references')) return true;
+  if (segments[segments.length - 1].toLowerCase().endsWith('.pdf')) return true;
   if (/^body-state.*\.json$/i.test(segments[segments.length - 1])) return true;
   for (const excluded of EXCLUDED_RUNTIME_FILES) {
     if (rel === excluded || rel.startsWith(`${excluded}/`)) return true;

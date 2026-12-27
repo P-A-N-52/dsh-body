@@ -385,7 +385,10 @@ export function validateSourceIndex({
   }
 
   if (checkParameterSources && repoRoot) {
-    const paramFiles = collectParameterFiles(join(repoRoot, 'organs'));
+    const paramFiles = [
+      ...collectParameterFiles(join(repoRoot, 'organs')),
+      ...collectParameterFiles(join(repoRoot, 'lib')),
+    ];
     for (const file of paramFiles) {
       let data;
       try {

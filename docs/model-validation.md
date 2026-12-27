@@ -11,9 +11,9 @@
   - 开发集确定性离散坐标搜索（[`tools/fit-development.mjs`](../tools/fit-development.mjs)）：仅允许消费 `split: "development"` 数据集，产出 `candidateStatus: "fitted_dev"` 候选报告，绝不自动写回 `*.parameters.json`。
   - 独立验证资格审计与预指定计划门禁（[`tools/validate-independent.mjs`](../tools/validate-independent.mjs)）：强制隔离 `development` 与 `independent_validation`，无条件拦截 `blinding: "results_seen"` 或 `use_status !== "independent"` 来源，校验计划固定摘要与数据集/来源/队列零重叠。
   - 运行时参数加载加固（[`lib/parameters.js`](../lib/parameters.js)）：`loadParameters()` 运行时拒绝未知 `status`，并拒绝无非空 `source` 的 `prior` / `fitted_dev` / `validated` 参数。
-- **当前证据统计（2026-12-20 仓库实测）：**
+- **当前证据统计（2026-12-28 仓库实测）：**
   - [`source-index.csv`](../organs/human-organs/references/source-index.csv) 共 267 行（`registered` 157、`candidate` 106、`excluded` 4），其中 `use_status=independent` 为 **0**，`blinding=results_seen` 为 **267**（100%）。
-  - 参数状态统计（独立验证门禁输出，排除外挂 NSFW DLC 符号链接）共 763 项：`design` 649、`policy` 33、`prior` 20、`fitted_dev` 1、`validated` **0**、`unset` 60（旧审计 420 项参数中独立验证为 0 是早期历史统计）。M100 按 M99 调研口径（卵巢原有 7 项 + 新增 18 项 = 25 项）实际计算：`menstrual-cycle.parameters.json` 确为 25 项（3 `prior` + 21 `design` + 1 `unset`），全库统计由 745 项增至 763 项（`design` 632→649、`unset` 59→60，与新增 17 项 `design` / 1 项 `unset` 自洽）。
+  - 参数状态统计（独立验证门禁口径，排除 `experiments/` 与外挂 NSFW DLC 符号链接）共 59 份参数文件、**779 项**：`design` 665、`policy` 33、`prior` 20、`fitted_dev` 1、`validated` **0**、`unset` 60（M100 完成后为 763 / `design` 649；后续局部天气/风速/辐射/UV 切片再增 16 项 `design` 参数至 779 / 665）。
   - 因此当前仓库运行独立验证门禁会如实返回 `gateStatus: "blocked"`（`NO_ELIGIBLE_INDEPENDENT_DATASETS`），不伪造任何独立验证成功报告。
 - **尚未实现：**
   - 尚未纳入真正未读结果（`blinding: "unopened"` 或 `"methods_seen"`）且与现有开发集队列不重叠的外部人体研究独立验证数据集。

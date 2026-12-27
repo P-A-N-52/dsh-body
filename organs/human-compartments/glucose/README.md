@@ -4,7 +4,7 @@
 
 `glucose` 接收小肠吸收的可消化葡萄糖当量碳水，维护一个“血浆 + 快速平衡组织”的可及池质量，并把轮初质量换算为血浆葡萄糖浓度代理。它只做三件事：持有血池、计算自身残余清除、按入口给出的顺序结算各部位上一轮写出的摄糖请求。正常入口 `glucose.ts` 固定“肾 → 肝 → 肌”三汇；女性变体 `glucose.female.ts` 在末位追加 `mammaryGlands.lactoseG`（乳汁乳糖），只用于 `body-modules.female.json`。超基线部分 `excessMassG = max(0, glucoseMassG − baselineMassG)` 由本隔室每轮写出，供骨骼肌与肝各自按自己的参数（最大速率、半饱和量、胰岛素敏感度；肝另有容量）计算请求；实际到账量分别写入 `muscleGlucose.uptakeG` 与 `liver.storageG`。总清除量是各部位响应的涌现结果，不由单一清除半时决定。低于基线时，`liver` 可把肝糖原经 transfer 转回 `glucoseMassG`，由真实存量补回而非保持原质量；`kidneyGluconeogenesis` 也可按自身速率上限转入产糖，两者并行、各自独立受各自阈值驱动。它位于 `organs/human-compartments/glucose/`，不是独立解剖器官，也不是完整糖代谢、胰岛素浓度或胰高血糖素模型。
 
-实现状态：`glucose-core.ts`、正常入口 `glucose.ts`、女性变体 `glucose.female.ts`、参数、证据笔记、单元测试和真实 Gateway 测试已落地。根清单当前为 43 个部位、39 份唯一参数文件，女性清单为 46 个部位、42 份参数文件，男性清单为 45 个部位、41 份参数文件。胰腺胰岛素绝对浓度、胰高血糖素相对信号、肾糖请求、肌摄糖、肝糖原储存/释放、肾糖异生产糖与女性乳糖汇已接入；`muscleGlucose` 的自主摄糖请求、按区域份额分配与三个区域的糖原入账/运动消耗见[骨骼肌 README](../../human-organs/skeletal-muscle/README.md)与[区域 README](../../human-organs/skeletal-muscle/regions/README.md)，肝的自主储存请求、糖原存量与释放见[肝 README](../../human-organs/liver/README.md)，乳腺请求见[乳腺 README](../../human-organs/mammary-glands/README.md)。尚未做真实 DSH 会话验收或独立生理数据验证。
+实现状态：`glucose-core.ts`、正常入口 `glucose.ts`、女性变体 `glucose.female.ts`、参数、证据笔记、单元测试和真实 Gateway 测试已落地。根清单当前为 49 个部位、44 份唯一参数文件，女性清单为 52 个部位、47 份参数文件，男性清单为 51 个部位、46 份参数文件。胰腺胰岛素绝对浓度、胰高血糖素相对信号、肾糖请求、肌摄糖、肝糖原储存/释放、肾糖异生产糖与女性乳糖汇已接入；`muscleGlucose` 的自主摄糖请求、按区域份额分配与三个区域的糖原入账/运动消耗见[骨骼肌 README](../../human-organs/skeletal-muscle/README.md)与[区域 README](../../human-organs/skeletal-muscle/regions/README.md)，肝的自主储存请求、糖原存量与释放见[肝 README](../../human-organs/liver/README.md)，乳腺请求见[乳腺 README](../../human-organs/mammary-glands/README.md)。尚未做真实 DSH 会话验收或独立生理数据验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值

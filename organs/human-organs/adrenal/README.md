@@ -4,7 +4,7 @@
 
 `adrenal/` 只有一个部位 `adrenal`，脚本为 `cortisol.ts`，没有动作、通知或 `transfer`，也不写其他部位。它读取轮初 `pituitary.acthPgMl`（pg/mL），按 Sigmoid Hill 响应与 `49 min`（`SRC-KEENAN-2004`，`prior`）消除半衰期积分血浆总皮质醇浓度代理 `cortisolNmolL`（单位 `nmol/L`，静息平衡 `180 nmol/L`）；另按轮初 `kidney.angiotensinIIRelative` 与 `bodyFluid.plasmaPotassiumMmolL` 积分相对醛固酮水平 `aldosteroneRelative`（初值 1，`design` 代理，不是 pg/mL 或 pmol/L）。下游消费者按 `cortisolNmolL / 180` 归一化消费：`liver`（低血糖肝糖输出缩放）、`interoception`（转成 `stressMm`）、`testes`（高皮质醇应激抑制）以及 `hypothalamusEndocrine` / `pituitary`（CRH/ACTH 负反馈）；`kidney` 读取 `aldosteroneRelative` 调节尿钠保留与尿钾排泄请求，`skin` 读取它调节汗液钠浓度。
 
-实现状态：脚本、参数与模块契约测试已落地；当前根清单为 43 部位、39 份唯一参数文件，女性清单为 46 部位、42 份，男性清单为 45 部位、41 份；硬闭包为根与男性 15 个部位、女性 17 个部位，本切片不新增 `transfer`。`acthEc50PgMl = 26`、`maxSecretionNmolLPerMin = 10` 与 `eliminationHalfTimeMin = 49` 标为 `prior`（`SRC-KEENAN-2004`）；`referenceCortisolNmolL = 180`、`referenceActhPgMl = 12` 与 `hillExponent = 1.85` 标为 `design`。本文只描述离线模型与契约，未做真实 DSH 会话、游离皮质醇多室拟合或临床验证。
+实现状态：脚本、参数与模块契约测试已落地；当前根清单为 49 部位、44 份唯一参数文件，女性清单为 52 部位、47 份，男性清单为 51 部位、46 份；硬闭包为根与男性 15 个部位、女性 17 个部位，本切片不新增 `transfer`。`acthEc50PgMl = 26`、`maxSecretionNmolLPerMin = 10` 与 `eliminationHalfTimeMin = 49` 标为 `prior`（`SRC-KEENAN-2004`）；`referenceCortisolNmolL = 180`、`referenceActhPgMl = 12` 与 `hillExponent = 1.85` 标为 `design`。本文只描述离线模型与契约，未做真实 DSH 会话、游离皮质醇多室拟合或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值

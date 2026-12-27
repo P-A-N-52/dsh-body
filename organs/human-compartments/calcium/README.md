@@ -4,7 +4,7 @@
 
 `calcium/` 目前只有一个部位 `bloodCalcium`，脚本为 [`calcium.ts`](calcium.ts)，没有动作、通知或 `transfer`，也不写其他部位。它维护血钙浓度代理 `mgDl` 与骨钙缓冲库 `boneStoreG`：读取轮初 `parathyroid.pthPgMl` 并按自身 `calcium.referencePthPgMl`（默认 `30 pg/mL`）归一化为 `pthRatio = pthPgMl / referencePthPgMl`；当 `pthRatio > 1` 时从骨库释放钙；当 `pthRatio < 1` 时向骨库沉积钙并按 `(1 − pthRatio)` 与 `blood.gfrMlMin` 排泄尿钙；当 `pthRatio = 1` 时保持在 `9.5 mg/dL` 稳态。骨钙库只作钙质量缓冲，不是骨密度、骨折或骨代谢模型。
 
-**实现与挂载状态：** 脚本、参数、单元测试与真实 Gateway 集成测试（[`test/organs.parathyroid-gateway.test.mjs`](../../../test/organs.parathyroid-gateway.test.mjs)）已实现（包含 `* 1000` 单位修正、骨库满容截断 `depositG = min(rawDepositG, max(0, boneCapacityG - prevBoneStoreG))` 以保证钙质量守恒，以及对纯物理 `parathyroid.pthPgMl` 的接入），并**已正式挂载进三份清单**（[`body-modules.json`](../../../body-modules.json) 43 部位 / 39 份唯一参数文件、[`body-modules.female.json`](../../../body-modules.female.json) 46 / 42 与 [`body-modules.male.json`](../../../body-modules.male.json) 45 / 41）。八项参数全部 `design`、`source: null`。本文只描述离线模块与契约，未做真实 DSH 会话、血钙实测或临床验证。
+**实现与挂载状态：** 脚本、参数、单元测试与真实 Gateway 集成测试（[`test/organs.parathyroid-gateway.test.mjs`](../../../test/organs.parathyroid-gateway.test.mjs)）已实现（包含 `* 1000` 单位修正、骨库满容截断 `depositG = min(rawDepositG, max(0, boneCapacityG - prevBoneStoreG))` 以保证钙质量守恒，以及对纯物理 `parathyroid.pthPgMl` 的接入），并**已正式挂载进三份清单**（[`body-modules.json`](../../../body-modules.json) 49 部位 / 44 份唯一参数文件、[`body-modules.female.json`](../../../body-modules.female.json) 52 / 47 与 [`body-modules.male.json`](../../../body-modules.male.json) 51 / 46）。八项参数全部 `design`、`source: null`。本文只描述离线模块与契约，未做真实 DSH 会话、血钙实测或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值

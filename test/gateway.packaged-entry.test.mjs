@@ -19,6 +19,16 @@ test('an npm-packed install boots host entries and loads TypeScript organs from 
   const tarball = packed.trim().split('\n').filter(Boolean).pop();
   assert.ok(tarball, 'npm pack should print a tarball name');
 
+  const tarList = execFileSync('tar', ['-tzf', join(work, tarball)], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  assert.equal(tarList.some((entry) => entry.toLowerCase().endsWith('.pdf')), false,
+    'packed tarball must not include local PDF files');
+  assert.equal(tarList.some((entry) => /^package\/organs\/(?:.+\/)?references\//.test(entry)), false,
+    'packed tarball must not include organs/**/references/ research archives');
+  assert.equal(tarList.includes('package/organs/human-organs/stomach/README.md'), true,
+    'packed tarball should retain organs/**/README.md contracts');
+
   const appDir = join(work, 'app');
   const installedRoot = join(appDir, 'node_modules', 'dsh-body');
   mkdirSync(installedRoot, { recursive: true });

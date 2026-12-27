@@ -3,7 +3,6 @@
  * 所有参数集中经 `lib/parameters.js` 只读加载自 `interoception.parameters.json`。
  */
 import {
-  finiteOr,
   getThermalProfile,
   loadParameters,
   requireParameter,

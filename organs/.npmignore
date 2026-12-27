@@ -1,0 +1,6 @@
+# Exclude research references and local paper PDFs from packed releases
+# while keeping organs/**/README.md contracts and runtime scripts/parameters.
+**/references/
+references/
+*.pdf
+**/*.pdf

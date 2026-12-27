@@ -7,7 +7,7 @@
 它在后台为 AI 运行一套**按分钟持续推进、可存档恢复的生理仿真引擎**：吃喝、运动、睡眠、环境冷热与时间流逝都会真实改变身体状态，即使暂时没有对话，身体也会继续运转。AI 不用靠“临场编造”来扮演身体反应，而是直接感受饥饿、口渴、困倦、冷热、疲惫等变化。
 
 > [!NOTE]
-> **不是医学或健康工具**：当前全库共有 59 份 `.parameters.json`（`organs/` 58 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份；`sexual-response` 的参数随 M55 拆仓归内容仓）、763 条参数，其中工程假设 `design` 649 条、提醒策略 `policy` 33 条、文献先验 `prior` 20 条、待用户自填/默认关闭门控 `unset` 60 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
+> **不是医学或健康工具**：当前全库共有 59 份 `.parameters.json`（`organs/` 58 份 + 共享释放判据 `lib/sexual-release.parameters.json` 1 份；不含 `experiments/`，`sexual-response` 的参数随 M55 拆仓归内容仓）、779 条参数，其中工程假设 `design` 665 条、提醒策略 `policy` 33 条、文献先验 `prior` 20 条、待用户自填/默认关闭门控 `unset` 60 条、开发拟合 `fitted_dev` 1 条，**没有任何一条经过独立人体或临床实测验证（`validated`: 0）**。本项目用于 AI 陪伴与具身交互仿真，不能作为医疗、营养或健康判断依据。
 
 ## 装上之后会有什么不同？
 
@@ -144,7 +144,7 @@ flowchart TD
   - 一具身体目前仅支持单会话独占绑定，不支持多会话共用同一具身体；DSH 适配器可选按文件夹最新会话或固定会话自动维护该单绑定（默认手动，见开发指南）；OpenClaw 维持现有会话绑定；`binding` 的多身体自动路由未映射会话与真实目标宿主 `0.2.3-alpha.2` 的宿主服务探针尚未完成；
   - 暂未建模完整免疫系统（病原体、细胞因子与免疫档位；当前仅含显式 `set_inflammation` 触发的最小发热驱动通道）、精细左右肌群/关节疲劳酸痛、代谢性酸碱平衡与 PaO₂/氧合曲线（当前仅含最小呼吸 CO₂/PaCO₂ 与急性线性 HCO₃/pH 读数）、药物代谢（PK/PD）与临床疾病诊断；
   - 不会自动穿脱衣物、默认不开启外网天气拉取（仅在宿主 `weather` 显式配置粗坐标时于 tick 外定时同步，禁止自动 IP 定位与 raw IP）、不在运行中的 Worker 内做原地热替换；器官脚本与参数更新已支持受控重载（管理面 `reloadBody` 或 DSH 侧显式开启的开发态 `watch`，预检通过后停旧启新、身体运行无需重启宿主，入口按宿主管理面区分，宿主插件自身的代码更新不属于受控重载，详见[开发指南](docs/gateway-and-scripts.md#前端观测与受控配置层当前实现)），Worker 也不是安全沙箱。
-- **验收状态说明**：核心 Gateway、基础三清单与多身体路由已有单元测试、离线重放与容器内 DSH 挂接观察；选配脂质链、热平衡、重启保活与前端观测/Phase 1 受控配置原型已通过单元测试、真实 Gateway 联测（[`tools/verify-integrated-body.mjs`](tools/verify-integrated-body.mjs)、`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`）及本地无头 Chrome 1440×900 / 360×800 双视口零溢出校验，但前端面板尚未在真实运行中的 DSH Web / Electron 容器画面中完成端到端实机联调。
+- **验收状态说明**：核心 Gateway、基础三清单与多身体路由已有单元测试、离线重放与容器内 DSH 挂接观察；选配脂质链、热平衡、重启保活与前端观测/Phase 1 受控配置原型已通过单元测试与真实 Gateway 联测（[`tools/verify-integrated-body.mjs`](tools/verify-integrated-body.mjs)、`test/gateway.view.test.mjs`、`test/ui.frontend.test.mjs`）；此前已完成本地无头 Chrome 1440×900 / 360×800 双视口零溢出校验，新接线的 `body-map.js` 躯体分区热区图尚待补跑双视口无头 Chrome 视觉复测，前端面板亦尚未在真实运行中的 DSH Web / Electron 容器画面中完成端到端实机联调。
 
 ## 文档与代码导航
 
@@ -155,10 +155,16 @@ flowchart TD
 | [`docs/gateway-and-scripts.md`](docs/gateway-and-scripts.md) | **开发参考**：完整配置、HTTP 接口、存档字段、参数定制、气候衣层、多身体以及手写第一个器官脚本的教程。 |
 | [项目结构与文件职责](docs/gateway-and-scripts.md#项目结构与文件职责) | 查运行入口、Gateway 内部文件、器官目录、测试工具和文档归属。 |
 | [JSON 文件分工](docs/gateway-and-scripts.md#2-有哪些-json分别由谁管理) | 查清单、单体存档、部署配置、参数、历史和离线输入由谁读写及何时生效。 |
-| [`docs/gateway-operations.md`](docs/gateway-operations.md) | 跨器官操作层（`write` / `add` / `transfer`）规则与结算边界。 |
+| [`docs/gateway-operations.md`](docs/gateway-operations.md) | 跨器官操作层（`write` / `add` / `transfer`）与 `reads` 契约、结算边界。 |
+| [`docs/performance-guidelines.md`](docs/performance-guidelines.md) | 心跳热路径与 V8 性能优化规范、基线复现与验收口径。 |
+| [`docs/model-validation.md`](docs/model-validation.md) · [`benchmarks/`](benchmarks/) | 参数六档证据边界、离线轨迹比较、开发拟合与独立验证门禁。 |
+| [`docs/organ-hormone-signal-matrix.md`](docs/organ-hormone-signal-matrix.md) · [`docs/responsibility-plan.md`](docs/responsibility-plan.md) | 器官—激素—信号矩阵与人体数据缺口、职责划分与建档/恢复取舍。 |
+| [`docs/README.md`](docs/README.md) | `docs/` 全景文档索引（权威指南、核心设计规格、历史审计与计划档案分类）。 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 参与开发、个体参数覆盖示例、非标器官接入与证据登记规范。 |
 | [`organs/human-organs/`](organs/human-organs/)、[`organs/human-compartments/`](organs/human-compartments/) | 26 个器官与 10 个生理隔室的实现代码、默认参数、证据笔记与各自 `README.md`。 |
 | [`organs/body-inputs/README.md`](organs/body-inputs/README.md)、[`organs/presets/human-lipid/README.md`](organs/presets/human-lipid/README.md) | 环境温湿度与衣层输入说明、选配膳食长链脂质预设启用指南。 |
+| [`adapters/body-console/README.md`](adapters/body-console/README.md) · [`adapters/dsh-cli/README.md`](adapters/dsh-cli/README.md) · [`adapters/dsh-updater/README.md`](adapters/dsh-updater/README.md) | 独立宿主适配器（终端 TUI/CLI 与在线安全更新器；不随根 npm 包发布）。 |
+| [`experiments/nonhuman-traits/README.md`](experiments/nonhuman-traits/README.md) | 非人形特征扩展实验原型（独立于主发布包）。 |
 | [`docs/2026-11-27-session-isolation-open-questions.md`](docs/2026-11-27-session-isolation-open-questions.md) | 会话绑定、重启保活基线与开放设计讨论。 |
 | [`docs/superpowers/specs/`](docs/superpowers/specs/) | 各功能模块的设计规格（是否已落地以当前代码和测试为准）。 |
 | [`docs/virtual-body.md`](docs/virtual-body.md) | 远期设计草案与路线图（**愿景目标，不等于已实现功能**）。 |

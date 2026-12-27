@@ -1,5 +1,4 @@
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   statSync,
@@ -12,7 +11,6 @@ import {
   formatError,
   isPlainObject,
   resolveUpdaterBodySpecs,
-  sha256Hex,
 } from './util.js';
 
 const originalConsole = {

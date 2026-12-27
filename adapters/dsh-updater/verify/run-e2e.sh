@@ -68,6 +68,7 @@ PAYLOAD_PATHS=(
   tools/create-body.mjs
   tools/view-server.mjs
   tools/sync-openclaw-plugin.mjs
+  tools/sync-weather.mjs
   action-translator.js
   notifications.js
   body-modules.json
@@ -87,7 +88,8 @@ PAYLOAD_PATHS=(
 (
   cd "$ROOT"
   tar --owner=0 --group=0 --numeric-owner \
-    --exclude='.git' --exclude='.beads' --exclude='.tower' --exclude='node_modules' \
+    --exclude='.git' --exclude='.beads' --exclude='.tower' --exclude='.superpowers' --exclude='.worktrees' \
+    --exclude='node_modules' --exclude='organs/*/references' --exclude='organs/*/*/references' --exclude='*.pdf' \
     -cf "$WORK/payload.tar" "${PAYLOAD_PATHS[@]}"
 )
 echo "run-e2e: 负载 $(wc -c < "$WORK/payload.tar") 字节"

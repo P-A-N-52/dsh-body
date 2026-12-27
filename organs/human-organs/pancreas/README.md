@@ -4,7 +4,7 @@
 
 `pancreasEndocrine` 读取轮初血浆葡萄糖浓度代理，写入血浆胰岛素绝对浓度代理 `insulinPmolL`（单位 `pmol/L`，静息基准 `60 pmol/L`）与低血糖反调节信号 `glucagonRelative`（单位 `1`）。`insulinPmolL` 在体内按 Michaelis-Menten 可饱和清除 ODE（参考 Thorsteinsson 1985 正常人可饱和半饱和尺度 `Km = 3890 pmol/L`）积分，由各下游摄糖部位（`muscleGlucose`、`liver`、`smallIntestine`）通过 `insulinPmolL / 60` 归一化消费；`glucagonRelative` 在血糖低于参考值 `90 mg/dL` 时温和升高，跌破反调节阈值 `68 mg/dL` 后叠加陡增增益，由 `liver` 与 `kidneyGluconeogenesis` 消费。
 
-实现状态：胰腺脚本、参数与模块契约测试已落地；葡萄糖浓度、肌肉/肝摄糖请求与肝糖原释放的耦合、三清单注册均已接入，当前根清单为 43 个部位、39 份唯一参数文件（女性清单 46 个部位、42 份，男性清单 45 个部位、41 份）。本页参数均为 `design`；尚未做真实 DSH 会话验收或独立人体餐后曲线验证。
+实现状态：胰腺脚本、参数与模块契约测试已落地；葡萄糖浓度、肌肉/肝摄糖请求与肝糖原释放的耦合、三清单注册均已接入，当前根清单为 49 个部位、44 份唯一参数文件（女性清单 52 个部位、47 份，男性清单 51 个部位、46 份）。本页参数均为 `design`；尚未做真实 DSH 会话验收或独立人体餐后曲线验证。
 
 [膳食脂质预设](../../presets/human-lipid/README.md)另加载独立部位 [`pancreasExocrine`](exocrine.md)，由小肠脂质负荷产生有效脂肪酶信号，其覆盖 ID、单位和参数文件默认值见外分泌说明。不会替换本页的 `pancreasEndocrine`；预设内脂肪库另消费 `insulinPmolL` 调节脂质储存与净动员。
 
@@ -174,7 +174,7 @@ Gateway 先应用 write，再把本轮 transfer 按 transfer 对键排序后逐�
 - **旧根存档只有历史相对字段：** 代码已统一移除旧字段兼容回退，全面以 `insulinPmolL`（`pmol/L`）为准；缺失 `insulinPmolL` 时直接按基线 `60 pmol/L` 起步。
 - **已加载 `glucose` 但读数异常：** 缺 `concentrationMgDl`、非有限或为负时抛错，让本轮失败并暴露错误。
 
-根清单（`body-modules.json`）当前为 43 个部位、39 份唯一参数文件（女性 46 / 42、男性 45 / 41）。
+根清单（`body-modules.json`）当前为 49 个部位、44 份唯一参数文件（女性 52 / 47、男性 51 / 46）。
 
 ## 7. 证据入口
 

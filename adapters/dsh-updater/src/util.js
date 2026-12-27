@@ -14,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 export function isPlainObject(value) {
@@ -138,20 +138,6 @@ export function isDirectory(path) {
   } catch {
     return false;
   }
-}
-
-
-export function isPathInside(child, parent) {
-  const rel = relative(resolve(parent), resolve(child));
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && rel !== '..';
-}
-
-export function toPosixRelative(root, filePath) {
-  const rel = relative(root, filePath);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    throw new Error(`Path ${filePath} is outside ${root}`);
-  }
-  return rel.split(sep).join('/');
 }
 
 export function readdirSorted(directory) {

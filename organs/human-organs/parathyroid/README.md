@@ -4,7 +4,7 @@
 
 `parathyroid/` 目前只有一个部位 `parathyroid`，脚本为 [`parathyroid.ts`](parathyroid.ts)，没有动作、通知或 `transfer`，也不写其他部位。它读取轮初 `bloodCalcium.mgDl`，通过比例目标与 15 min 一阶趋近输出纯物理浓度甲状旁腺激素代理 `pthPgMl`（单位 `pg/mL`，范围 `0–90`，`30 pg/mL` 为静息工程基线）：血钙低于参考值时 PTH 上升，高于参考值时下降。唯一的消费者是 [`bloodCalcium`](../../human-compartments/calcium/README.md)，读取 `pthPgMl` 并按自身 `calcium.referencePthPgMl`（默认 `30 pg/mL`）归一化后决定骨钙释放或沉积以及肾钙重吸收代理，构成闭环负反馈。
 
-**实现与挂载状态：** 脚本、参数、单元测试与真实 Gateway 集成测试（[`test/organs.parathyroid-gateway.test.mjs`](../../../test/organs.parathyroid-gateway.test.mjs)）已实现并统一为纯物理浓度单位 `pthPgMl`（不保留旧无量纲 `pthRelative` 字段），且**已正式挂载进三份身体清单**（[`body-modules.json`](../../../body-modules.json) 43 部位 / 39 份唯一参数文件、[`body-modules.female.json`](../../../body-modules.female.json) 46 / 42 与 [`body-modules.male.json`](../../../body-modules.male.json) 45 / 41）。五项参数全部 `design`、`source: null`。本文只描述离线模块与契约，未做真实 DSH 会话、PTH 实测或临床验证。
+**实现与挂载状态：** 脚本、参数、单元测试与真实 Gateway 集成测试（[`test/organs.parathyroid-gateway.test.mjs`](../../../test/organs.parathyroid-gateway.test.mjs)）已实现并统一为纯物理浓度单位 `pthPgMl`（不保留旧无量纲 `pthRelative` 字段），且**已正式挂载进三份身体清单**（[`body-modules.json`](../../../body-modules.json) 49 部位 / 44 份唯一参数文件、[`body-modules.female.json`](../../../body-modules.female.json) 52 / 47 与 [`body-modules.male.json`](../../../body-modules.male.json) 51 / 46）。五项参数全部 `design`、`source: null`。本文只描述离线模块与契约，未做真实 DSH 会话、PTH 实测或临床验证。
 
 <!-- organ-parameters:start -->
 ## 个体可自定义参数与默认值

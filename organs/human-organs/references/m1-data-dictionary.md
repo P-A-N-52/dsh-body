@@ -1,8 +1,8 @@
 # M1 资料台账字段字典与证据卡模板
 
-**状态：** 2026-11-20 建立。Task 1 产物。Mudie/Tougas/Camps/Cummings 仍只有摘要级登记；Leone/Levine/Sebaratnam/Schamberg 已读全文并登记。
+**状态：** 2026-11-20 建立（保留原文件名 `m1-data-dictionary.md` 以维持仓内链接稳定），现作为全仓共享证据台账 `organs/human-organs/references/source-index.csv`（覆盖 `human-organs`、`human-compartments` 与 `body-inputs`）的字段字典与取数口径规范；具体篇目阅读与核验状态以 `source-index.csv` 与 `fulltext-verification.csv` 为准。
 
-**依据：** [M1 计划](../../../docs/superpowers/plans/2026-11-20-tissue-fidelity-m1.md) Task 1–2；[虚拟身体设计草案](../../../docs/virtual-body.md) 第 6–7 节；[Gateway 开发指南](../../../docs/gateway-and-scripts.md)。
+**依据：** [M1 计划（早期历史参考，已废弃）](../../../docs/superpowers/plans/2026-11-20-tissue-fidelity-m1.md)；[虚拟身体设计草案](../../../docs/virtual-body.md) 第 6–7 节；[Gateway 开发指南](../../../docs/gateway-and-scripts.md)。
 
 ## 0. 用途与边界
 
@@ -30,7 +30,7 @@
 | 路径 | 内容 | 谁维护 |
 | --- | --- | --- |
 | [`source-index.csv`](./source-index.csv) | 一行一个来源：标识、队列、设计、总体、刺激、测量、取数权限、定位、用途。只登记来源，不复制结果表。 | 一人维护，取数者共用同一版本 |
-| [`notes/`](../stomach/references/notes/) | 一篇论文一份：实验条件、明确报告的值、不能推出的量、原文定位、许可。 | 取数者 |
+| `organs/**/references/notes/`（起点见 [`stomach/references/notes/`](../stomach/references/notes/)） | 一篇论文一份：实验条件、明确报告的值、不能推出的量、原文定位、许可（按器官/隔室/body-inputs 就近存放）。 | 取数者 |
 | [`notes/_template.md`](../stomach/references/notes/_template.md) | 逐篇笔记模板。 | 维护人 |
 | [`fulltext-verification.csv`](./fulltext-verification.csv) | 逐篇全文核验账簿：题名/DOI 核对结果、OA 状态、本地归档路径或未归档原因（快照见 `docs/2026-12-11-fulltext-verification-and-archive.md`）。PDF 本体在 `papers/`（gitignore，不入库）。 | 一人维护，重新核对时整表覆盖 |
 | 本文件 | 字段字典、规则、证据卡模板、试录、检索记录。 | 维护人 |

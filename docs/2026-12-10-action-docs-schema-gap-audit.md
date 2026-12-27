@@ -2,7 +2,7 @@
 
 > **审计日期**：2026-12-10。
 > **审计基准**：worktree wt-63 HEAD——base checkout 含 WIP 的快照 `7df6da2`（报告内全部行号以该快照为准）。
-> **任务来源**：tower 任务 M63（C2 动作文档/schema 缺口全量审计，零 diff survey 已 merged）的 survey report；因 survey 零 diff 协议不允许在分支落盘，由 tower 裁决转由本任务（M71）转写存档，原始全文见 `.tower/comms/inbox/20261210-action-docs-surveyor-tower-survey-summary.md`。
+> **任务来源**：tower 任务 M63（C2 动作文档/schema 缺口全量审计，零 diff survey 已 merged）的 survey report；因 survey 零 diff 协议不允许在分支落盘，由 tower 裁决转由本任务（M71）转写存档（原始过程稿存于本地未入库目录）。
 > **编校说明（M71 落盘编辑，非原文）**：本文正文为报告逐字转写，内容、数据与 file:line 引用一律未改。落盘编辑所做的核对见文末附录 A。报告原文开头的"协议说明（交付路径）"一节描述的是交付过程而非审计内容，已由本文件头取代，不再重复收录。调研不等于批准实现。
 
 ---
