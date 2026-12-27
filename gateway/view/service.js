@@ -67,85 +67,92 @@ export function createBodyViewService(rawFacade, {
     }
   }
 
-  async function readBoundSessionId(entry) {
+  function createReadScope() {
+    const byGateway = new Map();
+    const sessionResolutions = new Map();
+
+    function flight(gateway, key, loader) {
+      let gwMap = byGateway.get(gateway);
+      if (!gwMap) {
+        gwMap = new Map();
+        byGateway.set(gateway, gwMap);
+      }
+      let entry = gwMap.get(key);
+      if (!entry) {
+        // 统一转为 settled outcome 存入同请求作用域：既允许 summarizeBody / getTopology 安全降级，
+        // 又避免共享 rejecting promise 触发未捕获异常，同时让 getOverview 目标读取原样重抛错误。
+        entry = Promise.resolve()
+          .then(loader)
+          .then(
+            (value) => ({ ok: true, value }),
+            (error) => ({ ok: false, error }),
+          );
+        gwMap.set(key, entry);
+      }
+      return entry;
+    }
+
+    return {
+      async readSafe(gateway, key, loader) {
+        return flight(gateway, key, loader);
+      },
+      async readOrThrow(gateway, key, loader) {
+        const outcome = await flight(gateway, key, loader);
+        if (!outcome.ok) throw outcome.error;
+        return outcome.value;
+      },
+      resolveSessionCached(sessionId, loader) {
+        const cacheKey = sessionId ?? '';
+        let pending = sessionResolutions.get(cacheKey);
+        if (!pending) {
+          pending = loader();
+          sessionResolutions.set(cacheKey, pending);
+        }
+        return pending;
+      },
+    };
+  }
+
+  async function readHealthOutcome(entry, scope) {
+    if (typeof entry.gateway.getHealth !== 'function') return { ok: true, value: null };
+    if (scope) {
+      return scope.readSafe(entry.gateway, 'health', () => entry.gateway.getHealth());
+    }
+    try {
+      return { ok: true, value: await entry.gateway.getHealth() };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
+
+  async function readBoundSessionId(entry, scope = null) {
     if (typeof entry.gateway.getBoundSessionId === 'function') {
-      const direct = await entry.gateway.getBoundSessionId();
-      if (typeof direct === 'string' && direct) return direct;
+      const outcome = scope
+        ? await scope.readSafe(entry.gateway, 'boundSessionId', () => entry.gateway.getBoundSessionId())
+        : { ok: true, value: await entry.gateway.getBoundSessionId() };
+      if (!outcome.ok) throw outcome.error;
+      if (typeof outcome.value === 'string' && outcome.value) return outcome.value;
     }
     if (typeof entry.gateway.getHealth === 'function') {
-      try {
-        const health = await entry.gateway.getHealth();
-        return typeof health?.boundSessionId === 'string' ? health.boundSessionId : null;
-      } catch {
-        return null;
+      const healthOutcome = await readHealthOutcome(entry, scope);
+      if (healthOutcome.ok && typeof healthOutcome.value?.boundSessionId === 'string') {
+        return healthOutcome.value.boundSessionId;
       }
+      return null;
     }
     return null;
   }
 
-  async function summarizeBody(entry) {
+  async function summarizeBody(entry, scope = null) {
     const isDefault = entry.id === facade.defaultId;
     const mappedRules = rulesForBody(entry.id);
-    try {
-      const health = typeof entry.gateway.getHealth === 'function'
-        ? await entry.gateway.getHealth()
-        : null;
-      if (!isRecord(health)) {
-        return {
-          id: entry.id,
-          isDefault,
-          online: false,
-          error: 'Health endpoint unavailable',
-          status: 'offline',
-          host: serviceHost,
-          checkpointVersion: null,
-          assemblyKind: null,
-          manifestName: null,
-          mappedRules,
-          active: false,
-          dormant: false,
-          boundSessionId: null,
-          simulatedSeconds: null,
-          wallTimeMs: null,
-          partCount: 0,
-          moduleIds: [],
-          nsfw: false,
-          nsfwSexual: false,
-          nsfwLactation: false,
-          pendingActions: 0,
-          notifications: 0,
-        };
-      }
-      return {
-        id: entry.id,
-        isDefault,
-        online: true,
-        error: null,
-        status: health.status ?? 'ok',
-        host: normalizeHost(health.host, serviceHost),
-        checkpointVersion: typeof health.checkpointVersion === 'number' ? health.checkpointVersion : null,
-        assemblyKind: typeof health.assemblyKind === 'string' ? health.assemblyKind : null,
-        manifestName: typeof health.manifestName === 'string' ? health.manifestName : null,
-        mappedRules,
-        active: Boolean(health.active),
-        dormant: Boolean(health.dormant),
-        boundSessionId: health.boundSessionId ?? null,
-        simulatedSeconds: typeof health.simulatedSeconds === 'number' ? health.simulatedSeconds : null,
-        wallTimeMs: typeof health.wallTimeMs === 'number' ? health.wallTimeMs : null,
-        partCount: typeof health.partCount === 'number' ? health.partCount : 0,
-        moduleIds: Array.isArray(health.moduleIds) ? [...health.moduleIds] : [],
-        nsfw: Boolean(health.nsfw),
-        nsfwSexual: Boolean(health.nsfwSexual),
-        nsfwLactation: Boolean(health.nsfwLactation),
-        pendingActions: typeof health.pendingActions === 'number' ? health.pendingActions : 0,
-        notifications: typeof health.notifications === 'number' ? health.notifications : 0,
-      };
-    } catch (error) {
+    const healthOutcome = await readHealthOutcome(entry, scope);
+    if (!healthOutcome.ok) {
       return {
         id: entry.id,
         isDefault,
         online: false,
-        error: safeErrorMessage(error),
+        error: safeErrorMessage(healthOutcome.error),
         status: 'offline',
         host: serviceHost,
         checkpointVersion: null,
@@ -166,10 +173,61 @@ export function createBodyViewService(rawFacade, {
         notifications: 0,
       };
     }
+    const health = healthOutcome.value;
+    if (!isRecord(health)) {
+      return {
+        id: entry.id,
+        isDefault,
+        online: false,
+        error: 'Health endpoint unavailable',
+        status: 'offline',
+        host: serviceHost,
+        checkpointVersion: null,
+        assemblyKind: null,
+        manifestName: null,
+        mappedRules,
+        active: false,
+        dormant: false,
+        boundSessionId: null,
+        simulatedSeconds: null,
+        wallTimeMs: null,
+        partCount: 0,
+        moduleIds: [],
+        nsfw: false,
+        nsfwSexual: false,
+        nsfwLactation: false,
+        pendingActions: 0,
+        notifications: 0,
+      };
+    }
+    return {
+      id: entry.id,
+      isDefault,
+      online: true,
+      error: null,
+      status: health.status ?? 'ok',
+      host: normalizeHost(health.host, serviceHost),
+      checkpointVersion: typeof health.checkpointVersion === 'number' ? health.checkpointVersion : null,
+      assemblyKind: typeof health.assemblyKind === 'string' ? health.assemblyKind : null,
+      manifestName: typeof health.manifestName === 'string' ? health.manifestName : null,
+      mappedRules,
+      active: Boolean(health.active),
+      dormant: Boolean(health.dormant),
+      boundSessionId: health.boundSessionId ?? null,
+      simulatedSeconds: typeof health.simulatedSeconds === 'number' ? health.simulatedSeconds : null,
+      wallTimeMs: typeof health.wallTimeMs === 'number' ? health.wallTimeMs : null,
+      partCount: typeof health.partCount === 'number' ? health.partCount : 0,
+      moduleIds: Array.isArray(health.moduleIds) ? [...health.moduleIds] : [],
+      nsfw: Boolean(health.nsfw),
+      nsfwSexual: Boolean(health.nsfwSexual),
+      nsfwLactation: Boolean(health.nsfwLactation),
+      pendingActions: typeof health.pendingActions === 'number' ? health.pendingActions : 0,
+      notifications: typeof health.notifications === 'number' ? health.notifications : 0,
+    };
   }
 
-  async function listBodies() {
-    const list = await Promise.all(entries().map((entry) => summarizeBody(entry)));
+  async function listBodies(scope = null) {
+    const list = await Promise.all(entries().map((entry) => summarizeBody(entry, scope)));
     return {
       defaultId: facade.defaultId ?? null,
       hasBodiesConfig: Boolean(facade.hasBodiesConfig),
@@ -178,97 +236,103 @@ export function createBodyViewService(rawFacade, {
     };
   }
 
-  async function resolveSession(params = {}) {
+  async function resolveSession(params = {}, scope = null) {
     const sessionId = normalizeOptionalString(params?.sessionId, 'sessionId');
-    const availableBodyIds = entries().map((entry) => entry.id);
-    const fallbackBodyId = (facade.defaultId && findEntryById(facade.defaultId)?.id)
-      ?? availableBodyIds[0]
-      ?? null;
+    const run = async () => {
+      const availableBodyIds = entries().map((entry) => entry.id);
+      const fallbackBodyId = (facade.defaultId && findEntryById(facade.defaultId)?.id)
+        ?? availableBodyIds[0]
+        ?? null;
 
-    if (!sessionId) {
-      const single = !facade.hasBodiesConfig && availableBodyIds.length === 1;
-      return {
-        sessionId: null,
-        bodyId: single ? availableBodyIds[0] : null,
-        reason: single ? 'single' : 'no-session',
-        explicitMapping: false,
-        boundBodyId: null,
-        fallbackBodyId,
-        defaultId: facade.defaultId ?? null,
-        hasBodiesConfig: Boolean(facade.hasBodiesConfig),
-        availableBodyIds,
-      };
-    }
-
-    let boundBodyId = null;
-    for (const entry of entries()) {
-      const bound = await readBoundSessionId(entry);
-      if (bound === sessionId) {
-        boundBodyId = entry.id;
-        break;
+      if (!sessionId) {
+        const single = !facade.hasBodiesConfig && availableBodyIds.length === 1;
+        return {
+          sessionId: null,
+          bodyId: single ? availableBodyIds[0] : null,
+          reason: single ? 'single' : 'no-session',
+          explicitMapping: false,
+          boundBodyId: null,
+          fallbackBodyId,
+          defaultId: facade.defaultId ?? null,
+          hasBodiesConfig: Boolean(facade.hasBodiesConfig),
+          availableBodyIds,
+        };
       }
-    }
 
-    const target = typeof facade.resolveSessionTarget === 'function'
-      ? facade.resolveSessionTarget(sessionId)
-      : { id: null, explicitlyMapped: false };
+      let boundBodyId = null;
+      for (const entry of entries()) {
+        const bound = await readBoundSessionId(entry, scope);
+        if (bound === sessionId) {
+          boundBodyId = entry.id;
+          break;
+        }
+      }
 
-    if (target?.explicitlyMapped && target.id && findEntryById(target.id)) {
+      const target = typeof facade.resolveSessionTarget === 'function'
+        ? facade.resolveSessionTarget(sessionId)
+        : { id: null, explicitlyMapped: false };
+
+      if (target?.explicitlyMapped && target.id && findEntryById(target.id)) {
+        return {
+          sessionId,
+          bodyId: target.id,
+          reason: boundBodyId === target.id ? 'bound' : 'mapped',
+          explicitMapping: true,
+          boundBodyId,
+          fallbackBodyId,
+          defaultId: facade.defaultId ?? null,
+          hasBodiesConfig: Boolean(facade.hasBodiesConfig),
+          availableBodyIds,
+        };
+      }
+
+      if (boundBodyId) {
+        return {
+          sessionId,
+          bodyId: boundBodyId,
+          reason: 'bound',
+          explicitMapping: false,
+          boundBodyId,
+          fallbackBodyId,
+          defaultId: facade.defaultId ?? null,
+          hasBodiesConfig: Boolean(facade.hasBodiesConfig),
+          availableBodyIds,
+        };
+      }
+
+      if (!facade.hasBodiesConfig && availableBodyIds.length === 1) {
+        return {
+          sessionId,
+          bodyId: availableBodyIds[0],
+          reason: 'single',
+          explicitMapping: false,
+          boundBodyId: null,
+          fallbackBodyId,
+          defaultId: facade.defaultId ?? null,
+          hasBodiesConfig: false,
+          availableBodyIds,
+        };
+      }
+
       return {
         sessionId,
-        bodyId: target.id,
-        reason: boundBodyId === target.id ? 'bound' : 'mapped',
-        explicitMapping: true,
-        boundBodyId,
-        fallbackBodyId,
-        defaultId: facade.defaultId ?? null,
-        hasBodiesConfig: Boolean(facade.hasBodiesConfig),
-        availableBodyIds,
-      };
-    }
-
-    if (boundBodyId) {
-      return {
-        sessionId,
-        bodyId: boundBodyId,
-        reason: 'bound',
-        explicitMapping: false,
-        boundBodyId,
-        fallbackBodyId,
-        defaultId: facade.defaultId ?? null,
-        hasBodiesConfig: Boolean(facade.hasBodiesConfig),
-        availableBodyIds,
-      };
-    }
-
-    if (!facade.hasBodiesConfig && availableBodyIds.length === 1) {
-      return {
-        sessionId,
-        bodyId: availableBodyIds[0],
-        reason: 'single',
+        bodyId: null,
+        reason: 'unmapped',
         explicitMapping: false,
         boundBodyId: null,
         fallbackBodyId,
         defaultId: facade.defaultId ?? null,
-        hasBodiesConfig: false,
+        hasBodiesConfig: Boolean(facade.hasBodiesConfig),
         availableBodyIds,
       };
-    }
-
-    return {
-      sessionId,
-      bodyId: null,
-      reason: 'unmapped',
-      explicitMapping: false,
-      boundBodyId: null,
-      fallbackBodyId,
-      defaultId: facade.defaultId ?? null,
-      hasBodiesConfig: Boolean(facade.hasBodiesConfig),
-      availableBodyIds,
     };
+    if (scope) {
+      return scope.resolveSessionCached(sessionId, run);
+    }
+    return run();
   }
 
-  async function resolveEntry({ bodyId, sessionId, allowFallback = true } = {}) {
+  async function resolveEntry({ bodyId, sessionId, allowFallback = true } = {}, scope = null) {
     const requestedId = normalizeOptionalString(bodyId, 'bodyId');
     if (requestedId) {
       const entry = findEntryById(requestedId);
@@ -278,7 +342,7 @@ export function createBodyViewService(rawFacade, {
       return { entry, resolvedBy: 'explicit', resolution: null };
     }
 
-    const resolution = await resolveSession({ sessionId });
+    const resolution = await resolveSession({ sessionId }, scope);
     if (resolution.bodyId) {
       const entry = findEntryById(resolution.bodyId);
       if (entry) {
@@ -296,11 +360,13 @@ export function createBodyViewService(rawFacade, {
     throw new ViewServiceError('dsh-body/not-found', 'No body gateway is available', 404);
   }
 
-  async function readSchema(entry, health = null) {
+  async function readSchema(entry, health = null, scope = null) {
     if (typeof entry.gateway.getSchema !== 'function') {
       return emptySchema(entry.id, health?.active);
     }
-    const schema = await entry.gateway.getSchema();
+    const schema = scope
+      ? await scope.readOrThrow(entry.gateway, 'schema', () => entry.gateway.getSchema())
+      : await entry.gateway.getSchema();
     if (!isRecord(schema)) return emptySchema(entry.id, health?.active);
     return {
       ...schema,
@@ -308,8 +374,14 @@ export function createBodyViewService(rawFacade, {
     };
   }
 
-  async function readConfig(entry) {
+  async function readConfig(entry, scope = null) {
     if (typeof entry.gateway.getConfig !== 'function') return null;
+    if (scope) {
+      const outcome = await scope.readSafe(entry.gateway, 'config', () => entry.gateway.getConfig());
+      if (!outcome.ok || !isRecord(outcome.value)) return null;
+      const cloned = structuredClone(outcome.value);
+      return { ...cloned, bodyId: cloned.bodyId ?? entry.id };
+    }
     try {
       const cfg = await entry.gateway.getConfig();
       return isRecord(cfg) ? { ...cfg, bodyId: cfg.bodyId ?? entry.id } : null;
@@ -330,14 +402,14 @@ export function createBodyViewService(rawFacade, {
     return { bodyId: entry.id, resolvedBy, schema };
   }
 
-  async function readGraph(entry, fallbackSchema = null) {
+  async function readGraph(entry, fallbackSchema = null, scope = null) {
     if (typeof entry.gateway.getGraph === 'function') {
       const graph = await entry.gateway.getGraph();
       if (isRecord(graph)) {
         return { ...graph, bodyId: graph.bodyId ?? entry.id };
       }
     }
-    const schema = fallbackSchema ?? await readSchema(entry);
+    const schema = fallbackSchema ?? await readSchema(entry, null, scope);
     return buildStaticGraphFromSchema(schema);
   }
 
@@ -399,12 +471,13 @@ export function createBodyViewService(rawFacade, {
     };
   }
 
-  async function getTopology(params = {}) {
+  async function getTopology(params = {}, parentScope = null) {
     const currentSessionId = normalizeOptionalString(params?.sessionId, 'sessionId');
     const sessionsMap = isRecord(facade.sessions) ? facade.sessions : {};
+    const scope = parentScope ?? createReadScope();
 
     const detailedBodies = await Promise.all(entries().map(async (entry) => {
-      const summary = await summarizeBody(entry);
+      const summary = await summarizeBody(entry, scope);
       if (!summary.online) {
         return {
           ...summary,
@@ -418,18 +491,15 @@ export function createBodyViewService(rawFacade, {
       let config = null;
       try {
         [schema, config] = await Promise.all([
-          readSchema(entry, summary),
-          readConfig(entry),
+          readSchema(entry, summary, scope),
+          readConfig(entry, scope),
         ]);
       } catch {
         schema = emptySchema(entry.id, summary.active);
       }
-      if (!schema.loaded) {
-        try {
-          state = await entry.gateway.getState?.();
-        } catch {
-          state = null;
-        }
+      if (!schema.loaded && typeof entry.gateway.getState === 'function') {
+        const stateOutcome = await scope.readSafe(entry.gateway, 'state', () => entry.gateway.getState());
+        state = stateOutcome.ok ? stateOutcome.value : null;
       }
       const organSummary = summarizeModuleOrgans(schema, state?.parts ?? null);
       return {
@@ -526,7 +596,7 @@ export function createBodyViewService(rawFacade, {
 
     // 3. Current active UI session (even if unmapped / unbound)
     if (currentSessionId) {
-      const resolvedCurrent = await resolveSession({ sessionId: currentSessionId });
+      const resolvedCurrent = await resolveSession({ sessionId: currentSessionId }, scope);
       upsertSessionNode(currentSessionId, {
         kind: 'session',
         mappedBodyId: resolvedCurrent.explicitMapping ? resolvedCurrent.bodyId : null,
@@ -580,23 +650,24 @@ export function createBodyViewService(rawFacade, {
     const actionsLimit = normalizeLimit(params?.actionsLimit, DEFAULT_ACTIONS_LIMIT);
     const notificationsLimit = normalizeLimit(params?.notificationsLimit, DEFAULT_NOTIFICATIONS_LIMIT);
     const sessionId = normalizeOptionalString(params?.sessionId, 'sessionId');
+    const scope = createReadScope();
 
     const [bodiesInfo, topology, target] = await Promise.all([
-      listBodies(),
-      getTopology({ sessionId }),
-      resolveEntry({ bodyId: params?.bodyId, sessionId }),
+      listBodies(scope),
+      getTopology({ sessionId }, scope),
+      resolveEntry({ bodyId: params?.bodyId, sessionId }, scope),
     ]);
-    const resolution = target.resolution ?? await resolveSession({ sessionId });
+    const resolution = target.resolution ?? await resolveSession({ sessionId }, scope);
     const { entry, resolvedBy } = target;
 
     const health = typeof entry.gateway.getHealth === 'function'
-      ? await entry.gateway.getHealth()
+      ? await scope.readOrThrow(entry.gateway, 'health', () => entry.gateway.getHealth())
       : null;
     const [schema, directGraph, config, state, retiredParts, capabilities, history, actions, pendingNotifications, notificationHistory] = await Promise.all([
-      readSchema(entry, health),
-      typeof entry.gateway.getGraph === 'function' ? readGraph(entry) : null,
-      readConfig(entry),
-      entry.gateway.getState(),
+      readSchema(entry, health, scope),
+      typeof entry.gateway.getGraph === 'function' ? readGraph(entry, null, scope) : null,
+      readConfig(entry, scope),
+      scope.readOrThrow(entry.gateway, 'state', () => entry.gateway.getState()),
       typeof entry.gateway.getRetiredParts === 'function' ? entry.gateway.getRetiredParts() : {},
       typeof entry.gateway.getCapabilities === 'function' ? entry.gateway.getCapabilities() : {},
       typeof entry.gateway.getStateHistory === 'function'
@@ -716,9 +787,9 @@ export function createBodyViewService(rawFacade, {
   }
 
   return {
-    listBodies,
-    resolveSession,
-    getTopology,
+    listBodies: () => listBodies(),
+    resolveSession: (params) => resolveSession(params),
+    getTopology: (params) => getTopology(params),
     getSchema,
     getGraph,
     getConfig,
