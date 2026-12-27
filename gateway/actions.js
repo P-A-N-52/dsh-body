@@ -621,7 +621,18 @@ export function createActionQueue({
     return changed ? { ...current, pendingActionIds, actions, activeBatch } : current;
   }
 
-  function list({ limit = 100, status } = {}) {
+  // 按 store.current.actions 引用失效的排序索引与有界 HTTP JSON 缓冲缓存。
+  // 写失败不替换 store.current，无动作心跳复用原 actions 引用，因此严格与已提交状态同步。
+  const ACTIONS_JSON_CACHE_MAX_ENTRIES = 16;
+  const ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+  const ACTIONS_JSON_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
+  let cachedActionsRef = null;
+  let cachedSortedAll = null;
+  let cachedByStatus = null;
+  let actionsJsonCache = new Map();
+  let actionsJsonCacheBytes = 0;
+
+  function parseListOptions({ limit = 100, status } = {}) {
     let normalizedStatus = null;
     if (status !== undefined && status !== null && status !== '') {
       if (typeof status !== 'string' || !validActionStatuses.has(status)) {
@@ -640,20 +651,80 @@ export function createActionQueue({
       }
       maxCount = limit;
     }
-    const records = Object.values(store.current.actions);
-    const filtered = normalizedStatus
-      ? records.filter((record) => record?.status === normalizedStatus)
-      : records;
-    filtered.sort((left, right) => {
-      const rightStamp = right.appliedAtWallTimeMs ?? right.receivedAtWallTimeMs ?? 0;
-      const leftStamp = left.appliedAtWallTimeMs ?? left.receivedAtWallTimeMs ?? 0;
-      if (rightStamp !== leftStamp) return rightStamp - leftStamp;
-      const rightEffective = right.effectiveAt ?? 0;
-      const leftEffective = left.effectiveAt ?? 0;
-      if (rightEffective !== leftEffective) return rightEffective - leftEffective;
-      return String(left.id).localeCompare(String(right.id));
-    });
-    return structuredClone(filtered.slice(0, maxCount));
+    return { normalizedStatus, maxCount };
+  }
+
+  function ensureSortedActionsCache() {
+    const currentActions = store.current.actions;
+    if (cachedActionsRef !== currentActions) {
+      cachedActionsRef = currentActions;
+      const records = Object.values(currentActions);
+      records.sort((left, right) => {
+        const rightStamp = right.appliedAtWallTimeMs ?? right.receivedAtWallTimeMs ?? 0;
+        const leftStamp = left.appliedAtWallTimeMs ?? left.receivedAtWallTimeMs ?? 0;
+        if (rightStamp !== leftStamp) return rightStamp - leftStamp;
+        const rightEffective = right.effectiveAt ?? 0;
+        const leftEffective = left.effectiveAt ?? 0;
+        if (rightEffective !== leftEffective) return rightEffective - leftEffective;
+        return String(left.id).localeCompare(String(right.id));
+      });
+      cachedSortedAll = records;
+      cachedByStatus = new Map();
+      actionsJsonCache = new Map();
+      actionsJsonCacheBytes = 0;
+    }
+  }
+
+  function getSortedSlice(normalizedStatus, maxCount) {
+    ensureSortedActionsCache();
+    let list;
+    if (normalizedStatus === null) {
+      list = cachedSortedAll;
+    } else {
+      list = cachedByStatus.get(normalizedStatus);
+      if (!list) {
+        list = cachedSortedAll.filter((record) => record?.status === normalizedStatus);
+        cachedByStatus.set(normalizedStatus, list);
+      }
+    }
+    return maxCount >= list.length ? list : list.slice(0, maxCount);
+  }
+
+  function list(options = {}) {
+    const { normalizedStatus, maxCount } = parseListOptions(options);
+    return structuredClone(getSortedSlice(normalizedStatus, maxCount));
+  }
+
+  function listJson(options = {}) {
+    const { normalizedStatus, maxCount } = parseListOptions(options);
+    ensureSortedActionsCache();
+    const key = `${normalizedStatus ?? 'all'}:${maxCount}`;
+    const hit = actionsJsonCache.get(key);
+    if (hit !== undefined) {
+      // LRU refresh
+      actionsJsonCache.delete(key);
+      actionsJsonCache.set(key, hit);
+      return hit;
+    }
+    const slice = getSortedSlice(normalizedStatus, maxCount);
+    const buf = Buffer.from(JSON.stringify({ entries: slice }), 'utf8');
+    if (buf.byteLength <= ACTIONS_JSON_CACHE_MAX_ENTRY_BYTES) {
+      while (
+        actionsJsonCache.size > 0
+        && (actionsJsonCache.size >= ACTIONS_JSON_CACHE_MAX_ENTRIES
+          || actionsJsonCacheBytes + buf.byteLength > ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES)
+      ) {
+        const oldestKey = actionsJsonCache.keys().next().value;
+        const oldestBuf = actionsJsonCache.get(oldestKey);
+        actionsJsonCache.delete(oldestKey);
+        actionsJsonCacheBytes -= oldestBuf.byteLength;
+      }
+      if (actionsJsonCacheBytes + buf.byteLength <= ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES) {
+        actionsJsonCache.set(key, buf);
+        actionsJsonCacheBytes += buf.byteLength;
+      }
+    }
+    return buf;
   }
 
   return {
@@ -664,6 +735,7 @@ export function createActionQueue({
     }),
     capabilities,
     list,
+    listJson,
     enqueue,
     enqueueTranslation,
     lookupTranslation,

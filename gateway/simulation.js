@@ -78,12 +78,14 @@ export function createBodySimulation({
   // Runtime-only read telemetry aggregated strictly after atomic batch commits (never written to checkpoint).
   let observedRounds = 0;
   let observedCommitEpoch = 0;
+  let observedTopologyVersion = 0;
   let lastObservedSimulatedSeconds = null;
   let observedByModule = new Map();
 
   function resetObservedReads() {
     observedRounds = 0;
     observedCommitEpoch = 0;
+    observedTopologyVersion += 1;
     lastObservedSimulatedSeconds = null;
     observedByModule = new Map();
   }
@@ -105,6 +107,7 @@ export function createBodySimulation({
   }
 
   function addGroupedProps(targetMap, grouped) {
+    let changed = false;
     for (const targetId in grouped) {
       if (!Object.hasOwn(grouped, targetId)) continue;
       const props = grouped[targetId];
@@ -113,14 +116,19 @@ export function createBodySimulation({
       if (!set) {
         set = new Set();
         targetMap.set(targetId, set);
+        changed = true;
       }
       for (let i = 0; i < props.length; i += 1) {
+        const before = set.size;
         set.add(props[i]);
+        if (set.size !== before) changed = true;
       }
     }
+    return changed;
   }
 
   function addFlatFieldRefs(targetMap, refs) {
+    let changed = false;
     for (let i = 0; i < refs.length; i += 1) {
       const ref = refs[i];
       const dot = ref.indexOf('.');
@@ -131,39 +139,80 @@ export function createBodySimulation({
       if (!set) {
         set = new Set();
         targetMap.set(targetId, set);
+        changed = true;
       }
+      const before = set.size;
       set.add(prop);
+      if (set.size !== before) changed = true;
     }
+    return changed;
   }
 
   function recordObservedReads(roundObserved, simSec, roundsIncrement = 1) {
+    const prevRounds = observedRounds;
     observedRounds += roundsIncrement;
     observedCommitEpoch += roundsIncrement;
     lastObservedSimulatedSeconds = typeof simSec === 'number' && Number.isFinite(simSec) ? simSec : null;
-    if (!isRecord(roundObserved)) return;
-    for (const partId in roundObserved) {
-      if (!Object.hasOwn(roundObserved, partId)) continue;
-      const entry = roundObserved[partId];
-      if (!isRecord(entry)) continue;
-      const rec = ensureObservedRecord(partId);
-      if (entry.f) addGroupedProps(rec.fieldsByTarget, entry.f);
-      else if (entry.fields?.length) addFlatFieldRefs(rec.fieldsByTarget, entry.fields);
-      if (entry.p) addGroupedProps(rec.publishedByTarget, entry.p);
-      else if (entry.published?.length) addFlatFieldRefs(rec.publishedByTarget, entry.published);
-      const probes = entry.r ?? entry.probes;
-      if (probes) {
-        for (let i = 0; i < probes.length; i += 1) rec.probes.add(probes[i]);
+    // observedRounds 0 -> >0 会翻转 graph.diagnostics.observedDiff.available，即使本轮无新边也必须失效图拓扑缓存。
+    let topologyChanged = prevRounds === 0 && observedRounds > 0;
+    if (isRecord(roundObserved)) {
+      for (const partId in roundObserved) {
+        if (!Object.hasOwn(roundObserved, partId)) continue;
+        const entry = roundObserved[partId];
+        if (!isRecord(entry)) continue;
+        const rec = ensureObservedRecord(partId);
+        if (entry.f) {
+          if (addGroupedProps(rec.fieldsByTarget, entry.f)) topologyChanged = true;
+        } else if (entry.fields?.length) {
+          if (addFlatFieldRefs(rec.fieldsByTarget, entry.fields)) topologyChanged = true;
+        }
+        if (entry.p) {
+          if (addGroupedProps(rec.publishedByTarget, entry.p)) topologyChanged = true;
+        } else if (entry.published?.length) {
+          if (addFlatFieldRefs(rec.publishedByTarget, entry.published)) topologyChanged = true;
+        }
+        const probes = entry.r ?? entry.probes;
+        if (probes) {
+          for (let i = 0; i < probes.length; i += 1) {
+            const target = probes[i];
+            const before = rec.probes.size;
+            rec.probes.add(target);
+            if (rec.probes.size !== before && !rec.fieldsByTarget.has(target)) {
+              topologyChanged = true;
+            }
+          }
+        }
+        const calls = entry.c ?? entry.calls;
+        if (calls) {
+          for (let i = 0; i < calls.length; i += 1) {
+            const before = rec.calls.size;
+            rec.calls.add(calls[i]);
+            if (rec.calls.size !== before) topologyChanged = true;
+          }
+        }
+        const functions = entry.n ?? entry.functions;
+        if (functions) {
+          for (let i = 0; i < functions.length; i += 1) {
+            const before = rec.functions.size;
+            rec.functions.add(functions[i]);
+            if (rec.functions.size !== before) topologyChanged = true;
+          }
+        }
+        if ((entry.s === true || entry.scan === true) && !rec.scan) {
+          rec.scan = true;
+          topologyChanged = true;
+        }
       }
-      const calls = entry.c ?? entry.calls;
-      if (calls) {
-        for (let i = 0; i < calls.length; i += 1) rec.calls.add(calls[i]);
-      }
-      const functions = entry.n ?? entry.functions;
-      if (functions) {
-        for (let i = 0; i < functions.length; i += 1) rec.functions.add(functions[i]);
-      }
-      if (entry.s === true || entry.scan === true) rec.scan = true;
     }
+    if (topologyChanged) observedTopologyVersion += 1;
+  }
+
+  function getObservedMeta() {
+    return {
+      topologyVersion: observedTopologyVersion,
+      observedRounds,
+      lastObservedSimulatedSeconds,
+    };
   }
 
   function formatGroupedRefsSorted(targetMap) {
@@ -1337,5 +1386,6 @@ export function createBodySimulation({
     isDormant,
     isFatal: () => fatalFailure !== null,
     getObservedReads,
+    getObservedMeta,
   };
 }

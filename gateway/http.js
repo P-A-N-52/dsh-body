@@ -51,15 +51,20 @@ function methodNotAllowed(response, allow) {
 export function createBodyHttpServer({
   isReady,
   getSnapshot,
+  getStateJson = null,
   getRetiredParts = () => ({}),
   getNotifications,
   getReceipt,
   getHealth,
   getSchema,
+  getSchemaJson = null,
   getGraph,
+  getGraphJson = null,
   getConfig,
+  getConfigJson = null,
   getCapabilities,
   listActions,
+  listActionsJson = null,
   enqueue,
   ackNotification,
   confirmNotificationInserted,
@@ -344,8 +349,13 @@ export function createBodyHttpServer({
     }
     if (pathname === '/state') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
-      const includeFrozen = parsedUrl.searchParams.get('includeFrozen');
-      if (includeFrozen === '1' || includeFrozen === 'true') {
+      const includeFrozenParam = parsedUrl.searchParams.get('includeFrozen');
+      const includeFrozen = includeFrozenParam === '1' || includeFrozenParam === 'true';
+      if (typeof getStateJson === 'function') {
+        const rawJson = getStateJson({ includeFrozen });
+        if (rawJson !== null) return replyJsonBuffer(response, 200, rawJson);
+      }
+      if (includeFrozen) {
         return reply(response, 200, { ...getSnapshot(), retiredParts: getRetiredParts() });
       }
       return reply(response, 200, getSnapshot());
@@ -355,6 +365,10 @@ export function createBodyHttpServer({
       if (typeof getSchema !== 'function') {
         return reply(response, 501, { error: 'Schema is not supported' });
       }
+      if (typeof getSchemaJson === 'function') {
+        const rawJson = getSchemaJson();
+        if (rawJson !== null) return replyJsonBuffer(response, 200, rawJson);
+      }
       return reply(response, 200, getSchema());
     }
     if (pathname === '/graph') {
@@ -362,12 +376,20 @@ export function createBodyHttpServer({
       if (typeof getGraph !== 'function') {
         return reply(response, 501, { error: 'Dependency graph is not supported' });
       }
+      if (typeof getGraphJson === 'function') {
+        const rawJson = getGraphJson();
+        if (rawJson !== null) return replyJsonBuffer(response, 200, rawJson);
+      }
       return reply(response, 200, getGraph());
     }
     if (pathname === '/config') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
       if (typeof getConfig !== 'function') {
         return reply(response, 501, { error: 'Config is not supported' });
+      }
+      if (typeof getConfigJson === 'function') {
+        const rawJson = getConfigJson();
+        if (rawJson !== null) return replyJsonBuffer(response, 200, rawJson);
       }
       return reply(response, 200, getConfig());
     }
@@ -443,6 +465,10 @@ export function createBodyHttpServer({
         try {
           const limit = parseHistoryLimit(parsedUrl);
           const status = parsedUrl.searchParams.get('status') ?? undefined;
+          if (typeof listActionsJson === 'function') {
+            const rawJson = listActionsJson({ limit, status });
+            if (rawJson !== null) return replyJsonBuffer(response, 200, rawJson);
+          }
           return reply(response, 200, { entries: listActions({ limit, status }) });
         } catch (error) {
           return reply(response, error.statusCode ?? 400, { error: error.message });

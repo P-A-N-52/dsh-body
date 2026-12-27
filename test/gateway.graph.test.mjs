@@ -664,3 +664,70 @@ test('incremental observedReads: commit failure retains unconfirmed edges for re
   assert.equal(g5.generatedFrom.observedRounds, 5);
   assert.ok(g5.edges.reads.some((e) => e.toField === 'extra' && e.source === 'observed'));
 });
+
+test('dsh-qz2.13 incremental graph cache: 0->1 available flip with zero reads, steady-round scalar sync on JS/HTTP, and mutation isolation', async (t) => {
+  silence(t);
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-graph-cache-'));
+  const manifestPath = join(dir, 'body-modules.json');
+  const statePath = join(dir, 'body-state.json');
+
+  writeFileSync(join(dir, 'quiet.mjs'), `
+    export const id = 'quiet';
+    export const actionTypes = [];
+    export const initialState = { count: 0 };
+    export const fields = { count: { unit: '1', mode: 'absolute' } };
+    export const reads = { fields: [] };
+    export function heartbeat() {}
+  `);
+  writeFileSync(manifestPath, JSON.stringify({
+    scripts: ['./quiet.mjs'],
+    catchUpMinutes: 0,
+    scriptTimeoutMs: 2000,
+  }));
+
+  let clock = 0;
+  const gw = startGateway({ manifestPath, statePath, port: 0, autoTick: false, now: () => clock });
+  t.after(() => gw.stop());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const info = await gw.ready;
+
+  // Before round 1: observedRounds = 0, observedDiff.available = false
+  const g0 = gw.getGraph();
+  assert.equal(g0.generatedFrom.observedRounds, 0);
+  assert.equal(g0.diagnostics.observedDiff.available, false);
+  assert.equal(g0.diagnostics.observedDiff.observedRounds, 0);
+  // Mutating caller copy MUST NOT leak into cache
+  g0.generatedFrom.observedRounds = 999;
+  g0.nodes.push({ id: 'injected' });
+  const g0Http = await (await fetch(`${info.url}/graph`)).json();
+  assert.equal(g0Http.generatedFrom.observedRounds, 0);
+  assert.equal(g0Http.nodes.length, 1);
+
+  // Round 1 with ZERO reads still flips observedDiff.available false -> true
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g1Js = gw.getGraph();
+  const g1Http = await (await fetch(`${info.url}/graph`)).json();
+  assert.deepEqual(g1Http, g1Js);
+  assert.equal(g1Js.generatedFrom.observedRounds, 1);
+  assert.equal(g1Js.generatedFrom.lastObservedSimulatedSeconds, 60);
+  assert.equal(g1Js.diagnostics.observedDiff.available, true);
+  assert.equal(g1Js.diagnostics.observedDiff.observedRounds, 1);
+
+  // Rounds 2 & 3 with no topology change still advance round scalars on both JS and HTTP /graph
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g2Http = await (await fetch(`${info.url}/graph`)).json();
+  assert.equal(g2Http.generatedFrom.observedRounds, 2);
+  assert.equal(g2Http.generatedFrom.lastObservedSimulatedSeconds, 120);
+  assert.equal(g2Http.diagnostics.observedDiff.observedRounds, 2);
+
+  clock += 60_000;
+  assert.deepEqual(await gw.tick(), { ran: true, failed: false });
+  const g3Js = gw.getGraph();
+  const g3Http = await (await fetch(`${info.url}/graph`)).json();
+  assert.deepEqual(g3Http, g3Js);
+  assert.equal(g3Js.generatedFrom.observedRounds, 3);
+  assert.equal(g3Js.generatedFrom.lastObservedSimulatedSeconds, 180);
+  assert.equal(g3Js.diagnostics.observedDiff.observedRounds, 3);
+});

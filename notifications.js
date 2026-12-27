@@ -164,6 +164,19 @@ export function createNotificationPump({
       return [];
     }
 
+    if (notifications.length === 0) {
+      if (delivered.size > 0) delivered.clear();
+      if (inFlightDeliveries.size > 0) inFlightDeliveries.clear();
+      if (retryState.size > 0) retryState.clear();
+      if (inFlightMessages.size > 0) {
+        for (const messageId of inFlightMessages.keys()) {
+          insertedTimestamps.delete(messageId);
+        }
+        inFlightMessages.clear();
+      }
+      return [];
+    }
+
     const queuedIds = new Set(notifications.map(({ id }) => id));
     for (const id of delivered.keys()) {
       if (!queuedIds.has(id)) delivered.delete(id);
