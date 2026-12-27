@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
@@ -288,7 +288,42 @@ function assertDemandDecisions(value, statePath) {
   }
 }
 
-function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
+const HEX64_RE = /^[a-f0-9]{64}$/u;
+
+function serializeCheckpointJson(checkpoint, fieldCache) {
+  if (!fieldCache) {
+    return { json: JSON.stringify(checkpoint), nextCache: null };
+  }
+  const nextCache = new Map();
+  const parts = [];
+  for (const key in checkpoint) {
+    if (!Object.hasOwn(checkpoint, key)) continue;
+    const value = checkpoint[key];
+    if (value === undefined) continue;
+    let valueJson;
+    if (value !== null && typeof value === 'object') {
+      const cached = fieldCache.get(key);
+      if (cached !== undefined && cached.ref === value) {
+        valueJson = cached.json;
+        nextCache.set(key, cached);
+      } else {
+        valueJson = JSON.stringify(value);
+        nextCache.set(key, { ref: value, json: valueJson });
+      }
+    } else {
+      valueJson = JSON.stringify(value);
+      if (valueJson === undefined) continue;
+    }
+    parts.push(`${JSON.stringify(key)}:${valueJson}`);
+  }
+  return { json: `{${parts.join(',')}}`, nextCache };
+}
+
+function encodeCheckpoint(checkpoint, statePath, limitBytes, {
+  prev = null,
+  prevMeta = null,
+  fieldCache = null,
+} = {}) {
   if (!isRecord(checkpoint) || (checkpoint.schemaVersion !== 2 && checkpoint.schemaVersion !== preparedCheckpointVersion)) {
     throw new Error(`Invalid body checkpoint at ${statePath}`);
   }
@@ -298,20 +333,34 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   if (!Number.isSafeInteger(checkpoint.wallTimeMs) || checkpoint.wallTimeMs < 0) {
     throw new Error(`Invalid wallTimeMs in body checkpoint at ${statePath}`);
   }
-  assertCheckpointProfile(checkpoint.profile, statePath);
-  assertCheckpointParameters(checkpoint.parameters, statePath);
+  if (!prev || checkpoint.profile !== prev.profile) {
+    assertCheckpointProfile(checkpoint.profile, statePath);
+  }
+  if (!prev || checkpoint.parameters !== prev.parameters) {
+    assertCheckpointParameters(checkpoint.parameters, statePath);
+  }
   assertCheckpointNsfw(checkpoint.nsfw, 'nsfw', statePath);
   assertCheckpointNsfw(checkpoint.nsfwSexual, 'nsfwSexual', statePath);
   assertCheckpointNsfw(checkpoint.nsfwLactation, 'nsfwLactation', statePath);
   assertCheckpointBinding(checkpoint.boundSessionId, statePath);
-  assertDemandDecisions(checkpoint.demandDecisions, statePath);
-  assertPartVersions(checkpoint.partVersions, `partVersions at ${statePath}`);
-  assertBuildInfo(checkpoint.buildInfo, `buildInfo at ${statePath}`);
-  const recentCues = checkpoint.recentSexualCueIds ?? [];
-  if ((checkpoint.pendingSexualCue !== undefined && checkpoint.pendingSexualCue !== true)
-    || !Array.isArray(recentCues) || recentCues.length > maxRecentSexualCues
-    || recentCues.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/u.test(id))) {
+  if (!prev || checkpoint.demandDecisions !== prev.demandDecisions) {
+    assertDemandDecisions(checkpoint.demandDecisions, statePath);
+  }
+  if (!prev || checkpoint.partVersions !== prev.partVersions) {
+    assertPartVersions(checkpoint.partVersions, `partVersions at ${statePath}`);
+  }
+  if (!prev || checkpoint.buildInfo !== prev.buildInfo) {
+    assertBuildInfo(checkpoint.buildInfo, `buildInfo at ${statePath}`);
+  }
+  if (checkpoint.pendingSexualCue !== undefined && checkpoint.pendingSexualCue !== true) {
     throw new Error('Invalid sexual cue state in body checkpoint at ' + statePath);
+  }
+  if (!prev || checkpoint.recentSexualCueIds !== prev.recentSexualCueIds) {
+    const recentCues = checkpoint.recentSexualCueIds ?? [];
+    if (!Array.isArray(recentCues) || recentCues.length > maxRecentSexualCues
+      || recentCues.some((id) => typeof id !== 'string' || !HEX64_RE.test(id))) {
+      throw new Error('Invalid sexual cue state in body checkpoint at ' + statePath);
+    }
   }
   const snapshot = checkpoint.snapshot;
   if (!isRecord(snapshot)
@@ -320,102 +369,133 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     || !isRecord(snapshot.parts)) {
     throw new Error(`Invalid snapshot in body checkpoint at ${statePath}`);
   }
-  for (const [id, part] of Object.entries(snapshot.parts)) {
-    if (!id || DISALLOWED_PART_KEYS.has(id)) {
-      throw new Error(`Invalid body part id ${id} in body checkpoint at ${statePath}`);
-    }
-    if (!isRecord(part)) throw new Error(`Body part ${id} is not an object at ${statePath}`);
-  }
-  if (checkpoint.retiredParts !== undefined) {
-    if (!isRecord(checkpoint.retiredParts)) {
-      throw new Error(`Invalid retiredParts in body checkpoint at ${statePath}`);
-    }
-    for (const [id, part] of Object.entries(checkpoint.retiredParts)) {
+  if (!prev || snapshot.parts !== prev.snapshot?.parts) {
+    for (const id in snapshot.parts) {
+      if (!Object.hasOwn(snapshot.parts, id)) continue;
       if (!id || DISALLOWED_PART_KEYS.has(id)) {
-        throw new Error(`Invalid retired part id ${id} in body checkpoint at ${statePath}`);
+        throw new Error(`Invalid body part id ${id} in body checkpoint at ${statePath}`);
       }
-      if (!isRecord(part)) {
-        throw new Error(`Retired body part ${id} is not an object at ${statePath}`);
-      }
-      assertJsonValue(part, `retiredParts.${id}`);
+      if (!isRecord(snapshot.parts[id])) throw new Error(`Body part ${id} is not an object at ${statePath}`);
     }
   }
-  if (!Array.isArray(checkpoint.pendingActionIds)
-    || checkpoint.pendingActionIds.some((id) => typeof id !== 'string' || !id)) {
-    throw new Error(`Invalid pendingActionIds in body checkpoint at ${statePath}`);
-  }
-  const pendingIds = new Set(checkpoint.pendingActionIds);
-  if (pendingIds.size !== checkpoint.pendingActionIds.length) {
-    throw new Error(`Duplicate pending action IDs in body checkpoint at ${statePath}`);
-  }
-  if (!isRecord(checkpoint.actions)) {
-    throw new Error(`Invalid actions in body checkpoint at ${statePath}`);
+  if (!prev || checkpoint.retiredParts !== prev.retiredParts) {
+    if (checkpoint.retiredParts !== undefined) {
+      if (!isRecord(checkpoint.retiredParts)) {
+        throw new Error(`Invalid retiredParts in body checkpoint at ${statePath}`);
+      }
+      for (const id in checkpoint.retiredParts) {
+        if (!Object.hasOwn(checkpoint.retiredParts, id)) continue;
+        const part = checkpoint.retiredParts[id];
+        if (!id || DISALLOWED_PART_KEYS.has(id)) {
+          throw new Error(`Invalid retired part id ${id} in body checkpoint at ${statePath}`);
+        }
+        if (!isRecord(part)) {
+          throw new Error(`Retired body part ${id} is not an object at ${statePath}`);
+        }
+        assertJsonValue(part, `retiredParts.${id}`);
+      }
+    }
   }
 
-  let previousEffectiveAt = -Infinity;
-  for (const id of checkpoint.pendingActionIds) {
-    const record = Object.hasOwn(checkpoint.actions, id) ? checkpoint.actions[id] : undefined;
-    if (!isRecord(record) || record.id !== id) {
-      throw new Error(`Pending action ${id} has no action record at ${statePath}`);
+  let pendingIds;
+  let maxPendingEffectiveAt;
+  const actionsUnchanged = Boolean(
+    prev
+    && prevMeta
+    && checkpoint.actions === prev.actions
+    && checkpoint.pendingActionIds === prev.pendingActionIds,
+  );
+  if (actionsUnchanged) {
+    pendingIds = prevMeta.pendingIds;
+    maxPendingEffectiveAt = prevMeta.maxPendingEffectiveAt;
+  } else {
+    if (!Array.isArray(checkpoint.pendingActionIds)) {
+      throw new Error(`Invalid pendingActionIds in body checkpoint at ${statePath}`);
     }
-    if (record.status !== 'queued') {
-      throw new Error(`Pending action ${id} is not queued at ${statePath}`);
+    pendingIds = new Set();
+    for (let i = 0; i < checkpoint.pendingActionIds.length; i += 1) {
+      const id = checkpoint.pendingActionIds[i];
+      if (typeof id !== 'string' || !id) {
+        throw new Error(`Invalid pendingActionIds in body checkpoint at ${statePath}`);
+      }
+      if (pendingIds.has(id)) {
+        throw new Error(`Duplicate pending action IDs in body checkpoint at ${statePath}`);
+      }
+      pendingIds.add(id);
     }
-    if (!Number.isSafeInteger(record.effectiveAt) || record.effectiveAt < 0) {
-      throw new Error(`Pending action ${id} has an invalid effectiveAt at ${statePath}`);
+    if (!isRecord(checkpoint.actions)) {
+      throw new Error(`Invalid actions in body checkpoint at ${statePath}`);
     }
-    if (record.effectiveAt < previousEffectiveAt) {
-      throw new Error(`Pending action ${id} goes backwards in effectiveAt at ${statePath}`);
-    }
-    previousEffectiveAt = record.effectiveAt;
-  }
 
-  for (const [id, record] of Object.entries(checkpoint.actions)) {
-    if (!isRecord(record) || record.id !== id) {
-      throw new Error(`Invalid action record ${id} at ${statePath}`);
+    let previousEffectiveAt = -Infinity;
+    for (let i = 0; i < checkpoint.pendingActionIds.length; i += 1) {
+      const id = checkpoint.pendingActionIds[i];
+      const record = Object.hasOwn(checkpoint.actions, id) ? checkpoint.actions[id] : undefined;
+      if (!isRecord(record) || record.id !== id) {
+        throw new Error(`Pending action ${id} has no action record at ${statePath}`);
+      }
+      if (record.status !== 'queued') {
+        throw new Error(`Pending action ${id} is not queued at ${statePath}`);
+      }
+      if (!Number.isSafeInteger(record.effectiveAt) || record.effectiveAt < 0) {
+        throw new Error(`Pending action ${id} has an invalid effectiveAt at ${statePath}`);
+      }
+      if (record.effectiveAt < previousEffectiveAt) {
+        throw new Error(`Pending action ${id} goes backwards in effectiveAt at ${statePath}`);
+      }
+      previousEffectiveAt = record.effectiveAt;
     }
-    if (record.status !== 'queued' && record.status !== 'applied' && record.status !== 'failed') {
-      throw new Error(`Invalid action status for ${id} at ${statePath}`);
-    }
-    if (!Number.isSafeInteger(record.effectiveAt) || record.effectiveAt < 0) {
-      throw new Error(`Invalid effectiveAt for action ${id} at ${statePath}`);
-    }
-    if (record.originalEffectiveAt !== undefined
-      && (!Number.isSafeInteger(record.originalEffectiveAt) || record.originalEffectiveAt < 0)) {
-      throw new Error(`Invalid originalEffectiveAt for action ${id} at ${statePath}`);
-    }
-    if (!Number.isSafeInteger(record.attempts) || record.attempts < 0) {
-      throw new Error(`Invalid attempts for action ${id} at ${statePath}`);
-    }
-    if (record.lastError !== null && typeof record.lastError !== 'string') {
-      throw new Error(`Invalid lastError for action ${id} at ${statePath}`);
-    }
-    if (record.failedReason !== undefined && record.failedReason !== null && typeof record.failedReason !== 'string') {
-      throw new Error(`Invalid failedReason for action ${id} at ${statePath}`);
-    }
-    if (record.status === 'queued'
-      && (typeof record.type !== 'string' || !record.type || !isRecord(record.action))) {
-      throw new Error(`Queued action ${id} is missing its type or payload at ${statePath}`);
-    }
-    if (record.type !== null && typeof record.type !== 'string') {
-      throw new Error(`Invalid type for action ${id} at ${statePath}`);
-    }
-    if (record.action !== null && !isRecord(record.action)) {
-      throw new Error(`Invalid payload for action ${id} at ${statePath}`);
-    }
-    if (record.payloadDigest !== null && typeof record.payloadDigest !== 'string') {
-      throw new Error(`Invalid payloadDigest for action ${id} at ${statePath}`);
-    }
-    const translation = record.translation;
-    if (translation !== undefined && (!isRecord(translation)
-      || typeof translation.requestDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(translation.requestDigest)
-      || !Array.isArray(translation.actionIds) || translation.actionIds[0] !== id
-      || translation.actionIds.some((actionId) => typeof actionId !== 'string' || !actionId)
-      || new Set(translation.actionIds).size !== translation.actionIds.length)) {
-      throw new Error(`Invalid translation metadata for action ${id} at ${statePath}`);
-    }
-    if (record.status !== 'queued' && pendingIds.has(id)) {
-      throw new Error(`Action ${id} is ${record.status} but still pending at ${statePath}`);
+    maxPendingEffectiveAt = previousEffectiveAt;
+
+    for (const id in checkpoint.actions) {
+      if (!Object.hasOwn(checkpoint.actions, id)) continue;
+      const record = checkpoint.actions[id];
+      if (!isRecord(record) || record.id !== id) {
+        throw new Error(`Invalid action record ${id} at ${statePath}`);
+      }
+      if (record.status !== 'queued' && record.status !== 'applied' && record.status !== 'failed') {
+        throw new Error(`Invalid action status for ${id} at ${statePath}`);
+      }
+      if (!Number.isSafeInteger(record.effectiveAt) || record.effectiveAt < 0) {
+        throw new Error(`Invalid effectiveAt for action ${id} at ${statePath}`);
+      }
+      if (record.originalEffectiveAt !== undefined
+        && (!Number.isSafeInteger(record.originalEffectiveAt) || record.originalEffectiveAt < 0)) {
+        throw new Error(`Invalid originalEffectiveAt for action ${id} at ${statePath}`);
+      }
+      if (!Number.isSafeInteger(record.attempts) || record.attempts < 0) {
+        throw new Error(`Invalid attempts for action ${id} at ${statePath}`);
+      }
+      if (record.lastError !== null && typeof record.lastError !== 'string') {
+        throw new Error(`Invalid lastError for action ${id} at ${statePath}`);
+      }
+      if (record.failedReason !== undefined && record.failedReason !== null && typeof record.failedReason !== 'string') {
+        throw new Error(`Invalid failedReason for action ${id} at ${statePath}`);
+      }
+      if (record.status === 'queued'
+        && (typeof record.type !== 'string' || !record.type || !isRecord(record.action))) {
+        throw new Error(`Queued action ${id} is missing its type or payload at ${statePath}`);
+      }
+      if (record.type !== null && typeof record.type !== 'string') {
+        throw new Error(`Invalid type for action ${id} at ${statePath}`);
+      }
+      if (record.action !== null && !isRecord(record.action)) {
+        throw new Error(`Invalid payload for action ${id} at ${statePath}`);
+      }
+      if (record.payloadDigest !== null && typeof record.payloadDigest !== 'string') {
+        throw new Error(`Invalid payloadDigest for action ${id} at ${statePath}`);
+      }
+      const translation = record.translation;
+      if (translation !== undefined && (!isRecord(translation)
+        || typeof translation.requestDigest !== 'string' || !HEX64_RE.test(translation.requestDigest)
+        || !Array.isArray(translation.actionIds) || translation.actionIds[0] !== id
+        || translation.actionIds.some((actionId) => typeof actionId !== 'string' || !actionId)
+        || new Set(translation.actionIds).size !== translation.actionIds.length)) {
+        throw new Error(`Invalid translation metadata for action ${id} at ${statePath}`);
+      }
+      if (record.status !== 'queued' && pendingIds.has(id)) {
+        throw new Error(`Action ${id} is ${record.status} but still pending at ${statePath}`);
+      }
     }
   }
 
@@ -431,16 +511,22 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
       || batch.startedAtWallTimeMs < 0
       || !Array.isArray(batch.actionIds)
       || (batch.sexualCue !== undefined && batch.sexualCue !== true)
-      || batch.actionIds.some((id) => typeof id !== 'string' || !id)
-      || new Set(batch.actionIds).size !== batch.actionIds.length
       || !Number.isSafeInteger(batch.attempts)
       || batch.attempts < 0
       || (batch.lastError !== null && typeof batch.lastError !== 'string')) {
       throw new Error(`Invalid active batch in body checkpoint at ${statePath}`);
     }
-    for (const id of batch.actionIds) {
-      if (!pendingIds.has(id)) {
-        throw new Error(`Active batch action ${id} is not pending at ${statePath}`);
+    if (batch.actionIds.length > 0) {
+      const seenBatchIds = new Set();
+      for (let i = 0; i < batch.actionIds.length; i += 1) {
+        const id = batch.actionIds[i];
+        if (typeof id !== 'string' || !id || seenBatchIds.has(id)) {
+          throw new Error(`Invalid active batch in body checkpoint at ${statePath}`);
+        }
+        seenBatchIds.add(id);
+        if (!pendingIds.has(id)) {
+          throw new Error(`Active batch action ${id} is not pending at ${statePath}`);
+        }
       }
     }
   }
@@ -448,8 +534,7 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
   if (!Number.isSafeInteger(checkpoint.lastEffectiveAt) || checkpoint.lastEffectiveAt < 0) {
     throw new Error(`Invalid lastEffectiveAt in body checkpoint at ${statePath}`);
   }
-  if (checkpoint.pendingActionIds.length
-    && checkpoint.lastEffectiveAt < Math.max(...checkpoint.pendingActionIds.map((id) => checkpoint.actions[id].effectiveAt))) {
+  if (checkpoint.pendingActionIds.length > 0 && checkpoint.lastEffectiveAt < maxPendingEffectiveAt) {
     throw new Error(`lastEffectiveAt is behind pending actions at ${statePath}`);
   }
 
@@ -464,29 +549,39 @@ function encodeCheckpoint(checkpoint, statePath, limitBytes, serialized) {
     throw new Error(`Invalid recovery state in body checkpoint at ${statePath}`);
   }
 
-  if (!Array.isArray(checkpoint.notifications)) {
-    throw new Error(`Invalid notifications in body checkpoint at ${statePath}`);
-  }
-  const notificationIds = new Set();
-  for (const notification of checkpoint.notifications) {
-    if (!isRecord(notification)
-      || typeof notification.id !== 'string'
-      || !notification.id
-      || notificationIds.has(notification.id)
-      || (notification.mode !== 'context' && notification.mode !== 'wake')
-      || typeof notification.sessionId !== 'string'
-      || !notification.sessionId
-      || typeof notification.text !== 'string'
-      || !notification.text.trim()
-      || notification.text.length > maxNotificationTextLength) {
-      throw new Error(`Invalid notification in body checkpoint at ${statePath}`);
+  if (!prev || checkpoint.notifications !== prev.notifications) {
+    if (!Array.isArray(checkpoint.notifications)) {
+      throw new Error(`Invalid notifications in body checkpoint at ${statePath}`);
     }
-    notificationIds.add(notification.id);
+    if (checkpoint.notifications.length > 0) {
+      const notificationIds = new Set();
+      for (let i = 0; i < checkpoint.notifications.length; i += 1) {
+        const notification = checkpoint.notifications[i];
+        if (!isRecord(notification)
+          || typeof notification.id !== 'string'
+          || !notification.id
+          || notificationIds.has(notification.id)
+          || (notification.mode !== 'context' && notification.mode !== 'wake')
+          || typeof notification.sessionId !== 'string'
+          || !notification.sessionId
+          || typeof notification.text !== 'string'
+          || !notification.text.trim()
+          || notification.text.length > maxNotificationTextLength) {
+          throw new Error(`Invalid notification in body checkpoint at ${statePath}`);
+        }
+        notificationIds.add(notification.id);
+      }
+    }
   }
 
-  const json = serialized ?? JSON.stringify(checkpoint);
-  assertSize(json, statePath, limitBytes);
-  return json;
+  const { json, nextCache } = serializeCheckpointJson(checkpoint, fieldCache);
+  const bytes = assertSize(json, statePath, limitBytes);
+  return {
+    json,
+    bytes,
+    nextCache,
+    meta: { pendingIds, maxPendingEffectiveAt },
+  };
 }
 
 function assertSize(json, statePath, limitBytes) {
@@ -496,6 +591,7 @@ function assertSize(json, statePath, limitBytes) {
       `Body checkpoint is ${size} bytes, over the ${limitBytes} byte limit at ${statePath}`,
     );
   }
+  return size;
 }
 
 export function emptyCheckpoint(nowMs) {
@@ -525,7 +621,12 @@ export function createCheckpointStore({
   const onIoWrite = typeof telemetry?.onIoWrite === 'function' ? telemetry.onIoWrite : null;
   const directory = dirname(statePath);
   const actionReserveBytes = Math.min(64 * 1024, Math.floor(maxCheckpointBytes / 4));
+  const tmpInstanceTag = `${process.pid}-${randomBytes(6).toString('hex')}`;
+  let tmpSeq = 0;
+  let dirEnsured = false;
   let current;
+  let currentMeta = null;
+  let fieldJsonCache = new Map();
 
   function load() {
     const saved = loadCheckpoint(statePath)
@@ -541,12 +642,31 @@ export function createCheckpointStore({
     return next.active ? pruneActions(next, now(), maxActionRecords, actionRetentionMs) : next;
   }
 
-  function write(next, { serialized, exclusive = false } = {}) {
-    const contents = encodeCheckpoint(next, statePath, maxCheckpointBytes, serialized);
-    mkdirSync(directory, { recursive: true });
-    const temporaryPath = join(directory, `.dsh-checkpoint-${randomUUID()}.tmp`);
-    const file = openSync(temporaryPath, 'wx');
-    const payload = `${contents}\n`;
+  function write(next, { limitBytes = maxCheckpointBytes, exclusive = false } = {}) {
+    const encoded = encodeCheckpoint(next, statePath, limitBytes, {
+      prev: exclusive ? null : current ?? null,
+      prevMeta: exclusive ? null : currentMeta,
+      fieldCache: exclusive ? null : fieldJsonCache,
+    });
+    if (!dirEnsured) {
+      mkdirSync(directory, { recursive: true });
+      dirEnsured = true;
+    }
+    const temporaryPath = join(directory, `.dsh-checkpoint-${tmpInstanceTag}-${++tmpSeq}.tmp`);
+    let file;
+    try {
+      file = openSync(temporaryPath, 'wx');
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        dirEnsured = false;
+        mkdirSync(directory, { recursive: true });
+        dirEnsured = true;
+        file = openSync(temporaryPath, 'wx');
+      } else {
+        throw error;
+      }
+    }
+    const payload = `${encoded.json}\n`;
     const ioStart = onIoWrite ? process.hrtime.bigint() : 0n;
     try {
       try {
@@ -557,6 +677,7 @@ export function createCheckpointStore({
       if (exclusive) linkSync(temporaryPath, statePath);
       else renameSync(temporaryPath, statePath);
     } catch (error) {
+      dirEnsured = false;
       rmSync(temporaryPath, { force: true });
       throw error;
     }
@@ -564,12 +685,14 @@ export function createCheckpointStore({
       onIoWrite({
         target: 'checkpoint',
         kind: exclusive ? 'create' : 'commit',
-        bytes: Buffer.byteLength(payload, 'utf8'),
+        bytes: encoded.bytes,
         durationMs: Number(process.hrtime.bigint() - ioStart) / 1e6,
         rotated: false,
       });
     }
     current = next;
+    currentMeta = encoded.meta;
+    if (encoded.nextCache !== null) fieldJsonCache = encoded.nextCache;
     if (exclusive) {
       try { rmSync(temporaryPath, { force: true }); } catch (error) {
         console.warn(`Could not remove temporary body checkpoint at ${temporaryPath}`, error);
@@ -579,9 +702,8 @@ export function createCheckpointStore({
 
   function commit(next, { reserveForAction = false } = {}) {
     const pruned = prune(next);
-    const serialized = reserveForAction ? JSON.stringify(pruned) : undefined;
-    if (reserveForAction) assertSize(serialized, statePath, maxCheckpointBytes - actionReserveBytes);
-    write(pruned, { serialized });
+    const limitBytes = reserveForAction ? maxCheckpointBytes - actionReserveBytes : maxCheckpointBytes;
+    write(pruned, { limitBytes });
   }
 
   function create(next) {
