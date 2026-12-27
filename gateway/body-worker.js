@@ -4,7 +4,7 @@ import * as perfHooks from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
 import { parentPort, threadId, workerData } from 'node:worker_threads';
-import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
+import { assertJsonValue, cloneAndValidateJson, isPlainObject as isRecord } from '../json-safe.js';
 import { createParameterFileReference } from '../lib/body-files.js';
 import { normalizeActionContracts, validateActionContracts } from '../lib/module-features.js';
 import {
@@ -60,14 +60,36 @@ const thermalProfile = getThermalProfile();
 
 const modules = new Map();
 let moduleList = [];
+let hasAnyInject = false;
 const frozenObjects = new WeakSet();
 let descriptions;
 
 function freezeJson(value) {
   if (value === null || typeof value !== 'object' || frozenObjects.has(value)) return value;
   frozenObjects.add(value);
-  for (const child of Object.values(value)) freezeJson(child);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) freezeJson(value[i]);
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeJson(value[key]);
+    }
+  }
   return Object.freeze(value);
+}
+
+// 仅用于每轮 freshly structured-cloned 的 heartbeat IPC 输入：不存在外部浅冻结外壳，
+// 可直接用 Object.isFrozen 跳过共享引用（如 publishedParts 复用 snapshot.parts），省去 WeakSet 写入。
+function freezeHeartbeatInput(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) freezeHeartbeatInput(value[i]);
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeHeartbeatInput(value[key]);
+    }
+  }
+  return value;
 }
 
 function describe({
@@ -195,8 +217,10 @@ function warnOverridesMissingFromParameterFiles() {
 async function describeModules() {
   if (descriptions) return descriptions;
   moduleList = [];
+  hasAnyInject = false;
   for (let scriptIndex = 0; scriptIndex < workerData.scripts.length; scriptIndex += 1) {
     const { url, inject, features } = workerData.scripts[scriptIndex];
+    if (inject !== null) hasAnyInject = true;
     const filePath = fileURLToPath(url);
     const heartbeatLabel = `heartbeat ${filePath}`;
     await runScript('describe', url, async () => {
@@ -299,33 +323,30 @@ async function initialize({ url, snapshot, context }) {
 
 function wrapCrossPartRead(targetId, targetObj, targetPropsByPart, proxyCache) {
   if (!isRecord(targetObj)) return targetObj;
-  let perMap = proxyCache.get(targetId);
-  if (!perMap) {
-    perMap = new WeakMap();
-    proxyCache.set(targetId, perMap);
-  }
-  const cached = perMap.get(targetPropsByPart);
+  const cached = proxyCache.get(targetId);
   if (cached) return cached;
   let propSet = targetPropsByPart.get(targetId);
   const proxy = new Proxy(targetObj, {
     get(target, prop, receiver) {
-      if (
-        typeof prop === 'string'
-        && prop
-        && prop !== 'then'
-        && prop !== 'toJSON'
-        && !(prop in Object.prototype)
-      ) {
-        if (!propSet) {
-          propSet = new Set();
-          targetPropsByPart.set(targetId, propSet);
+      if (propSet === undefined || !propSet.has(prop)) {
+        if (
+          typeof prop === 'string'
+          && prop
+          && prop !== 'then'
+          && prop !== 'toJSON'
+          && !(prop in Object.prototype)
+        ) {
+          if (propSet === undefined) {
+            propSet = new Set();
+            targetPropsByPart.set(targetId, propSet);
+          }
+          propSet.add(prop);
         }
-        propSet.add(prop);
       }
       return Reflect.get(target, prop, receiver);
     },
   });
-  perMap.set(targetPropsByPart, proxy);
+  proxyCache.set(targetId, proxy);
   return proxy;
 }
 
@@ -497,26 +518,44 @@ async function heartbeat({
   publishedParts = {},
 }, traceState = null) {
   if (!descriptions) await describeModules();
-  const mountedParts = Object.fromEntries(
-    Object.entries(snapshot.parts).filter(([partId]) => modules.has(partId)),
-  );
-  const mountedSnapshot = freezeJson({ ...snapshot, parts: mountedParts });
-  freezeJson(actions);
-  freezeJson(cues);
-  freezeJson(publishedParts);
+  const mountedParts = {};
+  const snapParts = snapshot.parts;
+  for (let i = 0; i < moduleList.length; i += 1) {
+    const partId = moduleList[i].id;
+    if (Object.hasOwn(snapParts, partId)) {
+      mountedParts[partId] = snapParts[partId];
+    }
+  }
+  const mountedSnapshot = freezeHeartbeatInput({ ...snapshot, parts: mountedParts });
+  freezeHeartbeatInput(actions);
+  freezeHeartbeatInput(cues);
+  freezeHeartbeatInput(publishedParts);
 
   function read(id) {
     if (id === undefined) return mountedSnapshot;
     return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
   }
 
-  const contexts = new Map();
-  const common = {
+  function readPublished(id) {
+    return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
+  }
+
+  function getThermalProfileRaw() {
+    return thermalProfile;
+  }
+
+  let contexts = null;
+  function callTargetFunction(targetId, name, ...args) {
+    const functions = modules.get(targetId)?.functions;
+    if (!functions || !Object.hasOwn(functions, name)) throw new Error(`Unknown body function ${targetId}.${name}`);
+    const targetCtx = contexts !== null ? contexts.get(targetId) : legacyContext;
+    return functions[name](targetCtx, ...args);
+  }
+
+  const legacyContext = Object.freeze({
     read,
-    readPublished(id) {
-      return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
-    },
-    getThermalProfile: () => thermalProfile,
+    readPublished,
+    getThermalProfile: getThermalProfileRaw,
     actions,
     cues,
     dt,
@@ -524,28 +563,40 @@ async function heartbeat({
     wallTimeMs,
     suppressNotifications,
     boundSessionId,
-  };
-  const legacyContext = Object.freeze({
-    ...common,
-    call(id, name, ...args) {
-      const functions = modules.get(id)?.functions;
-      if (!functions || !Object.hasOwn(functions, name)) throw new Error(`Unknown body function ${id}.${name}`);
-      return functions[name](contexts.get(id), ...args);
-    },
+    call: callTargetFunction,
   });
-  for (const [id, { inject }] of modules) {
-    if (inject === null) {
-      contexts.set(id, legacyContext);
-      continue;
+
+  if (hasAnyInject) {
+    contexts = new Map();
+    for (let i = 0; i < moduleList.length; i += 1) {
+      const { id, inject } = moduleList[i];
+      if (inject === null) {
+        contexts.set(id, legacyContext);
+        continue;
+      }
+      const functions = Object.create(null);
+      for (let j = 0; j < inject.length; j += 1) {
+        const [alias, path] = inject[j];
+        const value = readStatePath(mountedParts, path);
+        functions[alias] = () => value;
+      }
+      contexts.set(id, Object.freeze({
+        read,
+        readPublished,
+        getThermalProfile: getThermalProfileRaw,
+        actions,
+        cues,
+        dt,
+        simulatedSeconds,
+        wallTimeMs,
+        suppressNotifications,
+        boundSessionId,
+        functions: Object.freeze(functions),
+      }));
     }
-    const functions = Object.create(null);
-    for (const [alias, path] of inject) {
-      const value = readStatePath(mountedParts, path);
-      functions[alias] = () => value;
-    }
-    contexts.set(id, Object.freeze({ ...common, functions: Object.freeze(functions) }));
   }
 
+  const writeAncestors = new Set();
   const parts = {};
   const notifications = [];
   const adds = [];
@@ -579,10 +630,8 @@ async function heartbeat({
       let part;
       function write(value) {
         const tW0 = recordPerModule ? process.hrtime.bigint() : 0n;
-        const copy = structuredClone(value);
-        if (!isRecord(copy)) throw new Error('write expects the next state as an object');
-        assertJsonValue(copy, 'part');
-        part = copy;
+        if (!isRecord(value)) throw new Error('write expects the next state as an object');
+        part = cloneAndValidateJson(value, 'part', writeAncestors, 0);
         if (recordPerModule) {
           modWriteMs += Number(process.hrtime.bigint() - tW0) / 1e6;
         }
@@ -596,13 +645,14 @@ async function heartbeat({
         transfers.push({ caller: id, fromPart, fromField, toPart, toField, amount });
       }
 
-      const fieldsByTarget = new Map();
-      const publishedByTarget = new Map();
+      let fieldsByTarget = null;
+      let publishedByTarget = null;
       let probesSet = null;
       let callsSet = null;
       let functionsSet = null;
       let scan = false;
-      const proxyCache = new Map();
+      let readProxyCache = null;
+      let publishedProxyCache = null;
 
       function trackedRead(targetId) {
         if (targetId === undefined) {
@@ -610,7 +660,7 @@ async function heartbeat({
           return mountedSnapshot;
         }
         if (targetId === id) {
-          return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
+          return Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
         }
         if (typeof targetId === 'string' && targetId) {
           if (probesSet === null) probesSet = new Set();
@@ -619,17 +669,21 @@ async function heartbeat({
         if (!modules.has(targetId) || !Object.hasOwn(mountedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, mountedParts[targetId], fieldsByTarget, proxyCache);
+        if (fieldsByTarget === null) fieldsByTarget = new Map();
+        if (readProxyCache === null) readProxyCache = new Map();
+        return wrapCrossPartRead(targetId, mountedParts[targetId], fieldsByTarget, readProxyCache);
       }
 
       function trackedReadPublished(targetId) {
         if (targetId === id) {
-          return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
+          return Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
         }
         if (!modules.has(targetId) || !Object.hasOwn(publishedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, publishedParts[targetId], publishedByTarget, proxyCache);
+        if (publishedByTarget === null) publishedByTarget = new Map();
+        if (publishedProxyCache === null) publishedProxyCache = new Map();
+        return wrapCrossPartRead(targetId, publishedParts[targetId], publishedByTarget, publishedProxyCache);
       }
 
       function trackedGetThermalProfile() {
@@ -638,14 +692,19 @@ async function heartbeat({
         return thermalProfile;
       }
 
-      const baseCtx = contexts.get(id);
       let moduleIo;
       if (inject === null) {
         moduleIo = Object.freeze({
-          ...baseCtx,
           read: trackedRead,
           readPublished: trackedReadPublished,
           getThermalProfile: trackedGetThermalProfile,
+          actions,
+          cues,
+          dt,
+          simulatedSeconds,
+          wallTimeMs,
+          suppressNotifications,
+          boundSessionId,
           call(targetId, name, ...args) {
             if (functionsSet === null) functionsSet = new Set();
             functionsSet.add('call');
@@ -653,7 +712,7 @@ async function heartbeat({
               if (callsSet === null) callsSet = new Set();
               callsSet.add(`${targetId}.${name}`);
             }
-            return baseCtx.call(targetId, name, ...args);
+            return callTargetFunction(targetId, name, ...args);
           },
           write,
           notify,
@@ -661,6 +720,7 @@ async function heartbeat({
           transfer,
         });
       } else {
+        const baseCtx = contexts.get(id);
         const trackedFunctions = Object.create(null);
         for (const [alias, fn] of Object.entries(baseCtx.functions)) {
           trackedFunctions[alias] = (...args) => {
@@ -670,11 +730,17 @@ async function heartbeat({
           };
         }
         moduleIo = Object.freeze({
-          ...baseCtx,
-          functions: Object.freeze(trackedFunctions),
           read: trackedRead,
           readPublished: trackedReadPublished,
           getThermalProfile: trackedGetThermalProfile,
+          actions,
+          cues,
+          dt,
+          simulatedSeconds,
+          wallTimeMs,
+          suppressNotifications,
+          boundSessionId,
+          functions: Object.freeze(trackedFunctions),
           write,
           notify,
           add,
@@ -696,14 +762,14 @@ async function heartbeat({
 
       // 延迟排序到查询期（getObservedReads），按 targetId 分组并省略空段以降低 IPC 体积。
       let compact = null;
-      if (fieldsByTarget.size > 0) {
+      if (fieldsByTarget !== null && fieldsByTarget.size > 0) {
         const f = {};
         for (const [targetId, props] of fieldsByTarget) {
           f[targetId] = [...props];
         }
         compact = { f };
       }
-      if (publishedByTarget.size > 0) {
+      if (publishedByTarget !== null && publishedByTarget.size > 0) {
         const p = {};
         for (const [targetId, props] of publishedByTarget) {
           p[targetId] = [...props];
@@ -714,7 +780,7 @@ async function heartbeat({
       if (probesSet !== null && probesSet.size > 0) {
         const pureProbes = [];
         for (const targetId of probesSet) {
-          if (!fieldsByTarget.has(targetId)) pureProbes.push(targetId);
+          if (fieldsByTarget === null || !fieldsByTarget.has(targetId)) pureProbes.push(targetId);
         }
         if (pureProbes.length > 0) {
           if (compact === null) compact = { r: pureProbes };
