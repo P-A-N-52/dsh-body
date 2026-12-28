@@ -9,7 +9,7 @@ import {
   appliedFeverOffsetC,
   appliedLutealOffsetC,
   nonnegativeFeverOffsetC,
-} from '../organs/human-organs/brain/thermoregulation-fever.ts';
+} from '../lib/thermoregulation-fever.ts';
 import * as thermoregulationModule from '../organs/human-organs/brain/thermoregulation.ts';
 import { sweatRequestMl, heartbeat as sweatHeartbeat } from '../organs/human-organs/skin/sweat.ts';
 import { computeSecondaryChannels } from '../organs/human-organs/brain/interoception-senses.ts';

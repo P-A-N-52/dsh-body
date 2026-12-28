@@ -29,7 +29,7 @@
 | --- | --- |
 | [`virtual-body.md`](./virtual-body.md) | 远期虚拟身体设计草案与行为契约（记录早期核心设计思想与里程碑演进；当前清单规模与实现以 `gateway-and-scripts.md` 和代码为准）。 |
 | [`responsibility-plan.md`](./responsibility-plan.md) | 身体插件职责边界、v3 建档/恢复设计与“做 / 暂缓 / 不做”取舍表。 |
-| [`superpowers/specs/`](./superpowers/specs/) | 各模块设计规格与验收边界（41 份，含 2 份 `2026-12-21-*-audit.md` 代码专项审计）。保留原路径与原契约；落地与否以代码核实。 |
+| [`superpowers/specs/`](./superpowers/specs/) | 各模块设计规格与验收边界（42 份，含 3 份 `*-audit.md` 代码专项审计）。保留原路径与原契约；落地与否以代码核实。 |
 | [`models/`](./models/) | 早期生理数学模型工作稿（4 份 `2026-11-28-*`）。 |
 | [`../systems/`](../systems/) | 早期按 7 个生理系统记录的证据收集原则与设计问题（`legacy evidence only, not simulation`；现行运行单元一律在 `organs/`）。 |
 

@@ -93,6 +93,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { requireFiniteNonNegative } from '../../../lib/part-reading.js';
 
 export type GlucoseState = {
   glucoseMassG: number;
@@ -189,20 +190,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function requestOf(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`glucose: ${name} must be a finite non-negative number`);
-  }
-  return value;
-}
-
-function balanceOf(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`glucose: ${name} must be a finite non-negative number`);
-  }
-  return value;
-}
-
 function freeCapacityOf(
   sink: GlucoseSink,
   part: Readonly<Record<string, unknown>>,
@@ -217,10 +204,14 @@ function freeCapacityOf(
       `glucose: ${sink.requestPart} balance fields ${fields.join(', ')} must be present together`,
     );
   }
-  const capacityG = balanceOf(part[capacityField], `${sink.requestPart}.${capacityField}`);
+  const capacityG = requireFiniteNonNegative(
+    part[capacityField],
+    `${sink.requestPart}.${capacityField}`,
+    'glucose',
+  );
   let storedG = 0;
   for (const field of storedFields) {
-    storedG += balanceOf(part[field], `${sink.requestPart}.${field}`);
+    storedG += requireFiniteNonNegative(part[field], `${sink.requestPart}.${field}`, 'glucose');
   }
   return Math.max(0, capacityG - storedG);
 }
@@ -286,7 +277,11 @@ export function createGlucose(sinks: readonly GlucoseSink[]): GlucoseModule {
         return { requestG: 0, freeCapacityG: Number.POSITIVE_INFINITY };
       }
       return {
-        requestG: requestOf(part[sink.requestField], `${sink.requestPart}.${sink.requestField}`),
+        requestG: requireFiniteNonNegative(
+          part[sink.requestField],
+          `${sink.requestPart}.${sink.requestField}`,
+          'glucose',
+        ),
         freeCapacityG: freeCapacityOf(sink, part),
       };
     });

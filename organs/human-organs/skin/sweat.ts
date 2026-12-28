@@ -42,11 +42,14 @@ import { ZONE_AREA_FRACTIONS } from '../../../lib/regional-thermal.js';
 import { getGarmentTemplate } from '../../../lib/wardrobe.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import {
-  appliedFeverOffsetC,
-  appliedLutealOffsetC,
+  appliedThermalOffsetsC,
   type PublishedThermalInput,
-} from '../brain/thermoregulation-fever.ts';
+} from '../../../lib/thermoregulation-fever.ts';
 import { readActivity } from '../../../lib/activity-reading.ts';
+import {
+  readOptionalPartNonNegative,
+  readThermoregulationCore,
+} from '../../../lib/part-reading.js';
 
 export const id = 'skin';
 export const actionTypes: string[] = [];
@@ -256,30 +259,12 @@ export function sweatRequestMl({
 }
 
 function readThermoregulation(io: IO, baselineCoreC: number): { coreTemperatureC: number; setpointC: number } {
-  const thermoregulation = io.read('thermoregulation');
-  if (thermoregulation === undefined) return { coreTemperatureC: baselineCoreC, setpointC: baselineCoreC };
-  const coreTemperatureC = thermoregulation?.coreTemperatureC;
-  if (typeof coreTemperatureC !== 'number' || !Number.isFinite(coreTemperatureC)) {
-    throw new Error('skin: thermoregulation.coreTemperatureC must be a finite number');
-  }
-  const setpointC = typeof thermoregulation.setpointC === 'number'
-    && Number.isFinite(thermoregulation.setpointC)
-    ? thermoregulation.setpointC
-    : baselineCoreC;
-  return { coreTemperatureC, setpointC };
+  return readThermoregulationCore(io.read('thermoregulation'), baselineCoreC, id)
+    ?? { coreTemperatureC: baselineCoreC, setpointC: baselineCoreC };
 }
 
 function readAldosteroneRelative(part: unknown): number {
-  if (part === undefined) return 1;
-  if (typeof part !== 'object' || part === null || Array.isArray(part)) {
-    throw new Error('skin: adrenal must be an object');
-  }
-  const value = (part as Record<string, unknown>).aldosteroneRelative;
-  if (value === undefined) return 1;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error('skin: adrenal.aldosteroneRelative must be a finite non-negative number');
-  }
-  return value;
+  return readOptionalPartNonNegative(part, 'adrenal', 'aldosteroneRelative', 1, id);
 }
 
 const LEGACY_LAYER_TEMPLATES: Readonly<Record<string, string>> = Object.freeze({
@@ -346,6 +331,7 @@ export function heartbeat(io: IO): void {
   const staticReferenceC = coreBandRelative ? baselineCoreC : thermoregulationSetpointC;
   const { coreTemperatureC, setpointC } = readThermoregulation(io, staticReferenceC);
   const dtMin = Math.max(0, io.dt / 60);
+  const { feverSetpointOffsetC, lutealSetpointOffsetC } = appliedThermalOffsetsC(io);
   const requestMl = sweatRequestMl({
     remainingExerciseMin: activity?.remainingExerciseMin ?? 0,
     intensity: activity?.intensity ?? 0,
@@ -355,8 +341,8 @@ export function heartbeat(io: IO): void {
     coreBandRelative,
     coreTemperatureC,
     setpointC,
-    feverSetpointOffsetC: appliedFeverOffsetC(io),
-    lutealSetpointOffsetC: appliedLutealOffsetC(io),
+    feverSetpointOffsetC,
+    lutealSetpointOffsetC,
   });
 
   const aldosteroneRelative = readAldosteroneRelative(io.read('adrenal'));

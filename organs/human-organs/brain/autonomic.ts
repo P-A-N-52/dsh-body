@@ -42,6 +42,7 @@ import {
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
+import { readOptionalPartNonNegative } from '../../../lib/part-reading.js';
 import {
   evaluateSleepTransition,
   evaluateSleepWakeSignals,
@@ -188,16 +189,13 @@ function readPlasmaVolumeMl(
   bodyFluid: Readonly<{ plasmaVolumeMl?: unknown }> | undefined,
   referencePlasmaVolumeMl: number,
 ): number {
-  if (bodyFluid === undefined) return referencePlasmaVolumeMl;
-  if (typeof bodyFluid !== 'object' || bodyFluid === null || Array.isArray(bodyFluid)) {
-    throw new Error('autonomic: bodyFluid must be an object');
-  }
-  const value = bodyFluid.plasmaVolumeMl;
-  if (value === undefined) return referencePlasmaVolumeMl;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error('autonomic: bodyFluid.plasmaVolumeMl must be a finite non-negative number');
-  }
-  return value;
+  return readOptionalPartNonNegative(
+    bodyFluid,
+    'bodyFluid',
+    'plasmaVolumeMl',
+    referencePlasmaVolumeMl,
+    id,
+  );
 }
 
 export function heartbeat(io: AutonomicIo): void {

@@ -70,6 +70,10 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import {
+  readLooseObjectNonNegative,
+  requireFiniteNonNegative,
+} from '../../../lib/part-reading.js';
 
 export const id = 'bloodOxygen';
 export const actionTypes: string[] = [];
@@ -281,6 +285,8 @@ function requireFinite(value: unknown, name: string): number {
   return value;
 }
 
+// 有意保留局部实现（dsh-cn5 / 第四期）：流派 B-req（null/非对象抛错且不拒数组）+ 两段式报错，
+// 与 lib/activity-reading.ts 的 D1 / A-req 语义均不同。
 function readActivity(
   activity: Readonly<ActivityReading> | undefined,
 ): { remainingExerciseMin: number; intensity: number } | undefined {
@@ -303,19 +309,7 @@ function readActivity(
 }
 
 function readNutrientExposure(duodenum: Readonly<DuodenumReading> | undefined): number {
-  if (duodenum === undefined) return 0;
-  if (typeof duodenum !== 'object' || duodenum === null) {
-    throw new Error('bloodOxygen: duodenum must be an object');
-  }
-  const nutrientExposure = duodenum.nutrientExposure;
-  if (
-    typeof nutrientExposure !== 'number'
-    || !Number.isFinite(nutrientExposure)
-    || nutrientExposure < 0
-  ) {
-    throw new Error('bloodOxygen: duodenum.nutrientExposure must be a finite non-negative number');
-  }
-  return nutrientExposure;
+  return readLooseObjectNonNegative(duodenum, 'duodenum', 'nutrientExposure', id) ?? 0;
 }
 
 function readLungsVentilation(
@@ -327,26 +321,16 @@ function readLungsVentilation(
   if (typeof lungsVentilation !== 'object' || lungsVentilation === null) {
     throw new Error('bloodOxygen: lungsVentilation must be an object');
   }
-  const alveolarO2CapacityMlMin = lungsVentilation.alveolarO2CapacityMlMin;
-  if (
-    typeof alveolarO2CapacityMlMin !== 'number'
-    || !Number.isFinite(alveolarO2CapacityMlMin)
-    || alveolarO2CapacityMlMin < 0
-  ) {
-    throw new Error(
-      'bloodOxygen: lungsVentilation.alveolarO2CapacityMlMin must be a finite non-negative number',
-    );
-  }
-  const alveolarO2MlMin = lungsVentilation.alveolarO2MlMin;
-  if (
-    typeof alveolarO2MlMin !== 'number'
-    || !Number.isFinite(alveolarO2MlMin)
-    || alveolarO2MlMin < 0
-  ) {
-    throw new Error(
-      'bloodOxygen: lungsVentilation.alveolarO2MlMin must be a finite non-negative number',
-    );
-  }
+  const alveolarO2CapacityMlMin = requireFiniteNonNegative(
+    lungsVentilation.alveolarO2CapacityMlMin,
+    'lungsVentilation.alveolarO2CapacityMlMin',
+    id,
+  );
+  const alveolarO2MlMin = requireFiniteNonNegative(
+    lungsVentilation.alveolarO2MlMin,
+    'lungsVentilation.alveolarO2MlMin',
+    id,
+  );
   return { alveolarO2CapacityMlMin, alveolarO2MlMin };
 }
 
@@ -366,43 +350,17 @@ function readPreviousCo2StoreMl(prev: Readonly<Partial<BloodOxygenState>> | unde
 function readThyroxineRelative(
   thyroid: Readonly<ThyroidReading> | undefined,
 ): number | undefined {
-  if (thyroid === undefined) return undefined;
-  if (typeof thyroid !== 'object' || thyroid === null) {
-    throw new Error('bloodOxygen: thyroid must be an object');
-  }
-  const thyroxineRelative = thyroid.thyroxineRelative;
-  if (
-    typeof thyroxineRelative !== 'number'
-    || !Number.isFinite(thyroxineRelative)
-    || thyroxineRelative < 0
-  ) {
-    throw new Error(
-      'bloodOxygen: thyroid.thyroxineRelative must be a finite non-negative number',
-    );
-  }
-  return thyroxineRelative;
+  return readLooseObjectNonNegative(thyroid, 'thyroid', 'thyroxineRelative', id);
 }
 
 function readMaxOxygenDelivery(
   blood: Readonly<BloodReading> | undefined,
 ): number | undefined {
-  if (blood === undefined) return undefined;
-  if (typeof blood !== 'object' || blood === null) {
-    throw new Error('bloodOxygen: blood must be an object');
-  }
-  const maxOxygenDeliveryMlPerMin = blood.maxOxygenDeliveryMlPerMin;
-  if (
-    typeof maxOxygenDeliveryMlPerMin !== 'number'
-    || !Number.isFinite(maxOxygenDeliveryMlPerMin)
-    || maxOxygenDeliveryMlPerMin < 0
-  ) {
-    throw new Error(
-      'bloodOxygen: blood.maxOxygenDeliveryMlPerMin must be a finite non-negative number',
-    );
-  }
-  return maxOxygenDeliveryMlPerMin;
+  return readLooseObjectNonNegative(blood, 'blood', 'maxOxygenDeliveryMlPerMin', id);
 }
 
+// 有意保留局部实现（dsh-cn5）：对外导出且测试锁定严拒数组 + 严格 boolean/sleepStage 枚举校验，
+// 与其他器官的静默 sleep 读取语义不同。
 export function readSleepMetabolicFactor(
   sleep: Readonly<SleepReading> | undefined,
 ): number {

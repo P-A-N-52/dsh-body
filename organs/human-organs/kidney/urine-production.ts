@@ -45,6 +45,10 @@ import {
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
 import { adhDrivenUrineRequestMl } from './urine-production-core.ts';
+import {
+  readLooseObjectNonNegative,
+  readOptionalPartNonNegative,
+} from '../../../lib/part-reading.js';
 
 export const id = 'kidney';
 export const actionTypes: string[] = [];
@@ -221,15 +225,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function readGfrFactor(blood: Readonly<BloodReading> | undefined): number {
-  if (blood === undefined) return 1;
-  if (typeof blood !== 'object' || blood === null) {
-    throw new Error('kidney: blood must be an object');
-  }
-  const gfrMlMin = blood.gfrMlMin;
-  if (typeof gfrMlMin !== 'number' || !Number.isFinite(gfrMlMin) || gfrMlMin < 0) {
-    throw new Error('kidney: blood.gfrMlMin must be a finite non-negative number');
-  }
-  return gfrMlMin / BASELINE_GFR_ML_MIN;
+  const gfrMlMin = readLooseObjectNonNegative(blood, 'blood', 'gfrMlMin', id);
+  return gfrMlMin === undefined ? 1 : gfrMlMin / BASELINE_GFR_ML_MIN;
 }
 
 function readOptionalField(
@@ -238,16 +235,7 @@ function readOptionalField(
   part: unknown,
   fallback: number,
 ): number {
-  if (part === undefined) return fallback;
-  if (typeof part !== 'object' || part === null || Array.isArray(part)) {
-    throw new Error(`kidney: ${partId} must be an object`);
-  }
-  const value = (part as Record<string, unknown>)[field];
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`kidney: ${partId}.${field} must be a finite non-negative number`);
-  }
-  return value;
+  return readOptionalPartNonNegative(part, partId, field, fallback, id);
 }
 
 function readRelativeState(value: unknown, fallback: number, field: string): number {

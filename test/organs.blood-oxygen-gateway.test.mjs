@@ -70,14 +70,15 @@ function prepareLowCapacityManifest(dir) {
   const targetDir = join(dir, 'organs/human-organs/lungs');
   mkdirSync(targetDir, { recursive: true });
   copyFileSync(join(sourceDir, 'ventilation.ts'), join(targetDir, 'ventilation.ts'));
-  const feverHelperDir = join(dir, 'organs/human-organs/brain');
-  mkdirSync(feverHelperDir, { recursive: true });
-  copyFileSync(
-    join(root, 'organs/human-organs/brain/thermoregulation-fever.ts'),
-    join(feverHelperDir, 'thermoregulation-fever.ts'),
-  );
   mkdirSync(join(dir, 'lib'), { recursive: true });
-  for (const path of ['lib/parameters.js', 'lib/body-files.js', 'lib/thermal-profile.js', 'json-safe.js']) {
+  for (const path of [
+    'lib/parameters.js',
+    'lib/part-reading.js',
+    'lib/thermoregulation-fever.ts',
+    'lib/body-files.js',
+    'lib/thermal-profile.js',
+    'json-safe.js',
+  ]) {
     copyFileSync(join(root, path), join(dir, path));
   }
 

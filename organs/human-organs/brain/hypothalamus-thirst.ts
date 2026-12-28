@@ -41,6 +41,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { readBodyFluidDualDrive } from '../../../lib/part-reading.js';
 
 export const id = 'hypothalamusThirst';
 export const actionTypes: string[] = [];
@@ -133,19 +134,9 @@ function finiteComponent(value: number): number {
 
 export function heartbeat(io: IO): void {
   const bodyFluid = io.read('bodyFluid');
-  if (bodyFluid !== undefined && bodyFluid !== null && bodyFluid.plasmaOsmolalityMOsmKg !== undefined) {
-    const rawOsmolality = bodyFluid.plasmaOsmolalityMOsmKg;
-    if (typeof rawOsmolality !== 'number' || !Number.isFinite(rawOsmolality) || rawOsmolality < 0) {
-      throw new Error(
-        'hypothalamusThirst: bodyFluid.plasmaOsmolalityMOsmKg must be a finite non-negative number',
-      );
-    }
-    const rawPlasmaVolume = bodyFluid.plasmaVolumeMl;
-    if (typeof rawPlasmaVolume !== 'number' || !Number.isFinite(rawPlasmaVolume) || rawPlasmaVolume < 0) {
-      throw new Error(
-        'hypothalamusThirst: bodyFluid.plasmaVolumeMl must be a finite non-negative number',
-      );
-    }
+  const dualDrive = readBodyFluidDualDrive(bodyFluid, id);
+  if (dualDrive !== undefined) {
+    const { plasmaOsmolalityMOsmKg: rawOsmolality, plasmaVolumeMl: rawPlasmaVolume } = dualDrive;
     const osmExcess = Math.max(0, rawOsmolality - osmolalityThresholdMOsmKg);
     const volumeDeficit = referencePlasmaVolumeMl > 0
       ? 1 - rawPlasmaVolume / referencePlasmaVolumeMl

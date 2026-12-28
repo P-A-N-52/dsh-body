@@ -97,6 +97,10 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import {
+  readDirectNonNegativeSplit,
+  readDirectOptionalNonNegativeSplit,
+} from '../../../lib/part-reading.js';
 
 export const id = 'blood';
 export const actionTypes: string[] = [];
@@ -250,6 +254,8 @@ function requireFinite(value: unknown, name: string): number {
   return value;
 }
 
+// 有意保留局部实现（dsh-cn5）：双字段优先级回退（plasmaVolumeMl -> waterVolumeMl -> 自读）与体重缩放耦合，
+// 且两段式报错+严拒数组，不并入单字段共享原语。
 function readBloodVolume(
   prev: Readonly<BloodState>,
   bodyFluid: Readonly<BodyFluidReading> | undefined,
@@ -293,43 +299,27 @@ function readBloodVolume(
 }
 
 function readCardiacOutput(heart: Readonly<HeartReading> | undefined): number {
-  if (heart === undefined) return referenceCardiacOutputMlMin;
-  const cardiacOutputMlMin = requireFinite(
-    heart.cardiacOutputMlMin,
-    'heart.cardiacOutputMlMin',
-  );
-  if (cardiacOutputMlMin < 0) {
-    throw new Error('blood: heart.cardiacOutputMlMin must not be negative');
-  }
-  return cardiacOutputMlMin;
+  return readDirectNonNegativeSplit(heart, 'heart', 'cardiacOutputMlMin', id)
+    ?? referenceCardiacOutputMlMin;
 }
 
 function readMaxCardiacOutput(heart: Readonly<HeartReading> | undefined): number {
-  if (heart === undefined || heart.maxCardiacOutputMlMin === undefined) {
-    return referenceMaxCardiacOutputMlMin;
-  }
-  const maxCardiacOutputMlMin = requireFinite(
-    heart.maxCardiacOutputMlMin,
-    'heart.maxCardiacOutputMlMin',
+  return readDirectOptionalNonNegativeSplit(
+    heart,
+    'heart',
+    'maxCardiacOutputMlMin',
+    referenceMaxCardiacOutputMlMin,
+    id,
   );
-  if (maxCardiacOutputMlMin < 0) {
-    throw new Error('blood: heart.maxCardiacOutputMlMin must not be negative');
-  }
-  return maxCardiacOutputMlMin;
 }
 
 function readSpo2Percent(bloodOxygen: Readonly<BloodOxygenReading> | undefined): number {
-  if (bloodOxygen === undefined) return fallbackSpo2Percent;
-  const spo2Percent = requireFinite(
-    bloodOxygen.spo2Percent,
-    'bloodOxygen.spo2Percent',
-  );
-  if (spo2Percent < 0) {
-    throw new Error('blood: bloodOxygen.spo2Percent must not be negative');
-  }
-  return spo2Percent;
+  return readDirectNonNegativeSplit(bloodOxygen, 'bloodOxygen', 'spo2Percent', id)
+    ?? fallbackSpo2Percent;
 }
 
+// 有意保留局部实现（dsh-cn5）：严拒数组的对象守卫+严格 boolean 校验（单测锁定），
+// 与其他器官的静默 sleep 读取语义不同。
 function readSleeping(sleep: Readonly<SleepReading> | undefined): boolean {
   if (sleep === undefined) return false;
   if (typeof sleep !== 'object' || sleep === null || Array.isArray(sleep)) {

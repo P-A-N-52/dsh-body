@@ -63,6 +63,8 @@ export const fields = {
   ejaculatedMl: { unit: 'mL', mode: 'absolute' },
 };
 
+// 有意保留局部实现（dsh-cn5）：流派 B-opt，`null` 字段为合法领域值（“从未高潮”），
+// 与非负数值单字段共享原语语义不同。
 function readLastOrgasmAtSimMin(io: IO): number | null {
   const response = io.read('sexualResponse');
   if (response === undefined) return null;

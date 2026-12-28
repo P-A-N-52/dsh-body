@@ -37,6 +37,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { readDirectNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'kidneyGluconeogenesis';
 export const actionTypes: string[] = [];
@@ -104,39 +105,11 @@ type IO = {
   ): void;
 };
 
-function concentrationOf(glucose: Readonly<GlucoseReading>): number {
-  const concentrationMgDl = glucose.concentrationMgDl;
-  if (
-    typeof concentrationMgDl !== 'number'
-    || !Number.isFinite(concentrationMgDl)
-    || concentrationMgDl < 0
-  ) {
-    throw new Error(
-      'kidneyGluconeogenesis: glucose.concentrationMgDl must be a finite non-negative number',
-    );
-  }
-  return concentrationMgDl;
-}
-
-function glucagonRelativeOf(pancreas: Readonly<PancreasReading>): number {
-  const glucagonRelative = pancreas.glucagonRelative;
-  if (
-    typeof glucagonRelative !== 'number'
-    || !Number.isFinite(glucagonRelative)
-    || glucagonRelative < 0
-  ) {
-    throw new Error(
-      'kidneyGluconeogenesis: pancreasEndocrine.glucagonRelative must be a finite non-negative number',
-    );
-  }
-  return glucagonRelative;
-}
-
 export function heartbeat(io: IO): void {
-  const glucose = io.read('glucose');
-  const concentrationMgDl = glucose === undefined ? baselineMgDl : concentrationOf(glucose);
-  const pancreas = io.read('pancreasEndocrine');
-  const glucagonRelative = pancreas === undefined ? 1 : glucagonRelativeOf(pancreas);
+  const concentrationMgDl = readDirectNonNegative(io.read('glucose'), 'glucose', 'concentrationMgDl', id)
+    ?? baselineMgDl;
+  const glucagonRelative = readDirectNonNegative(io.read('pancreasEndocrine'), 'pancreasEndocrine', 'glucagonRelative', id)
+    ?? 1;
 
   const dtMin = io.dt / 60;
   const deficitMgDl = Math.max(0, baselineMgDl - concentrationMgDl);

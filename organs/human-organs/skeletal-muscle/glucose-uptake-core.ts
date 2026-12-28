@@ -71,6 +71,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { requireFiniteNonNegative } from '../../../lib/part-reading.js';
 
 export type MuscleRegionId = 'muscleHead' | 'muscleTrunk' | 'muscleLimbs';
 
@@ -147,23 +148,18 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function requireReading(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`${name} must be a finite non-negative number`);
-  }
-  return value;
-}
-
+// 有意保留局部实现（dsh-cn5 / 第四期）：字段文案用 `finite non-negative`（含负值），
+// 与 lib/activity-reading.ts 的两段式文案不同，不强行合并。
 function readActivity(
   io: IO,
 ): { remainingExerciseMin: number; intensity: number } | undefined {
   const activity = io.read('physicalActivity');
   if (activity === undefined) return undefined;
-  const remainingExerciseMin = requireReading(
+  const remainingExerciseMin = requireFiniteNonNegative(
     activity.remainingExerciseMin,
     'physicalActivity.remainingExerciseMin',
   );
-  const intensity = requireReading(activity.intensity, 'physicalActivity.intensity');
+  const intensity = requireFiniteNonNegative(activity.intensity, 'physicalActivity.intensity');
   if (intensity > 1) {
     throw new Error('physicalActivity.intensity must be between 0 and 1');
   }
@@ -193,11 +189,11 @@ export function createMuscleGlucose(regionShares: readonly MuscleRegionShare[]) 
     const glucose = io.read('glucose');
     const excessMassG = glucose === undefined
       ? 0
-      : requireReading(glucose.excessMassG, 'glucose.excessMassG');
+      : requireFiniteNonNegative(glucose.excessMassG, 'glucose.excessMassG');
     const pancreas = io.read('pancreasEndocrine');
     const insulinRelative = pancreas === undefined
       ? 1
-      : requireReading(pancreas.insulinPmolL, 'pancreasEndocrine.insulinPmolL') / 60;
+      : requireFiniteNonNegative(pancreas.insulinPmolL, 'pancreasEndocrine.insulinPmolL') / 60;
     const activity = readActivity(io);
 
     const dtMin = io.dt / 60;
@@ -211,7 +207,7 @@ export function createMuscleGlucose(regionShares: readonly MuscleRegionShare[]) 
     if (activity !== undefined && activity.remainingExerciseMin > 0) {
       const concentrationMgDl = glucose === undefined
         ? 0
-        : requireReading(glucose.concentrationMgDl, 'glucose.concentrationMgDl');
+        : requireFiniteNonNegative(glucose.concentrationMgDl, 'glucose.concentrationMgDl');
       exerciseUptakeG = exerciseUptakeRateGPerMin
         * activity.intensity
         * dtMin

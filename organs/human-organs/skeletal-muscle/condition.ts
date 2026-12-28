@@ -72,6 +72,7 @@
  * 缺失字段按轮初状态续接，不把无活动动作计为训练。冻结与暂停态不加载本脚本。
  */
 import { finiteOr, loadParameters } from '../../../lib/parameters.js';
+import { readStrictActivity } from '../../../lib/activity-reading.ts';
 
 export const id = 'muscleCondition';
 export const actionTypes = [];
@@ -238,31 +239,11 @@ function structuredStimulus(
   strengthMode: boolean;
   enduranceMode: boolean;
 } {
-  if (activity === undefined) {
+  const validated = readStrictActivity(activity, id);
+  if (validated === undefined) {
     return { stimulus: 0, structured: false, strengthMode: false, enduranceMode: false };
   }
-  if (typeof activity !== 'object' || activity === null || Array.isArray(activity)) {
-    throw new Error('muscleCondition: physicalActivity must be an object');
-  }
-  const remainingExerciseMin = activity.remainingExerciseMin;
-  const intensity = activity.intensity;
-  if (
-    typeof remainingExerciseMin !== 'number'
-    || !Number.isFinite(remainingExerciseMin)
-    || remainingExerciseMin < 0
-  ) {
-    throw new Error(
-      'muscleCondition: physicalActivity.remainingExerciseMin must be a finite non-negative number',
-    );
-  }
-  if (
-    typeof intensity !== 'number'
-    || !Number.isFinite(intensity)
-    || intensity < 0
-    || intensity > 1
-  ) {
-    throw new Error('muscleCondition: physicalActivity.intensity must be a finite number in [0, 1]');
-  }
+  const { remainingExerciseMin, intensity } = validated;
   const rawKind = activity.activityKind;
   const activityKind = typeof rawKind === 'string' && ALL_ACTIVITY_KINDS.has(rawKind)
     ? rawKind

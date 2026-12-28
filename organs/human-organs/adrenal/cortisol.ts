@@ -30,6 +30,10 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import {
+  readDirectInvalidNonNegative,
+  readOptionalPartNonNegative,
+} from '../../../lib/part-reading.js';
 
 export const id = 'adrenal';
 export const actionTypes: string[] = [];
@@ -150,16 +154,7 @@ function resolvePrevAldosterone(saved: Readonly<Partial<AdrenalState>> | undefin
 }
 
 function readOptionalField(partId: string, field: string, part: unknown, fallback: number): number {
-  if (part === undefined) return fallback;
-  if (typeof part !== 'object' || part === null || Array.isArray(part)) {
-    throw new Error(`adrenal: ${partId} must be an object`);
-  }
-  const value = (part as Record<string, unknown>)[field];
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`adrenal: ${partId}.${field} must be a finite non-negative number`);
-  }
-  return value;
+  return readOptionalPartNonNegative(part, partId, field, fallback, id);
 }
 
 export function heartbeat(io: IO): void {
@@ -170,14 +165,8 @@ export function heartbeat(io: IO): void {
   const kidney = io.read('kidney');
   const bodyFluid = io.read('bodyFluid');
 
-  let acthPgMl = referenceActhPgMl;
-  if (pituitary !== undefined) {
-    const reading = pituitary.acthPgMl;
-    if (typeof reading !== 'number' || !Number.isFinite(reading) || reading < 0) {
-      throw new Error(`adrenal: invalid pituitary.acthPgMl: ${String(reading)}`);
-    }
-    acthPgMl = reading;
-  }
+  const acthPgMl = readDirectInvalidNonNegative(pituitary, 'pituitary', 'acthPgMl', id)
+    ?? referenceActhPgMl;
 
   const angiotensinIIRelative = readOptionalField('kidney', 'angiotensinIIRelative', kidney, 1);
   const plasmaPotassiumMmolL = readOptionalField(

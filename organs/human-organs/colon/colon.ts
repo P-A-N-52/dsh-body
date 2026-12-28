@@ -12,6 +12,7 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readNullablePartNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'colon';
 export const actionTypes: string[] = ['defecate'];
@@ -152,13 +153,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function assertBodyFluidTarget(io: IO): void {
-  const bodyFluid = io.read('bodyFluid');
-  if (bodyFluid === undefined || bodyFluid === null) return;
-  if (typeof bodyFluid !== 'object') throw new Error('bodyFluid must be an object');
-  const waterVolumeMl = bodyFluid.waterVolumeMl;
-  if (typeof waterVolumeMl !== 'number' || !Number.isFinite(waterVolumeMl) || waterVolumeMl < 0) {
-    throw new Error('bodyFluid.waterVolumeMl must be a finite non-negative number');
-  }
+  readNullablePartNonNegative(io.read('bodyFluid'), 'bodyFluid', 'waterVolumeMl');
 }
 
 function abdominalColdInputMm(io: IO): number {

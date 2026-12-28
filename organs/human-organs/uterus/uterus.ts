@@ -26,6 +26,7 @@ import {
   requireParameter,
 } from '../../../lib/parameters.js';
 import { evaluateSexualRelease } from '../../../lib/sexual-release.js';
+import { requireFiniteNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'uterus';
 export const actionTypes: string[] = [];
@@ -121,13 +122,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function requireNonNegative(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`uterus: ovaries.${name} must be a finite non-negative number`);
-  }
-  return value;
-}
-
 function readOvaries(io: IO): {
   cycleDay: number;
   phase: unknown;
@@ -140,10 +134,10 @@ function readOvaries(io: IO): {
     throw new Error('uterus: ovaries must be an object');
   }
   return {
-    cycleDay: requireNonNegative(ovaries.cycleDay, 'cycleDay'),
+    cycleDay: requireFiniteNonNegative(ovaries.cycleDay, 'ovaries.cycleDay', id),
     phase: ovaries.phase,
-    estradiolPmolL: requireNonNegative(ovaries.estradiolPmolL, 'estradiolPmolL'),
-    progesteroneNmolL: requireNonNegative(ovaries.progesteroneNmolL, 'progesteroneNmolL'),
+    estradiolPmolL: requireFiniteNonNegative(ovaries.estradiolPmolL, 'ovaries.estradiolPmolL', id),
+    progesteroneNmolL: requireFiniteNonNegative(ovaries.progesteroneNmolL, 'ovaries.progesteroneNmolL', id),
   };
 }
 

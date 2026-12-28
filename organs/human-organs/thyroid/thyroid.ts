@@ -27,6 +27,7 @@
  * 标 `prior`）；一阶指数形式与 0–3 范围仍为 `status: design`，不能称实测、拟合或 `validated`。
  */
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { readDirectNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'thyroid';
 export const actionTypes: string[] = [];
@@ -64,13 +65,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function readTshRelative(io: IO): number {
-  const pituitary = io.read('pituitary');
-  if (pituitary === undefined) return 1;
-  const tshRelative = pituitary.tshRelative;
-  if (typeof tshRelative !== 'number' || !Number.isFinite(tshRelative) || tshRelative < 0) {
-    throw new Error('thyroid: pituitary.tshRelative must be a finite non-negative number');
-  }
-  return tshRelative;
+  return readDirectNonNegative(io.read('pituitary'), 'pituitary', 'tshRelative', id) ?? 1;
 }
 
 export function heartbeat(io: IO): void {

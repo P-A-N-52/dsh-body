@@ -89,6 +89,10 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import {
+  readNullablePartNonNegative,
+  readNullablePartUnitFinite,
+} from '../../../lib/part-reading.js';
 
 export const id = 'smallIntestine';
 export const actionTypes: string[] = [];
@@ -248,35 +252,19 @@ function absorbedFrom(pool: number, dtMin: number, halfTime: number): number {
 }
 
 function readWaterDeficit(bodyFluid: Readonly<BodyFluidReading> | undefined): number {
-  if (bodyFluid === undefined || bodyFluid === null) return 0;
-  if (typeof bodyFluid !== 'object') throw new Error('bodyFluid must be an object');
-  const deficit = bodyFluid.waterDeficit;
-  if (typeof deficit !== 'number' || !Number.isFinite(deficit)) {
-    throw new Error('bodyFluid.waterDeficit must be a finite number');
-  }
-  return clamp(deficit, 0, 1);
+  return readNullablePartUnitFinite(bodyFluid, 'bodyFluid', 'waterDeficit');
 }
 
 const BASAL_INSULIN_PMOL_L = 60;
 
 function readInsulinRelative(pancreas: Readonly<{ insulinPmolL?: unknown }> | undefined): number {
-  if (pancreas === undefined || pancreas === null) return 1;
-  if (typeof pancreas !== 'object') throw new Error('pancreasEndocrine must be an object');
-  const insulinPmolL = pancreas.insulinPmolL;
-  if (typeof insulinPmolL !== 'number' || !Number.isFinite(insulinPmolL) || insulinPmolL < 0) {
-    throw new Error('pancreasEndocrine.insulinPmolL must be a finite non-negative number');
-  }
-  return insulinPmolL / BASAL_INSULIN_PMOL_L;
+  const insulinPmolL = readNullablePartNonNegative(pancreas, 'pancreasEndocrine', 'insulinPmolL');
+  return insulinPmolL === undefined ? 1 : insulinPmolL / BASAL_INSULIN_PMOL_L;
 }
 
 function readConcentrationMgDl(glucose: Readonly<GlucoseReading> | undefined): number {
-  if (glucose === undefined || glucose === null) return CARBOHYDRATE_BASELINE_MG_DL;
-  if (typeof glucose !== 'object') throw new Error('glucose must be an object');
-  const concentrationMgDl = glucose.concentrationMgDl;
-  if (typeof concentrationMgDl !== 'number' || !Number.isFinite(concentrationMgDl) || concentrationMgDl < 0) {
-    throw new Error('glucose.concentrationMgDl must be a finite non-negative number');
-  }
-  return concentrationMgDl;
+  return readNullablePartNonNegative(glucose, 'glucose', 'concentrationMgDl')
+    ?? CARBOHYDRATE_BASELINE_MG_DL;
 }
 
 export function heartbeat(io: IO): void {

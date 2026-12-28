@@ -8,7 +8,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
-import type { PublishedThermalInput } from './thermoregulation-fever.ts';
+import type { PublishedThermalInput } from '../../../lib/thermoregulation-fever.ts';
 
 export type ExtensibleSensation = {
   intensityMm: number;

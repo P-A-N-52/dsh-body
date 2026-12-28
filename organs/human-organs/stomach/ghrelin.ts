@@ -64,6 +64,7 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readNullablePartNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'stomachGhrelin';
 export const actionTypes = ['eat', 'drink'];
@@ -129,16 +130,8 @@ function readSignal(
   partId: 'stomachSensory' | 'duodenum',
   reading: Readonly<StomachSensoryReading | DuodenumReading> | undefined,
 ): number {
-  if (reading === undefined || reading === null) return 0;
-  if (typeof reading !== 'object') throw new Error(`${partId} must be an object`);
   const field = partId === 'stomachSensory' ? 'mechanical' : 'nutrientExposure';
-  const value = partId === 'stomachSensory'
-    ? (reading as StomachSensoryReading).mechanical
-    : (reading as DuodenumReading).nutrientExposure;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`${partId}.${field} must be a finite non-negative number`);
-  }
-  return value;
+  return readNullablePartNonNegative(reading, partId, field) ?? 0;
 }
 
 export function heartbeat(io: IO): void {

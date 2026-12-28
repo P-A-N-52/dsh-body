@@ -127,11 +127,13 @@ import {
 } from '../../../lib/intake.js';
 import {
   assertPositiveParameter,
+  finiteOr,
   getBodyProfile,
   getProfileBodyFatPercent,
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readStrictActivity } from '../../../lib/activity-reading.ts';
 
 export const id = 'energyBalance';
 export const actionTypes = ['eat', 'drink'];
@@ -629,10 +631,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
 function nullableNumberOr(value: unknown, fallback: number | null): number | null {
   if (value === null) return null;
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -660,23 +658,15 @@ function readStructuredSlowMass(
 function readBloodOxygen(
   bloodOxygen: Readonly<BloodOxygenReading> | undefined,
 ): number {
-  if (bloodOxygen === undefined) return 0;
-  if (!isRecord(bloodOxygen)) {
-    throw new Error('energyBalance: bloodOxygen must be an object');
-  }
-  const oxygenConsumptionMlMin = bloodOxygen.oxygenConsumptionMlMin;
-  if (
-    typeof oxygenConsumptionMlMin !== 'number'
-    || !Number.isFinite(oxygenConsumptionMlMin)
-    || oxygenConsumptionMlMin < 0
-  ) {
-    throw new Error(
-      'energyBalance: bloodOxygen.oxygenConsumptionMlMin must be a finite non-negative number',
-    );
-  }
-  return oxygenConsumptionMlMin;
+  return readNonNegativeField(
+    'bloodOxygen',
+    'oxygenConsumptionMlMin',
+    bloodOxygen as Readonly<Record<string, unknown>> | undefined,
+  ) ?? 0;
 }
 
+// 有意保留局部实现（dsh-cn5）：三字段复合读取且 basalOxygenModifier 要求严格正（> 0），
+// 与单字段非负共享原语语义不同。
 function readStructuredOxygenComponents(
   bloodOxygen: Readonly<BloodOxygenReading> | undefined,
 ): {
@@ -722,50 +712,19 @@ function readStructuredOxygenComponents(
 function readActivity(
   physicalActivity: Readonly<ActivityReading> | undefined,
 ): number {
-  if (physicalActivity === undefined) return 0;
-  if (!isRecord(physicalActivity)) {
-    throw new Error('energyBalance: physicalActivity must be an object');
-  }
-  const remainingExerciseMin = physicalActivity.remainingExerciseMin;
-  const intensity = physicalActivity.intensity;
-  if (
-    typeof remainingExerciseMin !== 'number'
-    || !Number.isFinite(remainingExerciseMin)
-    || remainingExerciseMin < 0
-  ) {
-    throw new Error(
-      'energyBalance: physicalActivity.remainingExerciseMin must be a finite non-negative number',
-    );
-  }
-  if (
-    typeof intensity !== 'number'
-    || !Number.isFinite(intensity)
-    || intensity < 0
-    || intensity > 1
-  ) {
-    throw new Error('energyBalance: physicalActivity.intensity must be a finite number in [0, 1]');
-  }
-  return remainingExerciseMin > 0 ? clamp(intensity, 0, 1) : 0;
+  const validated = readStrictActivity(physicalActivity, id);
+  if (validated === undefined) return 0;
+  return validated.remainingExerciseMin > 0 ? clamp(validated.intensity, 0, 1) : 0;
 }
 
 function readFastingMinutes(
   stomachGhrelin: Readonly<GhrelinReading> | undefined,
 ): number {
-  if (stomachGhrelin === undefined) return 0;
-  if (!isRecord(stomachGhrelin)) {
-    throw new Error('energyBalance: stomachGhrelin must be an object');
-  }
-  const minutesSinceEnergyIntake = stomachGhrelin.minutesSinceEnergyIntake;
-  if (
-    typeof minutesSinceEnergyIntake !== 'number'
-    || !Number.isFinite(minutesSinceEnergyIntake)
-    || minutesSinceEnergyIntake < 0
-  ) {
-    throw new Error(
-      'energyBalance: stomachGhrelin.minutesSinceEnergyIntake must be a finite non-negative number',
-    );
-  }
-  return minutesSinceEnergyIntake;
+  return readNonNegativeField(
+    'stomachGhrelin',
+    'minutesSinceEnergyIntake',
+    stomachGhrelin as Readonly<Record<string, unknown>> | undefined,
+  ) ?? 0;
 }
 
 function readNonNegativeField(
@@ -853,7 +812,7 @@ export function heartbeat(io: IO): void {
   const prev = io.read(id as 'energyBalance');
   const state = prev ?? initialState;
 
-  const dt = numberOr(io.dt, 0);
+  const dt = finiteOr(io.dt, 0);
   const dtMin = Math.max(0, dt / 60);
   const dtDay = dtMin / 1440;
 
@@ -929,7 +888,7 @@ export function heartbeat(io: IO): void {
     expenditureEnergyKcal + (adaptiveThermogenesisKcal ?? 0),
   );
   const netEnergyKcal = intakeEnergyKcal - totalExpenditureEnergyKcal;
-  const cumulativeEnergyBalanceKcal = numberOr(state.cumulativeEnergyBalanceKcal, 0)
+  const cumulativeEnergyBalanceKcal = finiteOr(state.cumulativeEnergyBalanceKcal, 0)
     + netEnergyKcal;
 
   let unallocatedEnergyKcal = netEnergyKcal;

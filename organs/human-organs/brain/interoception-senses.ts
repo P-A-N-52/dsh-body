@@ -8,7 +8,7 @@ import {
   hasParameterOverride,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
-import { appliedFeverOffsetC, appliedLutealOffsetC } from './thermoregulation-fever.ts';
+import { appliedThermalOffsetsC } from '../../../lib/thermoregulation-fever.ts';
 import {
   clamp,
   clampMm,
@@ -95,8 +95,9 @@ export function computeBaseChannels(
 ): BaseChannels {
   const { dtMin, nsfwSexualEnabled, nsfwLactationEnabled } = options;
 
-  const mechanical = clamp(finiteOr(io.read('stomachSensory')?.mechanical, 0), 0, 1);
-  const overfullnessMm = clamp(finiteOr(io.read('stomachSensory')?.overfullnessMm, 0), 0, 100);
+  const stomachSensory = io.read('stomachSensory');
+  const mechanical = clamp(finiteOr(stomachSensory?.mechanical, 0), 0, 1);
+  const overfullnessMm = clamp(finiteOr(stomachSensory?.overfullnessMm, 0), 0, 100);
   const ghrelin = Math.max(0, finiteOr(io.read('stomachGhrelin')?.relativeConcentration, 1));
   const nutrient = Math.max(0, finiteOr(io.read('duodenum')?.nutrientExposure, 0));
   const rawLeptinRelative = io.read('energyBalance')?.leptinRelative;
@@ -428,8 +429,7 @@ export function computeSecondaryChannels(
       ? Math.min(params.thermoregulationSetpointC, thermoSetpointC)
       : params.thermoregulationSetpointC;
   }
-  const feverOffsetC = appliedFeverOffsetC(io);
-  const lutealOffsetC = appliedLutealOffsetC(io);
+  const { feverSetpointOffsetC: feverOffsetC, lutealSetpointOffsetC: lutealOffsetC } = appliedThermalOffsetsC(io);
   const pyrogenicDrive = clamp(
     finiteOr(io.readPublished?.('feverDrive')?.pyrogenicDrive, 0),
     0,

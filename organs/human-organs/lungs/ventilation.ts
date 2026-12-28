@@ -82,10 +82,10 @@ import {
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
 import {
-  appliedFeverOffsetC,
-  appliedLutealOffsetC,
+  appliedThermalOffsetsC,
   type PublishedThermalInput,
-} from '../brain/thermoregulation-fever.ts';
+} from '../../../lib/thermoregulation-fever.ts';
+import { readThermoregulationCore } from '../../../lib/part-reading.js';
 
 export const id = 'lungsVentilation';
 export const actionTypes: string[] = [];
@@ -247,6 +247,8 @@ type ChemicalInputs = {
   paco2DeviationMmHg?: number;
 };
 
+// 有意保留局部实现（dsh-cn5）：无器官前缀的混合三字段域（两段式非负 + [0,100] + 有符号有限），
+// 与其他模块的单字段共享读原语语义不同。
 function readBloodOxygen(io: IO): ChemicalInputs {
   const bloodOxygen = io.read('bloodOxygen');
   if (bloodOxygen === undefined) return { demandMlMin: fallbackBasalDemandMlMin };
@@ -277,19 +279,7 @@ function readBloodOxygen(io: IO): ChemicalInputs {
 }
 
 function readThermoregulation(io: IO, staticReferenceC: number): { coreTemperatureC: number; setpointC: number } | undefined {
-  const thermoregulation = io.read('thermoregulation');
-  if (thermoregulation === undefined) return undefined;
-  const coreTemperatureC = thermoregulation?.coreTemperatureC;
-  if (typeof coreTemperatureC !== 'number' || !Number.isFinite(coreTemperatureC)) {
-    throw new Error(
-      'lungsVentilation: thermoregulation.coreTemperatureC must be a finite number',
-    );
-  }
-  const setpointC = typeof thermoregulation.setpointC === 'number'
-    && Number.isFinite(thermoregulation.setpointC)
-    ? thermoregulation.setpointC
-    : staticReferenceC;
-  return { coreTemperatureC, setpointC };
+  return readThermoregulationCore(io.read('thermoregulation'), staticReferenceC, id);
 }
 
 export function heartbeat(io: IO): void {
@@ -324,8 +314,7 @@ export function heartbeat(io: IO): void {
   const minVentilationMlMin = restingVentilationMlMin * sleepFloorFactor;
 
   const baseThermalThresholdC = Math.max(staticReferenceC, thermoregulation?.setpointC ?? staticReferenceC);
-  const feverOffsetC = appliedFeverOffsetC(io);
-  const lutealOffsetC = appliedLutealOffsetC(io);
+  const { feverSetpointOffsetC: feverOffsetC, lutealSetpointOffsetC: lutealOffsetC } = appliedThermalOffsetsC(io);
   const thermalThresholdC = baseThermalThresholdC
     + (exercising ? 0 : restThermalThresholdOffsetC)
     + feverOffsetC

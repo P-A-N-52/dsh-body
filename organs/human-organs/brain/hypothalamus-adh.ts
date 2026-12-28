@@ -66,6 +66,10 @@ import {
   adhTarget,
   advanceRelativeConcentration,
 } from './hypothalamus-adh-core.ts';
+import {
+  readBodyFluidDualDrive,
+  readLooseObjectNonNegative,
+} from '../../../lib/part-reading.js';
 
 export const id = 'hypothalamusAdh';
 export const actionTypes: string[] = [];
@@ -161,15 +165,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function readBloodVolumeMl(blood: Readonly<BloodReading> | undefined): number {
-  if (blood === undefined) return REFERENCE_BLOOD_VOLUME_ML;
-  if (typeof blood !== 'object' || blood === null) {
-    throw new Error('hypothalamusAdh: blood must be an object');
-  }
-  const bloodVolumeMl = blood.bloodVolumeMl;
-  if (typeof bloodVolumeMl !== 'number' || !Number.isFinite(bloodVolumeMl) || bloodVolumeMl < 0) {
-    throw new Error('hypothalamusAdh: blood.bloodVolumeMl must be a finite non-negative number');
-  }
-  return bloodVolumeMl;
+  return readLooseObjectNonNegative(blood, 'blood', 'bloodVolumeMl', id)
+    ?? REFERENCE_BLOOD_VOLUME_ML;
 }
 
 function circadianTargetOffset(wallTimeMs: number | undefined): number {
@@ -181,19 +178,10 @@ function circadianTargetOffset(wallTimeMs: number | undefined): number {
   return circadianAmplitudeRelative * Math.cos((2 * Math.PI * (clockHour - circadianPeakHour)) / 24);
 }
 
-function readNewDriveTarget(bodyFluid: Readonly<BodyFluidReading>): number {
-  const rawOsmolality = bodyFluid.plasmaOsmolalityMOsmKg;
-  if (typeof rawOsmolality !== 'number' || !Number.isFinite(rawOsmolality) || rawOsmolality < 0) {
-    throw new Error(
-      'hypothalamusAdh: bodyFluid.plasmaOsmolalityMOsmKg must be a finite non-negative number',
-    );
-  }
-  const rawPlasmaVolume = bodyFluid.plasmaVolumeMl;
-  if (typeof rawPlasmaVolume !== 'number' || !Number.isFinite(rawPlasmaVolume) || rawPlasmaVolume < 0) {
-    throw new Error(
-      'hypothalamusAdh: bodyFluid.plasmaVolumeMl must be a finite non-negative number',
-    );
-  }
+function computeNewDriveTarget(
+  rawOsmolality: number,
+  rawPlasmaVolume: number,
+): number {
   const osmTerm = Math.max(0, rawOsmolality - osmoticThresholdMOsmKg)
     * osmoticSlopeRelativePerMOsmKg;
   const volumeDeficit = referencePlasmaVolumeMl > 0
@@ -207,9 +195,10 @@ function readNewDriveTarget(bodyFluid: Readonly<BodyFluidReading>): number {
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
   const bodyFluid = io.read('bodyFluid');
+  const dualDrive = readBodyFluidDualDrive(bodyFluid, id);
   let baseTarget: number;
-  if (bodyFluid !== undefined && bodyFluid !== null && bodyFluid.plasmaOsmolalityMOsmKg !== undefined) {
-    baseTarget = readNewDriveTarget(bodyFluid);
+  if (dualDrive !== undefined) {
+    baseTarget = computeNewDriveTarget(dualDrive.plasmaOsmolalityMOsmKg, dualDrive.plasmaVolumeMl);
   } else {
     const bloodVolumeMl = readBloodVolumeMl(io.read('blood'));
     const waterDeficit = bodyFluid?.waterDeficit;

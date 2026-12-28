@@ -110,6 +110,8 @@ export const reads = {
   config: ['nsfwSexual'],
 };
 
+// 有意保留局部实现（dsh-cn5）：仓内唯一流派 C-arr（null 当缺席 + 严拒数组 + 缺字段跳过），
+// 在调用软读 lib/sexual-release.js 前自行严检字段，同时保持 ovaries/testes 纯存在性探针（partProbes）。
 function optionalPart(
   value: Readonly<Record<string, unknown>> | undefined | null,
   name: string,

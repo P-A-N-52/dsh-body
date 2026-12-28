@@ -33,6 +33,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { requireFiniteNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'kidneyGlucose';
 export const actionTypes: string[] = [];
@@ -79,23 +80,15 @@ type IO = {
 };
 
 function concentrationOf(glucose: Readonly<GlucoseReading>): number {
-  const concentrationMgDl = glucose.concentrationMgDl;
-  if (
-    typeof concentrationMgDl !== 'number'
-    || !Number.isFinite(concentrationMgDl)
-    || concentrationMgDl < 0
-  ) {
-    throw new Error(
-      'kidneyGlucose: glucose.concentrationMgDl must be a finite non-negative number',
-    );
-  }
-  return concentrationMgDl;
+  return requireFiniteNonNegative(glucose.concentrationMgDl, 'glucose.concentrationMgDl', id);
 }
 
 function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
+// 有意保留局部实现（dsh-cn5）：基于 Object.hasOwn 区分缺键与显式 undefined，
+// 并校验二元正有限数组 [dL/kg, kg]，与单字段数值共享原语语义不同。
 function concentrationBasisOf(glucose: Readonly<GlucoseReading>): readonly [number, number] {
   if (!Object.hasOwn(glucose, 'concentrationBasis')) return legacyConcentrationBasis;
   const basis = glucose.concentrationBasis;

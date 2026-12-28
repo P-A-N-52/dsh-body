@@ -80,10 +80,13 @@ const referenceSalivaRateMlPerMin = requireParameter(
   'duodenum.referenceSalivaRateMlPerMin',
 );
 
+// 有意保留局部实现（dsh-cn5）：与 lib/parameters.js:finiteOrZero 不同，此处对负有限数钳零。
 function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
+// 有意保留局部实现（dsh-cn5）：条件懒读（emptiedCarbohydrateG <= 0 跳过 io.read）且
+// 报错词序为 `non-negative finite`（区别于 U4 共享原语的 `finite non-negative`）。
 function amylaseFactor(io: IO, emptiedCarbohydrateG: number): number {
   if (emptiedCarbohydrateG <= 0) return 1;
   const part = io.read('salivaryGlands');

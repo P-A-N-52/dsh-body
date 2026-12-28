@@ -19,6 +19,7 @@ import {
   requireParameter,
 } from '../../../lib/parameters.js';
 import { evaluateSleepTransition } from './wake-evaluation.ts';
+import { readDirectInvalidNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'hypothalamusEndocrine';
 export const actionTypes: string[] = [];
@@ -95,24 +96,14 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function readPeripheral(partId: string, field: string, value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`${id}: invalid ${partId}.${field}: ${String(value)}`);
-  }
-  return value;
-}
-
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
   const thyroid = io.read('thyroid');
   const adrenal = io.read('adrenal');
 
-  const thyroxineRelative = thyroid === undefined
-    ? 1
-    : readPeripheral('thyroid', 'thyroxineRelative', thyroid.thyroxineRelative);
-  const cortisolNmolL = adrenal === undefined
-    ? REFERENCE_CORTISOL_NMOL_L
-    : readPeripheral('adrenal', 'cortisolNmolL', adrenal.cortisolNmolL);
+  const thyroxineRelative = readDirectInvalidNonNegative(thyroid, 'thyroid', 'thyroxineRelative', id) ?? 1;
+  const cortisolNmolL = readDirectInvalidNonNegative(adrenal, 'adrenal', 'cortisolNmolL', id)
+    ?? REFERENCE_CORTISOL_NMOL_L;
   const cortisolRatio = cortisolNmolL / REFERENCE_CORTISOL_NMOL_L;
 
   const thermoregulation = io.read('thermoregulation');

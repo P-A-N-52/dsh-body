@@ -189,6 +189,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+// 有意保留局部实现（dsh-cn5）：流派 B-opt 复合读取——prolactinNgMl 缺字段抛错、
+// oxytocinPgMl 缺字段回退默认值，且返回 present 标志与独有 `invalid pituitary reading` 文案。
 function readPituitary(io: IO): { prolactinNgMl: number; oxytocinPgMl: number; present: boolean } {
   const pituitary = io.read('pituitary');
   if (pituitary === undefined) {

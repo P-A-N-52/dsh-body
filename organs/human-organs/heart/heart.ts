@@ -49,12 +49,19 @@
  * Sagnella 1990/1993、Andersen 1998 等只支撑容量/钠扩张与 ANP 的慢方向，不支撑本增益或时间常数。
  */
 import {
+  finiteOr,
   finiteParameter,
   getNumericParameterOverride,
   loadParameters,
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { readActivity } from '../../../lib/activity-reading.ts';
+import {
+  readDirectNonNegativeSplit,
+  readDirectOptionalNonNegativeSplit,
+  readOptionalPartNonNegative,
+} from '../../../lib/part-reading.js';
 
 const ACTIVE_WAKING_ACTIONS = new Set([
   'eat',
@@ -72,10 +79,6 @@ function readPos(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function readNum(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
 function hasEmergencyCrisis(io: IO): boolean {
   const bladder = io.read('bladder');
   if (readPos(bladder?.involuntaryVoidedMl) > 0) return true;
@@ -85,10 +88,10 @@ function hasEmergencyCrisis(io: IO): boolean {
   }
   const intero = io.read('interoception');
   if (!intero) return false;
-  if (readNum(intero.dyspneaMm, 0) >= 90) return true;
-  if (readNum(intero.hypoglycemiaMm, 0) >= 85) return true;
-  if (readNum(intero.heatMm, 0) >= 85) return true;
-  if (readNum(intero.coldMm, 0) >= 85) return true;
+  if (finiteOr(intero.dyspneaMm, 0) >= 90) return true;
+  if (finiteOr(intero.hypoglycemiaMm, 0) >= 85) return true;
+  if (finiteOr(intero.heatMm, 0) >= 85) return true;
+  if (finiteOr(intero.coldMm, 0) >= 85) return true;
   const rawSensations = intero.sensations;
   if (rawSensations && typeof rawSensations === 'object' && !Array.isArray(rawSensations)) {
     for (const entry of Object.values(rawSensations as Record<string, unknown>)) {
@@ -248,63 +251,32 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function requireFinite(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`heart: ${name} must be a finite number`);
-  }
-  return value;
-}
-
 function readIntensity(activity: Readonly<ActivityReading> | undefined): number {
-  if (activity === undefined) return 0;
-  const remainingExerciseMin = requireFinite(
-    activity.remainingExerciseMin,
-    'physicalActivity.remainingExerciseMin',
-  );
-  const intensity = requireFinite(activity.intensity, 'physicalActivity.intensity');
-  if (remainingExerciseMin < 0) {
-    throw new Error('heart: physicalActivity.remainingExerciseMin must not be negative');
-  }
-  if (intensity < 0 || intensity > 1) {
-    throw new Error('heart: physicalActivity.intensity must be between 0 and 1');
-  }
-  return remainingExerciseMin > 0 ? intensity : 0;
+  const parsed = readActivity(activity, id);
+  return parsed && parsed.remainingExerciseMin > 0 ? parsed.intensity : 0;
 }
 
 function readSympatheticMm(autonomic: Readonly<AutonomicReading> | undefined): number {
-  if (autonomic === undefined) return 0;
-  const sympatheticMm = requireFinite(
-    autonomic.sympatheticMm,
-    'autonomic.sympatheticMm',
-  );
-  if (sympatheticMm < 0) {
-    throw new Error('heart: autonomic.sympatheticMm must not be negative');
-  }
-  return clamp(sympatheticMm, 0, 100);
+  const sympatheticMm = readDirectNonNegativeSplit(autonomic, 'autonomic', 'sympatheticMm', id);
+  return sympatheticMm === undefined ? 0 : clamp(sympatheticMm, 0, 100);
 }
 
 function readParasympatheticMm(
   autonomic: Readonly<AutonomicReading> | undefined,
   referenceMm: number,
 ): number {
-  if (autonomic === undefined) return referenceMm;
-  const parasympatheticMm = autonomic.parasympatheticMm;
-  if (parasympatheticMm === undefined) return referenceMm;
-  if (typeof parasympatheticMm !== 'number' || !Number.isFinite(parasympatheticMm)) {
-    throw new Error('heart: autonomic.parasympatheticMm must be a finite number');
-  }
-  if (parasympatheticMm < 0) {
-    throw new Error('heart: autonomic.parasympatheticMm must not be negative');
-  }
-  return parasympatheticMm;
+  return readDirectOptionalNonNegativeSplit(
+    autonomic,
+    'autonomic',
+    'parasympatheticMm',
+    referenceMm,
+    id,
+  );
 }
 
 function readPreloadFactor(blood: Readonly<BloodReading> | undefined): number {
-  if (blood === undefined) return 1;
-  const bloodVolumeMl = requireFinite(blood.bloodVolumeMl, 'blood.bloodVolumeMl');
-  if (bloodVolumeMl < 0) {
-    throw new Error('heart: blood.bloodVolumeMl must not be negative');
-  }
+  const bloodVolumeMl = readDirectNonNegativeSplit(blood, 'blood', 'bloodVolumeMl', id);
+  if (bloodVolumeMl === undefined) return 1;
   return clamp(
     bloodVolumeMl / referenceBloodVolumeMl,
     preloadFactorRange.min,
@@ -313,16 +285,13 @@ function readPreloadFactor(blood: Readonly<BloodReading> | undefined): number {
 }
 
 function readPlasmaVolumeMl(bodyFluid: unknown): number {
-  if (bodyFluid === undefined) return anpReferencePlasmaVolumeMl;
-  if (typeof bodyFluid !== 'object' || bodyFluid === null || Array.isArray(bodyFluid)) {
-    throw new Error('heart: bodyFluid must be an object');
-  }
-  const value = (bodyFluid as Record<string, unknown>).plasmaVolumeMl;
-  if (value === undefined) return anpReferencePlasmaVolumeMl;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error('heart: bodyFluid.plasmaVolumeMl must be a finite non-negative number');
-  }
-  return value;
+  return readOptionalPartNonNegative(
+    bodyFluid,
+    'bodyFluid',
+    'plasmaVolumeMl',
+    anpReferencePlasmaVolumeMl,
+    id,
+  );
 }
 
 function resolvePrevAnp(state: Readonly<Partial<HeartState>> | undefined): number {

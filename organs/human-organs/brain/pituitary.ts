@@ -110,6 +110,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+// 有意保留局部实现（dsh-cn5）：流派 B-req/B-opt 且独有 `pituitary: invalid <partId>` 对象文案
+// 及可选 boolean 校验（readMammaryStimulation），不与 U2/U11 强行合并。
 function requireNonNegativeField(
   part: Readonly<{ [field: string]: unknown }> | undefined,
   partId: string,

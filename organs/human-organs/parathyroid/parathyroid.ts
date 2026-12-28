@@ -28,6 +28,7 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readLooseObjectNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'parathyroid';
 export const actionTypes: string[] = [];
@@ -70,16 +71,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function readBloodCalciumMgDl(io: IO): number {
-  const bloodCalcium = io.read('bloodCalcium');
-  if (bloodCalcium === undefined) return referenceCalciumMgDl;
-  if (typeof bloodCalcium !== 'object' || bloodCalcium === null) {
-    throw new Error('parathyroid: bloodCalcium must be an object');
-  }
-  const mgDl = bloodCalcium.mgDl;
-  if (typeof mgDl !== 'number' || !Number.isFinite(mgDl) || mgDl < 0) {
-    throw new Error('parathyroid: bloodCalcium.mgDl must be a finite non-negative number');
-  }
-  return mgDl;
+  return readLooseObjectNonNegative(io.read('bloodCalcium'), 'bloodCalcium', 'mgDl', id)
+    ?? referenceCalciumMgDl;
 }
 
 export function heartbeat(io: IO): void {

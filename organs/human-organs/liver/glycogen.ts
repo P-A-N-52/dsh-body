@@ -98,6 +98,7 @@ import {
   requireParameter,
   scaleByBodyWeight,
 } from '../../../lib/parameters.js';
+import { readDirectNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'liver';
 export const actionTypes: string[] = [];
@@ -217,78 +218,8 @@ type IO = {
   ): void;
 };
 
-function concentrationOf(glucose: Readonly<GlucoseReading>): number {
-  const concentrationMgDl = glucose.concentrationMgDl;
-  if (
-    typeof concentrationMgDl !== 'number'
-    || !Number.isFinite(concentrationMgDl)
-    || concentrationMgDl < 0
-  ) {
-    throw new Error(
-      'liver: glucose.concentrationMgDl must be a finite non-negative number',
-    );
-  }
-  return concentrationMgDl;
-}
-
-function excessOf(glucose: Readonly<GlucoseReading>): number {
-  const excessMassG = glucose.excessMassG;
-  if (
-    typeof excessMassG !== 'number'
-    || !Number.isFinite(excessMassG)
-    || excessMassG < 0
-  ) {
-    throw new Error(
-      'liver: glucose.excessMassG must be a finite non-negative number',
-    );
-  }
-  return excessMassG;
-}
-
-function glucagonRelativeOf(pancreas: Readonly<PancreasReading>): number {
-  const glucagonRelative = pancreas.glucagonRelative;
-  if (
-    typeof glucagonRelative !== 'number'
-    || !Number.isFinite(glucagonRelative)
-    || glucagonRelative < 0
-  ) {
-    throw new Error(
-      'liver: pancreasEndocrine.glucagonRelative must be a finite non-negative number',
-    );
-  }
-  return glucagonRelative;
-}
-
 const BASAL_INSULIN_PMOL_L = 60;
 const REFERENCE_CORTISOL_NMOL_L = 180;
-
-function insulinPmolLOf(pancreas: Readonly<PancreasReading>): number {
-  const insulinPmolL = pancreas.insulinPmolL;
-  if (
-    typeof insulinPmolL !== 'number'
-    || !Number.isFinite(insulinPmolL)
-    || insulinPmolL < 0
-  ) {
-    throw new Error(
-      'liver: pancreasEndocrine.insulinPmolL must be a finite non-negative number',
-    );
-  }
-  return insulinPmolL;
-}
-
-function cortisolRelativeOf(adrenal: Readonly<AdrenalReading>): number {
-  const cortisolNmolL = adrenal.cortisolNmolL;
-  if (
-    typeof cortisolNmolL !== 'number'
-    || !Number.isFinite(cortisolNmolL)
-    || cortisolNmolL < 0
-  ) {
-    throw new Error(
-      'liver: adrenal.cortisolNmolL must be a finite non-negative number',
-    );
-  }
-  return cortisolNmolL / REFERENCE_CORTISOL_NMOL_L;
-}
 
 export function heartbeat(io: IO): void {
   const prev = io.read(id) ?? initialState;
@@ -296,14 +227,18 @@ export function heartbeat(io: IO): void {
   const availableG = Math.max(0, storedG);
 
   const glucose = io.read('glucose');
-  const glucoseMgDl = glucose === undefined ? baselineMgDl : concentrationOf(glucose);
-  const excessMassG = glucose === undefined ? 0 : excessOf(glucose);
+  const glucoseMgDl = readDirectNonNegative(glucose, 'glucose', 'concentrationMgDl', id) ?? baselineMgDl;
+  const excessMassG = readDirectNonNegative(glucose, 'glucose', 'excessMassG', id) ?? 0;
   const pancreas = io.read('pancreasEndocrine');
-  const glucagonRelative = pancreas === undefined ? 1 : glucagonRelativeOf(pancreas);
-  const insulinPmolL = pancreas === undefined ? BASAL_INSULIN_PMOL_L : insulinPmolLOf(pancreas);
+  const glucagonRelative = readDirectNonNegative(pancreas, 'pancreasEndocrine', 'glucagonRelative', id) ?? 1;
+  const insulinPmolL = readDirectNonNegative(pancreas, 'pancreasEndocrine', 'insulinPmolL', id)
+    ?? BASAL_INSULIN_PMOL_L;
   const insulinRelative = insulinPmolL / BASAL_INSULIN_PMOL_L;
   const adrenal = io.read('adrenal');
-  const cortisolRelative = adrenal === undefined ? 1 : cortisolRelativeOf(adrenal);
+  const rawCortisolNmolL = readDirectNonNegative(adrenal, 'adrenal', 'cortisolNmolL', id);
+  const cortisolRelative = rawCortisolNmolL === undefined
+    ? 1
+    : rawCortisolNmolL / REFERENCE_CORTISOL_NMOL_L;
   const rawSympathetic = (io as { read(id: string): Readonly<{ sympatheticMm?: unknown }> | undefined }).read('autonomic')?.sympatheticMm;
   const sympatheticMm = typeof rawSympathetic === 'number' && Number.isFinite(rawSympathetic)
     ? Math.min(100, Math.max(0, rawSympathetic))

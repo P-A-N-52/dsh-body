@@ -96,6 +96,7 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readNullablePartUnitFinite } from '../../../lib/part-reading.js';
 
 export { parseIntake };
 
@@ -226,13 +227,7 @@ export function volumeCapacityFactor(volumeMl: number): number {
 export function readNutrientExposure(
   duodenum: Readonly<DuodenumReading> | null | undefined,
 ): number {
-  if (duodenum === undefined || duodenum === null) return 0;
-  if (typeof duodenum !== 'object') throw new Error('duodenum must be an object');
-  const exposure = duodenum.nutrientExposure;
-  if (typeof exposure !== 'number' || !Number.isFinite(exposure)) {
-    throw new Error('duodenum.nutrientExposure must be a finite number');
-  }
-  return Math.min(1, Math.max(0, exposure));
+  return readNullablePartUnitFinite(duodenum, 'duodenum', 'nutrientExposure');
 }
 
 // 轮初总量与固餐小计的统一钳位；`hydration.ts` 也用它取非固餐体积与水子集，避免两处各写一份。

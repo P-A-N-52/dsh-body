@@ -24,6 +24,7 @@
  *   首轮不将肠促胰素扩展到胰高血糖素、胃排空、饱腹或药理剂量。
  */
 import { loadParameters, requireParameter } from '../../../lib/parameters.js';
+import { readDirectInvalidNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'pancreasEndocrine';
 export const actionTypes: string[] = [];
@@ -98,6 +99,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+// 有意保留局部实现（dsh-cn5）：流派 C-noarr 叠加缺字段回退 1（数组穿透也回退 1）+ 独有
+// `invalid smallIntestine part` / `invalid ...: <val>` 文案，不并入 U4 共享原语。
 function readIncretinRelative(smallIntestine: Readonly<SmallIntestineState> | undefined): number {
   if (smallIntestine === undefined || smallIntestine === null) return 1;
   if (typeof smallIntestine !== 'object') {
@@ -141,14 +144,8 @@ export function heartbeat(io: IO): void {
   const prev = resolvePrevState(io.read(id));
   const glucose = io.read('glucose');
 
-  let glucoseMgDl = referenceGlucoseMgDl;
-  if (glucose !== undefined) {
-    const reading = glucose.concentrationMgDl;
-    if (typeof reading !== 'number' || !Number.isFinite(reading) || reading < 0) {
-      throw new Error(`pancreasEndocrine: invalid glucose.concentrationMgDl: ${String(reading)}`);
-    }
-    glucoseMgDl = reading;
-  }
+  const glucoseMgDl = readDirectInvalidNonNegative(glucose, 'glucose', 'concentrationMgDl', id)
+    ?? referenceGlucoseMgDl;
 
   const incretinRelative = readIncretinRelative(io.read('smallIntestine'));
   const incretinExcess = Math.max(0, incretinRelative - 1);

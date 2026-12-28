@@ -64,7 +64,8 @@ import {
 } from '../../../lib/garment-exposure.js';
 import { defaultClimate } from '../../body-inputs/climate-state.js';
 import { clothingMultipliers } from '../../body-inputs/clothing.ts';
-import { nonnegativeFeverOffsetC, type PublishedThermalInput } from './thermoregulation-fever.ts';
+import { nonnegativeFeverOffsetC, type PublishedThermalInput } from '../../../lib/thermoregulation-fever.ts';
+import { requireFiniteNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'thermoregulation';
 export const actionTypes: string[] = [];
@@ -478,13 +479,6 @@ function shiveringKcalMin(coreTemperatureC: number, targetSetpointC: number): nu
   return shiveringGain * Math.max(0, targetSetpointC - coreTemperatureC);
 }
 
-function requireNonnegative(value: unknown, field: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`thermoregulation: ${field} must be a finite non-negative number`);
-  }
-  return value;
-}
-
 function computeSide(airTemperatureC: number, band: { minC: number; maxC: number } | null): 'cold' | 'heat' | 'neutral' | null {
   if (band === null) return null;
   if (airTemperatureC < band.minC) return 'cold';
@@ -500,9 +494,9 @@ export function heartbeat(io: IO): void {
   const bloodOxygen = io.read('bloodOxygen');
   const oxygenConsumptionMlMin = bloodOxygen === undefined
     ? fallbackBasalOxygenConsumptionMlMin
-    : requireNonnegative(bloodOxygen?.oxygenConsumptionMlMin, 'bloodOxygen.oxygenConsumptionMlMin');
+    : requireFiniteNonNegative(bloodOxygen?.oxygenConsumptionMlMin, 'bloodOxygen.oxygenConsumptionMlMin', 'thermoregulation');
   const skin = io.read('skin');
-  const paidSweatMl = skin === undefined ? 0 : requireNonnegative(skin?.sweatVolumeMl, 'skin.sweatVolumeMl');
+  const paidSweatMl = skin === undefined ? 0 : requireFiniteNonNegative(skin?.sweatVolumeMl, 'skin.sweatVolumeMl', 'thermoregulation');
   const previous = io.read(id);
   const coreTemperatureStartC = typeof previous?.coreTemperatureC === 'number' && Number.isFinite(previous.coreTemperatureC)
     ? previous.coreTemperatureC : setpointC;

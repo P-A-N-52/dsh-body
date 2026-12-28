@@ -94,6 +94,8 @@ export const fields = {
   mouthMoistureMm: { unit: 'mm', mode: 'absolute' },
 };
 
+// 有意保留局部实现（dsh-cn5）：流派 D1（无对象守卫，null 抛裸 TypeError），
+// 与 small-intestine/water-absorption.ts 的 C-noarr（null 按缺席）不同，不可并入 U5。
 function readDeficit(io: IO): number {
   const bodyFluid = io.read('bodyFluid');
   if (bodyFluid === undefined) return 0;

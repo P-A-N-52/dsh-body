@@ -46,6 +46,7 @@ import {
   loadParameters,
   requireParameter,
 } from '../../../lib/parameters.js';
+import { readLooseObjectNonNegative } from '../../../lib/part-reading.js';
 
 export const id = 'bloodCalcium';
 export const actionTypes: string[] = [];
@@ -109,35 +110,12 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function readPthRatio(io: IO): number {
-  const parathyroid = io.read('parathyroid');
-  if (parathyroid === undefined) return fallbackPthRatio;
-  if (typeof parathyroid !== 'object' || parathyroid === null) {
-    throw new Error('bloodCalcium: parathyroid must be an object');
-  }
-  const pthPgMl = parathyroid.pthPgMl;
-  if (
-    typeof pthPgMl !== 'number'
-    || !Number.isFinite(pthPgMl)
-    || pthPgMl < 0
-  ) {
-    throw new Error(
-      'bloodCalcium: parathyroid.pthPgMl must be a finite non-negative number',
-    );
-  }
-  return pthPgMl / referencePthPgMl;
+  const pthPgMl = readLooseObjectNonNegative(io.read('parathyroid'), 'parathyroid', 'pthPgMl', id);
+  return pthPgMl === undefined ? fallbackPthRatio : pthPgMl / referencePthPgMl;
 }
 
 function readGfrMlMin(io: IO): number {
-  const blood = io.read('blood');
-  if (blood === undefined) return fallbackGfrMlMin;
-  if (typeof blood !== 'object' || blood === null) {
-    throw new Error('bloodCalcium: blood must be an object');
-  }
-  const gfrMlMin = blood.gfrMlMin;
-  if (typeof gfrMlMin !== 'number' || !Number.isFinite(gfrMlMin) || gfrMlMin < 0) {
-    throw new Error('bloodCalcium: blood.gfrMlMin must be a finite non-negative number');
-  }
-  return gfrMlMin;
+  return readLooseObjectNonNegative(io.read('blood'), 'blood', 'gfrMlMin', id) ?? fallbackGfrMlMin;
 }
 
 export function heartbeat(io: IO): void {

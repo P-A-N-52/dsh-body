@@ -61,6 +61,7 @@ import {
   scaleByBodyWeight,
 } from '../../../../lib/parameters.js';
 import { readActivity } from '../../../../lib/activity-reading.ts';
+import { requireFiniteNonNegative } from '../../../../lib/part-reading.js';
 
 export type MuscleRegionId = 'muscleHead' | 'muscleTrunk' | 'muscleLimbs';
 
@@ -113,10 +114,7 @@ const glycogenUseRateGPerMin = scaleByBodyWeight(
 function readLegacyGlycogenShareG(io: IO, id: MuscleRegionId): number | undefined {
   const muscle = io.read('muscleGlucose');
   if (muscle === undefined || muscle.glycogenG === undefined) return undefined;
-  const totalG = muscle.glycogenG;
-  if (typeof totalG !== 'number' || !Number.isFinite(totalG) || totalG < 0) {
-    throw new Error('muscleGlucose.glycogenG must be a finite non-negative number');
-  }
+  const totalG = requireFiniteNonNegative(muscle.glycogenG, 'muscleGlucose.glycogenG');
   const presentShare = regionIds
     .filter((regionId) => io.read(regionId) !== undefined)
     .reduce((sum, regionId) => sum + regionShares[regionId], 0);

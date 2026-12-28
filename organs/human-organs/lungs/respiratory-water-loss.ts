@@ -84,6 +84,8 @@ function requireFinite(value: unknown, name: string): number {
   return value;
 }
 
+// 有意保留局部实现（dsh-cn5 / 第四期）：流派 C-noarr（null 部位按缺席返回 undefined），
+// 与 lib/activity-reading.ts 的 D1（null 抛裸 TypeError）和 A-req 语义均不同。
 function readActivity(io: IO): { remainingExerciseMin: number; intensity: number } | undefined {
   const activity = io.read('physicalActivity') as ActivityReading | null | undefined;
   if (activity === undefined || activity === null) return undefined;
