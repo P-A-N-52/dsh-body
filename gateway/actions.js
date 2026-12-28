@@ -48,27 +48,146 @@ export function makeActionRecord(action, effectiveAt, { status, receivedAtWallTi
   };
 }
 
-export function pruneActions(current, nowMs, maxActionRecords, actionRetentionMs) {
-  const keep = new Set(current.pendingActionIds);
-  if (current.activeBatch) {
-    for (const id of current.activeBatch.actionIds) keep.add(id);
+function buildPrunedActions(source, removeSet) {
+  const actions = {};
+  for (const id in source) {
+    if (!Object.hasOwn(source, id) || removeSet.has(id)) continue;
+    const record = source[id];
+    if (id === '__proto__') setAction(actions, id, record);
+    else actions[id] = record;
   }
-  const candidates = Object.entries(current.actions)
-    .filter(([id]) => !keep.has(id))
-    .sort((left, right) => (
-      (right[1].appliedAtWallTimeMs ?? right[1].receivedAtWallTimeMs ?? 0)
-      - (left[1].appliedAtWallTimeMs ?? left[1].receivedAtWallTimeMs ?? 0)
-    ));
+  return actions;
+}
+
+export function pruneActionsWithMeta(current, nowMs, maxActionRecords, actionRetentionMs, cache = null) {
+  const activeIds = current.activeBatch?.actionIds?.length ? current.activeBatch.actionIds : null;
+  if (
+    cache !== null
+    && cache.actions === current.actions
+    && cache.pendingActionIds === current.pendingActionIds
+    && cache.activeIds === activeIds
+    && cache.prunableCount <= maxActionRecords
+    && (cache.minPrunableStamp === Number.POSITIVE_INFINITY || nowMs - cache.minPrunableStamp <= actionRetentionMs)
+  ) {
+    return { checkpoint: current, meta: cache };
+  }
+
+  let keep = null;
+  if (current.pendingActionIds.length > 0 || activeIds !== null) {
+    keep = new Set(current.pendingActionIds);
+    if (activeIds !== null) {
+      for (let i = 0; i < activeIds.length; i += 1) keep.add(activeIds[i]);
+    }
+  }
+
+  let prunableCount = 0;
+  let minPrunableStamp = Number.POSITIVE_INFINITY;
+  let expiredIds = null;
+  for (const id in current.actions) {
+    if (!Object.hasOwn(current.actions, id)) continue;
+    if (keep !== null && keep.has(id)) continue;
+    prunableCount += 1;
+    const record = current.actions[id];
+    const rawStamp = record.appliedAtWallTimeMs ?? record.receivedAtWallTimeMs;
+    if (rawStamp !== null && rawStamp !== undefined) {
+      if (rawStamp < minPrunableStamp) minPrunableStamp = rawStamp;
+      if (nowMs - rawStamp > actionRetentionMs) {
+        if (expiredIds === null) expiredIds = new Set();
+        expiredIds.add(id);
+      }
+    }
+  }
+
+  // 可裁剪记录数不超过上限时，不会触发 index >= maxActionRecords，无需 O(N log N) 排序。
+  if (prunableCount <= maxActionRecords) {
+    if (expiredIds === null) {
+      return {
+        checkpoint: current,
+        meta: {
+          actions: current.actions,
+          pendingActionIds: current.pendingActionIds,
+          activeIds,
+          prunableCount,
+          minPrunableStamp,
+        },
+      };
+    }
+    const actions = buildPrunedActions(current.actions, expiredIds);
+    let nextMinStamp = Number.POSITIVE_INFINITY;
+    for (const id in actions) {
+      if (!Object.hasOwn(actions, id)) continue;
+      if (keep !== null && keep.has(id)) continue;
+      const rawStamp = actions[id].appliedAtWallTimeMs ?? actions[id].receivedAtWallTimeMs;
+      if (rawStamp !== null && rawStamp !== undefined && rawStamp < nextMinStamp) {
+        nextMinStamp = rawStamp;
+      }
+    }
+    return {
+      checkpoint: { ...current, actions },
+      meta: {
+        actions,
+        pendingActionIds: current.pendingActionIds,
+        activeIds,
+        prunableCount: prunableCount - expiredIds.size,
+        minPrunableStamp: nextMinStamp,
+      },
+    };
+  }
+
+  const candidates = [];
+  for (const id in current.actions) {
+    if (!Object.hasOwn(current.actions, id)) continue;
+    if (keep !== null && keep.has(id)) continue;
+    candidates.push([id, current.actions[id]]);
+  }
+  candidates.sort((left, right) => (
+    (right[1].appliedAtWallTimeMs ?? right[1].receivedAtWallTimeMs ?? 0)
+    - (left[1].appliedAtWallTimeMs ?? left[1].receivedAtWallTimeMs ?? 0)
+  ));
+
   const remove = new Set();
-  for (const [index, [id, record]] of candidates.entries()) {
-    const stamp = record.appliedAtWallTimeMs ?? record.receivedAtWallTimeMs ?? nowMs;
-    if (index >= maxActionRecords || nowMs - stamp > actionRetentionMs) remove.add(id);
+  let remainingCount = 0;
+  let remainingMinStamp = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const [id, record] = candidates[index];
+    const rawStamp = record.appliedAtWallTimeMs ?? record.receivedAtWallTimeMs;
+    const stamp = rawStamp ?? nowMs;
+    if (index >= maxActionRecords || nowMs - stamp > actionRetentionMs) {
+      remove.add(id);
+    } else {
+      remainingCount += 1;
+      if (rawStamp !== null && rawStamp !== undefined && rawStamp < remainingMinStamp) {
+        remainingMinStamp = rawStamp;
+      }
+    }
   }
-  if (remove.size === 0) return current;
-  const actions = Object.fromEntries(
-    Object.entries(current.actions).filter(([id]) => !remove.has(id)),
-  );
-  return { ...current, actions };
+  if (remove.size === 0) {
+    return {
+      checkpoint: current,
+      meta: {
+        actions: current.actions,
+        pendingActionIds: current.pendingActionIds,
+        activeIds,
+        prunableCount: remainingCount,
+        minPrunableStamp: remainingMinStamp,
+      },
+    };
+  }
+  const actions = buildPrunedActions(current.actions, remove);
+  return {
+    checkpoint: { ...current, actions },
+    meta: {
+      actions,
+      pendingActionIds: current.pendingActionIds,
+      activeIds,
+      prunableCount: remainingCount,
+      minPrunableStamp: remainingMinStamp,
+    },
+  };
+}
+
+export function pruneActions(current, nowMs, maxActionRecords, actionRetentionMs) {
+  return pruneActionsWithMeta(current, nowMs, maxActionRecords, actionRetentionMs).checkpoint;
 }
 
 // 内置 NSFW 动作基线：构造队列时的初始门控集合。register() 之后门控集合 =
@@ -502,7 +621,18 @@ export function createActionQueue({
     return changed ? { ...current, pendingActionIds, actions, activeBatch } : current;
   }
 
-  function list({ limit = 100, status } = {}) {
+  // 按 store.current.actions 引用失效的排序索引与有界 HTTP JSON 缓冲缓存。
+  // 写失败不替换 store.current，无动作心跳复用原 actions 引用，因此严格与已提交状态同步。
+  const ACTIONS_JSON_CACHE_MAX_ENTRIES = 16;
+  const ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+  const ACTIONS_JSON_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
+  let cachedActionsRef = null;
+  let cachedSortedAll = null;
+  let cachedByStatus = null;
+  let actionsJsonCache = new Map();
+  let actionsJsonCacheBytes = 0;
+
+  function parseListOptions({ limit = 100, status } = {}) {
     let normalizedStatus = null;
     if (status !== undefined && status !== null && status !== '') {
       if (typeof status !== 'string' || !validActionStatuses.has(status)) {
@@ -521,20 +651,80 @@ export function createActionQueue({
       }
       maxCount = limit;
     }
-    const records = Object.values(store.current.actions);
-    const filtered = normalizedStatus
-      ? records.filter((record) => record?.status === normalizedStatus)
-      : records;
-    filtered.sort((left, right) => {
-      const rightStamp = right.appliedAtWallTimeMs ?? right.receivedAtWallTimeMs ?? 0;
-      const leftStamp = left.appliedAtWallTimeMs ?? left.receivedAtWallTimeMs ?? 0;
-      if (rightStamp !== leftStamp) return rightStamp - leftStamp;
-      const rightEffective = right.effectiveAt ?? 0;
-      const leftEffective = left.effectiveAt ?? 0;
-      if (rightEffective !== leftEffective) return rightEffective - leftEffective;
-      return String(left.id).localeCompare(String(right.id));
-    });
-    return structuredClone(filtered.slice(0, maxCount));
+    return { normalizedStatus, maxCount };
+  }
+
+  function ensureSortedActionsCache() {
+    const currentActions = store.current.actions;
+    if (cachedActionsRef !== currentActions) {
+      cachedActionsRef = currentActions;
+      const records = Object.values(currentActions);
+      records.sort((left, right) => {
+        const rightStamp = right.appliedAtWallTimeMs ?? right.receivedAtWallTimeMs ?? 0;
+        const leftStamp = left.appliedAtWallTimeMs ?? left.receivedAtWallTimeMs ?? 0;
+        if (rightStamp !== leftStamp) return rightStamp - leftStamp;
+        const rightEffective = right.effectiveAt ?? 0;
+        const leftEffective = left.effectiveAt ?? 0;
+        if (rightEffective !== leftEffective) return rightEffective - leftEffective;
+        return String(left.id).localeCompare(String(right.id));
+      });
+      cachedSortedAll = records;
+      cachedByStatus = new Map();
+      actionsJsonCache = new Map();
+      actionsJsonCacheBytes = 0;
+    }
+  }
+
+  function getSortedSlice(normalizedStatus, maxCount) {
+    ensureSortedActionsCache();
+    let list;
+    if (normalizedStatus === null) {
+      list = cachedSortedAll;
+    } else {
+      list = cachedByStatus.get(normalizedStatus);
+      if (!list) {
+        list = cachedSortedAll.filter((record) => record?.status === normalizedStatus);
+        cachedByStatus.set(normalizedStatus, list);
+      }
+    }
+    return maxCount >= list.length ? list : list.slice(0, maxCount);
+  }
+
+  function list(options = {}) {
+    const { normalizedStatus, maxCount } = parseListOptions(options);
+    return structuredClone(getSortedSlice(normalizedStatus, maxCount));
+  }
+
+  function listJson(options = {}) {
+    const { normalizedStatus, maxCount } = parseListOptions(options);
+    ensureSortedActionsCache();
+    const key = `${normalizedStatus ?? 'all'}:${maxCount}`;
+    const hit = actionsJsonCache.get(key);
+    if (hit !== undefined) {
+      // LRU refresh
+      actionsJsonCache.delete(key);
+      actionsJsonCache.set(key, hit);
+      return hit;
+    }
+    const slice = getSortedSlice(normalizedStatus, maxCount);
+    const buf = Buffer.from(JSON.stringify({ entries: slice }), 'utf8');
+    if (buf.byteLength <= ACTIONS_JSON_CACHE_MAX_ENTRY_BYTES) {
+      while (
+        actionsJsonCache.size > 0
+        && (actionsJsonCache.size >= ACTIONS_JSON_CACHE_MAX_ENTRIES
+          || actionsJsonCacheBytes + buf.byteLength > ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES)
+      ) {
+        const oldestKey = actionsJsonCache.keys().next().value;
+        const oldestBuf = actionsJsonCache.get(oldestKey);
+        actionsJsonCache.delete(oldestKey);
+        actionsJsonCacheBytes -= oldestBuf.byteLength;
+      }
+      if (actionsJsonCacheBytes + buf.byteLength <= ACTIONS_JSON_CACHE_MAX_TOTAL_BYTES) {
+        actionsJsonCache.set(key, buf);
+        actionsJsonCacheBytes += buf.byteLength;
+      }
+    }
+    return buf;
   }
 
   return {
@@ -545,6 +735,7 @@ export function createActionQueue({
     }),
     capabilities,
     list,
+    listJson,
     enqueue,
     enqueueTranslation,
     lookupTranslation,

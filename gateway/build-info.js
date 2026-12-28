@@ -24,14 +24,16 @@ function readNonEmptyString(value, label) {
   return value;
 }
 
+const ALLOWED_BUILD_INFO_KEYS = new Set(['packageName', 'packageVersion', 'gitCommit']);
+
 export function assertBuildInfo(value, path = 'buildInfo') {
   if (value === undefined) return;
   if (!isRecord(value)) {
     throw new Error(`Invalid ${path}: expected a plain object`);
   }
-  const allowedKeys = new Set(['packageName', 'packageVersion', 'gitCommit']);
-  for (const key of Object.keys(value)) {
-    if (!allowedKeys.has(key)) {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (!ALLOWED_BUILD_INFO_KEYS.has(key)) {
       throw new Error(`Invalid ${path}: unknown key "${key}"`);
     }
   }

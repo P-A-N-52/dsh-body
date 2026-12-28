@@ -434,3 +434,54 @@ test('notifications are not delivered when gateway is dormant or bound to a diff
   assert.deepEqual(await pump.run(), [{ id: 'n-stale', status: 'waiting' }]);
   assert.deepEqual(delivered, []);
 });
+
+test('dsh-qz2.13 idle notification pump: empty queue skips bound/dormant calls while still clearing stale delivered and retry state', async () => {
+  let queue = [notification({ id: 'n-recycle', sessionId: 'session-a' })];
+  let ackShouldFail = true;
+  let boundChecks = 0;
+  let dormantChecks = 0;
+  const delivered = [];
+  let seq = 0;
+  const gateway = {
+    getBoundSessionId() {
+      boundChecks += 1;
+      return 'session-a';
+    },
+    isDormant() {
+      dormantChecks += 1;
+      return false;
+    },
+    getNotifications() {
+      return queue.map((item) => ({ ...item }));
+    },
+    ackNotification(id) {
+      if (ackShouldFail) throw new Error('temporary ack failure');
+      queue = queue.filter((item) => item.id !== id);
+      return { id, acked: true };
+    },
+  };
+  const pump = createNotificationPump({
+    gateway,
+    agentFor: (sessionId) => fakeAgent(sessionId, delivered),
+    makeId: () => `msg-idle-${++seq}`,
+    logger: silentLogger,
+  });
+
+  // First run delivers message, then ACK throws -> leaves 'n-recycle' in delivered & retryState
+  assert.deepEqual(await pump.run(), [{ id: 'n-recycle', status: 'failed' }]);
+  assert.equal(delivered.length, 1);
+  const boundBeforeEmpty = boundChecks;
+  const dormantBeforeEmpty = dormantChecks;
+
+  // Empty queue fast path: skips getBoundSessionId/isDormant AND clears stale delivered/retryState
+  queue = [];
+  assert.deepEqual(await pump.run(), []);
+  assert.equal(boundChecks, boundBeforeEmpty);
+  assert.equal(dormantChecks, dormantBeforeEmpty);
+
+  // Re-introducing same id after empty cycle must deliver fresh (proving stale delivered/retryState was cleared)
+  ackShouldFail = false;
+  queue = [notification({ id: 'n-recycle', sessionId: 'session-a' })];
+  assert.deepEqual(await pump.run(), [{ id: 'n-recycle', status: 'delivered' }]);
+  assert.equal(delivered.length, 2);
+});

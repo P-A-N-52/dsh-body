@@ -541,3 +541,111 @@ test('view RPC dispatcher routes all 18 endpoints and normalizes payload and err
     error: { code: 'dsh-body/internal-error', message: 'plain failure', details: {} },
   });
 });
+
+test('getOverview deduplicates per-gateway health/schema/config/state within one request with zero cross-request caching and preserved error degradation', async () => {
+  function makeCountingGateway(id, { failHealth = false, failSchema = false, active = true, loaded = true, boundSessionId = null } = {}) {
+    const counts = { getHealth: 0, getSchema: 0, getConfig: 0, getState: 0, getBoundSessionId: 0 };
+    let simSec = 60;
+    return {
+      counts,
+      bump() { simSec += 60; },
+      gateway: {
+        async getBoundSessionId() {
+          counts.getBoundSessionId += 1;
+          return boundSessionId;
+        },
+        async getHealth() {
+          counts.getHealth += 1;
+          if (failHealth) throw new Error(`${id} health offline`);
+          return {
+            status: 'ok', active, dormant: false, boundSessionId,
+            simulatedSeconds: simSec, wallTimeMs: 1000 + simSec, partCount: 1, moduleIds: ['m1'],
+            nsfw: false, nsfwSexual: false, nsfwLactation: false, pendingActions: 0, notifications: 0,
+          };
+        },
+        async getSchema() {
+          counts.getSchema += 1;
+          if (failSchema) throw new Error(`${id} schema failure`);
+          return { schemaVersion: 1, bodyId: id, active, loaded, modules: [] };
+        },
+        async getConfig() {
+          counts.getConfig += 1;
+          return { bodyId: id, profile: { weightKg: 65, lactating: false }, parameters: { 'a.b': simSec }, parameterOverrideCount: 1 };
+        },
+        async getState() {
+          counts.getState += 1;
+          return { simulatedSeconds: simSec, parts: { m1: { v: simSec } } };
+        },
+        async getRetiredParts() { return {}; },
+        async getCapabilities() { return {}; },
+        async getStateHistory() { return []; },
+        async listActions() { return []; },
+        async getNotifications() { return []; },
+        async getNotificationHistory() { return []; },
+      },
+    };
+  }
+
+  const b1 = makeCountingGateway('b1', { boundSessionId: null });
+  const b2 = makeCountingGateway('b2', { boundSessionId: null, active: false, loaded: false });
+  const b3 = makeCountingGateway('b3', { failHealth: true });
+  const b4 = makeCountingGateway('b4', { boundSessionId: 'sess-x' });
+
+  const entries = [
+    { id: 'b1', gateway: b1.gateway },
+    { id: 'b2', gateway: b2.gateway },
+    { id: 'b3', gateway: b3.gateway },
+    { id: 'b4', gateway: b4.gateway },
+  ];
+  const facade = {
+    defaultId: 'b1',
+    hasBodiesConfig: true,
+    sessions: { 'sess-x': 'b4' },
+    gateways: entries,
+    resolveSessionTarget: (sid) => (sid === 'sess-x' ? { id: 'b4', explicitlyMapped: true } : { id: null, explicitlyMapped: false }),
+  };
+
+  const service = createBodyViewService(facade, { now: () => 5000 });
+  const dispatch = createViewRpcDispatcher(service);
+
+  // 1. Single overview via RPC on unbound session: every gateway read is called <= 1x, offline b3 degrades cleanly
+  const rpcRes = await dispatch('getOverview', { bodyId: 'b2', sessionId: 'sess-unbound' });
+  assert.equal(rpcRes.ok, true);
+  assert.equal(rpcRes.value.bodyId, 'b2');
+  assert.equal(rpcRes.value.bodies.bodies.find((b) => b.id === 'b3').online, false);
+  for (const b of [b1, b2, b3, b4]) {
+    assert.ok(b.counts.getHealth <= 1, `expected getHealth <= 1 for ${JSON.stringify(b.counts)}`);
+    assert.ok(b.counts.getSchema <= 1, `expected getSchema <= 1 for ${JSON.stringify(b.counts)}`);
+    assert.ok(b.counts.getConfig <= 1, `expected getConfig <= 1 for ${JSON.stringify(b.counts)}`);
+    assert.ok(b.counts.getState <= 1, `expected getState <= 1 for ${JSON.stringify(b.counts)}`);
+  }
+  assert.equal(b2.counts.getHealth, 1);
+  assert.equal(b2.counts.getSchema, 1);
+  assert.equal(b2.counts.getConfig, 1);
+  assert.equal(b2.counts.getState, 1); // paused body read in BOTH topology & overview -> deduped to 1!
+
+  // 2. Zero cross-request caching: mutating state between calls immediately updates fingerprint & increments counts by 1
+  const fp1 = rpcRes.value.fingerprint;
+  b2.bump();
+  const second = await service.getOverview({ bodyId: 'b2', sessionId: 'sess-unbound' });
+  assert.notEqual(second.fingerprint, fp1);
+  assert.equal(second.health.simulatedSeconds, 120);
+  assert.equal(b2.counts.getHealth, 2);
+  assert.equal(b2.counts.getSchema, 2);
+  assert.equal(b2.counts.getConfig, 2);
+  assert.equal(b2.counts.getState, 2);
+
+  // 3. Asymmetric error degradation: targeting offline b3 MUST still reject getOverview
+  await assert.rejects(() => service.getOverview({ bodyId: 'b3' }), /b3 health offline/);
+  // And schema failure on target still rejects getOverview while degrading inside getTopology
+  const badSchema = makeCountingGateway('bad', { failSchema: true });
+  const badService = createBodyViewService(
+    { defaultId: 'bad', hasBodiesConfig: false, sessions: {}, gateways: [{ id: 'bad', gateway: badSchema.gateway }] },
+    { now: () => 5000 },
+  );
+  const topo = await badService.getTopology();
+  assert.equal(topo.bodies[0].online, true);
+  assert.equal(badSchema.counts.getSchema, 1);
+  await assert.rejects(() => badService.getOverview({ bodyId: 'bad' }), /bad schema failure/);
+  assert.equal(badSchema.counts.getSchema, 2);
+});

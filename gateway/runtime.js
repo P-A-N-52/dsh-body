@@ -218,6 +218,7 @@ export function startBodyRuntime({
   coordinateBind,
   stateOwnerReservation = null,
   beforeCommit = null,
+  telemetry = null,
 } = {}) {
   if (bodyId !== null && (typeof bodyId !== 'string' || !bodyId.trim())) {
     throw new TypeError('bodyId must be a nonempty string or null');
@@ -292,6 +293,8 @@ export function startBodyRuntime({
     now,
     maxStateEntries: maxStateHistory,
     maxNotificationEntries: maxNotificationHistory,
+    immutableSnapshots: true,
+    telemetry,
   });
   const store = createCheckpointStore({
     statePath: destination,
@@ -301,6 +304,7 @@ export function startBodyRuntime({
     maxActionRecords,
     actionRetentionMs,
     now,
+    telemetry,
   });
   let saved;
   let bodyDefinition;
@@ -349,7 +353,12 @@ export function startBodyRuntime({
   });
   let runner;
   try {
-    runner = manifest && createBodyRunner({ ...manifest, parameterFiles: bodyDefinition?.parameterFiles });
+    runner = manifest && createBodyRunner({
+      ...manifest,
+      parameterFiles: bodyDefinition?.parameterFiles,
+      telemetry,
+    });
+    if (runner && telemetry?._attachRunner) telemetry._attachRunner(runner);
   } catch (error) {
     owner?.release();
     throw error;
@@ -435,6 +444,7 @@ export function startBodyRuntime({
     getNsfwSexual: activeNsfwSexual,
     getNsfwLactation: activeNsfwLactation,
     onBatchCommitted: publishSettled,
+    telemetry,
   });
 
   function writeFrozenResponse() {
@@ -514,25 +524,157 @@ export function startBodyRuntime({
     return store.current;
   }
 
+  // 每实例有界只读缓存：全部位于 startBodyRuntime 闭包内（重启/热重载自动清空），
+  // 以已提交对象引用或观测拓扑版本为键（写失败绝不进入缓存），JS getter 恒返回独立克隆。
+  const MAX_JSON_CACHE_ENTRY_BYTES = 4 * 1024 * 1024;
+  let stateJsonNormalCache = null; // { snapshotRef, buf }
+  let stateJsonFrozenCache = null; // { snapshotRef, retiredRef, buf }
+  let schemaJsonCache = null; // { schemaRef, buf }
+  let configCache = null; // { schemaVersion, active, profileRef, parametersRef, nsfw, nsfwSexual, nsfwLactation, value, buf }
+  let graphTopologyCache = null; // { active, loaded, modulesRef, topologyVersion, graph }
+  let graphJsonCache = null; // { active, loaded, modulesRef, topologyVersion, observedRounds, lastObservedSimulatedSeconds, buf }
+
+  function encodeBoundedJsonBuffer(value) {
+    const buf = Buffer.from(JSON.stringify(value), 'utf8');
+    return { buf, cacheable: buf.byteLength <= MAX_JSON_CACHE_ENTRY_BYTES };
+  }
+
+  function getStateJson({ includeFrozen = false } = {}) {
+    const checkpoint = requireReady();
+    const snapshotRef = checkpoint.snapshot;
+    if (!includeFrozen) {
+      if (stateJsonNormalCache && stateJsonNormalCache.snapshotRef === snapshotRef) {
+        return stateJsonNormalCache.buf;
+      }
+      const { buf, cacheable } = encodeBoundedJsonBuffer(snapshotRef);
+      stateJsonNormalCache = cacheable ? { snapshotRef, buf } : null;
+      return buf;
+    }
+    const retiredRef = checkpoint.retiredParts ?? null;
+    if (
+      stateJsonFrozenCache
+      && stateJsonFrozenCache.snapshotRef === snapshotRef
+      && stateJsonFrozenCache.retiredRef === retiredRef
+    ) {
+      return stateJsonFrozenCache.buf;
+    }
+    const { buf, cacheable } = encodeBoundedJsonBuffer({
+      ...snapshotRef,
+      retiredParts: retiredRef ?? {},
+    });
+    stateJsonFrozenCache = cacheable ? { snapshotRef, retiredRef, buf } : null;
+    return buf;
+  }
+
   function getSchema() {
     requireReady();
     return structuredClone(publicSchema);
   }
 
-  function getGraph() {
+  function getSchemaJson() {
     requireReady();
-    return buildDependencyGraph({
-      bodyId: normalizedBodyId,
-      active: Boolean(publicSchema.active),
-      loaded: Boolean(publicSchema.loaded),
-      modules: loadedGraphModules,
-      observed: publicSchema.loaded ? simulation.getObservedReads() : null,
-    });
+    if (schemaJsonCache && schemaJsonCache.schemaRef === publicSchema) {
+      return schemaJsonCache.buf;
+    }
+    const { buf, cacheable } = encodeBoundedJsonBuffer(publicSchema);
+    schemaJsonCache = cacheable ? { schemaRef: publicSchema, buf } : null;
+    return buf;
   }
 
-  function getConfig() {
-    const checkpoint = requireReady();
-    return buildPublicConfig({
+  function resolveCachedGraph() {
+    const active = Boolean(publicSchema.active);
+    const loaded = Boolean(publicSchema.loaded);
+    const modulesRef = loadedGraphModules;
+    const meta = loaded
+      ? simulation.getObservedMeta()
+      : { topologyVersion: -1, observedRounds: 0, lastObservedSimulatedSeconds: null };
+    if (
+      !graphTopologyCache
+      || graphTopologyCache.active !== active
+      || graphTopologyCache.loaded !== loaded
+      || graphTopologyCache.modulesRef !== modulesRef
+      || graphTopologyCache.topologyVersion !== meta.topologyVersion
+    ) {
+      const built = buildDependencyGraph({
+        bodyId: normalizedBodyId,
+        active,
+        loaded,
+        modules: modulesRef,
+        observed: loaded ? simulation.getObservedReads() : null,
+      });
+      graphTopologyCache = {
+        active,
+        loaded,
+        modulesRef,
+        topologyVersion: meta.topologyVersion,
+        graph: built,
+      };
+      graphJsonCache = null;
+    } else {
+      // 拓扑无新边时跳过 Tarjan SCC 与边集重排，仅同步 3 个轮次标量。
+      const cached = graphTopologyCache.graph;
+      cached.generatedFrom.observedRounds = meta.observedRounds;
+      cached.generatedFrom.lastObservedSimulatedSeconds = meta.lastObservedSimulatedSeconds;
+      cached.diagnostics.observedDiff.observedRounds = meta.observedRounds;
+    }
+    return { active, loaded, modulesRef, meta, graph: graphTopologyCache.graph };
+  }
+
+  function getGraph() {
+    requireReady();
+    return structuredClone(resolveCachedGraph().graph);
+  }
+
+  function getGraphJson() {
+    requireReady();
+    const { active, loaded, modulesRef, meta, graph } = resolveCachedGraph();
+    if (
+      graphJsonCache
+      && graphJsonCache.active === active
+      && graphJsonCache.loaded === loaded
+      && graphJsonCache.modulesRef === modulesRef
+      && graphJsonCache.topologyVersion === meta.topologyVersion
+      && graphJsonCache.observedRounds === meta.observedRounds
+      && graphJsonCache.lastObservedSimulatedSeconds === meta.lastObservedSimulatedSeconds
+    ) {
+      return graphJsonCache.buf;
+    }
+    const { buf, cacheable } = encodeBoundedJsonBuffer(graph);
+    graphJsonCache = cacheable
+      ? {
+        active,
+        loaded,
+        modulesRef,
+        topologyVersion: meta.topologyVersion,
+        observedRounds: meta.observedRounds,
+        lastObservedSimulatedSeconds: meta.lastObservedSimulatedSeconds,
+        buf,
+      }
+      : null;
+    return buf;
+  }
+
+  function resolveCachedConfig(checkpoint) {
+    const schemaVersion = checkpoint?.schemaVersion;
+    const active = Boolean(checkpoint?.active);
+    const profileRef = bodyDefinition ? bodyDefinition.profile : checkpoint?.profile;
+    const parametersRef = bodyDefinition ? bodyDefinition.parameters : checkpoint?.parameters;
+    const nsfw = activeNsfw(checkpoint);
+    const nsfwSexual = activeNsfwSexual(checkpoint);
+    const nsfwLactation = activeNsfwLactation(checkpoint);
+    if (
+      configCache
+      && configCache.schemaVersion === schemaVersion
+      && configCache.active === active
+      && configCache.profileRef === profileRef
+      && configCache.parametersRef === parametersRef
+      && configCache.nsfw === nsfw
+      && configCache.nsfwSexual === nsfwSexual
+      && configCache.nsfwLactation === nsfwLactation
+    ) {
+      return configCache;
+    }
+    const value = buildPublicConfig({
       checkpoint,
       bodyDefinition,
       manifest,
@@ -540,15 +682,46 @@ export function startBodyRuntime({
       bodyId: normalizedBodyId,
       host: normalizedHost,
       requireBinding,
-      nsfw: activeNsfw(checkpoint),
-      nsfwSexual: activeNsfwSexual(checkpoint),
-      nsfwLactation: activeNsfwLactation(checkpoint),
+      nsfw,
+      nsfwSexual,
+      nsfwLactation,
     });
+    configCache = {
+      schemaVersion,
+      active,
+      profileRef,
+      parametersRef,
+      nsfw,
+      nsfwSexual,
+      nsfwLactation,
+      value,
+      buf: null,
+    };
+    return configCache;
+  }
+
+  function getConfig() {
+    const checkpoint = requireReady();
+    return structuredClone(resolveCachedConfig(checkpoint).value);
+  }
+
+  function getConfigJson() {
+    const checkpoint = requireReady();
+    const entry = resolveCachedConfig(checkpoint);
+    if (entry.buf !== null) return entry.buf;
+    const { buf, cacheable } = encodeBoundedJsonBuffer(entry.value);
+    if (cacheable) entry.buf = buf;
+    return buf;
   }
 
   function listActions(options = {}) {
     requireReady();
     return actions.list(options);
+  }
+
+  function listActionsJson(options = {}) {
+    requireReady();
+    return actions.listJson(options);
   }
 
   function enqueue(payload) {
@@ -595,6 +768,11 @@ export function startBodyRuntime({
   function getStateHistory(options = {}) {
     requireReady();
     return logStore.getStateHistory(options);
+  }
+
+  function getStateHistoryJson(options = {}) {
+    requireReady();
+    return logStore.getStateHistoryJson(options);
   }
 
   function getNotificationHistory(options = {}) {
@@ -693,8 +871,11 @@ export function startBodyRuntime({
       }
     }
 
+    const traceLifecycle = typeof telemetry?.onCatchUpLifecycle === 'function';
+    const tBootStart = traceLifecycle ? process.hrtime.bigint() : 0n;
     const initial = await simulation.restore(preparedSaved, modules, manifest.initializers);
     if (stopping) return null;
+    const tAfterRestore = traceLifecycle ? process.hrtime.bigint() : 0n;
 
     loadedModuleIds = initial.active ? modules.map(({ id }) => id) : [];
     assemblyInfo = {
@@ -727,6 +908,7 @@ export function startBodyRuntime({
       await beforeCommit();
     }
     if (stopping) return null;
+    const tBeforeCommit = traceLifecycle ? process.hrtime.bigint() : 0n;
     if (
       saved !== null
       && saved.active !== false
@@ -737,6 +919,7 @@ export function startBodyRuntime({
       createPreMigrationBackup(destination, { stamp: now() });
     }
     store.commit(initial);
+    const tAfterCommit = traceLifecycle ? process.hrtime.bigint() : 0n;
     if (saved === null || (bodyDefinition && saved.startup === null)) {
       logStore.recordStateCommit(store.current, { reason: 'boot' });
     } else if (
@@ -749,6 +932,25 @@ export function startBodyRuntime({
       });
     } else {
       logStore.seedBaseline(store.current.snapshot);
+    }
+    if (traceLifecycle) {
+      const tAfterLog = process.hrtime.bigint();
+      telemetry.onCatchUpLifecycle({
+        phase: 'bootPreAndRestore',
+        durationMs: Number(tAfterRestore - tBootStart) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'postCatchUpSchemaAndListen',
+        durationMs: Number(tBeforeCommit - tAfterRestore) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'finalUnifiedCommit',
+        durationMs: Number(tAfterCommit - tBeforeCommit) / 1e6,
+      });
+      telemetry.onCatchUpLifecycle({
+        phase: 'finalUnifiedLog',
+        durationMs: Number(tAfterLog - tAfterCommit) / 1e6,
+      });
     }
     const info = {
       bodyId: normalizedBodyId,
@@ -884,13 +1086,18 @@ export function startBodyRuntime({
     getState() {
       return structuredClone(requireReady().snapshot);
     },
+    getStateJson,
     getRetiredParts() {
       return structuredClone(requireReady().retiredParts ?? {});
     },
     getSchema,
+    getSchemaJson,
     getGraph,
+    getGraphJson,
     getConfig,
+    getConfigJson,
     listActions,
+    listActionsJson,
     getAction(id) {
       const { actions: records } = requireReady();
       return Object.hasOwn(records, id) ? structuredClone(records[id]) : null;
@@ -914,11 +1121,13 @@ export function startBodyRuntime({
       return actions.getNsfwCategories();
     },
     getNotifications() {
-      return structuredClone(requireReady().notifications);
+      const list = requireReady().notifications;
+      return list.length === 0 ? [] : structuredClone(list);
     },
     ackNotification,
     confirmNotificationInserted,
     getStateHistory,
+    getStateHistoryJson,
     getNotificationHistory,
     bindSession,
     unbindSession,

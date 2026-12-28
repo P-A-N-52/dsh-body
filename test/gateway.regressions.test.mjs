@@ -1254,3 +1254,173 @@ test('dsh-7ih.10 (G3): mid-window action, restart idempotency across failed reco
   assert.equal(nextAct.status, 202);
   assert.equal((await nextAct.json()).effectiveAt, 60);
 });
+
+test('dsh-qz2.12 heartbeatBatch catch-up: multi-round prefix, mid-batch throw/fatal/timeout, and pending-action split', async (t) => {
+  const root = makeTempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const interval = 25;
+  const startClock = 1_700_000_000_000;
+
+  // Case 1: 12-round action-free catch-up executes via heartbeatBatch and records observedRounds + edges
+  const dir1 = join(root, 'ok');
+  mkdirSync(dir1, { recursive: true });
+  let clock1 = startClock;
+  const okModules = {
+    'src.mjs': `
+      export const id = 'src';
+      export const actionTypes = ['eat'];
+      export const initialState = { level: 100, applied: [] };
+      export const fields = {
+        level: { unit: '1', mode: 'absolute', transferOut: ['sink.level'] },
+        applied: { unit: '1', mode: 'absolute' },
+      };
+      export function heartbeat(io) {
+        const own = io.read('src');
+        io.transfer('src', 'level', 'sink', 'level', 1);
+        io.write({ level: own.level, applied: [...own.applied, ...io.actions.map((a) => a.id)] });
+      }
+    `,
+    'sink.mjs': `
+      export const id = 'sink';
+      export const actionTypes = [];
+      export const initialState = { level: 0, seen: 0 };
+      export const fields = {
+        level: { unit: '1', mode: 'absolute', transferIn: ['src.level'] },
+        seen: { unit: '1', mode: 'absolute' },
+      };
+      export function heartbeat(io) {
+        const s = io.read('src');
+        const own = io.read('sink');
+        io.write({ level: own.level, seen: s.level });
+      }
+    `,
+  };
+  const body1 = await launch(t, { dir: dir1, modules: okModules, catchUpMinutes: 20, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock1 } });
+  await body1.gateway.stop();
+  clock1 = startClock + 12 * interval;
+  const resumed1 = await launch(t, { dir: dir1, modules: okModules, catchUpMinutes: 20, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock1 } });
+  assert.equal(resumed1.state().snapshot.simulatedSeconds, 720);
+  assert.equal(resumed1.state().snapshot.parts.src.level, 88);
+  assert.equal(resumed1.state().snapshot.parts.sink.level, 12);
+  assert.equal(resumed1.gateway.getGraph().generatedFrom.observedRounds, 12);
+  assert.ok(resumed1.gateway.getGraph().edges.reads.some((e) => e.fromPart === 'sink' && e.toPart === 'src' && e.toField === 'level'));
+  await resumed1.gateway.stop();
+
+  // Case 2: Mid-batch script throw on round 4 (sim=240) preserves first 3 rounds & retries online cleanly
+  const dir2 = join(root, 'throw');
+  mkdirSync(dir2, { recursive: true });
+  const failFlag = join(dir2, 'fail-once');
+  writeFileSync(failFlag, '1');
+  const throwModules = {
+    'worker.mjs': `
+      import { existsSync, unlinkSync } from 'node:fs';
+      export const id = 'worker';
+      export const actionTypes = [];
+      export const initialState = { count: 0 };
+      export const fields = { count: { unit: '1', mode: 'absolute' } };
+      export function heartbeat(io) {
+        if (io.simulatedSeconds === 240 && existsSync(${JSON.stringify(failFlag)})) {
+          unlinkSync(${JSON.stringify(failFlag)});
+          throw new Error('mid-batch boom at 240s');
+        }
+        io.write({ count: io.read('worker').count + 1 });
+      }
+    `,
+  };
+  let clock2 = startClock;
+  const seed2 = await launch(t, { dir: dir2, modules: throwModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock2 } });
+  await seed2.gateway.stop();
+  clock2 = startClock + 10 * interval;
+  const resumed2 = await launch(t, { dir: dir2, modules: throwModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock2 } });
+  assert.equal(resumed2.state().snapshot.simulatedSeconds, 180);
+  assert.equal(resumed2.state().snapshot.parts.worker.count, 3);
+  assert.equal(resumed2.state().recovery.remainingRounds, 7);
+  assert.equal(resumed2.state().activeBatch.targetSimulatedSeconds, 240);
+  assert.equal(resumed2.state().activeBatch.attempts, 1);
+  assert.match(resumed2.state().activeBatch.lastError, /mid-batch boom at 240s/);
+  assert.equal(resumed2.state().activeBatch.suppressNotifications, true);
+  assert.deepEqual(await resumed2.tick(), { ran: true, failed: false });
+  assert.equal(resumed2.state().snapshot.simulatedSeconds, 240);
+  assert.equal(resumed2.state().recovery.remainingRounds, 6);
+  await resumed2.gateway.stop();
+
+  // Case 3: Mid-batch FatalOperationError on round 4 preserves first 3 rounds and sets /health fatal
+  const dir3 = join(root, 'fatal');
+  mkdirSync(dir3, { recursive: true });
+  const fatalModules = {
+    'src.mjs': `
+      export const id = 'src';
+      export const actionTypes = [];
+      export const initialState = { level: 3 };
+      export const fields = { level: { unit: '1', mode: 'absolute', transferOut: ['sink.level'] } };
+      export function heartbeat(io) {
+        io.transfer('src', 'level', 'sink', 'level', 1);
+        io.write({ level: io.read('src').level });
+      }
+    `,
+    'sink.mjs': `
+      export const id = 'sink';
+      export const actionTypes = [];
+      export const initialState = { level: 0 };
+      export const fields = { level: { unit: '1', mode: 'absolute', transferIn: ['src.level'] } };
+      export function heartbeat(io) {
+        io.write({ level: io.read('sink').level });
+      }
+    `,
+  };
+  let clock3 = startClock;
+  const seed3 = await launch(t, { dir: dir3, modules: fatalModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock3 } });
+  await seed3.gateway.stop();
+  clock3 = startClock + 10 * interval;
+  const resumed3 = await launch(t, { dir: dir3, modules: fatalModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock3 } });
+  assert.equal(resumed3.state().snapshot.simulatedSeconds, 180);
+  assert.equal(resumed3.state().activeBatch, null);
+  const health3 = resumed3.gateway.getHealth();
+  assert.equal(health3.status, 'fatal');
+  assert.equal(health3.fatal.batchTargetSimulatedSeconds, 240);
+  await resumed3.gateway.stop();
+
+  // Case 4: Mid-window pending action splits heartbeatBatch so action runs on exact target round
+  const dir4 = join(root, 'pending');
+  mkdirSync(dir4, { recursive: true });
+  let clock4 = startClock;
+  const seed4 = await launch(t, { dir: dir4, modules: okModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock4 } });
+  clock4 = startClock + 4 * interval;
+  assert.equal((await seed4.post('/actions', { id: 'mid-eat', type: 'eat' })).status, 202);
+  await seed4.gateway.stop();
+  clock4 = startClock + 10 * interval;
+  const resumed4 = await launch(t, { dir: dir4, modules: okModules, catchUpMinutes: 10, heartbeatIntervalMs: interval, autoTick: false, gatewayOptions: { now: () => clock4 } });
+  assert.equal(resumed4.state().snapshot.simulatedSeconds, 600);
+  assert.equal(resumed4.state().actions['mid-eat'].status, 'applied');
+  assert.equal(resumed4.state().actions['mid-eat'].appliedAtSimulatedSeconds, 300);
+  assert.deepEqual(resumed4.state().snapshot.parts.src.applied, ['mid-eat']);
+  await resumed4.gateway.stop();
+
+  // Case 5: Mid-batch script timeout aborts batch atomically and persists activeBatch with attempts=1
+  const dir5 = join(root, 'timeout');
+  mkdirSync(dir5, { recursive: true });
+  const hangModules = {
+    'hanger.mjs': `
+      export const id = 'hanger';
+      export const actionTypes = [];
+      export const initialState = { count: 0 };
+      export const fields = { count: { unit: '1', mode: 'absolute' } };
+      export function heartbeat(io) {
+        if (io.simulatedSeconds === 180) {
+          while (true) {}
+        }
+        io.write({ count: io.read('hanger').count + 1 });
+      }
+    `,
+  };
+  let clock5 = startClock;
+  const seed5 = await launch(t, { dir: dir5, modules: hangModules, catchUpMinutes: 6, heartbeatIntervalMs: interval, scriptTimeoutMs: 2000, autoTick: false, gatewayOptions: { now: () => clock5 } });
+  await seed5.gateway.stop();
+  clock5 = startClock + 6 * interval;
+  const resumed5 = await launch(t, { dir: dir5, modules: hangModules, catchUpMinutes: 6, heartbeatIntervalMs: interval, scriptTimeoutMs: 400, autoTick: false, gatewayOptions: { now: () => clock5 } });
+  assert.equal(resumed5.state().snapshot.simulatedSeconds, 0);
+  assert.equal(resumed5.state().activeBatch.targetSimulatedSeconds, 60);
+  assert.equal(resumed5.state().activeBatch.attempts, 1);
+  assert.match(resumed5.state().activeBatch.lastError, /timed out/);
+  await resumed5.gateway.stop();
+});

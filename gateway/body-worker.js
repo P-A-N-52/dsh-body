@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import * as perfHooks from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { parentPort, workerData } from 'node:worker_threads';
-import { assertJsonValue, isPlainObject as isRecord } from '../json-safe.js';
+import v8 from 'node:v8';
+import { parentPort, threadId, workerData } from 'node:worker_threads';
+import { assertJsonValue, cloneAndValidateJson, isPlainObject as isRecord } from '../json-safe.js';
 import { createParameterFileReference } from '../lib/body-files.js';
 import { normalizeActionContracts, validateActionContracts } from '../lib/module-features.js';
 import {
@@ -19,7 +21,7 @@ import {
 } from '../lib/parameters.js';
 import { maxNotificationTextLength } from './config.js';
 import { getSavedPartVersion, migratePartState, normalizePartVersioning } from './migration.js';
-import { createFieldRegistry } from './operations.js';
+import { applyHeartbeatResult, createFieldRegistry } from './operations.js';
 import { normalizeReads } from './reads.js';
 import { normalizeNsfwActionCategories } from './actions.js';
 
@@ -57,14 +59,334 @@ setWorkerParameterConfig({
 const thermalProfile = getThermalProfile();
 
 const modules = new Map();
+let moduleList = [];
+let hasAnyInject = false;
+let fieldRegistry = null;
 const frozenObjects = new WeakSet();
 let descriptions;
+
+// 跨轮增量观测状态：仅当主线程通过 observedAckEpoch 确认上一轮已成功提交时，
+// 才把 pendingObserved 合并进 confirmedObserved；失败/重试/Worker 重建自动重发未确认边。
+const confirmedObserved = new Map();
+let pendingObserved = null;
+let pendingObservedEpoch = -1;
+const EMPTY_ARRAY = Object.freeze([]);
+
+function ensureConfirmedEntry(partId) {
+  let rec = confirmedObserved.get(partId);
+  if (!rec) {
+    rec = {
+      f: new Map(),
+      p: new Map(),
+      r: new Set(),
+      c: new Set(),
+      n: new Set(),
+      s: false,
+    };
+    confirmedObserved.set(partId, rec);
+  }
+  return rec;
+}
+
+function mergeCompactIntoConfirmed(compactMap) {
+  for (const partId in compactMap) {
+    if (!Object.hasOwn(compactMap, partId)) continue;
+    const entry = compactMap[partId];
+    const rec = ensureConfirmedEntry(partId);
+    if (entry.f) {
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        let set = rec.f.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.f.set(targetId, set);
+        }
+        const props = entry.f[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.p) {
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        let set = rec.p.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.p.set(targetId, set);
+        }
+        const props = entry.p[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.r) {
+      for (let i = 0; i < entry.r.length; i += 1) rec.r.add(entry.r[i]);
+    }
+    if (entry.c) {
+      for (let i = 0; i < entry.c.length; i += 1) rec.c.add(entry.c[i]);
+    }
+    if (entry.n) {
+      for (let i = 0; i < entry.n.length; i += 1) rec.n.add(entry.n[i]);
+    }
+    if (entry.s === true) rec.s = true;
+  }
+}
+
+function formatErrorChain(error) {
+  const parts = [];
+  const seen = new Set();
+  let current = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if (current.message) parts.push(String(current.message));
+    current = current.cause;
+  }
+  return parts.length ? parts.join(': ') : String(error);
+}
+
+function ackObservedEpoch(epoch) {
+  if (epoch === 0) {
+    confirmedObserved.clear();
+    pendingObserved = null;
+    pendingObservedEpoch = -1;
+    return;
+  }
+  if (typeof epoch === 'number' && epoch > 0 && epoch === pendingObservedEpoch && pendingObserved !== null) {
+    mergeCompactIntoConfirmed(pendingObserved);
+  }
+  pendingObserved = null;
+  pendingObservedEpoch = -1;
+}
+
+function filterDeltaObserved(roundObserved) {
+  let delta = null;
+  for (const partId in roundObserved) {
+    if (!Object.hasOwn(roundObserved, partId)) continue;
+    const entry = roundObserved[partId];
+    const rec = confirmedObserved.get(partId);
+    if (!rec) {
+      if (delta === null) delta = {};
+      delta[partId] = entry;
+      continue;
+    }
+    let partDelta = null;
+    if (entry.f) {
+      let df = null;
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        const confirmedProps = rec.f.get(targetId);
+        const props = entry.f[targetId];
+        if (!confirmedProps) {
+          if (df === null) df = {};
+          df[targetId] = props;
+        } else {
+          let newProps = null;
+          for (let i = 0; i < props.length; i += 1) {
+            if (!confirmedProps.has(props[i])) {
+              if (newProps === null) newProps = [];
+              newProps.push(props[i]);
+            }
+          }
+          if (newProps !== null) {
+            if (df === null) df = {};
+            df[targetId] = newProps;
+          }
+        }
+      }
+      if (df !== null) partDelta = { f: df };
+    }
+    if (entry.p) {
+      let dp = null;
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        const confirmedProps = rec.p.get(targetId);
+        const props = entry.p[targetId];
+        if (!confirmedProps) {
+          if (dp === null) dp = {};
+          dp[targetId] = props;
+        } else {
+          let newProps = null;
+          for (let i = 0; i < props.length; i += 1) {
+            if (!confirmedProps.has(props[i])) {
+              if (newProps === null) newProps = [];
+              newProps.push(props[i]);
+            }
+          }
+          if (newProps !== null) {
+            if (dp === null) dp = {};
+            dp[targetId] = newProps;
+          }
+        }
+      }
+      if (dp !== null) {
+        if (partDelta === null) partDelta = { p: dp };
+        else partDelta.p = dp;
+      }
+    }
+    if (entry.r) {
+      let dr = null;
+      for (let i = 0; i < entry.r.length; i += 1) {
+        const targetId = entry.r[i];
+        if (!rec.r.has(targetId) && !rec.f.has(targetId)) {
+          if (dr === null) dr = [];
+          dr.push(targetId);
+        }
+      }
+      if (dr !== null) {
+        if (partDelta === null) partDelta = { r: dr };
+        else partDelta.r = dr;
+      }
+    }
+    if (entry.c) {
+      let dc = null;
+      for (let i = 0; i < entry.c.length; i += 1) {
+        if (!rec.c.has(entry.c[i])) {
+          if (dc === null) dc = [];
+          dc.push(entry.c[i]);
+        }
+      }
+      if (dc !== null) {
+        if (partDelta === null) partDelta = { c: dc };
+        else partDelta.c = dc;
+      }
+    }
+    if (entry.n) {
+      let dn = null;
+      for (let i = 0; i < entry.n.length; i += 1) {
+        if (!rec.n.has(entry.n[i])) {
+          if (dn === null) dn = [];
+          dn.push(entry.n[i]);
+        }
+      }
+      if (dn !== null) {
+        if (partDelta === null) partDelta = { n: dn };
+        else partDelta.n = dn;
+      }
+    }
+    if (entry.s === true && !rec.s) {
+      if (partDelta === null) partDelta = { s: true };
+      else partDelta.s = true;
+    }
+    if (partDelta !== null) {
+      if (delta === null) delta = {};
+      delta[partId] = partDelta;
+    }
+  }
+  return delta;
+}
+
+function mergeCompactObservedInto(accum, roundObserved) {
+  for (const partId in roundObserved) {
+    if (!Object.hasOwn(roundObserved, partId)) continue;
+    const entry = roundObserved[partId];
+    let rec = accum.get(partId);
+    if (!rec) {
+      rec = { f: new Map(), p: new Map(), r: new Set(), c: new Set(), n: new Set(), s: false };
+      accum.set(partId, rec);
+    }
+    if (entry.f) {
+      for (const targetId in entry.f) {
+        if (!Object.hasOwn(entry.f, targetId)) continue;
+        let set = rec.f.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.f.set(targetId, set);
+        }
+        const props = entry.f[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.p) {
+      for (const targetId in entry.p) {
+        if (!Object.hasOwn(entry.p, targetId)) continue;
+        let set = rec.p.get(targetId);
+        if (!set) {
+          set = new Set();
+          rec.p.set(targetId, set);
+        }
+        const props = entry.p[targetId];
+        for (let i = 0; i < props.length; i += 1) set.add(props[i]);
+      }
+    }
+    if (entry.r) {
+      for (let i = 0; i < entry.r.length; i += 1) rec.r.add(entry.r[i]);
+    }
+    if (entry.c) {
+      for (let i = 0; i < entry.c.length; i += 1) rec.c.add(entry.c[i]);
+    }
+    if (entry.n) {
+      for (let i = 0; i < entry.n.length; i += 1) rec.n.add(entry.n[i]);
+    }
+    if (entry.s === true) rec.s = true;
+  }
+}
+
+function serializeAccumObserved(accum) {
+  const out = {};
+  for (const [partId, rec] of accum) {
+    let compact = null;
+    if (rec.f.size > 0) {
+      const f = {};
+      for (const [targetId, props] of rec.f) f[targetId] = [...props];
+      compact = { f };
+    }
+    if (rec.p.size > 0) {
+      const p = {};
+      for (const [targetId, props] of rec.p) p[targetId] = [...props];
+      if (compact === null) compact = { p };
+      else compact.p = p;
+    }
+    if (rec.r.size > 0) {
+      const pureProbes = [];
+      for (const targetId of rec.r) {
+        if (!rec.f.has(targetId)) pureProbes.push(targetId);
+      }
+      if (pureProbes.length > 0) {
+        if (compact === null) compact = { r: pureProbes };
+        else compact.r = pureProbes;
+      }
+    }
+    if (rec.c.size > 0) {
+      if (compact === null) compact = { c: [...rec.c] };
+      else compact.c = [...rec.c];
+    }
+    if (rec.n.size > 0) {
+      if (compact === null) compact = { n: [...rec.n] };
+      else compact.n = [...rec.n];
+    }
+    if (rec.s) {
+      if (compact === null) compact = { s: true };
+      else compact.s = true;
+    }
+    if (compact !== null) out[partId] = compact;
+  }
+  return out;
+}
 
 function freezeJson(value) {
   if (value === null || typeof value !== 'object' || frozenObjects.has(value)) return value;
   frozenObjects.add(value);
-  for (const child of Object.values(value)) freezeJson(child);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) freezeJson(value[i]);
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeJson(value[key]);
+    }
+  }
   return Object.freeze(value);
+}
+
+// 仅用于每轮 freshly structured-cloned 的 heartbeat IPC 输入：不存在外部浅冻结外壳，
+// 可直接用 Object.isFrozen 跳过共享引用（如 publishedParts 复用 snapshot.parts），省去 WeakSet 写入。
+function freezeHeartbeatInput(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) freezeHeartbeatInput(value[i]);
+  } else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeHeartbeatInput(value[key]);
+    }
+  }
+  return value;
 }
 
 function describe({
@@ -169,6 +491,16 @@ async function runScript(operation, url, run) {
   }
 }
 
+async function runHeartbeatScript(scriptIndex, heartbeatLabel, run) {
+  parentPort.postMessage({ scriptIndex });
+  try {
+    return await run();
+  } catch (error) {
+    const cause = error instanceof Error ? error : new Error(String(error));
+    throw new Error(`${heartbeatLabel} failed: ${cause.message}`, { cause });
+  }
+}
+
 function warnOverridesMissingFromParameterFiles() {
   const missing = getOverridesMissingFromParameterFiles();
   if (missing.length === 0) return;
@@ -181,7 +513,13 @@ function warnOverridesMissingFromParameterFiles() {
 
 async function describeModules() {
   if (descriptions) return descriptions;
-  for (const { url, inject, features } of workerData.scripts) {
+  moduleList = [];
+  hasAnyInject = false;
+  for (let scriptIndex = 0; scriptIndex < workerData.scripts.length; scriptIndex += 1) {
+    const { url, inject, features } = workerData.scripts[scriptIndex];
+    if (inject !== null) hasAnyInject = true;
+    const filePath = fileURLToPath(url);
+    const heartbeatLabel = `heartbeat ${filePath}`;
     await runScript('describe', url, async () => {
       const namespace = await import(url);
       let script = namespace;
@@ -194,7 +532,22 @@ async function describeModules() {
       const { description, versioning } = describe(script);
       if (modules.has(description.id)) throw new Error('Heartbeat script ids must be unique');
       const { heartbeat, step, functions = {}, createInitialState } = script;
-      modules.set(description.id, { url, heartbeat, step, functions, inject, description, versioning, createInitialState });
+      const entry = {
+        id: description.id,
+        url,
+        filePath,
+        heartbeatLabel,
+        scriptIndex,
+        heartbeat,
+        step,
+        functions,
+        inject,
+        description,
+        versioning,
+        createInitialState,
+      };
+      modules.set(description.id, entry);
+      moduleList.push(entry);
     });
   }
   warnOverridesMissingFromParameterFiles();
@@ -226,6 +579,7 @@ async function describeModules() {
     ]),
   ]));
   const registry = createFieldRegistry(loaded, { ioFunctions });
+  fieldRegistry = registry;
   validateActionContracts(loaded, {
     getField: (partId, fieldName) => registry.get(partId)?.get(fieldName),
   });
@@ -265,30 +619,32 @@ async function initialize({ url, snapshot, context }) {
   return runScript('initialize', url, async () => initialPatches(await import(url), snapshot, context));
 }
 
-function wrapCrossPartRead(targetId, targetObj, targetSet, proxyCache) {
+function wrapCrossPartRead(targetId, targetObj, targetPropsByPart, proxyCache) {
   if (!isRecord(targetObj)) return targetObj;
-  let perSet = proxyCache.get(targetId);
-  if (!perSet) {
-    perSet = new WeakMap();
-    proxyCache.set(targetId, perSet);
-  }
-  const cached = perSet.get(targetSet);
+  const cached = proxyCache.get(targetId);
   if (cached) return cached;
+  let propSet = targetPropsByPart.get(targetId);
   const proxy = new Proxy(targetObj, {
     get(target, prop, receiver) {
-      if (
-        typeof prop === 'string'
-        && prop
-        && prop !== 'then'
-        && prop !== 'toJSON'
-        && !(prop in Object.prototype)
-      ) {
-        targetSet.add(`${targetId}.${prop}`);
+      if (propSet === undefined || !propSet.has(prop)) {
+        if (
+          typeof prop === 'string'
+          && prop
+          && prop !== 'then'
+          && prop !== 'toJSON'
+          && !(prop in Object.prototype)
+        ) {
+          if (propSet === undefined) {
+            propSet = new Set();
+            targetPropsByPart.set(targetId, propSet);
+          }
+          propSet.add(prop);
+        }
       }
       return Reflect.get(target, prop, receiver);
     },
   });
-  perSet.set(targetSet, proxy);
+  proxyCache.set(targetId, proxy);
   return proxy;
 }
 
@@ -301,7 +657,154 @@ function readStatePath(parts, path) {
   return value;
 }
 
-async function heartbeat({
+const traceConfig = workerData?.trace ?? null;
+const hasThreadCpuUsage = typeof process.threadCpuUsage === 'function';
+const hasElu = typeof perfHooks.performance?.eventLoopUtilization === 'function';
+let workerGcStats = null;
+let workerGcObserver = null;
+let workerInspectorSession = null;
+let lastPostGcHeap = null;
+
+function ensureGcObserver() {
+  if (!traceConfig?.trackGcHeap || workerGcObserver) return;
+  if (typeof perfHooks.PerformanceObserver !== 'function') return;
+  workerGcStats = { count: 0, totalDurationMs: 0, byKind: {} };
+  try {
+    workerGcObserver = new perfHooks.PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        workerGcStats.count += 1;
+        workerGcStats.totalDurationMs += entry.duration;
+        const kind = String(entry.detail?.kind ?? entry.kind ?? 'unknown');
+        workerGcStats.byKind[kind] = (workerGcStats.byKind[kind] ?? 0) + 1;
+      }
+      if (typeof v8.getHeapStatistics === 'function') {
+        const hs = v8.getHeapStatistics();
+        lastPostGcHeap = {
+          usedHeapSizeBytes: hs.used_heap_size,
+          externalMemoryBytes: hs.external_memory,
+        };
+      }
+    });
+    workerGcObserver.observe({ entryTypes: ['gc'] });
+  } catch {
+    workerGcObserver = null;
+    workerGcStats = null;
+  }
+}
+
+function drainGcStats() {
+  if (!workerGcStats) return null;
+  const snapshot = {
+    count: workerGcStats.count,
+    totalDurationMs: workerGcStats.totalDurationMs,
+    byKind: { ...workerGcStats.byKind },
+  };
+  workerGcStats.count = 0;
+  workerGcStats.totalDurationMs = 0;
+  workerGcStats.byKind = {};
+  return snapshot;
+}
+
+ensureGcObserver();
+
+function readWorkerHeapStats() {
+  if (!traceConfig?.trackGcHeap || typeof v8.getHeapStatistics !== 'function') return null;
+  const hs = v8.getHeapStatistics();
+  return {
+    usedHeapSizeBytes: hs.used_heap_size,
+    totalHeapSizeBytes: hs.total_heap_size,
+    externalMemoryBytes: hs.external_memory,
+    mallocedMemoryBytes: hs.malloced_memory,
+    heapSizeLimitBytes: hs.heap_size_limit,
+  };
+}
+
+async function profilerControl(command = {}) {
+  const action = command?.action;
+  if (action === 'drainGcHeap') {
+    let gcMethod = 'passive';
+    let postGcLiveHeapBytes = lastPostGcHeap?.usedHeapSizeBytes ?? null;
+    let postGcExternalBytes = lastPostGcHeap?.externalMemoryBytes ?? null;
+    if (command?.forceGc === true) {
+      if (typeof globalThis.gc === 'function') {
+        globalThis.gc();
+        gcMethod = 'global-gc';
+      } else {
+        try {
+          const inspectorMod = await import('node:inspector/promises');
+          if (!workerInspectorSession) {
+            workerInspectorSession = new inspectorMod.Session();
+            workerInspectorSession.connect();
+          }
+          await workerInspectorSession.post('HeapProfiler.enable');
+          await workerInspectorSession.post('HeapProfiler.collectGarbage');
+          await workerInspectorSession.post('HeapProfiler.disable').catch(() => {});
+          gcMethod = 'inspector-collectGarbage';
+        } catch {
+          gcMethod = lastPostGcHeap ? 'passive-last-gc' : 'unavailable';
+        }
+      }
+      if (typeof v8.getHeapStatistics === 'function') {
+        const hs = v8.getHeapStatistics();
+        postGcLiveHeapBytes = hs.used_heap_size;
+        postGcExternalBytes = hs.external_memory;
+        lastPostGcHeap = {
+          usedHeapSizeBytes: hs.used_heap_size,
+          externalMemoryBytes: hs.external_memory,
+        };
+      }
+    }
+    return {
+      supported: Boolean(workerGcObserver || traceConfig?.trackGcHeap),
+      threadId,
+      gc: drainGcStats(),
+      heap: readWorkerHeapStats(),
+      postGcLiveHeapBytes,
+      postGcExternalBytes,
+      gcMethod,
+    };
+  }
+  let inspectorMod;
+  try {
+    inspectorMod = await import('node:inspector/promises');
+  } catch (error) {
+    return { supported: false, reason: error?.message ?? 'inspector-unavailable' };
+  }
+  if (!workerInspectorSession) {
+    workerInspectorSession = new inspectorMod.Session();
+    workerInspectorSession.connect();
+  }
+  if (action === 'startCpu') {
+    await workerInspectorSession.post('Profiler.enable');
+    await workerInspectorSession.post('Profiler.start');
+    return { supported: true, threadId, started: 'cpu' };
+  }
+  if (action === 'stopCpu') {
+    const { profile } = await workerInspectorSession.post('Profiler.stop');
+    await workerInspectorSession.post('Profiler.disable').catch(() => {});
+    return { supported: true, threadId, profile };
+  }
+  if (action === 'startHeap') {
+    await workerInspectorSession.post('HeapProfiler.enable');
+    await workerInspectorSession.post('HeapProfiler.startSampling');
+    return { supported: true, threadId, started: 'heap' };
+  }
+  if (action === 'stopHeap') {
+    const { profile } = await workerInspectorSession.post('HeapProfiler.stopSampling');
+    await workerInspectorSession.post('HeapProfiler.disable').catch(() => {});
+    return { supported: true, threadId, profile };
+  }
+  if (action === 'close') {
+    if (workerInspectorSession) {
+      workerInspectorSession.disconnect();
+      workerInspectorSession = null;
+    }
+    return { supported: true, threadId, closed: true };
+  }
+  return { supported: false, reason: `unknown profilerControl action: ${String(action)}` };
+}
+
+async function runHeartbeatRound({
   snapshot,
   actions,
   cues = [],
@@ -311,28 +814,46 @@ async function heartbeat({
   suppressNotifications = false,
   boundSessionId = null,
   publishedParts = {},
-}) {
-  await describeModules();
-  const mountedParts = Object.fromEntries(
-    Object.entries(snapshot.parts).filter(([partId]) => modules.has(partId)),
-  );
-  const mountedSnapshot = freezeJson({ ...snapshot, parts: mountedParts });
-  freezeJson(actions);
-  freezeJson(cues);
-  freezeJson(publishedParts);
+}, traceState = null) {
+  if (!descriptions) await describeModules();
+  const mountedParts = {};
+  const snapParts = snapshot.parts;
+  for (let i = 0; i < moduleList.length; i += 1) {
+    const partId = moduleList[i].id;
+    if (Object.hasOwn(snapParts, partId)) {
+      mountedParts[partId] = snapParts[partId];
+    }
+  }
+  const mountedSnapshot = freezeHeartbeatInput({ ...snapshot, parts: mountedParts });
+  freezeHeartbeatInput(actions);
+  freezeHeartbeatInput(cues);
+  freezeHeartbeatInput(publishedParts);
 
   function read(id) {
     if (id === undefined) return mountedSnapshot;
     return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
   }
 
-  const contexts = new Map();
-  const common = {
+  function readPublished(id) {
+    return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
+  }
+
+  function getThermalProfileRaw() {
+    return thermalProfile;
+  }
+
+  let contexts = null;
+  function callTargetFunction(targetId, name, ...args) {
+    const functions = modules.get(targetId)?.functions;
+    if (!functions || !Object.hasOwn(functions, name)) throw new Error(`Unknown body function ${targetId}.${name}`);
+    const targetCtx = contexts !== null ? contexts.get(targetId) : legacyContext;
+    return functions[name](targetCtx, ...args);
+  }
+
+  const legacyContext = Object.freeze({
     read,
-    readPublished(id) {
-      return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
-    },
-    getThermalProfile: () => thermalProfile,
+    readPublished,
+    getThermalProfile: getThermalProfileRaw,
     actions,
     cues,
     dt,
@@ -340,33 +861,50 @@ async function heartbeat({
     wallTimeMs,
     suppressNotifications,
     boundSessionId,
-  };
-  const legacyContext = Object.freeze({
-    ...common,
-    call(id, name, ...args) {
-      const functions = modules.get(id)?.functions;
-      if (!functions || !Object.hasOwn(functions, name)) throw new Error(`Unknown body function ${id}.${name}`);
-      return functions[name](contexts.get(id), ...args);
-    },
+    call: callTargetFunction,
   });
-  for (const [id, { inject }] of modules) {
-    if (inject === null) {
-      contexts.set(id, legacyContext);
-      continue;
+
+  if (hasAnyInject) {
+    contexts = new Map();
+    for (let i = 0; i < moduleList.length; i += 1) {
+      const { id, inject } = moduleList[i];
+      if (inject === null) {
+        contexts.set(id, legacyContext);
+        continue;
+      }
+      const functions = Object.create(null);
+      for (let j = 0; j < inject.length; j += 1) {
+        const [alias, path] = inject[j];
+        const value = readStatePath(mountedParts, path);
+        functions[alias] = () => value;
+      }
+      contexts.set(id, Object.freeze({
+        read,
+        readPublished,
+        getThermalProfile: getThermalProfileRaw,
+        actions,
+        cues,
+        dt,
+        simulatedSeconds,
+        wallTimeMs,
+        suppressNotifications,
+        boundSessionId,
+        functions: Object.freeze(functions),
+      }));
     }
-    const functions = Object.create(null);
-    for (const [alias, path] of inject) {
-      const value = readStatePath(mountedParts, path);
-      functions[alias] = () => value;
-    }
-    contexts.set(id, Object.freeze({ ...common, functions: Object.freeze(functions) }));
   }
 
-  const updates = [];
+  const writeAncestors = new Set();
+  const parts = {};
   const notifications = [];
   const adds = [];
   const transfers = [];
   const observedReads = {};
+  const recordPerModule = Boolean(traceState && traceConfig?.perModule);
+  const moduleTimings = recordPerModule ? [] : null;
+  if (traceState) {
+    traceState.tWorkerPrepEnd = process.hrtime.bigint();
+  }
 
   function notify({ mode, sessionId, text }) {
     if ((mode !== 'context' && mode !== 'wake') || typeof sessionId !== 'string' || !sessionId
@@ -380,14 +918,21 @@ async function heartbeat({
     notifications.push({ mode, sessionId, text });
   }
 
-  for (const [id, { url, heartbeat: advance, step, inject }] of modules) {
-    await runScript('heartbeat', url, async () => {
+  for (let modIdx = 0; modIdx < moduleList.length; modIdx += 1) {
+    const { id, scriptIndex, heartbeatLabel, heartbeat: advance, step, inject } = moduleList[modIdx];
+    const tModStart = recordPerModule ? process.hrtime.bigint() : 0n;
+    const modCpuBefore = recordPerModule && hasThreadCpuUsage ? process.threadCpuUsage() : null;
+    let modAdvanceMs = 0;
+    let modWriteMs = 0;
+    await runHeartbeatScript(scriptIndex, heartbeatLabel, async () => {
       let part;
       function write(value) {
-        const copy = structuredClone(value);
-        if (!isRecord(copy)) throw new Error('write expects the next state as an object');
-        assertJsonValue(copy, 'part');
-        part = copy;
+        const tW0 = recordPerModule ? process.hrtime.bigint() : 0n;
+        if (!isRecord(value)) throw new Error('write expects the next state as an object');
+        part = cloneAndValidateJson(value, 'part', writeAncestors, 0);
+        if (recordPerModule) {
+          modWriteMs += Number(process.hrtime.bigint() - tW0) / 1e6;
+        }
       }
 
       function add(partId, field, delta) {
@@ -398,62 +943,74 @@ async function heartbeat({
         transfers.push({ caller: id, fromPart, fromField, toPart, toField, amount });
       }
 
-      const obs = {
-        fields: new Set(),
-        published: new Set(),
-        probes: new Set(),
-        calls: new Set(),
-        functions: new Set(),
-        scan: false,
-      };
-      const proxyCache = new Map();
+      let fieldsByTarget = null;
+      let publishedByTarget = null;
+      let probesSet = null;
+      let callsSet = null;
+      let functionsSet = null;
+      let scan = false;
+      let readProxyCache = null;
+      let publishedProxyCache = null;
 
       function trackedRead(targetId) {
         if (targetId === undefined) {
-          obs.scan = true;
+          scan = true;
           return mountedSnapshot;
         }
         if (targetId === id) {
-          return modules.has(id) && Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
+          return Object.hasOwn(mountedParts, id) ? mountedParts[id] : undefined;
         }
         if (typeof targetId === 'string' && targetId) {
-          obs.probes.add(targetId);
+          if (probesSet === null) probesSet = new Set();
+          probesSet.add(targetId);
         }
         if (!modules.has(targetId) || !Object.hasOwn(mountedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, mountedParts[targetId], obs.fields, proxyCache);
+        if (fieldsByTarget === null) fieldsByTarget = new Map();
+        if (readProxyCache === null) readProxyCache = new Map();
+        return wrapCrossPartRead(targetId, mountedParts[targetId], fieldsByTarget, readProxyCache);
       }
 
       function trackedReadPublished(targetId) {
         if (targetId === id) {
-          return modules.has(id) && Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
+          return Object.hasOwn(publishedParts, id) ? publishedParts[id] : undefined;
         }
         if (!modules.has(targetId) || !Object.hasOwn(publishedParts, targetId)) {
           return undefined;
         }
-        return wrapCrossPartRead(targetId, publishedParts[targetId], obs.published, proxyCache);
+        if (publishedByTarget === null) publishedByTarget = new Map();
+        if (publishedProxyCache === null) publishedProxyCache = new Map();
+        return wrapCrossPartRead(targetId, publishedParts[targetId], publishedByTarget, publishedProxyCache);
       }
 
       function trackedGetThermalProfile() {
-        obs.functions.add('getThermalProfile');
+        if (functionsSet === null) functionsSet = new Set();
+        functionsSet.add('getThermalProfile');
         return thermalProfile;
       }
 
-      const baseCtx = contexts.get(id);
       let moduleIo;
       if (inject === null) {
         moduleIo = Object.freeze({
-          ...baseCtx,
           read: trackedRead,
           readPublished: trackedReadPublished,
           getThermalProfile: trackedGetThermalProfile,
+          actions,
+          cues,
+          dt,
+          simulatedSeconds,
+          wallTimeMs,
+          suppressNotifications,
+          boundSessionId,
           call(targetId, name, ...args) {
-            obs.functions.add('call');
+            if (functionsSet === null) functionsSet = new Set();
+            functionsSet.add('call');
             if (typeof targetId === 'string' && targetId && targetId !== id && typeof name === 'string' && name) {
-              obs.calls.add(`${targetId}.${name}`);
+              if (callsSet === null) callsSet = new Set();
+              callsSet.add(`${targetId}.${name}`);
             }
-            return baseCtx.call(targetId, name, ...args);
+            return callTargetFunction(targetId, name, ...args);
           },
           write,
           notify,
@@ -461,19 +1018,27 @@ async function heartbeat({
           transfer,
         });
       } else {
+        const baseCtx = contexts.get(id);
         const trackedFunctions = Object.create(null);
         for (const [alias, fn] of Object.entries(baseCtx.functions)) {
           trackedFunctions[alias] = (...args) => {
-            obs.functions.add(alias);
+            if (functionsSet === null) functionsSet = new Set();
+            functionsSet.add(alias);
             return fn(...args);
           };
         }
         moduleIo = Object.freeze({
-          ...baseCtx,
-          functions: Object.freeze(trackedFunctions),
           read: trackedRead,
           readPublished: trackedReadPublished,
           getThermalProfile: trackedGetThermalProfile,
+          actions,
+          cues,
+          dt,
+          simulatedSeconds,
+          wallTimeMs,
+          suppressNotifications,
+          boundSessionId,
+          functions: Object.freeze(trackedFunctions),
           write,
           notify,
           add,
@@ -481,31 +1046,199 @@ async function heartbeat({
         });
       }
 
+      const tAdv0 = recordPerModule ? process.hrtime.bigint() : 0n;
       if (advance != null) {
         await advance(moduleIo);
       } else {
-        obs.scan = true;
+        scan = true;
         write(await step(mountedSnapshot, dt, actions));
       }
-      if (part !== undefined) updates.push([id, part]);
-
-      const fieldTargetParts = new Set();
-      for (const ref of obs.fields) {
-        const dot = ref.indexOf('.');
-        if (dot > 0) fieldTargetParts.add(ref.slice(0, dot));
+      if (recordPerModule) {
+        modAdvanceMs = Number(process.hrtime.bigint() - tAdv0) / 1e6;
       }
-      const pureProbes = [...obs.probes].filter((targetId) => !fieldTargetParts.has(targetId)).sort();
-      observedReads[id] = {
-        fields: [...obs.fields].sort(),
-        published: [...obs.published].sort(),
-        probes: pureProbes,
-        calls: [...obs.calls].sort(),
-        functions: [...obs.functions].sort(),
-        scan: obs.scan,
-      };
+      if (part !== undefined) parts[id] = part;
+
+      // 延迟排序到查询期（getObservedReads），按 targetId 分组并省略空段以降低 IPC 体积。
+      let compact = null;
+      if (fieldsByTarget !== null && fieldsByTarget.size > 0) {
+        const f = {};
+        for (const [targetId, props] of fieldsByTarget) {
+          f[targetId] = [...props];
+        }
+        compact = { f };
+      }
+      if (publishedByTarget !== null && publishedByTarget.size > 0) {
+        const p = {};
+        for (const [targetId, props] of publishedByTarget) {
+          p[targetId] = [...props];
+        }
+        if (compact === null) compact = { p };
+        else compact.p = p;
+      }
+      if (probesSet !== null && probesSet.size > 0) {
+        const pureProbes = [];
+        for (const targetId of probesSet) {
+          if (fieldsByTarget === null || !fieldsByTarget.has(targetId)) pureProbes.push(targetId);
+        }
+        if (pureProbes.length > 0) {
+          if (compact === null) compact = { r: pureProbes };
+          else compact.r = pureProbes;
+        }
+      }
+      if (callsSet !== null && callsSet.size > 0) {
+        if (compact === null) compact = { c: [...callsSet] };
+        else compact.c = [...callsSet];
+      }
+      if (functionsSet !== null && functionsSet.size > 0) {
+        if (compact === null) compact = { n: [...functionsSet] };
+        else compact.n = [...functionsSet];
+      }
+      if (scan) {
+        if (compact === null) compact = { s: true };
+        else compact.s = true;
+      }
+      if (compact !== null) {
+        observedReads[id] = compact;
+      }
     });
+    if (recordPerModule) {
+      const totalMs = Number(process.hrtime.bigint() - tModStart) / 1e6;
+      const cpuDelta = modCpuBefore ? process.threadCpuUsage(modCpuBefore) : null;
+      moduleTimings.push({
+        id,
+        totalMs,
+        advanceTotalMs: modAdvanceMs,
+        advanceExclWriteMs: Math.max(0, modAdvanceMs - modWriteMs),
+        writeMs: modWriteMs,
+        wrapperMs: Math.max(0, totalMs - modAdvanceMs),
+        threadCpuUs: cpuDelta ? cpuDelta.user + cpuDelta.system : null,
+      });
+    }
   }
-  return { parts: Object.fromEntries(updates), notifications, adds, transfers, observedReads };
+  if (traceState) {
+    traceState.tWorkerExecEnd = process.hrtime.bigint();
+    if (recordPerModule) traceState.moduleTimings = moduleTimings;
+  }
+  return { parts, notifications, adds, transfers, observedReads };
+}
+
+async function heartbeat(input, traceState = null) {
+  const ackEpoch = typeof input?.observedAckEpoch === 'number' ? input.observedAckEpoch : -1;
+  ackObservedEpoch(ackEpoch);
+  const result = await runHeartbeatRound(input, traceState);
+  if (input?.fullObservedReads === true || ackEpoch < 0) {
+    return result;
+  }
+  const delta = filterDeltaObserved(result.observedReads);
+  if (delta !== null) {
+    pendingObserved = delta;
+    pendingObservedEpoch = ackEpoch + 1;
+  }
+  return {
+    parts: result.parts,
+    notifications: result.notifications,
+    adds: result.adds,
+    transfers: result.transfers,
+    observedReads: delta,
+  };
+}
+
+async function heartbeatBatch({
+  snapshot,
+  publishedParts = {},
+  dt,
+  heartbeatIntervalMs,
+  wallTimeMs,
+  rounds,
+  boundSessionId = null,
+  observedAckEpoch = -1,
+  fullObservedReads = false,
+  captureArtifacts = false,
+}) {
+  if (!descriptions) await describeModules();
+  ackObservedEpoch(observedAckEpoch);
+  let currentSnap = snapshot;
+  let currentPublished = publishedParts;
+  let currentWall = wallTimeMs;
+  const accumObserved = new Map();
+  const roundArtifacts = captureArtifacts ? [] : null;
+  let completedRounds = 0;
+
+  for (let r = 0; r < rounds; r += 1) {
+    const targetSimulatedSeconds = currentSnap.simulatedSeconds + dt;
+    const targetWallTimeMs = currentWall + heartbeatIntervalMs;
+    try {
+      const roundRes = await runHeartbeatRound({
+        snapshot: currentSnap,
+        actions: EMPTY_ARRAY,
+        cues: EMPTY_ARRAY,
+        dt,
+        simulatedSeconds: targetSimulatedSeconds,
+        wallTimeMs: targetWallTimeMs,
+        suppressNotifications: true,
+        boundSessionId,
+        publishedParts: currentPublished,
+      });
+      const applied = applyHeartbeatResult(fieldRegistry, currentSnap, targetSimulatedSeconds, roundRes);
+      currentSnap = applied.snapshot;
+      currentPublished = applied.publishedParts;
+      currentWall = targetWallTimeMs;
+      completedRounds += 1;
+      mergeCompactObservedInto(accumObserved, roundRes.observedReads);
+      if (captureArtifacts) {
+        roundArtifacts.push({
+          targetSimulatedSeconds,
+          targetWallTimeMs,
+          adds: roundRes.adds,
+          transfers: roundRes.transfers,
+          publishedParts: applied.publishedParts,
+          observedReads: roundRes.observedReads,
+        });
+      }
+    } catch (error) {
+      const merged = serializeAccumObserved(accumObserved);
+      const observedOut = (fullObservedReads || observedAckEpoch < 0)
+        ? merged
+        : filterDeltaObserved(merged);
+      if (!fullObservedReads && observedAckEpoch >= 0 && completedRounds > 0 && observedOut !== null) {
+        pendingObserved = observedOut;
+        pendingObservedEpoch = observedAckEpoch + completedRounds;
+      }
+      return {
+        completedRounds,
+        snapshot: currentSnap,
+        wallTimeMs: currentWall,
+        publishedParts: currentPublished,
+        observedReads: completedRounds > 0 ? observedOut : null,
+        roundArtifacts,
+        failedAt: {
+          roundIndex: r,
+          targetSimulatedSeconds,
+          targetWallTimeMs,
+          message: formatErrorChain(error),
+          fatal: error?.fatal ?? null,
+        },
+      };
+    }
+  }
+
+  const merged = serializeAccumObserved(accumObserved);
+  const observedOut = (fullObservedReads || observedAckEpoch < 0)
+    ? merged
+    : filterDeltaObserved(merged);
+  if (!fullObservedReads && observedAckEpoch >= 0 && observedOut !== null) {
+    pendingObserved = observedOut;
+    pendingObservedEpoch = observedAckEpoch + completedRounds;
+  }
+  return {
+    completedRounds,
+    snapshot: currentSnap,
+    wallTimeMs: currentWall,
+    publishedParts: currentPublished,
+    observedReads: observedOut,
+    roundArtifacts,
+    failedAt: null,
+  };
 }
 
 async function migrateParts({
@@ -563,9 +1296,40 @@ async function migrateParts({
   return { activeUpdates, retiredUpdates, migratedParts };
 }
 
-const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat };
+const operations = { describe: describeModules, createInitialParts, captureParameters: getCapturedParameterFiles, migrateParts, initialize, heartbeat, heartbeatBatch, profilerControl };
 parentPort.on('message', async ({ operation, input }) => {
   try {
+    if (traceConfig?.stages && operation === 'heartbeat') {
+      const traceState = {
+        tWorkerRecv: process.hrtime.bigint(),
+        tWorkerPrepEnd: 0n,
+        tWorkerExecEnd: 0n,
+        moduleTimings: null,
+      };
+      const cpuBefore = hasThreadCpuUsage ? process.threadCpuUsage() : null;
+      const eluBefore = hasElu ? perfHooks.performance.eventLoopUtilization() : null;
+      const result = await heartbeat(input, traceState);
+      const threadCpuDelta = cpuBefore ? process.threadCpuUsage(cpuBefore) : null;
+      const eluDelta = eluBefore ? perfHooks.performance.eventLoopUtilization(eluBefore) : null;
+      const outboundBytes = traceConfig.measureMessageBytes ? v8.serialize(result).byteLength : null;
+      parentPort.postMessage({
+        result,
+        _trace: {
+          threadId,
+          tWorkerRecv: traceState.tWorkerRecv,
+          tWorkerPrepEnd: traceState.tWorkerPrepEnd,
+          tWorkerExecEnd: traceState.tWorkerExecEnd,
+          workerThreadCpuDeltaMs: threadCpuDelta ? (threadCpuDelta.user + threadCpuDelta.system) / 1000 : null,
+          workerThreadCpuSupported: hasThreadCpuUsage,
+          workerEluDelta: eluDelta ? { idle: eluDelta.idle, active: eluDelta.active, utilization: eluDelta.utilization } : null,
+          outboundBytes,
+          moduleTimings: traceState.moduleTimings,
+          heap: readWorkerHeapStats(),
+          gc: drainGcStats(),
+        },
+      });
+      return;
+    }
     parentPort.postMessage({ result: await operations[operation](input) });
   } catch (error) {
     parentPort.postMessage({ error });

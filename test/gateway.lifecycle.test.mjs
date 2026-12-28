@@ -56,3 +56,48 @@ test('a hanging module aborts the round without committing', async (t) => {
   assert.equal(state.actions.a1.attempts, 1);
   assert.equal(state.actions.a1.lastError, state.activeBatch.lastError);
 });
+
+test('per-script deadline resets across modules so cumulative duration > scriptTimeoutMs succeeds while hanging script is localized', async (t) => {
+  const slowSource = (id, delayMs) => `
+export const id = '${id}';
+export const actionTypes = [];
+export const initialState = { count: 0 };
+export const fields = { count: { unit: '1', mode: 'absolute' } };
+export function heartbeat(io) {
+  const prev = io.read('${id}') ?? initialState;
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      io.write({ count: prev.count + 1 });
+      resolve();
+    }, ${delayMs});
+  });
+}
+`;
+  // Two modules each take ~220ms (< 380ms timeout), sum ~440ms (> 380ms): MUST succeed via per-script reset
+  const app = await launch(t, {
+    modules: {
+      'first.mjs': slowSource('first', 220),
+      'second.mjs': slowSource('second', 220),
+    },
+    scriptTimeoutMs: 380,
+    heartbeatIntervalMs: 60_000,
+  });
+
+  const outcome = await app.tick();
+  assert.deepEqual(outcome, { ran: true, failed: false });
+  assert.equal(app.state().snapshot.parts.first.count, 1);
+  assert.equal(app.state().snapshot.parts.second.count, 1);
+
+  // Second script hanging must report the second script filename specifically
+  const appHang = await launch(t, {
+    modules: {
+      'ok-first.mjs': slowSource('okFirst', 20),
+      'hang-second.mjs': hangSource(),
+    },
+    scriptTimeoutMs: 300,
+    heartbeatIntervalMs: 60_000,
+  });
+  const failOutcome = await appHang.tick();
+  assert.equal(failOutcome.failed, true);
+  assert.match(appHang.state().activeBatch.lastError, /heartbeat .*hang-second\.mjs timed out after 300 ms/);
+});

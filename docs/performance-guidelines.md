@@ -70,7 +70,7 @@ K6 当前 Node v24.19.0、V8 13.6.233.17-node.51。V8 优化的是运行时 JS�
 
 | 优先批次 | 源码观察（不是已测瓶颈） | 验证与候选 |
 | --- | --- | --- |
-| P0 | AGENTS.md 已要求性能同环境实测，tools/replay.mjs 与 test-support/harness.mjs 可复用，但现有 benchmarks 主要是生理数据校准。 | 先建立性能基准、CPU profile、长跑资源记录。 |
+| P0 | 当前实现：`tools/perf-benchmark.mjs`（`npm run perf:benchmark`）、`tools/perf-profile.mjs`（`npm run perf:profile`，十段计时/三层归因/CPU-Heap 剖析/能力检测/剖析开销）、`tools/perf-equivalence.mjs`（`npm run perf:equivalence`，逐轮全表面等价对照与 6 场景故障/恢复套件，明示 `SIGKILL` 进程终止恢复不等价于物理断电持久性）与 `tools/perf-scale.mjs`（`npm run perf:scale`，1/2/4 身体同步与错峰、动作积压与并发查询、≥3 次日志轮转与峰值单报、真实时间空闲、重载/停止资源释放，区分 `tmpfs` 与持久文件系统），配套 `tools/perf/*.mjs`。 | P0 四项基准与护栏已齐备，后续 P1/P2 按实测占比推进。 |
 | P1 | gateway/body-worker.js 每轮冻结快照、为模块建立上下文、记录跨部位读取、io.write clone/验证；gateway/runner.js 在 Worker 请求与每个脚本 label 上管理超时。 | 统计对象创建、序列化复制和超时/追踪开销；只优化确认可去除的重复工作，保留诊断与错误边界。 |
 | P1 | gateway/simulation.js 正常新批次先提交 activeBatch，执行后提交结果；gateway/checkpoint.js 每次编码并写检查点。 | 量化每轮持久化、编码与磁盘延迟；不合并或删掉恢复所需的提交点。 |
 | P1 | gateway/logs.js 对状态做 diff、保存 baselineSnapshot；达到阈值时读整段历史并截断；getStateHistory 当前读取整个文件。 | 测状态规模与历史上限时的复制、读写与查询延迟；结合保留策略评估有界索引/批量截断。 |
