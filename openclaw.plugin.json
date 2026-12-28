@@ -2,7 +2,7 @@
   "id": "dsh-body",
   "name": "DSH Virtual Body",
   "description": "Virtual body physiological simulation gateway, qualitative sensation tools (body_bind, body_state, body_act), sleep anti-sleepwalking guards, and bodily notifications.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "activation": {
     "onStartup": true
   },

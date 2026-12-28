@@ -1,6 +1,6 @@
 # dsh-body
 
-> 版本：`v0.2.0`
+> 版本：`v0.3.0`
 
 `dsh-body` 是 [DSH](https://github.com/deepseek-ai/deepseek-harness) 的虚拟身体插件。
 
